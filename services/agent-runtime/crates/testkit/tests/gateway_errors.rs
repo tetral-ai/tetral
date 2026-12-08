@@ -81,6 +81,15 @@ impl ProviderGatewayService for AnsweringGateway {
         };
         Ok(Response::new(Box::pin(tokio_stream::iter(events))))
     }
+
+    async fn describe_model_limits(
+        &self,
+        _request: Request<gateway::DescribeModelLimitsRequest>,
+    ) -> Result<Response<gateway::DescribeModelLimitsResponse>, Status> {
+        Err(Status::unimplemented(
+            "the test's Gateway describes no model limits",
+        ))
+    }
 }
 
 async fn serve(gateway: AnsweringGateway, scope: &Scope) -> SocketAddr {

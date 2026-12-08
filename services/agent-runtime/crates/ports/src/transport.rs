@@ -62,6 +62,8 @@ const SIZE_CLASSES: &[(&str, SizeClass)] = &[
     ("WriteRequestEnd", SizeClass::DurableContext),
     ("FinishIdle", SizeClass::DurableContext),
     ("CommitRuntimeTermination", SizeClass::DurableContext),
+    ("StoreSummary", SizeClass::DurableContext),
+    ("CommitCompaction", SizeClass::DurableContext),
 ];
 
 fn transport_bounds() -> TransportBounds {

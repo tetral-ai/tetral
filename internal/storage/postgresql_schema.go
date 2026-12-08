@@ -82,6 +82,7 @@ const (
 		turn_error_stop_reason TEXT,
 		provider_attempts INTEGER NOT NULL DEFAULT 0,
 		compaction_attempts INTEGER NOT NULL DEFAULT 0,
+		background_summary_failures INTEGER NOT NULL DEFAULT 0,
 		retry_at TIMESTAMPTZ,
 		stop_reason TEXT,
 		stop_reason_event_ids TEXT[] NOT NULL DEFAULT '{}',
@@ -110,7 +111,7 @@ const (
 			(turn_error IS NULL AND turn_error_stop_reason IS NULL)
 			OR (turn_error IS NOT NULL AND turn_error_stop_reason IN ('retries_exhausted', 'end_turn'))
 		),
-		CONSTRAINT session_threads_attempts_shape CHECK (provider_attempts >= 0 AND compaction_attempts >= 0),
+		CONSTRAINT session_threads_attempts_shape CHECK (provider_attempts >= 0 AND compaction_attempts >= 0 AND background_summary_failures >= 0),
 		CONSTRAINT session_threads_retry_shape CHECK (retry_at IS NULL OR status = 'rescheduling'),
 		CONSTRAINT session_threads_stop_reason_shape CHECK (
 			(stop_reason IS NULL AND cardinality(stop_reason_event_ids) = 0)
@@ -235,7 +236,7 @@ const (
 		CONSTRAINT session_messages_input_key_shape CHECK (input_key IS NULL OR input_key <> ''),
 		CONSTRAINT session_messages_notice_key_shape CHECK (notice_key IS NULL OR (notice_key <> '' AND kind = 'runtime_notification')),
 		CONSTRAINT session_messages_model_request_id_shape CHECK (
-			model_request_id IS NULL OR (kind = 'assistant' AND model_request_id <> '')
+			model_request_id IS NULL OR (kind IN ('assistant', 'compaction') AND model_request_id <> '')
 		),
 		CONSTRAINT session_messages_parts_shape CHECK (
 			next_part_index >= 0
@@ -285,6 +286,8 @@ const (
 		output_reasoning_tokens BIGINT,
 		total_tokens BIGINT,
 		provider_usage_json TEXT,
+		failure_counted BOOLEAN NOT NULL DEFAULT FALSE,
+		counted_input_ids_json TEXT,
 		started_at TIMESTAMPTZ NOT NULL,
 		ended_at TIMESTAMPTZ,
 		PRIMARY KEY (workspace_id, session_id, model_request_id),
@@ -376,6 +379,49 @@ const (
 		PRIMARY KEY (workspace_id, session_id, session_thread_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_thread_prompts_version_shape CHECK (prompt_version > 0)
+	)`
+
+	createPostgreSQLSessionThreadSummariesTable = `CREATE TABLE IF NOT EXISTS session_thread_summaries (
+		workspace_id TEXT NOT NULL,
+		session_id TEXT NOT NULL,
+		session_thread_id TEXT NOT NULL,
+		model_request_id TEXT NOT NULL,
+		start_event_id TEXT NOT NULL,
+		request_kind TEXT NOT NULL,
+		path TEXT NOT NULL,
+		state TEXT NOT NULL,
+		summary_text TEXT NOT NULL,
+		covers_through_sequence BIGINT NOT NULL,
+		covers_through_parent BOOLEAN NOT NULL DEFAULT FALSE,
+		covered_parts BIGINT NOT NULL,
+		started_at TIMESTAMPTZ NOT NULL,
+		ended_at TIMESTAMPTZ NOT NULL,
+		usage_json TEXT,
+		void_reason TEXT,
+		checkpoint_message_sequence BIGINT,
+		previous_background_summary_failures INTEGER,
+		created_at TIMESTAMPTZ NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL,
+		PRIMARY KEY (workspace_id, session_id, model_request_id),
+		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
+		CONSTRAINT session_thread_summaries_identity_shape CHECK (model_request_id <> '' AND start_event_id <> ''),
+		CONSTRAINT session_thread_summaries_kind_shape CHECK (request_kind = 'compaction_summary'),
+		CONSTRAINT session_thread_summaries_path_shape CHECK (path IN ('background', 'sync')),
+		CONSTRAINT session_thread_summaries_state_shape CHECK (state IN ('stored', 'swapped', 'voided')),
+		CONSTRAINT session_thread_summaries_text_shape CHECK (summary_text <> ''),
+		CONSTRAINT session_thread_summaries_covers_shape CHECK (covers_through_sequence >= 0 AND covered_parts >= 0),
+		CONSTRAINT session_thread_summaries_void_shape CHECK (
+			(state = 'voided' AND void_reason IS NOT NULL AND void_reason IN ('entry_changed', 'swap_failed', 'kept_part_too_large'))
+			OR (state <> 'voided' AND void_reason IS NULL)
+		),
+		CONSTRAINT session_thread_summaries_checkpoint_shape CHECK (
+			(state = 'swapped' AND checkpoint_message_sequence IS NOT NULL AND checkpoint_message_sequence > 0)
+			OR (state <> 'swapped' AND checkpoint_message_sequence IS NULL)
+		),
+		CONSTRAINT session_thread_summaries_previous_failures_shape CHECK (
+			(state = 'swapped' AND previous_background_summary_failures IS NOT NULL AND previous_background_summary_failures >= 0)
+			OR (state <> 'swapped' AND previous_background_summary_failures IS NULL)
+		)
 	)`
 
 	createPostgreSQLSessionBackgroundTasksTable = `CREATE TABLE IF NOT EXISTS session_background_tasks (
@@ -931,6 +977,7 @@ END $$`
 	createPostgreSQLSessionMessagesInputKeyIndex            = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_input_key_unique ON session_messages(workspace_id, session_id, session_thread_id, input_key) WHERE input_key IS NOT NULL`
 	createPostgreSQLSessionMessagesNoticeKeyIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_messages_notice_key_unique ON session_messages(workspace_id, session_id, session_thread_id, notice_key) WHERE notice_key IS NOT NULL`
 	createPostgreSQLSessionModelRequestsThreadIndex         = `CREATE INDEX IF NOT EXISTS idx_session_model_requests_thread ON session_model_requests(workspace_id, session_id, session_thread_id, start_sequence)`
+	createPostgreSQLSessionThreadSummariesOneStoredIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS session_thread_summaries_one_stored_idx ON session_thread_summaries (workspace_id, session_id, session_thread_id) WHERE state = 'stored'`
 	createPostgreSQLSessionToolCallsStatusIndex             = `CREATE INDEX IF NOT EXISTS idx_session_tool_calls_status ON session_tool_calls(workspace_id, session_id, session_thread_id, status)`
 	createPostgreSQLSessionMessagePartsToolIdentityIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_message_parts_tool_identity ON session_message_parts(workspace_id, message_id, part_kind, model_tool_call_id) WHERE model_tool_call_id IS NOT NULL`
 	createPostgreSQLSessionRuntimeInboxControlIndex         = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_control_lookup ON session_runtime_inbox(workspace_id, session_id, control_source_tool_use_event_id, control_operation_id) WHERE control_operation_id IS NOT NULL`
@@ -1006,6 +1053,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_message_parts", createPostgreSQLSessionMessagePartsTable},
 		{"create_session_thread_context_prefixes", createPostgreSQLSessionThreadContextPrefixesTable},
 		{"create_session_thread_prompts", createPostgreSQLSessionThreadPromptsTable},
+		{"create_session_thread_summaries", createPostgreSQLSessionThreadSummariesTable},
 		{"create_session_tool_calls", createPostgreSQLSessionToolCallsTable},
 		{"create_session_background_tasks", createPostgreSQLSessionBackgroundTasksTable},
 		{"create_session_runtime_inbox", createPostgreSQLSessionRuntimeInboxTable},
@@ -1061,6 +1109,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_messages_input_key_unique", createPostgreSQLSessionMessagesInputKeyIndex},
 		{"index_session_messages_notice_key_unique", createPostgreSQLSessionMessagesNoticeKeyIndex},
 		{"index_session_model_requests_thread", createPostgreSQLSessionModelRequestsThreadIndex},
+		{"index_session_thread_summaries_one_stored", createPostgreSQLSessionThreadSummariesOneStoredIndex},
 		{"index_session_tool_calls_status", createPostgreSQLSessionToolCallsStatusIndex},
 		{"index_session_message_parts_tool_identity", createPostgreSQLSessionMessagePartsToolIdentityIndex},
 		{"index_session_runtime_inbox_attachment_authority", createPostgreSQLSessionRuntimeInboxAttachmentIndex},

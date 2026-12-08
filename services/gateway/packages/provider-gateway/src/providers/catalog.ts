@@ -202,3 +202,25 @@ export function routeEffectiveGatewayModelLimits(
     outputTokenLimit: entry.modelOutputTokenLimit,
   };
 }
+
+export interface GatewayModelLimitsDescription {
+  readonly contextWindowTokens: number;
+  readonly inputLimitTokens?: number;
+  readonly outputTokenLimit: number;
+  readonly nativeContextWindowTokens: number;
+}
+
+export function describeGatewayModelLimits(
+  entry: GatewayModelCatalogEntry,
+  supplyMode: GatewaySupplyMode | undefined,
+): GatewayModelLimitsDescription {
+  const limits = supplyMode === undefined
+    ? { contextWindowTokens: entry.modelContextWindowTokens, inputLimitTokens: undefined, outputTokenLimit: entry.modelOutputTokenLimit }
+    : routeEffectiveGatewayModelLimits(entry, supplyMode);
+  return {
+    contextWindowTokens: limits.contextWindowTokens,
+    ...(limits.inputLimitTokens === undefined ? {} : { inputLimitTokens: limits.inputLimitTokens }),
+    outputTokenLimit: limits.outputTokenLimit,
+    nativeContextWindowTokens: entry.modelContextWindowTokens,
+  };
+}

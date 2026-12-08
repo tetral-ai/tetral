@@ -14,7 +14,10 @@ import type { RequestMediaSource } from "./media.js";
 import type { PreviewRequestProducer } from "./providers/preview-publisher.js";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
-const GatewayMethods: ReadonlySet<string> = new Set(["/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest"]);
+const GatewayMethods: ReadonlySet<string> = new Set([
+  "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest",
+  "/tetral.provider_gateway.v1.ProviderGatewayService/DescribeModelLimits",
+]);
 
 export interface ProviderGatewayAppOptions {
   readonly config: ProviderGatewayConfig;

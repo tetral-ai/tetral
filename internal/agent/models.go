@@ -19,6 +19,21 @@ var lineup = [...]string{
 	"zai/glm-5.3",
 }
 
+var contextWindowTokens = map[string]int64{
+	"openai/gpt-6.2-astra":        1_050_000,
+	"openai/gpt-6.2-sol":          1_050_000,
+	"openai/gpt-6-luna":           1_050_000,
+	"anthropic/claude-opus-5-5":   1_000_000,
+	"anthropic/claude-fable-5-2":  1_000_000,
+	"anthropic/claude-sonnet-5-5": 1_000_000,
+	"anthropic/claude-haiku-5-5":  1_000_000,
+	"deepseek/deepseek-flash":     1_000_000,
+	"moonshotai/kimi-k3.1-pro":    1_048_576,
+	"zai/glm-5.3":                 1_000_000,
+}
+
+const MinimumContextWindowTokens int64 = 32_000
+
 var platformHostedProviders = [...]string{"anthropic", "openai", "deepseek"}
 
 func SupportedModelIDs() []string { return slices.Clone(lineup[:]) }
@@ -29,6 +44,11 @@ func IsSupportedModel(modelID string) bool { return slices.Contains(lineup[:], m
 
 func IsPlatformHostedProvider(providerID string) bool {
 	return slices.Contains(platformHostedProviders[:], providerID)
+}
+
+func ModelContextWindowTokens(modelID string) (int64, bool) {
+	tokens, ok := contextWindowTokens[modelID]
+	return tokens, ok
 }
 
 func ModelProvider(modelID string) string {

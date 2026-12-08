@@ -470,9 +470,26 @@ pub fn load_context_response(value: &Value) -> agent_controller::LoadContextResp
         has_earlier_developer_messages: fields.boolean("has_earlier_developer_messages"),
         current_run_auto_denials: i32::try_from(fields.integer("current_run_auto_denials"))
             .expect("a count of denials fits its field"),
+        stored_summary: fields.message("stored_summary", stored_summary),
+        latest_compaction_path: fields.optional_string("latest_compaction_path"),
+        open_run_committed_input_ids: fields.strings("open_run_committed_input_ids"),
     };
     fields.done();
     response
+}
+
+fn stored_summary(value: &Value) -> agent_controller::LoadedSummary {
+    let mut fields = Fields::of(object(value));
+    let summary = agent_controller::LoadedSummary {
+        model_request_id: fields.string("model_request_id"),
+        path: fields.string("path"),
+        text: fields.string("text"),
+        covers_through_sequence: fields.integer("covers_through_sequence"),
+        covers_through_parent: fields.boolean("covers_through_parent"),
+        covered_parts: fields.integer("covered_parts"),
+    };
+    fields.done();
+    summary
 }
 
 fn developer_message(value: &Value) -> agent_controller::LoadedDeveloperMessage {
@@ -537,6 +554,8 @@ fn loaded_thread(value: &Value) -> agent_controller::LoadedThread {
         retry_at: fields.optional_string("retry_at"),
         stop_reason: fields.message("stop_reason", stop_reason),
         settled_interrupt_order: fields.integer("settled_interrupt_order"),
+        background_summary_failures: i32::try_from(fields.integer("background_summary_failures"))
+            .unwrap_or_else(|_| panic!("background_summary_failures is an int32")),
         agent: loaded_thread_agent(&mut fields),
     };
     fields.done();

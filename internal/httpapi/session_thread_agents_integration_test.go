@@ -14,6 +14,7 @@ type listedThread struct {
 	Version                   int
 	Name, System, Description string
 	HasID, HasVersion         bool
+	Model                     string
 }
 
 func threadAsListed(t *testing.T, raw json.RawMessage) listedThread {
@@ -27,12 +28,13 @@ func threadAsListed(t *testing.T, raw json.RawMessage) listedThread {
 		t.Fatalf("a listed thread %s: %v", raw, err)
 	}
 	var agent struct {
-		Type        string  `json:"type"`
-		ID          string  `json:"id"`
-		Version     int     `json:"version"`
-		Name        string  `json:"name"`
-		System      *string `json:"system"`
-		Description *string `json:"description"`
+		Type        string          `json:"type"`
+		ID          string          `json:"id"`
+		Version     int             `json:"version"`
+		Name        string          `json:"name"`
+		System      *string         `json:"system"`
+		Description *string         `json:"description"`
+		Model       json.RawMessage `json:"model"`
 	}
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(thread.Agent, &agent); err != nil {
@@ -49,7 +51,7 @@ func threadAsListed(t *testing.T, raw json.RawMessage) listedThread {
 	}
 	_, hasID := keys["id"]
 	_, hasVersion := keys["version"]
-	return listedThread{thread.ID, thread.Status, agent.Type, agent.ID, agent.Version, agent.Name, text(agent.System), text(agent.Description), hasID, hasVersion}
+	return listedThread{thread.ID, thread.Status, agent.Type, agent.ID, agent.Version, agent.Name, text(agent.System), text(agent.Description), hasID, hasVersion, string(agent.Model)}
 }
 
 func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNorAVersion(t *testing.T) {
@@ -64,10 +66,27 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 		decodeSessionIntegrationJSON(t, recorder, &created)
 		return created.ID
 	}
-	reviewer := create(`{"name":"reviewer","model":"anthropic/claude-opus-5-5","system":"You review."}`)
-	lead := create(`{"name":"lead","model":"anthropic/claude-opus-5-5","system":"You lead.","multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","predefined_agents":[{"type":"agent","id":"` + reviewer + `","version":1}]}}}`)
+	reviewer := create(`{"name":"reviewer","model":{"id":"anthropic/claude-haiku-5-5","context_window_tokens":64000},"system":"You review."}`)
+	lead := create(`{"name":"lead","model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":200000},"system":"You lead.","multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","predefined_agents":[{"type":"agent","id":"` + reviewer + `","version":1}]}}}`)
 	created := env.request(http.MethodPost, "/v1/sessions", env.createBody(lead, env.vaultID))
 	assertHTTPStatus(t, created, http.StatusOK)
+	var shown struct {
+		Agent struct {
+			Model      json.RawMessage `json:"model"`
+			Multiagent struct {
+				Subagents struct {
+					PredefinedAgents []struct {
+						Model json.RawMessage `json:"model"`
+					} `json:"predefined_agents"`
+				} `json:"subagents"`
+			} `json:"multiagent"`
+		} `json:"agent"`
+	}
+	const ofTheLead, ofTheReviewer = `{"id":"anthropic/claude-opus-5-5","context_window_tokens":200000}`, `{"id":"anthropic/claude-haiku-5-5","context_window_tokens":64000}`
+	if err := json.Unmarshal(created.Body.Bytes(), &shown); err != nil || string(shown.Agent.Model) != ofTheLead ||
+		len(shown.Agent.Multiagent.Subagents.PredefinedAgents) != 1 || string(shown.Agent.Multiagent.Subagents.PredefinedAgents[0].Model) != ofTheReviewer {
+		t.Fatalf("the Session shows its agent as %s, %v; want the model %s and the one listed agent's model %s", created.Body.Bytes(), err, ofTheLead, ofTheReviewer)
+	}
 	var session sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, created, &session)
 	var mainThread string
@@ -100,11 +119,11 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 		got = append(got, threadAsListed(t, raw))
 	}
 	want := []listedThread{
-		{mainThread, "idle", "agent", lead, 1, "lead", "You lead.", "null", true, true},
-		{"thr_listed", "running", "agent", reviewer, 1, "reviewer", "You review.", "null", true, true},
-		{"thr_copy", "idle", "agent", lead, 1, "lead", "You lead.", "null", true, true},
-		{"thr_described", "rescheduling", "inline", "", 0, "counter", "Count.", "counts lines", false, false},
-		{"thr_plain", "terminated", "inline", "", 0, "plain", "You lead.", "null", false, false},
+		{mainThread, "idle", "agent", lead, 1, "lead", "You lead.", "null", true, true, ofTheLead},
+		{"thr_listed", "running", "agent", reviewer, 1, "reviewer", "You review.", "null", true, true, ofTheReviewer},
+		{"thr_copy", "idle", "agent", lead, 1, "lead", "You lead.", "null", true, true, ofTheLead},
+		{"thr_described", "rescheduling", "inline", "", 0, "counter", "Count.", "counts lines", false, false, ofTheLead},
+		{"thr_plain", "terminated", "inline", "", 0, "plain", "You lead.", "null", false, false, ofTheLead},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the threads are listed as\n%+v\nwant\n%+v", got, want)
@@ -157,9 +176,9 @@ func TestAThreadThatRunsAsAnEarlierVersionOfTheSessionsAgentIsListedAsThatVersio
 		got = append(got, threadAsListed(t, raw))
 	}
 	want := []listedThread{
-		{mainThread, "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true},
-		{"thr_earlier", "idle", "agent", lead.ID, 1, "worker", "You dig.", "null", true, true},
-		{"thr_copy", "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true},
+		{mainThread, "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true, `{"id":"anthropic/claude-opus-5-5"}`},
+		{"thr_earlier", "idle", "agent", lead.ID, 1, "worker", "You dig.", "null", true, true, `{"id":"anthropic/claude-haiku-5-5"}`},
+		{"thr_copy", "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true, `{"id":"anthropic/claude-opus-5-5"}`},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the threads are listed as\n%+v\nwant the thread of the earlier version as that version and the copy as the Session's version\n%+v", got, want)

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::json;
-use tetral_runtime_core::ids::{ComputerId, ConfigGeneration, DriveId};
+use tetral_runtime_core::ids::{ComputerId, ConfigGeneration, DriveId, TokenCount};
 use tetral_runtime_core::machine_table::{
     DriveExclude, MachineKind, MachineRow, MachineTableParseFailure, parse_machine_table,
 };
@@ -53,6 +53,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     let toolsets = SessionConfig {
         generation: ConfigGeneration(1),
         model: "anthropic/claude-sonnet-5-5".to_owned(),
+        context_window_tokens: None,
         system: Some("Operate.".to_owned()),
         drives: vec![],
         tool_policy: ToolPolicy {
@@ -85,6 +86,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     let listed = SessionConfig {
         generation: ConfigGeneration(1),
         model: "anthropic/claude-opus-5-5".to_owned(),
+        context_window_tokens: Some(TokenCount(200_000)),
         system: Some("Lead the team.".to_owned()),
         drives: vec![],
         tool_policy: ToolPolicy::default(),
@@ -93,6 +95,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 name: "scout".to_owned(),
                 description: Some("Finds the code.".to_owned()),
                 model: "anthropic/claude-haiku-5-5".to_owned(),
+                context_window_tokens: Some(TokenCount(64_000)),
                 system: Some("Search.".to_owned()),
                 tool_policy: ToolPolicy {
                     builtin: Some(ToolsetPolicy::default()),
@@ -106,6 +109,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 name: "fixer".to_owned(),
                 description: None,
                 model: "openai/gpt-6.2-astra".to_owned(),
+                context_window_tokens: None,
                 system: None,
                 tool_policy: ToolPolicy::default(),
             },
@@ -125,6 +129,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     let large_number = SessionConfig {
         generation: ConfigGeneration(1),
         model: "anthropic/claude-opus-5-5".to_owned(),
+        context_window_tokens: None,
         system: Some("Bound it.".to_owned()),
         drives: vec![],
         tool_policy: ToolPolicy::default(),
@@ -132,6 +137,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
             name: "gauge".to_owned(),
             description: None,
             model: "anthropic/claude-haiku-5-5".to_owned(),
+            context_window_tokens: None,
             system: Some("Gauge.".to_owned()),
             tool_policy: ToolPolicy::default(),
         }],

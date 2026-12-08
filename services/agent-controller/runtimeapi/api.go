@@ -54,6 +54,10 @@ type Store interface {
 	AppendRuntimeNotification(context.Context, *agentcontrollerv1.AppendRuntimeNotificationRequest) (*agentcontrollerv1.AppendRuntimeNotificationResponse, error)
 	ReadDriveSettings(context.Context, *agentcontrollerv1.ReadDriveSettingsRequest) (*agentcontrollerv1.ReadDriveSettingsResponse, error)
 	CheckRuntimeBindings(context.Context, *agentcontrollerv1.CheckRuntimeBindingsRequest) (*agentcontrollerv1.CheckRuntimeBindingsResponse, error)
+	StoreSummary(context.Context, *agentcontrollerv1.StoreSummaryRequest) (*agentcontrollerv1.StoreSummaryResponse, error)
+	CommitCompaction(context.Context, *agentcontrollerv1.CommitCompactionRequest) (*agentcontrollerv1.CommitCompactionResponse, error)
+	VoidSummary(context.Context, *agentcontrollerv1.VoidSummaryRequest) (*agentcontrollerv1.VoidSummaryResponse, error)
+	RecordModelRequestSpans(context.Context, *agentcontrollerv1.RecordModelRequestSpansRequest) (*agentcontrollerv1.RecordModelRequestSpansResponse, error)
 }
 
 type Server struct {
@@ -219,6 +223,38 @@ func (s Server) CheckRuntimeBindings(ctx context.Context, request *agentcontroll
 		return nil, err
 	}
 	return store.CheckRuntimeBindings(ctx, request)
+}
+
+func (s Server) StoreSummary(ctx context.Context, request *agentcontrollerv1.StoreSummaryRequest) (*agentcontrollerv1.StoreSummaryResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.StoreSummary(ctx, request)
+}
+
+func (s Server) CommitCompaction(ctx context.Context, request *agentcontrollerv1.CommitCompactionRequest) (*agentcontrollerv1.CommitCompactionResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.CommitCompaction(ctx, request)
+}
+
+func (s Server) VoidSummary(ctx context.Context, request *agentcontrollerv1.VoidSummaryRequest) (*agentcontrollerv1.VoidSummaryResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.VoidSummary(ctx, request)
+}
+
+func (s Server) RecordModelRequestSpans(ctx context.Context, request *agentcontrollerv1.RecordModelRequestSpansRequest) (*agentcontrollerv1.RecordModelRequestSpansResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.RecordModelRequestSpans(ctx, request)
 }
 
 func (s Server) CommitRuntimeTermination(ctx context.Context, request *agentcontrollerv1.CommitRuntimeTerminationRequest) (*agentcontrollerv1.CommitRuntimeTerminationResponse, error) {

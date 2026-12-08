@@ -3,6 +3,8 @@ import type { RuntimeCaller, RuntimeCallerResult } from "@tetral/gateway-protoco
 import { causeOf, grpcStatusCodeName, semanticErrorFields } from "@tetral/ts-observability";
 import type { FailureCause, MetricSample } from "@tetral/ts-observability";
 import type {
+  DescribeModelLimitsRequest,
+  DescribeModelLimitsResponse,
   ProviderRequest,
   ProviderStreamEvent,
   RequestUsage,
@@ -12,14 +14,14 @@ import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/norma
 import { ProviderBlockAssembler, ProviderIncompleteStreamError, ProviderAssemblyLimitError } from "./providers/block-assembler.js";
 import type { ProviderAssemblyBounds, ProviderAssemblyResources } from "./providers/block-assembler.js";
 import { DefaultProviderAssemblyBounds } from "./providers/resource-policy.js";
-import { ProviderStreamEventType } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { ProviderRequestKind, ProviderStreamEventType } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { MaxIdBytes, validateProviderRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { classifyProviderStreamError, ProviderRequestLoweringError, ProviderStreamTimeoutError, providerErrorEvent } from "@tetral/gateway-lowering/src/errors.js";
 import { GrpcStatusError } from "./errors.js";
 import type { RuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import type { GatewayLogger } from "./logger.js";
 import { providerGatewayDeclarations } from "./logger.js";
-import { lookupGatewayModel } from "./providers/catalog.js";
+import { describeGatewayModelLimits, lookupGatewayModel } from "./providers/catalog.js";
 import type { GatewayModelCatalogEntry } from "./providers/catalog.js";
 import { controlProviderStream } from "./providers/stream-control.js";
 import type { ProviderStreamWatchdogKind } from "./providers/stream-control.js";
@@ -105,6 +107,40 @@ export class ProviderGatewayServiceShell {
     options: { readonly abortSignal?: AbortSignal } = {},
   ): AsyncIterable<ProviderStreamEvent> {
     return this.streamProviderRequestGenerator(request, metadata, options.abortSignal);
+  }
+
+  async describeModelLimits(request: DescribeModelLimitsRequest, metadata: Metadata): Promise<DescribeModelLimitsResponse> {
+    const caller = await this.authorize(metadata, "/tetral.provider_gateway.v1.ProviderGatewayService/DescribeModelLimits");
+    this.ensureReady();
+    if (
+      request.requestKind !== ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST &&
+      request.requestKind !== ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER
+    ) {
+      throw new GrpcStatusError(status.INVALID_ARGUMENT, "model limits are described for an agent request or an approval review");
+    }
+    if (request.model === undefined || request.model.providerId === "" || request.model.modelId === "") {
+      throw new GrpcStatusError(status.INVALID_ARGUMENT, "model limits are described for a named model");
+    }
+    if (!this.options.runtimeBindingTokenVerifier.verify({
+      request,
+      runtimeBindingToken: request.runtimeBindingToken,
+      runtimeId: caller.runtimeId,
+    })) {
+      throw new GrpcStatusError(status.PERMISSION_DENIED, "runtime binding token rejected");
+    }
+    const entry = lookupGatewayModel(request.model.providerId, request.model.modelId);
+    if (entry === undefined) {
+      throw new GrpcStatusError(status.FAILED_PRECONDITION, "provider_unavailable");
+    }
+    const credential = await this.resolveCredential(request, new Set(), undefined, undefined);
+    if (!credential.ok) {
+      const code = credential.error.code;
+      throw new GrpcStatusError(
+        status.FAILED_PRECONDITION,
+        code === "credential_required" || code === "credential_unavailable" ? code : "provider_unavailable",
+      );
+    }
+    return describeGatewayModelLimits(entry, credential.credential?.supplyMode);
   }
 
   private async *streamProviderRequestGenerator(
@@ -650,7 +686,7 @@ export class ProviderGatewayServiceShell {
   }
 
   private async resolveCredential(
-    request: ProviderRequest,
+    request: Pick<ProviderRequest, "workspaceId" | "sessionId" | "requestKind" | "model">,
     attemptedPlatformKeyIds: ReadonlySet<string>,
     lastPlatformProviderError: ProviderErrorInput | undefined,
     lastPlatformFailureAction: ProviderFailureClassification["action"] | undefined,

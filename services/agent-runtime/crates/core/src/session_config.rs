@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::ids::{ConfigGeneration, DriveId};
+use crate::ids::{ConfigGeneration, DriveId, TokenCount};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionConfig {
     pub generation: ConfigGeneration,
     pub model: String,
+    pub context_window_tokens: Option<TokenCount>,
     pub system: Option<String>,
     pub drives: Vec<DriveAccess>,
     pub tool_policy: ToolPolicy,
@@ -110,6 +111,7 @@ pub enum ListedAgent {
         name: String,
         description: Option<String>,
         model: String,
+        context_window_tokens: Option<TokenCount>,
         system: Option<String>,
         tool_policy: ToolPolicy,
     },
@@ -130,6 +132,7 @@ pub struct ConfigParseFailure {
 struct Wire {
     generation: i64,
     model: String,
+    context_window_tokens: Option<i64>,
     system: Option<String>,
     drives: Vec<WireDrive>,
     tools: Vec<WireTool>,
@@ -149,6 +152,8 @@ struct WireAgent {
     main: Option<bool>,
     description: Option<String>,
     model: Option<String>,
+    #[serde(rename = "contextWindowTokens")]
+    context_window_tokens: Option<i64>,
     system: Option<String>,
     tools: Option<Vec<WireTool>>,
 }
@@ -194,6 +199,7 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
                 name: agent.name,
                 description: agent.description,
                 model,
+                context_window_tokens: agent.context_window_tokens.map(TokenCount),
                 system: agent.system,
                 tool_policy: tool_policy_of(tools),
             },
@@ -210,6 +216,7 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
     Ok(SessionConfig {
         generation: ConfigGeneration(wire.generation),
         model: wire.model,
+        context_window_tokens: wire.context_window_tokens.map(TokenCount),
         system: wire.system,
         drives,
         tool_policy,

@@ -176,7 +176,8 @@ row; that is a rule of the code, listed here.
 | `session_event_idempotency_keys` | api event admission with a supplied key; `upkeep` deletes receipts older than 24 h through its function | api replay and conflict lookup |
 | `session_messages` | Runtime declarations stored by Agent Controller; Assistant header counters advanced by Agent Controller appends | Agent Controller LoadContext and prefix readers, Runtime cold repair |
 | `session_message_parts` | the `internal/runtimecontrol` append primitive (Agent Controller declaration and settlement, Agent Controller settlement and retirement repair); insert-only | Agent Controller LoadContext and prefix readers; retirement repair reads identities only |
-| `session_model_requests` | Agent Controller request start and end; Agent Controller closeout, both through `internal/runtimecontrol` | Agent Controller LoadContext and child forks, Event Stream final messages, api Session usage |
+| `session_model_requests` | Agent Controller request start and end; Agent Controller closeout; the one write of an ended background summary request, all through `internal/runtimecontrol` | Agent Controller LoadContext and child forks, Event Stream final messages, api Session usage |
+| `session_thread_summaries` | Agent Controller: `StoreSummary` and the end of a synchronous summary request insert a row, `CommitCompaction` and `VoidSummary` settle it | Agent Controller LoadContext, `CommitCompaction` and `VoidSummary` |
 | `session_tool_calls` | Agent Controller declaration, settlement and interrupt; Agent Controller settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Agent Controller LoadContext, api approval lookup, `internal/childcontrol` |
 | `session_runtime_operations` | Agent Controller, one receipt per operation and idempotency key | Agent Controller replay of the same operation |
 | `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Agent Controller), Session creation, Session termination; binding and cleanup columns: Agent Controller (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Agent Controller, repair, api idle check |
@@ -254,6 +255,7 @@ The Thread's turn state is in its row, never derived from events:
 | `run_id`, `run_interrupted` | the open run and whether an interrupt reached it; a terminal Thread has no run |
 | `turn_error`, `turn_error_stop_reason` | the last request's error and the stop reason it ends the turn with (`retries_exhausted` or `end_turn`) |
 | `provider_attempts`, `compaction_attempts`, `retry_at` | the retry counters; `retry_at` is set only while `rescheduling` |
+| `background_summary_failures` | how many background summaries of the Thread failed in a row; a summary that is swapped in sets it to 0 |
 | `stop_reason`, `stop_reason_event_ids` | the last idle's stop reason; `requires_action` names the Tool Use events it waits on |
 | `parent_thread_id`, `task_name`, `source_tool_use_event_id` | a child's lineage: its parent, its task name and the Tool Use that spawned it |
 
@@ -334,6 +336,33 @@ One row per model request, from its start to its end: its kind
 message sequence its context runs through, its run, its state (`open`,
 `completed`, `failed` with an `error_kind`, `interrupted`) and its usage
 columns. The Session's usage is summed from these rows.
+
+A summary request that a thread makes while it goes on working (a background
+summary request) has no open row: its row and both of its spans are written
+once, already ended, by the first of `CommitCompaction`, `VoidSummary` and
+`RecordModelRequestSpans` that names it, with the times the Runtime measured.
+`failure_counted` says that this request's failure is in the Thread's
+`background_summary_failures`; it turns from false to true at most once.
+`counted_input_ids_json` is set only on a summary request that a turn waits
+for: the mailbox inputs the Runtime had counted into the context when the
+request started. A turn that ends with that request commits exactly these
+inputs, whether its end, a void of its summary or the loss of its Runtime
+ends it.
+
+### session_thread_summaries
+
+One row per summary a thread's summary request produced, under the request's
+`model_request_id`: its `path` (`background` or `sync`), the text, the
+sequence of the last entry it covers (`covers_through_sequence`, of the
+parent's entries while `covers_through_parent` is true), the number of parts
+those entries held when it was made (`covered_parts`) and the request's times
+and usage.
+
+| `state` | Meaning | Next |
+| --- | --- | --- |
+| `stored` | waits to be swapped in; a Thread holds at most one (a partial unique index) | `swapped`, `voided` |
+| `swapped` | `CommitCompaction` wrote its `compaction` entry; `checkpoint_message_sequence` names the entry and `previous_background_summary_failures` the Thread's failures before the swap | none |
+| `voided` | given up for its `void_reason`: `entry_changed`, `swap_failed` or `kept_part_too_large` | none |
 
 ### session_tool_calls
 

@@ -21,14 +21,15 @@ type SessionConfig struct {
 var ErrSessionNotFound = errors.New("runtime config session is missing")
 
 type configObject struct {
-	Generation   int64             `json:"generation"`
-	Model        string            `json:"model"`
-	System       *string           `json:"system"`
-	Drives       []driveEntry      `json:"drives"`
-	Tools        []json.RawMessage `json:"tools"`
-	MCPServers   []serverEntry     `json:"mcpServers"`
-	Agents       []any             `json:"agents"`
-	InlineAgents bool              `json:"inlineAgents"`
+	Generation          int64             `json:"generation"`
+	Model               string            `json:"model"`
+	ContextWindowTokens *int64            `json:"contextWindowTokens,omitempty"`
+	System              *string           `json:"system"`
+	Drives              []driveEntry      `json:"drives"`
+	Tools               []json.RawMessage `json:"tools"`
+	MCPServers          []serverEntry     `json:"mcpServers"`
+	Agents              []any             `json:"agents"`
+	InlineAgents        bool              `json:"inlineAgents"`
 }
 
 type driveEntry struct {
@@ -42,12 +43,13 @@ type serverEntry struct {
 }
 
 type listedAgentEntry struct {
-	Name        string            `json:"name"`
-	Description *string           `json:"description"`
-	Model       string            `json:"model"`
-	System      *string           `json:"system"`
-	Tools       []json.RawMessage `json:"tools"`
-	MCPServers  []serverEntry     `json:"mcpServers"`
+	Name                string            `json:"name"`
+	Description         *string           `json:"description"`
+	Model               string            `json:"model"`
+	ContextWindowTokens *int64            `json:"contextWindowTokens,omitempty"`
+	System              *string           `json:"system"`
+	Tools               []json.RawMessage `json:"tools"`
+	MCPServers          []serverEntry     `json:"mcpServers"`
 }
 
 type selfAgentEntry struct {
@@ -57,13 +59,14 @@ type selfAgentEntry struct {
 }
 
 type versionConfig struct {
-	Name        string            `json:"name"`
-	Model       string            `json:"model"`
-	System      *string           `json:"system"`
-	Description *string           `json:"description"`
-	Tools       []json.RawMessage `json:"tools"`
-	MCPServers  []json.RawMessage `json:"mcp_servers"`
-	Multiagent  *agent.Multiagent `json:"multiagent"`
+	Name                string            `json:"name"`
+	Model               string            `json:"model"`
+	ContextWindowTokens *int64            `json:"context_window_tokens"`
+	System              *string           `json:"system"`
+	Description         *string           `json:"description"`
+	Tools               []json.RawMessage `json:"tools"`
+	MCPServers          []json.RawMessage `json:"mcp_servers"`
+	Multiagent          *agent.Multiagent `json:"multiagent"`
 }
 
 type toolsCopy struct {
@@ -108,7 +111,7 @@ func BuildSessionConfigTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 		return SessionConfig{}, err
 	}
 	object := configObject{
-		Generation: generation, Model: main.Model, System: main.System,
+		Generation: generation, Model: main.Model, ContextWindowTokens: main.ContextWindowTokens, System: main.System,
 		Drives: drives, Tools: tools, MCPServers: servers, Agents: []any{},
 	}
 	if main.Multiagent != nil && main.Multiagent.Subagents != nil {
@@ -217,7 +220,8 @@ func listedAgentTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, li
 		return listedAgentEntry{}, err
 	}
 	return listedAgentEntry{
-		Name: version.Name, Description: version.Description, Model: version.Model, System: version.System,
+		Name: version.Name, Description: version.Description, Model: version.Model,
+		ContextWindowTokens: version.ContextWindowTokens, System: version.System,
 		Tools: tools, MCPServers: servers,
 	}, nil
 }

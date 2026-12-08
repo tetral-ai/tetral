@@ -8,18 +8,19 @@ RPC server or worker lifecycle.
 
 ## The configuration text
 
-The text is one compact JSON object with exactly these eight keys, in this
-order:
+The text is one compact JSON object with these keys, in this order;
+`contextWindowTokens` is left out where the version sets none:
 
 | Key | Source |
 | --- | --- |
 | `generation` | `sessions.config_generation` |
 | `model` | `model` of the Session's pinned `agent_versions.config_json` |
+| `contextWindowTokens` | `context_window_tokens` of the pinned version: the limit it sets on the model's context window |
 | `system` | `system` of the pinned version, `null` when it has none |
 | `drives` | `session_drive_bindings`, `{drive_id, access}` in UTF-8 byte order of drive_id |
 | `tools` | `tools` of `sessions.installed_tools_json`, the Session's own copy, each entry with its keys, order and numbers as stored and its strings written without the HTML escapes (`\u003c`, `\u003e`, `\u0026`) of the API's encoder |
 | `mcpServers` | `mcp_servers` of the copy, each reduced to `{type, name}` |
-| `agents` | each entry of the pinned version's `multiagent.subagents.predefined_agents`, in order: a listed Agent as `{name, description, model, system, tools, mcpServers}` from its pinned version, and `self` as `{name, self: true}` with the main Agent's name |
+| `agents` | each entry of the pinned version's `multiagent.subagents.predefined_agents`, in order: a listed Agent as `{name, description, model, contextWindowTokens, system, tools, mcpServers}` from its pinned version (`contextWindowTokens` only where that version sets one), and `self` as `{name, self: true}` with the main Agent's name |
 | `inlineAgents` | whether the pinned version enables inline sub-agents |
 
 Names and descriptions come from pinned versions, never from the `agents`

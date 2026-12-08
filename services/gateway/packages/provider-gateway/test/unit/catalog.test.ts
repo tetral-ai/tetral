@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { GatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
 import { ModelMediaModelIds } from "@tetral/gateway-protocol/src/model-media.js";
 import {
+  describeGatewayModelLimits,
   GatewayModelCatalog,
   lookupGatewayModel,
   routeEffectiveGatewayModelLimits,
@@ -78,6 +79,29 @@ describe("Gateway model catalog", () => {
         });
       }
     }
+  });
+
+  test("describes a model's limits on its supply route beside the model's own window", () => {
+    expect(byModel((entry) => entry.supplyModes.map((supplyMode) => describeGatewayModelLimits(entry, supplyMode)))).toEqual(
+      byModel((entry) => entry.supplyModes.map(() => ({
+        contextWindowTokens: entry.modelContextWindowTokens,
+        outputTokenLimit: entry.modelOutputTokenLimit,
+        nativeContextWindowTokens: entry.modelContextWindowTokens,
+      }))),
+    );
+    const narrowedOnOneRoute = {
+      ...lookupGatewayModel("openai", "gpt-6.2-astra")!,
+      supplyModeLimitOverrides: { "openai-chatgpt-oauth": { contextWindowTokens: 272_000, inputLimitTokens: 258_000 } },
+    } as const;
+    expect([
+      describeGatewayModelLimits(narrowedOnOneRoute, "openai-chatgpt-oauth"),
+      describeGatewayModelLimits(narrowedOnOneRoute, "openai-api-key"),
+      describeGatewayModelLimits(narrowedOnOneRoute, undefined),
+    ]).toEqual([
+      { contextWindowTokens: 272_000, inputLimitTokens: 258_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 },
+      { contextWindowTokens: 1_050_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 },
+      { contextWindowTokens: 1_050_000, outputTokenLimit: 128_000, nativeContextWindowTokens: 1_050_000 },
+    ]);
   });
 
   test("fails closed for providerless and same-provider non-catalog models", () => {

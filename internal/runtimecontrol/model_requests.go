@@ -3,6 +3,8 @@ package runtimecontrol
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -36,14 +38,28 @@ type ModelRequestRow struct {
 	RunID                         sql.NullString
 	Usage                         Usage
 	ProviderUsageJSON             sql.NullString
+	FailureCounted                bool
+	CountedInputIDsJSON           sql.NullString
 	StartedAt                     time.Time
 	EndedAt                       sql.NullTime
+}
+
+func (r ModelRequestRow) CountedInputIDs() ([]string, error) {
+	if !r.CountedInputIDsJSON.Valid {
+		return nil, nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(r.CountedInputIDsJSON.String), &ids); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, "stored counted inputs are malformed")
+	}
+	return ids, nil
 }
 
 const modelRequestColumnsSQL = `session_thread_id, model_request_id, request_kind, context_through_message_sequence,
 	start_event_id, start_sequence, state, error_kind, run_id,
 	input_total_tokens, input_uncached_tokens, input_cache_read_tokens, input_cache_write_tokens,
-	output_total_tokens, output_reasoning_tokens, total_tokens, provider_usage_json, started_at, ended_at`
+	output_total_tokens, output_reasoning_tokens, total_tokens, provider_usage_json,
+	failure_counted, counted_input_ids_json, started_at, ended_at`
 
 func scanModelRequestRow(row interface{ Scan(...any) error }) (ModelRequestRow, error) {
 	var request ModelRequestRow
@@ -52,7 +68,8 @@ func scanModelRequestRow(row interface{ Scan(...any) error }) (ModelRequestRow, 
 		&request.SessionThreadID, &request.ModelRequestID, &request.RequestKind, &request.ContextThroughMessageSequence,
 		&request.StartEventID, &request.StartSequence, &request.State, &request.ErrorKind, &request.RunID,
 		&request.Usage.InputTotal, &request.Usage.InputUncached, &cacheRead, &cacheWrite,
-		&request.Usage.OutputTotal, &reasoning, &total, &request.ProviderUsageJSON, &request.StartedAt, &request.EndedAt,
+		&request.Usage.OutputTotal, &reasoning, &total, &request.ProviderUsageJSON,
+		&request.FailureCounted, &request.CountedInputIDsJSON, &request.StartedAt, &request.EndedAt,
 	)
 	request.Usage.InputCacheRead = nullableInt64(cacheRead)
 	request.Usage.InputCacheWrite = nullableInt64(cacheWrite)
@@ -131,7 +148,52 @@ type ModelRequestStart struct {
 	ContextThroughMessageSequence int64
 	StartEventID                  string
 	StartSequence                 int64
+	CountedInputIDs               []string
 	Now                           time.Time
+}
+
+func ValidateCountedInputIDs(ids []string) error {
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			return status.Error(codes.InvalidArgument, "a counted input has no id")
+		}
+		if _, repeated := seen[id]; repeated {
+			return status.Error(codes.InvalidArgument, "a counted input is named twice")
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+func SameCountedInputIDs(left, right []string) bool {
+	left, right = slices.Clone(left), slices.Clone(right)
+	slices.Sort(left)
+	slices.Sort(right)
+	return slices.Equal(left, right)
+}
+
+func ClaimCountedInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runtimeInputIDs []string, now time.Time) error {
+	if len(runtimeInputIDs) == 0 {
+		return nil
+	}
+	runID, err := ThreadRunIDTx(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	if runID == "" {
+		return status.Error(codes.FailedPrecondition, "counted inputs are claimed for an open run")
+	}
+	_, err = tx.Exec(ctx,
+		`UPDATE session_runtime_inbox
+		    SET run_id = $4, updated_at = $6
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND runtime_input_id = ANY($5::text[])
+		    AND run_id IS NULL AND status IN ('queued', 'delivering', 'accepted')
+		    AND input_kind <> 'interrupt_control'`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runID, runtimeInputIDs, now,
+	)
+	return err
 }
 
 func StartModelRequestTx(ctx context.Context, tx *dbconnect.Tx, start ModelRequestStart) error {
@@ -154,13 +216,22 @@ func StartModelRequestTx(ctx context.Context, tx *dbconnect.Tx, start ModelReque
 	if err != nil {
 		return err
 	}
+	countedInputIDs := any(nil)
+	if start.RequestKind == RequestKindCompactionSummary {
+		encoded, err := json.Marshal(append([]string{}, start.CountedInputIDs...))
+		if err != nil {
+			return err
+		}
+		countedInputIDs = string(encoded)
+	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO session_model_requests (
 			workspace_id, session_id, session_thread_id, model_request_id, request_kind,
-			context_through_message_sequence, start_event_id, start_sequence, state, run_id, started_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open', NULLIF($9, ''), $10)`,
+			context_through_message_sequence, start_event_id, start_sequence, state, run_id, started_at,
+			counted_input_ids_json
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open', NULLIF($9, ''), $10, $11)`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), start.ModelRequestID, start.RequestKind,
-		start.ContextThroughMessageSequence, start.StartEventID, start.StartSequence, runID, start.Now,
+		start.ContextThroughMessageSequence, start.StartEventID, start.StartSequence, runID, start.Now, countedInputIDs,
 	); err != nil {
 		return err
 	}
@@ -285,6 +356,96 @@ func EndModelRequestTx(ctx context.Context, tx *dbconnect.Tx, end ModelRequestEn
 	return ended, nil
 }
 
+type EndedModelRequest struct {
+	Scope             *agentcontrollerv1.RuntimeScope
+	Thread            ThreadMutationScope
+	ModelRequestID    string
+	RequestKind       string
+	StartEventID      string
+	State             string
+	ErrorKind         string
+	Usage             Usage
+	ProviderUsageJSON string
+	FailureCounted    bool
+	StartedAt         time.Time
+	EndedAt           time.Time
+	Now               time.Time
+}
+
+func RecordEndedModelRequestTx(ctx context.Context, tx *dbconnect.Tx, ended EndedModelRequest) error {
+	scope := ended.Scope
+	switch ended.State {
+	case ModelRequestCompleted:
+		if ended.ErrorKind != "" {
+			return status.Error(codes.InvalidArgument, "a completed request has no error kind")
+		}
+	case ModelRequestFailed:
+		if ended.ErrorKind == "" {
+			return status.Error(codes.InvalidArgument, "error_kind is required for request errors")
+		}
+	default:
+		return status.Error(codes.InvalidArgument, "model request end state is invalid")
+	}
+	if ended.ModelRequestID == "" || ended.StartEventID == "" || ended.EndedAt.Before(ended.StartedAt) {
+		return status.Error(codes.InvalidArgument, "ended model request is incomplete")
+	}
+	visibility, sessionVisible := ended.Thread.PublicProjection("span.model_request_start")
+	startSequence, err := NextSessionEventSequenceTx(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	startPosition, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
+		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
+		EventID: ended.StartEventID, Sequence: startSequence, Type: "span.model_request_start",
+		PayloadJSON: `{"type":"span.model_request_start"}`,
+		Visibility:  visibility, SessionVisible: sessionVisible,
+		ModelRequestID: ended.ModelRequestID, CreatedAt: ended.Now, ProcessedAt: &ended.StartedAt,
+	})
+	if err != nil {
+		return err
+	}
+	errorKind := any(nil)
+	if ended.ErrorKind != "" {
+		errorKind = ended.ErrorKind
+	}
+	providerUsage := any(nil)
+	if ended.ProviderUsageJSON != "" {
+		providerUsage = ended.ProviderUsageJSON
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO session_model_requests (
+			workspace_id, session_id, session_thread_id, model_request_id, request_kind,
+			context_through_message_sequence, start_event_id, start_sequence, state, error_kind,
+			input_total_tokens, input_uncached_tokens, input_cache_read_tokens, input_cache_write_tokens,
+			output_total_tokens, output_reasoning_tokens, total_tokens, provider_usage_json,
+			failure_counted, started_at, ended_at
+		) VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), ended.ModelRequestID, ended.RequestKind,
+		ended.StartEventID, startPosition, ended.State, errorKind,
+		ended.Usage.InputTotal, ended.Usage.InputUncached, ended.Usage.InputCacheRead, ended.Usage.InputCacheWrite,
+		ended.Usage.OutputTotal, ended.Usage.OutputReasoning, ended.Usage.Total, providerUsage,
+		ended.FailureCounted, ended.StartedAt, ended.EndedAt,
+	); err != nil {
+		return err
+	}
+	payloadJSON, err := modelRequestEndPayloadJSON(ended.StartEventID, ended.State != ModelRequestCompleted, ended.Usage)
+	if err != nil {
+		return err
+	}
+	endVisibility, endSessionVisible := ended.Thread.PublicProjection("span.model_request_end")
+	endSequence, err := NextSessionEventSequenceTx(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	_, err = sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
+		WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), SessionThreadID: scope.GetSessionThreadId(),
+		EventID: id.New("evt_"), Sequence: endSequence, Type: "span.model_request_end", PayloadJSON: payloadJSON,
+		Visibility: endVisibility, SessionVisible: endSessionVisible,
+		ModelRequestID: ended.ModelRequestID, CreatedAt: ended.Now, ProcessedAt: &ended.EndedAt,
+	})
+	return err
+}
+
 func modelRequestEndPayloadJSON(startEventID string, isError bool, usage Usage) (string, error) {
 	cacheRead := int64(0)
 	if usage.InputCacheRead != nil {
@@ -306,6 +467,15 @@ func modelRequestEndPayloadJSON(startEventID string, isError bool, usage Usage) 
 			"speed":                       nil,
 		},
 	})
+}
+
+func MarkModelRequestFailureCountedTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE session_model_requests SET failure_counted = TRUE
+		  WHERE workspace_id = $1 AND session_id = $2 AND model_request_id = $3 AND NOT failure_counted`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), modelRequestID,
+	)
+	return err
 }
 
 func AppendReplyCutTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string, text string, now time.Time) (int64, error) {

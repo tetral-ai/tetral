@@ -18783,6 +18783,12 @@
         "properties": {
           "id": {
             "$ref": "#/components/schemas/EngineAgentModelID"
+          },
+          "context_window_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 32000,
+            "description": "The limit the Agent version sets on the model's context window, in tokens. Absent when the version sets none."
           }
         }
       },
@@ -18802,6 +18808,12 @@
               "standard"
             ],
             "description": "Only `standard`; `fast` answers 400."
+          },
+          "context_window_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 32000,
+            "description": "A limit on the model's context window, in tokens: at least 32000 and at most the model's own context window; any other value answers 400. When omitted, an OpenAI model is limited to 258000 tokens and every other model with a context window of 1000000 tokens or more to 400000. A Session keeps the value of the Agent version it was created with."
           }
         }
       },

@@ -1445,6 +1445,138 @@ pub mod agent_controller_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn store_summary(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::StoreSummaryRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::StoreSummaryResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/StoreSummary",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "StoreSummary",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn commit_compaction(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CommitCompactionRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CommitCompactionResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/CommitCompaction",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "CommitCompaction",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn void_summary(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::VoidSummaryRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::VoidSummaryResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/VoidSummary",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "VoidSummary",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn record_model_request_spans(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/RecordModelRequestSpans",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "RecordModelRequestSpans",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -1908,6 +2040,50 @@ pub mod agent_controller_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn store_summary(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::StoreSummaryRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::StoreSummaryResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn commit_compaction(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CommitCompactionRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CommitCompactionResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn void_summary(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::VoidSummaryRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::VoidSummaryResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn record_model_request_spans(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansResponse,
             >,
             tonic::Status,
         >;
@@ -4135,6 +4311,213 @@ pub mod agent_controller_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = CheckRuntimeBindingsSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/StoreSummary" => {
+                    #[allow(non_camel_case_types)]
+                    struct StoreSummarySvc<T: AgentControllerService>(pub Arc<T>);
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::StoreSummaryRequest,
+                    > for StoreSummarySvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::StoreSummaryResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::StoreSummaryRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::store_summary(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = StoreSummarySvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/CommitCompaction" => {
+                    #[allow(non_camel_case_types)]
+                    struct CommitCompactionSvc<T: AgentControllerService>(pub Arc<T>);
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::CommitCompactionRequest,
+                    > for CommitCompactionSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::CommitCompactionResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::CommitCompactionRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::commit_compaction(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = CommitCompactionSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/VoidSummary" => {
+                    #[allow(non_camel_case_types)]
+                    struct VoidSummarySvc<T: AgentControllerService>(pub Arc<T>);
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::VoidSummaryRequest,
+                    > for VoidSummarySvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::VoidSummaryResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::VoidSummaryRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::void_summary(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = VoidSummarySvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/RecordModelRequestSpans" => {
+                    #[allow(non_camel_case_types)]
+                    struct RecordModelRequestSpansSvc<T: AgentControllerService>(
+                        pub Arc<T>,
+                    );
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansRequest,
+                    > for RecordModelRequestSpansSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::record_model_request_spans(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = RecordModelRequestSpansSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

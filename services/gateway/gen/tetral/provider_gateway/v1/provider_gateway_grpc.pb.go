@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	ProviderGatewayService_StreamProviderRequest_FullMethodName = "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest"
+	ProviderGatewayService_DescribeModelLimits_FullMethodName   = "/tetral.provider_gateway.v1.ProviderGatewayService/DescribeModelLimits"
 )
 
 // ProviderGatewayServiceClient is the client API for ProviderGatewayService service.
@@ -27,6 +28,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ProviderGatewayServiceClient interface {
 	StreamProviderRequest(ctx context.Context, in *ProviderRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProviderStreamEvent], error)
+	DescribeModelLimits(ctx context.Context, in *DescribeModelLimitsRequest, opts ...grpc.CallOption) (*DescribeModelLimitsResponse, error)
 }
 
 type providerGatewayServiceClient struct {
@@ -56,11 +58,22 @@ func (c *providerGatewayServiceClient) StreamProviderRequest(ctx context.Context
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ProviderGatewayService_StreamProviderRequestClient = grpc.ServerStreamingClient[ProviderStreamEvent]
 
+func (c *providerGatewayServiceClient) DescribeModelLimits(ctx context.Context, in *DescribeModelLimitsRequest, opts ...grpc.CallOption) (*DescribeModelLimitsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DescribeModelLimitsResponse)
+	err := c.cc.Invoke(ctx, ProviderGatewayService_DescribeModelLimits_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProviderGatewayServiceServer is the server API for ProviderGatewayService service.
 // All implementations must embed UnimplementedProviderGatewayServiceServer
 // for forward compatibility.
 type ProviderGatewayServiceServer interface {
 	StreamProviderRequest(*ProviderRequest, grpc.ServerStreamingServer[ProviderStreamEvent]) error
+	DescribeModelLimits(context.Context, *DescribeModelLimitsRequest) (*DescribeModelLimitsResponse, error)
 	mustEmbedUnimplementedProviderGatewayServiceServer()
 }
 
@@ -73,6 +86,9 @@ type UnimplementedProviderGatewayServiceServer struct{}
 
 func (UnimplementedProviderGatewayServiceServer) StreamProviderRequest(*ProviderRequest, grpc.ServerStreamingServer[ProviderStreamEvent]) error {
 	return status.Errorf(codes.Unimplemented, "method StreamProviderRequest not implemented")
+}
+func (UnimplementedProviderGatewayServiceServer) DescribeModelLimits(context.Context, *DescribeModelLimitsRequest) (*DescribeModelLimitsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DescribeModelLimits not implemented")
 }
 func (UnimplementedProviderGatewayServiceServer) mustEmbedUnimplementedProviderGatewayServiceServer() {
 }
@@ -107,13 +123,36 @@ func _ProviderGatewayService_StreamProviderRequest_Handler(srv interface{}, stre
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ProviderGatewayService_StreamProviderRequestServer = grpc.ServerStreamingServer[ProviderStreamEvent]
 
+func _ProviderGatewayService_DescribeModelLimits_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DescribeModelLimitsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProviderGatewayServiceServer).DescribeModelLimits(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProviderGatewayService_DescribeModelLimits_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProviderGatewayServiceServer).DescribeModelLimits(ctx, req.(*DescribeModelLimitsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ProviderGatewayService_ServiceDesc is the grpc.ServiceDesc for ProviderGatewayService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var ProviderGatewayService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "tetral.provider_gateway.v1.ProviderGatewayService",
 	HandlerType: (*ProviderGatewayServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "DescribeModelLimits",
+			Handler:    _ProviderGatewayService_DescribeModelLimits_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "StreamProviderRequest",

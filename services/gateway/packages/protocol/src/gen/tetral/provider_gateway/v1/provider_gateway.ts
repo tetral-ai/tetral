@@ -643,6 +643,25 @@ export interface ProviderRequest {
   threadVisibility: ProviderThreadVisibility;
 }
 
+export interface DescribeModelLimitsRequest {
+  workspaceId: string;
+  sessionId: string;
+  sessionThreadId: string;
+  bindingId: string;
+  bindingGeneration: number;
+  runtimeBindingToken: string;
+  runtimeProcessId: string;
+  requestKind: ProviderRequestKind;
+  model: ModelRef | undefined;
+}
+
+export interface DescribeModelLimitsResponse {
+  contextWindowTokens: number;
+  inputLimitTokens?: number | undefined;
+  outputTokenLimit: number;
+  nativeContextWindowTokens: number;
+}
+
 export interface ModelRef {
   providerId: string;
   modelId: string;
@@ -1286,6 +1305,362 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     message.modelRequestStartEventId = object.modelRequestStartEventId ?? "";
     message.threadRole = object.threadRole ?? 0;
     message.threadVisibility = object.threadVisibility ?? 0;
+    return message;
+  },
+};
+
+function createBaseDescribeModelLimitsRequest(): DescribeModelLimitsRequest {
+  return {
+    workspaceId: "",
+    sessionId: "",
+    sessionThreadId: "",
+    bindingId: "",
+    bindingGeneration: 0,
+    runtimeBindingToken: "",
+    runtimeProcessId: "",
+    requestKind: 0,
+    model: undefined,
+  };
+}
+
+export const DescribeModelLimitsRequest: MessageFns<DescribeModelLimitsRequest> = {
+  encode(message: DescribeModelLimitsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspaceId !== "") {
+      writer.uint32(10).string(message.workspaceId);
+    }
+    if (message.sessionId !== "") {
+      writer.uint32(18).string(message.sessionId);
+    }
+    if (message.sessionThreadId !== "") {
+      writer.uint32(26).string(message.sessionThreadId);
+    }
+    if (message.bindingId !== "") {
+      writer.uint32(34).string(message.bindingId);
+    }
+    if (message.bindingGeneration !== 0) {
+      writer.uint32(40).int64(message.bindingGeneration);
+    }
+    if (message.runtimeBindingToken !== "") {
+      writer.uint32(50).string(message.runtimeBindingToken);
+    }
+    if (message.runtimeProcessId !== "") {
+      writer.uint32(58).string(message.runtimeProcessId);
+    }
+    if (message.requestKind !== 0) {
+      writer.uint32(64).int32(message.requestKind);
+    }
+    if (message.model !== undefined) {
+      ModelRef.encode(message.model, writer.uint32(74).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DescribeModelLimitsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDescribeModelLimitsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.workspaceId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.sessionId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.sessionThreadId = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.bindingId = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.bindingGeneration = longToNumber(reader.int64());
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.runtimeBindingToken = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.runtimeProcessId = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.requestKind = reader.int32() as any;
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.model = ModelRef.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DescribeModelLimitsRequest {
+    return {
+      workspaceId: isSet(object.workspaceId)
+        ? globalThis.String(object.workspaceId)
+        : isSet(object.workspace_id)
+        ? globalThis.String(object.workspace_id)
+        : "",
+      sessionId: isSet(object.sessionId)
+        ? globalThis.String(object.sessionId)
+        : isSet(object.session_id)
+        ? globalThis.String(object.session_id)
+        : "",
+      sessionThreadId: isSet(object.sessionThreadId)
+        ? globalThis.String(object.sessionThreadId)
+        : isSet(object.session_thread_id)
+        ? globalThis.String(object.session_thread_id)
+        : "",
+      bindingId: isSet(object.bindingId)
+        ? globalThis.String(object.bindingId)
+        : isSet(object.binding_id)
+        ? globalThis.String(object.binding_id)
+        : "",
+      bindingGeneration: isSet(object.bindingGeneration)
+        ? globalThis.Number(object.bindingGeneration)
+        : isSet(object.binding_generation)
+        ? globalThis.Number(object.binding_generation)
+        : 0,
+      runtimeBindingToken: isSet(object.runtimeBindingToken)
+        ? globalThis.String(object.runtimeBindingToken)
+        : isSet(object.runtime_binding_token)
+        ? globalThis.String(object.runtime_binding_token)
+        : "",
+      runtimeProcessId: isSet(object.runtimeProcessId)
+        ? globalThis.String(object.runtimeProcessId)
+        : isSet(object.runtime_process_id)
+        ? globalThis.String(object.runtime_process_id)
+        : "",
+      requestKind: isSet(object.requestKind)
+        ? providerRequestKindFromJSON(object.requestKind)
+        : isSet(object.request_kind)
+        ? providerRequestKindFromJSON(object.request_kind)
+        : 0,
+      model: isSet(object.model) ? ModelRef.fromJSON(object.model) : undefined,
+    };
+  },
+
+  toJSON(message: DescribeModelLimitsRequest): unknown {
+    const obj: any = {};
+    if (message.workspaceId !== "") {
+      obj.workspaceId = message.workspaceId;
+    }
+    if (message.sessionId !== "") {
+      obj.sessionId = message.sessionId;
+    }
+    if (message.sessionThreadId !== "") {
+      obj.sessionThreadId = message.sessionThreadId;
+    }
+    if (message.bindingId !== "") {
+      obj.bindingId = message.bindingId;
+    }
+    if (message.bindingGeneration !== 0) {
+      obj.bindingGeneration = Math.round(message.bindingGeneration);
+    }
+    if (message.runtimeBindingToken !== "") {
+      obj.runtimeBindingToken = message.runtimeBindingToken;
+    }
+    if (message.runtimeProcessId !== "") {
+      obj.runtimeProcessId = message.runtimeProcessId;
+    }
+    if (message.requestKind !== 0) {
+      obj.requestKind = providerRequestKindToJSON(message.requestKind);
+    }
+    if (message.model !== undefined) {
+      obj.model = ModelRef.toJSON(message.model);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DescribeModelLimitsRequest>, I>>(base?: I): DescribeModelLimitsRequest {
+    return DescribeModelLimitsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DescribeModelLimitsRequest>, I>>(object: I): DescribeModelLimitsRequest {
+    const message = createBaseDescribeModelLimitsRequest();
+    message.workspaceId = object.workspaceId ?? "";
+    message.sessionId = object.sessionId ?? "";
+    message.sessionThreadId = object.sessionThreadId ?? "";
+    message.bindingId = object.bindingId ?? "";
+    message.bindingGeneration = object.bindingGeneration ?? 0;
+    message.runtimeBindingToken = object.runtimeBindingToken ?? "";
+    message.runtimeProcessId = object.runtimeProcessId ?? "";
+    message.requestKind = object.requestKind ?? 0;
+    message.model = (object.model !== undefined && object.model !== null)
+      ? ModelRef.fromPartial(object.model)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDescribeModelLimitsResponse(): DescribeModelLimitsResponse {
+  return { contextWindowTokens: 0, inputLimitTokens: undefined, outputTokenLimit: 0, nativeContextWindowTokens: 0 };
+}
+
+export const DescribeModelLimitsResponse: MessageFns<DescribeModelLimitsResponse> = {
+  encode(message: DescribeModelLimitsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.contextWindowTokens !== 0) {
+      writer.uint32(8).int64(message.contextWindowTokens);
+    }
+    if (message.inputLimitTokens !== undefined) {
+      writer.uint32(16).int64(message.inputLimitTokens);
+    }
+    if (message.outputTokenLimit !== 0) {
+      writer.uint32(24).int64(message.outputTokenLimit);
+    }
+    if (message.nativeContextWindowTokens !== 0) {
+      writer.uint32(32).int64(message.nativeContextWindowTokens);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DescribeModelLimitsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDescribeModelLimitsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.contextWindowTokens = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.inputLimitTokens = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.outputTokenLimit = longToNumber(reader.int64());
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.nativeContextWindowTokens = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DescribeModelLimitsResponse {
+    return {
+      contextWindowTokens: isSet(object.contextWindowTokens)
+        ? globalThis.Number(object.contextWindowTokens)
+        : isSet(object.context_window_tokens)
+        ? globalThis.Number(object.context_window_tokens)
+        : 0,
+      inputLimitTokens: isSet(object.inputLimitTokens)
+        ? globalThis.Number(object.inputLimitTokens)
+        : isSet(object.input_limit_tokens)
+        ? globalThis.Number(object.input_limit_tokens)
+        : undefined,
+      outputTokenLimit: isSet(object.outputTokenLimit)
+        ? globalThis.Number(object.outputTokenLimit)
+        : isSet(object.output_token_limit)
+        ? globalThis.Number(object.output_token_limit)
+        : 0,
+      nativeContextWindowTokens: isSet(object.nativeContextWindowTokens)
+        ? globalThis.Number(object.nativeContextWindowTokens)
+        : isSet(object.native_context_window_tokens)
+        ? globalThis.Number(object.native_context_window_tokens)
+        : 0,
+    };
+  },
+
+  toJSON(message: DescribeModelLimitsResponse): unknown {
+    const obj: any = {};
+    if (message.contextWindowTokens !== 0) {
+      obj.contextWindowTokens = Math.round(message.contextWindowTokens);
+    }
+    if (message.inputLimitTokens !== undefined) {
+      obj.inputLimitTokens = Math.round(message.inputLimitTokens);
+    }
+    if (message.outputTokenLimit !== 0) {
+      obj.outputTokenLimit = Math.round(message.outputTokenLimit);
+    }
+    if (message.nativeContextWindowTokens !== 0) {
+      obj.nativeContextWindowTokens = Math.round(message.nativeContextWindowTokens);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DescribeModelLimitsResponse>, I>>(base?: I): DescribeModelLimitsResponse {
+    return DescribeModelLimitsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DescribeModelLimitsResponse>, I>>(object: I): DescribeModelLimitsResponse {
+    const message = createBaseDescribeModelLimitsResponse();
+    message.contextWindowTokens = object.contextWindowTokens ?? 0;
+    message.inputLimitTokens = object.inputLimitTokens ?? undefined;
+    message.outputTokenLimit = object.outputTokenLimit ?? 0;
+    message.nativeContextWindowTokens = object.nativeContextWindowTokens ?? 0;
     return message;
   },
 };
@@ -4599,10 +4974,22 @@ export const ProviderGatewayServiceService = {
     responseSerialize: (value: ProviderStreamEvent): Buffer => Buffer.from(ProviderStreamEvent.encode(value).finish()),
     responseDeserialize: (value: Buffer): ProviderStreamEvent => ProviderStreamEvent.decode(value),
   },
+  describeModelLimits: {
+    path: "/tetral.provider_gateway.v1.ProviderGatewayService/DescribeModelLimits" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: DescribeModelLimitsRequest): Buffer =>
+      Buffer.from(DescribeModelLimitsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): DescribeModelLimitsRequest => DescribeModelLimitsRequest.decode(value),
+    responseSerialize: (value: DescribeModelLimitsResponse): Buffer =>
+      Buffer.from(DescribeModelLimitsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): DescribeModelLimitsResponse => DescribeModelLimitsResponse.decode(value),
+  },
 } as const;
 
 export interface ProviderGatewayServiceServer extends UntypedServiceImplementation {
   streamProviderRequest: handleServerStreamingCall<ProviderRequest, ProviderStreamEvent>;
+  describeModelLimits: handleUnaryCall<DescribeModelLimitsRequest, DescribeModelLimitsResponse>;
 }
 
 export interface ProviderGatewayServiceClient extends Client {
@@ -4615,6 +5002,21 @@ export interface ProviderGatewayServiceClient extends Client {
     metadata?: Metadata,
     options?: Partial<CallOptions>,
   ): ClientReadableStream<ProviderStreamEvent>;
+  describeModelLimits(
+    request: DescribeModelLimitsRequest,
+    callback: (error: ServiceError | null, response: DescribeModelLimitsResponse) => void,
+  ): ClientUnaryCall;
+  describeModelLimits(
+    request: DescribeModelLimitsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: DescribeModelLimitsResponse) => void,
+  ): ClientUnaryCall;
+  describeModelLimits(
+    request: DescribeModelLimitsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: DescribeModelLimitsResponse) => void,
+  ): ClientUnaryCall;
 }
 
 export const ProviderGatewayServiceClient = makeGenericClientConstructor(

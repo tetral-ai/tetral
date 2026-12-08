@@ -178,6 +178,7 @@ func repairLostOpenRequestTx(
 		return err
 	}
 	requestKind := RequestKindAgentProviderRequest
+	var countedInputIDs []string
 	for _, request := range requests {
 		if _, err := EndModelRequestTx(ctx, tx, ModelRequestEnd{
 			Scope: scope, Thread: thread.MutationScope(), ModelRequestID: request.ModelRequestID,
@@ -186,6 +187,9 @@ func repairLostOpenRequestTx(
 			return err
 		}
 		requestKind = request.RequestKind
+		if countedInputIDs, err = request.CountedInputIDs(); err != nil {
+			return err
+		}
 	}
 	budget := budgets.ProviderReschedule
 	if requestKind == RequestKindCompactionSummary {
@@ -199,6 +203,9 @@ func repairLostOpenRequestTx(
 		return writeLostRuntimeRescheduledTx(ctx, tx, scope, thread, sessionIdle, now)
 	}
 	RecordInternalErrorTx(ctx, tx, "runtime_lost", errors.New("the turn could not be rescheduled after its Runtime was lost"), scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
+	if err := ClaimCountedInputsTx(ctx, tx, scope, countedInputIDs, now); err != nil {
+		return err
+	}
 	if err := StoreTurnErrorTx(ctx, tx, scope, SessionError{
 		Type: "unknown_error", Message: workload.InternalErrorMessage, RetryStatus: RetryStatusExhausted,
 	}, StopReasonRetriesExhausted, now); err != nil {

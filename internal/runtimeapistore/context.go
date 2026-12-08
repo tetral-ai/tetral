@@ -291,6 +291,15 @@ func (s *PostgreSQLStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx
 	if response.ForkCopy, err = loadThreadForkCopyTx(ctx, tx, scope); err != nil {
 		return nil, nil, err
 	}
+	if response.StoredSummary, err = loadStoredSummaryTx(ctx, tx, scope); err != nil {
+		return nil, nil, err
+	}
+	if response.LatestCompactionPath, err = latestCompactionPathTx(ctx, tx, scope); err != nil {
+		return nil, nil, err
+	}
+	if response.OpenRunCommittedInputIds, err = openRunCommittedInputIDsTx(ctx, tx, scope, thread.GetRunId()); err != nil {
+		return nil, nil, err
+	}
 	inputs, contents, err := loadThreadInputsTx(ctx, tx, scope)
 	if err != nil {
 		return nil, nil, err
@@ -449,6 +458,8 @@ func loadThreadForContextTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 		RunInterrupted:     row.RunInterrupted,
 		ProviderAttempts:   int32(row.ProviderAttempts),
 		CompactionAttempts: int32(row.CompactionAttempts),
+
+		BackgroundSummaryFailures: int32(row.BackgroundSummaryFailures),
 	}
 	if row.ParentThreadID.Valid {
 		thread.ParentThreadId = &row.ParentThreadID.String

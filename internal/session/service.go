@@ -631,7 +631,7 @@ func sessionAgentResponse(snapshot *agent.Agent, multiagent json.RawMessage) *Se
 		Type:        snapshot.Type,
 		Version:     snapshot.Version,
 		Name:        snapshot.Name,
-		Model:       agent.ModelConfig{ID: snapshot.Model},
+		Model:       agent.ModelConfig{ID: snapshot.Model, ContextWindowTokens: cloneTokenCount(snapshot.ContextWindowTokens)},
 		System:      cloneStringPointer(snapshot.System),
 		Description: cloneStringPointer(snapshot.Description),
 		Tools:       cloneRawArray(snapshot.Tools),
@@ -655,7 +655,7 @@ func (s *Service) predefinedAgentDefinition(ctx context.Context, ws workspace.ID
 		Version:     version.Version,
 		Name:        version.Name,
 		Description: cloneStringPointer(version.Description),
-		Model:       agent.ModelConfig{ID: version.Model},
+		Model:       agent.ModelConfig{ID: version.Model, ContextWindowTokens: cloneTokenCount(version.ContextWindowTokens)},
 		System:      cloneStringPointer(version.System),
 		Tools:       tools,
 		MCPServers:  cloneRawArray(version.MCPServers),
@@ -736,7 +736,7 @@ func assembleThreadResponse(thread *Thread, threadAgent ThreadAgentResponse) (*T
 }
 
 func threadAgentResponse(agentSnapshot *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) ThreadAgentResponse {
-	model := ThreadAgentModelConfig{ID: agentSnapshot.Model}
+	model := ThreadAgentModelConfig{ID: agentSnapshot.Model, ContextWindowTokens: cloneTokenCount(agentSnapshot.ContextWindowTokens)}
 	effectiveConfig := effectiveRuntimeAgentConfig(agentSnapshot, runtimeAgentConfig)
 	return ThreadAgentResponse{
 		ID:          agentSnapshot.ID,
@@ -755,6 +755,14 @@ func cloneRawArray(values agent.RawArray) agent.RawArray {
 	cloned := make(agent.RawArray, len(values))
 	copy(cloned, values)
 	return cloned
+}
+
+func cloneTokenCount(value *int64) *int64 {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
 }
 
 func cloneStringPointer(value *string) *string {

@@ -60,6 +60,10 @@ const (
 	AgentControllerService_AppendRuntimeNotification_FullMethodName     = "/tetral.agent_controller.v1.AgentControllerService/AppendRuntimeNotification"
 	AgentControllerService_ReadDriveSettings_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ReadDriveSettings"
 	AgentControllerService_CheckRuntimeBindings_FullMethodName          = "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings"
+	AgentControllerService_StoreSummary_FullMethodName                  = "/tetral.agent_controller.v1.AgentControllerService/StoreSummary"
+	AgentControllerService_CommitCompaction_FullMethodName              = "/tetral.agent_controller.v1.AgentControllerService/CommitCompaction"
+	AgentControllerService_VoidSummary_FullMethodName                   = "/tetral.agent_controller.v1.AgentControllerService/VoidSummary"
+	AgentControllerService_RecordModelRequestSpans_FullMethodName       = "/tetral.agent_controller.v1.AgentControllerService/RecordModelRequestSpans"
 )
 
 // AgentControllerServiceClient is the client API for AgentControllerService service.
@@ -107,6 +111,10 @@ type AgentControllerServiceClient interface {
 	AppendRuntimeNotification(ctx context.Context, in *AppendRuntimeNotificationRequest, opts ...grpc.CallOption) (*AppendRuntimeNotificationResponse, error)
 	ReadDriveSettings(ctx context.Context, in *ReadDriveSettingsRequest, opts ...grpc.CallOption) (*ReadDriveSettingsResponse, error)
 	CheckRuntimeBindings(ctx context.Context, in *CheckRuntimeBindingsRequest, opts ...grpc.CallOption) (*CheckRuntimeBindingsResponse, error)
+	StoreSummary(ctx context.Context, in *StoreSummaryRequest, opts ...grpc.CallOption) (*StoreSummaryResponse, error)
+	CommitCompaction(ctx context.Context, in *CommitCompactionRequest, opts ...grpc.CallOption) (*CommitCompactionResponse, error)
+	VoidSummary(ctx context.Context, in *VoidSummaryRequest, opts ...grpc.CallOption) (*VoidSummaryResponse, error)
+	RecordModelRequestSpans(ctx context.Context, in *RecordModelRequestSpansRequest, opts ...grpc.CallOption) (*RecordModelRequestSpansResponse, error)
 }
 
 type agentControllerServiceClient struct {
@@ -527,6 +535,46 @@ func (c *agentControllerServiceClient) CheckRuntimeBindings(ctx context.Context,
 	return out, nil
 }
 
+func (c *agentControllerServiceClient) StoreSummary(ctx context.Context, in *StoreSummaryRequest, opts ...grpc.CallOption) (*StoreSummaryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StoreSummaryResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_StoreSummary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentControllerServiceClient) CommitCompaction(ctx context.Context, in *CommitCompactionRequest, opts ...grpc.CallOption) (*CommitCompactionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CommitCompactionResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_CommitCompaction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentControllerServiceClient) VoidSummary(ctx context.Context, in *VoidSummaryRequest, opts ...grpc.CallOption) (*VoidSummaryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VoidSummaryResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_VoidSummary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentControllerServiceClient) RecordModelRequestSpans(ctx context.Context, in *RecordModelRequestSpansRequest, opts ...grpc.CallOption) (*RecordModelRequestSpansResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecordModelRequestSpansResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_RecordModelRequestSpans_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentControllerServiceServer is the server API for AgentControllerService service.
 // All implementations must embed UnimplementedAgentControllerServiceServer
 // for forward compatibility.
@@ -572,6 +620,10 @@ type AgentControllerServiceServer interface {
 	AppendRuntimeNotification(context.Context, *AppendRuntimeNotificationRequest) (*AppendRuntimeNotificationResponse, error)
 	ReadDriveSettings(context.Context, *ReadDriveSettingsRequest) (*ReadDriveSettingsResponse, error)
 	CheckRuntimeBindings(context.Context, *CheckRuntimeBindingsRequest) (*CheckRuntimeBindingsResponse, error)
+	StoreSummary(context.Context, *StoreSummaryRequest) (*StoreSummaryResponse, error)
+	CommitCompaction(context.Context, *CommitCompactionRequest) (*CommitCompactionResponse, error)
+	VoidSummary(context.Context, *VoidSummaryRequest) (*VoidSummaryResponse, error)
+	RecordModelRequestSpans(context.Context, *RecordModelRequestSpansRequest) (*RecordModelRequestSpansResponse, error)
 	mustEmbedUnimplementedAgentControllerServiceServer()
 }
 
@@ -704,6 +756,18 @@ func (UnimplementedAgentControllerServiceServer) ReadDriveSettings(context.Conte
 }
 func (UnimplementedAgentControllerServiceServer) CheckRuntimeBindings(context.Context, *CheckRuntimeBindingsRequest) (*CheckRuntimeBindingsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CheckRuntimeBindings not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) StoreSummary(context.Context, *StoreSummaryRequest) (*StoreSummaryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StoreSummary not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) CommitCompaction(context.Context, *CommitCompactionRequest) (*CommitCompactionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CommitCompaction not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) VoidSummary(context.Context, *VoidSummaryRequest) (*VoidSummaryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method VoidSummary not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) RecordModelRequestSpans(context.Context, *RecordModelRequestSpansRequest) (*RecordModelRequestSpansResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RecordModelRequestSpans not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) mustEmbedUnimplementedAgentControllerServiceServer() {
 }
@@ -1465,6 +1529,78 @@ func _AgentControllerService_CheckRuntimeBindings_Handler(srv interface{}, ctx c
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentControllerService_StoreSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StoreSummaryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).StoreSummary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_StoreSummary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).StoreSummary(ctx, req.(*StoreSummaryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentControllerService_CommitCompaction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CommitCompactionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).CommitCompaction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_CommitCompaction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).CommitCompaction(ctx, req.(*CommitCompactionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentControllerService_VoidSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VoidSummaryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).VoidSummary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_VoidSummary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).VoidSummary(ctx, req.(*VoidSummaryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentControllerService_RecordModelRequestSpans_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecordModelRequestSpansRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).RecordModelRequestSpans(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_RecordModelRequestSpans_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).RecordModelRequestSpans(ctx, req.(*RecordModelRequestSpansRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentControllerService_ServiceDesc is the grpc.ServiceDesc for AgentControllerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1635,6 +1771,22 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CheckRuntimeBindings",
 			Handler:    _AgentControllerService_CheckRuntimeBindings_Handler,
+		},
+		{
+			MethodName: "StoreSummary",
+			Handler:    _AgentControllerService_StoreSummary_Handler,
+		},
+		{
+			MethodName: "CommitCompaction",
+			Handler:    _AgentControllerService_CommitCompaction_Handler,
+		},
+		{
+			MethodName: "VoidSummary",
+			Handler:    _AgentControllerService_VoidSummary_Handler,
+		},
+		{
+			MethodName: "RecordModelRequestSpans",
+			Handler:    _AgentControllerService_RecordModelRequestSpans_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

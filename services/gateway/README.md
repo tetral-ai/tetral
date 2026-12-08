@@ -378,6 +378,19 @@ it preserves the stated invariants and passes the named suites.
   `validateProviderRequest` / `validateProviderStreamEvent` live in
   `packages/protocol/src/bounds.ts`; the binding-token verifier lives in
   `packages/protocol/src/binding-token.ts`.
+- **Model limits.** `ProviderGatewayService.DescribeModelLimits` answers, for
+  one thread's binding and one model, the limits of the supply route the
+  request's credential resolves to (`context_window_tokens`, the route's
+  `input_limit_tokens` where it has one, `output_token_limit`) and the model's
+  own catalog window (`native_context_window_tokens`). It runs the same role
+  check and the same binding-token check as a provider request and resolves
+  the credential as that request would, for the kinds `agent_provider_request`
+  and `approval_reviewer` only; it calls no provider. A caller that is not the
+  binding's Runtime is `PERMISSION_DENIED`; another kind or a model without a
+  name is `INVALID_ARGUMENT`; a model outside the catalog or a credential that
+  does not resolve is `FAILED_PRECONDITION` with exactly one of the messages
+  `credential_required`, `credential_unavailable` and `provider_unavailable`
+  (an exhausted platform key pool is `provider_unavailable`).
 - **Lifecycle.** `ProviderRequest` is a complete snapshot for one turn; there is
   no cross-turn protocol state.
 - **Server.** `createGatewayGrpcServer` binds without transport security; the
@@ -499,8 +512,9 @@ it preserves the stated invariants and passes the named suites.
 
 ### Model catalog
 
-- **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`, and
-  `routeEffectiveGatewayModelLimits` in
+- **Contract.** `GatewayModelCatalog`, `lookupGatewayModel`,
+  `routeEffectiveGatewayModelLimits` and `describeGatewayModelLimits` (the
+  answer of `DescribeModelLimits`) in
   `packages/provider-gateway/src/providers/catalog.ts` — the ten
   `(provider_id, model_id)` pairs, each with supply mode, `platformHosted` flag,
   base URL, per-model output/context limits, image count, optional pixel rule
@@ -512,7 +526,9 @@ it preserves the stated invariants and passes the named suites.
   catalog is defense in depth (admission also pins the set). Adding a supply mode
   is a code change, not configuration; no dynamic catalogs, on-demand installs,
   or plugin hooks.
-- **Conformance.** `packages/provider-gateway/test/unit/catalog.test.ts`.
+- **Conformance.** `packages/provider-gateway/test/unit/catalog.test.ts`;
+  `packages/provider-gateway/test/unit/model-limits.test.ts` for
+  `DescribeModelLimits` over a real gRPC connection.
 
 ### Credential resolution and decryption
 

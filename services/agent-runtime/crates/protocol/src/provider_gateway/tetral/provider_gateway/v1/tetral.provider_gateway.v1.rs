@@ -44,6 +44,38 @@ pub struct ProviderRequest {
     pub thread_visibility: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DescribeModelLimitsRequest {
+    #[prost(string, tag="1")]
+    pub workspace_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub session_thread_id: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub binding_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="5")]
+    pub binding_generation: i64,
+    #[prost(string, tag="6")]
+    pub runtime_binding_token: ::prost::alloc::string::String,
+    #[prost(string, tag="7")]
+    pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(enumeration="ProviderRequestKind", tag="8")]
+    pub request_kind: i32,
+    #[prost(message, optional, tag="9")]
+    pub model: ::core::option::Option<ModelRef>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DescribeModelLimitsResponse {
+    #[prost(int64, tag="1")]
+    pub context_window_tokens: i64,
+    #[prost(int64, optional, tag="2")]
+    pub input_limit_tokens: ::core::option::Option<i64>,
+    #[prost(int64, tag="3")]
+    pub output_token_limit: i64,
+    #[prost(int64, tag="4")]
+    pub native_context_window_tokens: i64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ModelRef {
     #[prost(string, tag="1")]
     pub provider_id: ::prost::alloc::string::String,

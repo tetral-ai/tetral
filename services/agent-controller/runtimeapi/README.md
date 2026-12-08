@@ -263,6 +263,7 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 | Attachment resolution (Gateway, read-only, scope-validated) | `ResolveTransientAttachment`, `ResolveAttachment` | Stored attachment bytes for provider-request lowering; an image store attachment's bytes while it is live and belongs to the scope's Session, and for a PDF the `pdf_page_count` its row records, with `Internal` for a PDF row that records none or a negative one; one `unavailable` outcome for an unknown attachment, another Session's or one past its lifetime; an error when the row is live and its bytes cannot be read (`internal/imagestore/README.md`) |
 | MCP | `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` | Leased pre-execution reservation, refs-only durable result commit, and exact-claim deterministic relinquish |
 | Prompt and notices | `StoreThreadPrompt`, `AppendRuntimeNotification`, `ReadDriveSettings` | `StoreThreadPrompt` keeps one `session_thread_prompts` row per thread: its system segments, tool definitions and announced state at `prompt_version`. A store with no `expected_prompt_version` writes the row at version 1 and answers `exists` when the thread has one; a store that names the row's version replaces it whole at the next version; any other version answers `conflict` and writes nothing. Both writes answer `stale` for a binding that is not current before they judge the request, and then refuse an incomplete one (`InvalidArgument`). `AppendRuntimeNotification` answers, in this order: `stale` for a binding that is not current; `duplicate` with the message's sequence when the thread's history holds the `notice_key`; `duplicate` with sequence 0 for an empty `text` under `input:<runtime_input_id>` whose mailbox row is `committed`; `conflict` when the row's version is not `expected_prompt_version`. Otherwise it writes, in one transaction, for a nonempty `text` one internal `runtime_notification` event and one `session_messages` row with the text and the key; for a key `input:<runtime_input_id>` whose mailbox row is the appending thread's own (the main thread for a machine message, the addressed thread for a drive sync report) the commit of that row with `committed_at`, from `queued` too; the announced state; and the version plus one. An append by another thread leaves the row unchanged. The entry of a drive sync report is the service's own text: the append comes from the report's thread with an empty `text` (anything else is `FailedPrecondition`), the service renders the stored `session_drive_sync_reports` row (the computer, the saved and deleted counts, then the drives that failed to mount, the rejected paths, the paths not synced and the files still downloading, each list closed by `... and <n> more` when the report counts more than it lists), writes that text as the entry and answers it in `committed.text`; a report row that is missing is `Internal`. `ReadDriveSettings` answers `stale` for a binding that is not current, and otherwise the `skills_path`, `memory_path` and `memory_instructions` of each asked drive that the Session binds, in the asked order; a drive the Session does not bind is left out of the answer. |
+| Summaries | `StoreSummary`, `CommitCompaction`, `VoidSummary`, `RecordModelRequestSpans` | The summary of a thread's earlier entries and the model request that made it ([Summary writes](#summary-writes)). Each answers `stale`, with nothing written, for a binding that is not current. |
 | Binding | `RefreshRuntimeBindingToken` | Re-mints a thread's gateway token from live binding state under the locking binding fence, so a superseded Runtime never gets a fresh token |
 
 Callers are checked twice before any durable mutation: the role token first
@@ -362,8 +363,8 @@ its stored part row and the envelope in the stored form
 (`runtimecontrol.StoredJSON`); later parent appends,
 settlements, compaction or retirement repair never change that stored prefix.
 
-Request End retention references must belong to that request. Completed and
-compacted outcomes name every declared Tool; failed, interrupted and rescheduled
+Request End retention references must belong to that request. Completed
+outcomes name every declared Tool; failed, interrupted and rescheduled
 outcomes may omit a Tool only after its durable result exists. Every unfinished
 Tool remains required, preserving custody through final settlement. Selection
 changes provider-context eligibility while retaining the original audit events.
@@ -489,13 +490,18 @@ changes provider-context eligibility while retaining the original audit events.
   updates `sessions.usage` only when the detail insert wins. It may append the
   request's final not-yet-durable Assistant members and then seals the existing
   assistant projection without replacing its owning event. Its closed result
-  distinguishes ordinary, rescheduled, and compacted commits and returns only
-  service-assigned facts with an immediate caller. A compacted commit's
-  checkpoint is text only: a nonempty list of text parts (empty text allowed,
-  each within the text byte bound). Any reasoning, Tool call or Tool result
-  part is `InvalidArgument` before anything commits, so the previous
-  compaction and inherited prefix stay intact. Compaction changes the selected
-  context window and never removes historical Tool identity events.
+  distinguishes ordinary and rescheduled commits and returns only
+  service-assigned facts with an immediate caller. The end of a
+  `compaction_summary` request stores no Assistant message. It may carry the
+  summary the reply gave (`sync_summary`), which is stored as the Thread's
+  `sync` summary in the same transaction and refused while the Thread holds
+  another stored summary; or a `turn_error`, which ends the turn and commits
+  the inputs the request's start counted (`counted_input_ids` on the end must
+  name the same inputs or none); or a reschedule, which spends the summary's
+  own retry budget. A summary, a turn error and a reschedule exclude each
+  other, and an agent's request carries neither a summary nor counted inputs.
+  A summary changes the selected context window only when `CommitCompaction`
+  swaps it in, and never removes historical Tool identity events.
   A no-content end still commits the request boundary so a stale custodian
   cannot continue merely because there is no assistant projection.
   An interrupt received while the request is open carries only its admitted
@@ -617,6 +623,61 @@ changes provider-context eligibility while retaining the original audit events.
 - **Invariants a replacement must preserve.** The request-end transaction is
   the sole provider/model-usage writer; cumulative usage never double-counts; current-thread live closeout is
   atomic, and postmortem writers remain disjoint from live loop authorship.
+
+### Summary writes
+
+A thread's summary request is a model request of the kind
+`compaction_summary`. A turn either waits for it (it is then started with
+`WriteEvent`, which stores the inputs the Runtime counted into the context as
+`counted_input_ids`, and ended with `WriteRequestEnd`), or the thread goes on
+working while it runs (a background request, which no event starts). A
+reviewer thread has no background request.
+
+- `StoreSummary` stores a background request's summary as the Thread's one
+  stored summary, with the request's identity, times and usage, and writes no
+  event and no request row. It answers `stored`; `duplicate` for the same
+  request again; `summary_exists` when the Thread holds another stored
+  summary, of either path. A request identity that a request row, an event or
+  another Thread's summary already uses is `FailedPrecondition`.
+- `CommitCompaction` swaps the stored summary of the named request in, in one
+  transaction. It counts the parts of the entries the summary covers (the
+  Thread's own entries from its latest `compaction` entry through
+  `covers_through_sequence`, and the entries a forked child inherited that no
+  swap has consumed) and answers `entry_changed`, with nothing written, when
+  the count differs from the summary's `covered_parts`. Otherwise it appends
+  the `compaction` entry with the text the Runtime rendered, consumes the
+  inherited entries, writes `agent.thread_context_compacted` on the Thread's
+  own stream, sets the Thread's `background_summary_failures` to 0, marks the
+  summary `swapped`, and for an agent's thread replaces the stored prompt at
+  the next `prompt_version` (`conflict`, with nothing written, when the
+  Thread's prompt is not at `expected_prompt_version`; a reviewer thread's
+  swap carries no prompt). A background summary's request row and spans are
+  written here, once. The answer carries the entry's sequence and the
+  failures the Thread had before the swap; the same swap again answers
+  `duplicate` with the same two values. A void summary is
+  `FailedPrecondition`.
+- `VoidSummary` gives a stored summary up for `entry_changed`, `swap_failed`
+  or `kept_part_too_large`. For a background summary it writes the request
+  row and spans once and, for the first two reasons, adds one to the Thread's
+  `background_summary_failures`. A void for `entry_changed` of a `sync`
+  summary may carry a `turn_error`: it then ends the turn as a failed summary
+  request's end does and commits the inputs that request's start counted. It
+  answers the Thread's failures, on the void and on its repeat; a swapped
+  summary is `FailedPrecondition`.
+- `RecordModelRequestSpans` writes the request row and spans of a background
+  request that produced no stored summary, once. With `attempt_failed` it
+  adds one to the Thread's `background_summary_failures`; a repeat adds
+  nothing, and a repeat that says `attempt_failed` for a request recorded
+  without it adds the one failure, once.
+
+Every write that makes a background request's row adds that request's usage
+to the Session's usage in the same transaction. The loss of a Runtime ends an
+open summary request as `runtime_lost`: an agent's thread spends one of the
+summary's retries and, when none is left, ends its turn and commits the inputs
+the request's start counted; a stored summary stays stored, and the Runtime
+that loads the Thread finds it in `LoadContext` (`stored_summary`, beside
+`background_summary_failures`, the path of the latest swap and the committed
+inputs of the open run).
 
 ### Incremental Assistant members and stable reasoning
 

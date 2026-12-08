@@ -72,12 +72,12 @@ func TestBuildSessionConfigMatchesItsGoldenTextOnEveryBuild(t *testing.T) {
 		},
 		{
 			name: "listed_agents",
-			mainAgent: `{"name":"lead","description":"Leads the team.","model":"anthropic/claude-opus-5-5","system":"Lead the team.","tools":[],"mcp_servers":[],` +
+			mainAgent: `{"name":"lead","description":"Leads the team.","model":"anthropic/claude-opus-5-5","context_window_tokens":200000,"system":"Lead the team.","tools":[],"mcp_servers":[],` +
 				`"multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","inline_agents":{"type":"enabled"},"predefined_agents":[{"type":"agent","id":"agent_listed_scout","version":2},{"type":"self"},{"type":"agent","id":"agent_listed_fixer","version":1}]}}}`,
 			installed: `{"tools":[],"mcp_servers":[]}`,
 			listed: []listedVersion{
 				{agentID: "agent_listed_scout", version: 1, config: `{"name":"old-scout","model":"anthropic/claude-haiku-5-5","system":"Outdated.","tools":[]}`},
-				{agentID: "agent_listed_scout", version: 2, config: `{"name":"scout","description":"Finds the code.","model":"anthropic/claude-haiku-5-5","system":"Search.","tools":[{"type":"tetral_agent_toolset"}],"mcp_servers":[{"type":"url","name":"docs","url":"https://docs.example/mcp"}]}`},
+				{agentID: "agent_listed_scout", version: 2, config: `{"name":"scout","description":"Finds the code.","model":"anthropic/claude-haiku-5-5","context_window_tokens":64000,"system":"Search.","tools":[{"type":"tetral_agent_toolset"}],"mcp_servers":[{"type":"url","name":"docs","url":"https://docs.example/mcp"}]}`},
 				{agentID: "agent_listed_fixer", version: 1, config: `{"name":"fixer","model":"openai/gpt-6.2-astra","system":null,"description":null,"tools":[],"mcp_servers":[]}`},
 			},
 		},

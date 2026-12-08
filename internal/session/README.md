@@ -114,7 +114,7 @@ sub-agent and forbids it elsewhere):
 | --- | --- |
 | nothing (the main thread), or the Session's agent's ID and version (a copy of the main agent) | the Session's agent with the Session's copy of its tools, `type: agent` |
 | any other agent version, with its ID and version; another version of the Session's agent is one | that version of that agent, read at the listing, with its own tools, `type: agent` |
-| an inline agent: a name, and maybe a description and a system prompt | `type: inline` with the stored name and description, the stored system prompt or else the Session's agent's, the Session's agent's model, and the Session's copy of its tools and MCP servers |
+| an inline agent: a name, and maybe a description and a system prompt | `type: inline` with the stored name and description, the stored system prompt or else the Session's agent's, the Session's agent's model with its context window limit, and the Session's copy of its tools and MCP servers |
 
 An inline agent is no stored Agent, so its JSON holds no `id` and no `version`
 key (`ThreadAgentResponse.MarshalJSON`, `api.go`); the API description states

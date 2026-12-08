@@ -48,7 +48,7 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 	if toolDeclaration != nil {
 		if request.GetModelRequestId() == "" || request.GetEventType() != "" || request.GetPayloadJson() != "" ||
 			request.GetAssistantContextDelta() != nil || request.ContextThroughMessageSequence != nil ||
-			request.GetRequestKind() != "" {
+			request.GetRequestKind() != "" || len(request.GetCountedInputIds()) > 0 {
 			return nil, status.Error(codes.InvalidArgument, "Tool declaration carries unrelated write event fields")
 		}
 		var err error
@@ -269,7 +269,8 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 			if err := runtimecontrol.StartModelRequestTx(ctx, tx, runtimecontrol.ModelRequestStart{
 				Scope: request.GetScope(), ModelRequestID: request.GetModelRequestId(), RequestKind: requestStart.RequestKind,
 				ContextThroughMessageSequence: requestStart.ContextThroughMessageSequence,
-				StartEventID:                  eventID, StartSequence: streamPosition, Now: now,
+				StartEventID:                  eventID, StartSequence: streamPosition,
+				CountedInputIDs: requestStart.CountedInputIDs, Now: now,
 			}); err != nil {
 				return err
 			}
@@ -364,16 +365,22 @@ func validatePreallocatedEventIdentity(request *agentcontrollerv1.WriteEventRequ
 		}
 		return nil
 	}
-	value := request.GetPreallocatedEventId()
-	if request.GetModelRequestId() == "" || len(value) != 36 || !strings.HasPrefix(value, "evt_") {
+	if request.GetModelRequestId() == "" || !validEventIdentity(request.GetPreallocatedEventId()) {
 		return status.Error(codes.InvalidArgument, "model content requires a valid preallocated event identity")
+	}
+	return nil
+}
+
+func validEventIdentity(value string) bool {
+	if len(value) != 36 || !strings.HasPrefix(value, "evt_") {
+		return false
 	}
 	for _, digit := range value[4:] {
 		if (digit < '0' || digit > '9') && (digit < 'a' || digit > 'f') {
-			return status.Error(codes.InvalidArgument, "model content requires a valid preallocated event identity")
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 func writeEventDurableEventType(eventType string, threadScope runtimecontrol.ThreadMutationScope) string {
@@ -526,11 +533,12 @@ func writeEventTypeAllowed(eventType string) bool {
 type requestStartFact struct {
 	RequestKind                   string
 	ContextThroughMessageSequence int64
+	CountedInputIDs               []string
 }
 
 func normalizeRequestStartFact(request *agentcontrollerv1.WriteEventRequest) (*requestStartFact, error) {
 	if request.GetEventType() != "span.model_request_start" {
-		if request.ContextThroughMessageSequence != nil || request.GetRequestKind() != "" {
+		if request.ContextThroughMessageSequence != nil || request.GetRequestKind() != "" || len(request.GetCountedInputIds()) > 0 {
 			return nil, status.Error(codes.InvalidArgument, "request-start metadata requires a model request start")
 		}
 		return nil, nil
@@ -542,9 +550,16 @@ func normalizeRequestStartFact(request *agentcontrollerv1.WriteEventRequest) (*r
 	if err != nil {
 		return nil, err
 	}
+	if len(request.GetCountedInputIds()) > 0 && requestKind != runtimecontrol.RequestKindCompactionSummary {
+		return nil, status.Error(codes.InvalidArgument, "counted inputs belong to the start of a summary request")
+	}
+	if err := runtimecontrol.ValidateCountedInputIDs(request.GetCountedInputIds()); err != nil {
+		return nil, err
+	}
 	return &requestStartFact{
 		RequestKind:                   requestKind,
 		ContextThroughMessageSequence: request.GetContextThroughMessageSequence(),
+		CountedInputIDs:               request.GetCountedInputIds(),
 	}, nil
 }
 

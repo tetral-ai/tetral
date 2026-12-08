@@ -42,6 +42,8 @@ type ThreadRow struct {
 	RetryAt             sql.NullTime
 	StopReason          string
 	StopReasonEventIDs  []string
+
+	BackgroundSummaryFailures int64
 }
 
 func (r ThreadRow) HasOpenRun() bool { return r.RunID != "" }
@@ -50,7 +52,8 @@ func (r ThreadRow) HasTurnError() bool { return r.TurnError != "" }
 
 const threadRowSelectSQL = `SELECT id, role, visibility, agent_json, parent_thread_id, task_name, status,
 	COALESCE(run_id, ''), run_interrupted, COALESCE(turn_error, ''), COALESCE(turn_error_stop_reason, ''),
-	provider_attempts, compaction_attempts, retry_at, COALESCE(stop_reason, ''), stop_reason_event_ids
+	provider_attempts, compaction_attempts, retry_at, COALESCE(stop_reason, ''), stop_reason_event_ids,
+	background_summary_failures
 	FROM session_threads
 	WHERE workspace_id = $1 AND session_id = $2 AND id = $3`
 
@@ -60,6 +63,7 @@ func scanThreadRow(row interface{ Scan(...any) error }) (ThreadRow, error) {
 		&thread.ThreadID, &thread.Role, &thread.Visibility, &thread.AgentJSON, &thread.ParentThreadID, &thread.TaskName, &thread.Status,
 		&thread.RunID, &thread.RunInterrupted, &thread.TurnError, &thread.TurnErrorStopReason,
 		&thread.ProviderAttempts, &thread.CompactionAttempts, &thread.RetryAt, &thread.StopReason, pgtype.NewMap().SQLScanner(&thread.StopReasonEventIDs),
+		&thread.BackgroundSummaryFailures,
 	)
 	return thread, err
 }
@@ -187,6 +191,27 @@ func RetryDelay(earlierAttempts int64) time.Duration {
 		doublings = retryDelayMaxDoublings
 	}
 	return min(retryDelayBase<<doublings, RetryDelayCeiling)
+}
+
+func CountBackgroundSummaryFailureTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) (int64, error) {
+	var failures int64
+	err := tx.QueryRow(ctx,
+		`UPDATE session_threads
+		    SET background_summary_failures = background_summary_failures + 1, updated_at = $4
+		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3
+		  RETURNING background_summary_failures`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now,
+	).Scan(&failures)
+	return failures, err
+}
+
+func ResetBackgroundSummaryFailuresTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE session_threads SET background_summary_failures = 0, updated_at = $4
+		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now,
+	)
+	return err
 }
 
 func CountRetryAttemptTx(

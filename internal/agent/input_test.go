@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -846,5 +848,108 @@ func TestAgentPatchMaterializeAppliesAnthropicPatchSemantics(t *testing.T) {
 	}
 	if _, ok := materialized.Metadata["delete"]; ok {
 		t.Fatalf("metadata delete failed: %+v", materialized.Metadata)
+	}
+}
+
+func TestAModelsContextWindowIsAnIntegerFromTheLeastWindowToTheModelsOwn(t *testing.T) {
+	t.Parallel()
+	create := func(model string) (CreateAgentRequest, error) {
+		return decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":` + model + `}`))
+	}
+	for model, window := range map[string]*int64{
+		`"openai/gpt-6.2-astra"`:                                                           nil,
+		`{"id":"openai/gpt-6.2-astra"}`:                                                    nil,
+		`{"id":"openai/gpt-6.2-astra","context_window_tokens":32000}`:                      new(int64(32_000)),
+		`{"id":"openai/gpt-6.2-astra","speed":"standard","context_window_tokens":1050000}`: new(int64(1_050_000)),
+		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000000}`:               new(int64(1_000_000)),
+		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens": 1048576 }`:              new(int64(1_048_576)),
+		`{"id":"anthropic/claude-haiku-5-5","context_window_tokens":200000}`:               new(int64(200_000)),
+	} {
+		request, err := create(model)
+		if err != nil || (window == nil) != (request.ContextWindowTokens == nil) || (window != nil && *request.ContextWindowTokens != *window) {
+			t.Fatalf("the model %s was decoded with the context window %v, %v; want %v", model, request.ContextWindowTokens, err, window)
+		}
+		stored, _, err := Canonicalize(request.AgentConfig)
+		if err != nil {
+			t.Fatalf("the stored form of the model %s: %v", model, err)
+		}
+		var again AgentConfig
+		if err := json.Unmarshal(stored, &again); err != nil || (window == nil) != (again.ContextWindowTokens == nil) || (window != nil && *again.ContextWindowTokens != *window) ||
+			strings.Contains(string(stored), "context_window_tokens") != (window != nil) {
+			t.Fatalf("the model %s is stored as %s and read back with the context window %v, %v; want %v", model, stored, again.ContextWindowTokens, err, window)
+		}
+		shown, err := json.Marshal(Agent{ID: "agent_1", Type: "agent", Version: 1, AgentConfig: request.AgentConfig})
+		want := `"model":{"id":"` + request.Model + `"}`
+		if window != nil {
+			want = fmt.Sprintf(`"model":{"id":%q,"context_window_tokens":%d}`, request.Model, *window)
+		}
+		if err != nil || !strings.Contains(string(shown), want) || strings.Count(string(shown), "context_window_tokens") != strings.Count(want, "context_window_tokens") {
+			t.Fatalf("the agent of the model %s is shown as %s, %v; want it to hold %s and its context window nowhere else", model, shown, err, want)
+		}
+	}
+
+	const ofTheModel = "model.context_window_tokens must be between 32000 and 1050000 for openai/gpt-6.2-astra"
+	const notAnInteger = "model.context_window_tokens must be an integer"
+	for window, want := range map[string]string{
+		"0": ofTheModel, "-1": ofTheModel, "31999": ofTheModel, "1050001": ofTheModel, "-32000": ofTheModel,
+		"200000.0": notAnInteger, "200000.5": notAnInteger, "2e5": notAnInteger, `"200000"`: notAnInteger, "null": notAnInteger, "true": notAnInteger,
+		"[200000]": notAnInteger, "{}": notAnInteger, "99999999999999999999": notAnInteger, "-99999999999999999999": notAnInteger,
+	} {
+		_, err := create(`{"id":"openai/gpt-6.2-astra","context_window_tokens":` + window + `}`)
+		var refused *ValidationError
+		if !errors.As(err, &refused) || refused.Message != want {
+			t.Fatalf("the context window %s was answered %v; want the validation error %q", window, err, want)
+		}
+	}
+	for model, want := range map[string]string{
+		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000001}`: "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5",
+		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens":1048577}`:  "model.context_window_tokens must be between 32000 and 1048576 for moonshotai/kimi-k3.1-pro",
+		`{"id":"openai/gpt-6.2-astra","context_window":200000}`:              "model.context_window is an unknown field",
+	} {
+		_, err := create(model)
+		var refused *ValidationError
+		if !errors.As(err, &refused) || refused.Message != want {
+			t.Fatalf("the model %s was answered %v; want the validation error %q", model, err, want)
+		}
+	}
+}
+
+func TestAPatchOfTheModelReplacesItsContextWindowAndAnyOtherPatchKeepsIt(t *testing.T) {
+	t.Parallel()
+	current := AgentConfig{Name: "current", Model: "anthropic/claude-opus-5-5", ContextWindowTokens: new(int64(200_000)),
+		Tools: RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)}}.Normalize()
+	for patch, window := range map[string]*int64{
+		`{"version":1,"name":"renamed"}`: new(int64(200_000)),
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":64000}}`: new(int64(64_000)),
+		`{"version":1,"model":{"id":"openai/gpt-6.2-astra","context_window_tokens":1050000}}`:    new(int64(1_050_000)),
+		`{"version":1,"model":"anthropic/claude-opus-5-5"}`:                                      nil,
+		`{"version":1,"model":{"id":"openai/gpt-6.2-astra"}}`:                                    nil,
+	} {
+		decoded := decodePatchForTest(t, patch)
+		if err := decoded.Prevalidate(); err != nil {
+			t.Fatalf("the patch %s was refused: %v", patch, err)
+		}
+		materialized, err := decoded.Materialize(current)
+		if err != nil || (window == nil) != (materialized.ContextWindowTokens == nil) || (window != nil && *materialized.ContextWindowTokens != *window) {
+			t.Fatalf("the patch %s left the context window %v, %v; want %v", patch, materialized.ContextWindowTokens, err, window)
+		}
+	}
+	for patch, want := range map[string]string{
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":1050000}}`: "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5",
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":31999}}`:   "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5",
+		`{"version":1,"model":{"id":"anthropic/claude-opus-5-5","context_window_tokens":"64000"}}`: "model.context_window_tokens must be an integer",
+	} {
+		err := decodePatchForTest(t, patch).Prevalidate()
+		var refused *ValidationError
+		if !errors.As(err, &refused) || refused.Message != want {
+			t.Fatalf("the patch %s was answered %v; want the validation error %q", patch, err, want)
+		}
+	}
+	stored := current
+	stored.ContextWindowTokens = new(int64(1_000_001))
+	_, err := ValidateAndCanonicalizeConfig(stored)
+	var refused *ValidationError
+	if want := "model.context_window_tokens must be between 32000 and 1000000 for anthropic/claude-opus-5-5"; !errors.As(err, &refused) || refused.Message != want {
+		t.Fatalf("a configuration with a context window above its model's was answered %v; want the validation error %q", err, want)
 	}
 }

@@ -71,7 +71,12 @@ secrets stay valid.
   `TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE`,
   `TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN`,
   `TETRAL_RUNTIME_APPROVAL_REVIEW_SCRIPT_RESULT_TOKENS` and
-  `TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES`. It starts every program
+  `TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES`, and the five settings of the
+  context compaction: `TETRAL_RUNTIME_COMPACTION_BACKGROUND`,
+  `TETRAL_AGENT_CONTROLLER_STORE_SUMMARY_TIMEOUT_MS`,
+  `TETRAL_AGENT_CONTROLLER_COMMIT_COMPACTION_TIMEOUT_MS`,
+  `TETRAL_AGENT_CONTROLLER_VOID_SUMMARY_TIMEOUT_MS` and
+  `TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS`. It starts every program
   detached, in its own session, with its log and PID file, and waits up to
   120 s for each readiness address (the entry: its port accepting); if one
   fails it stops the ones it started and fails. Ports are the settings' base

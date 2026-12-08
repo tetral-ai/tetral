@@ -24,7 +24,14 @@ reuses its model, tool and multiagent rules for a Session's copy of an Agent.
   servers, the checks between the two arrays included (`crossarray.go`). A
   Session update validates its resulting copy with it.
 - The lineup and the platform-hosted providers (`models.go`) are the same IDs,
-  in the same order, as the Gateway's model catalog.
+  in the same order, as the Gateway's model catalog, and each model's context
+  window is the catalog's.
+- A version may limit its model's context window with
+  `model.context_window_tokens`, in the object form of `model` only: an
+  integer from 32,000 to the model's own context window; anything else is a
+  validation error. The stored configuration holds it as
+  `context_window_tokens` and leaves the key out when the version sets none;
+  an update that gives `model` replaces it, and any other update keeps it.
 
 ## Where each concern lives
 
@@ -32,7 +39,7 @@ reuses its model, tool and multiagent rules for a Session's copy of an Agent.
 | --- | --- |
 | Agent, configuration and request types | `agent.go` |
 | Request decoding, update patches, configuration limits | `input.go` |
-| Model lineup and platform-hosted providers | `models.go` |
+| Model lineup, context windows and platform-hosted providers | `models.go` |
 | Toolsets, custom tools and MCP servers | `tools.go`, `crossarray.go` |
 | Sub-agents: version pinning and response rendering | `multiagent.go` |
 | Canonical bytes and hash | `canonical.go` |

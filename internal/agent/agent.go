@@ -33,6 +33,8 @@ type AgentConfig struct {
 	MCPServers   RawArray    `json:"mcp_servers"`
 	Metadata     StringMap   `json:"metadata"`
 	Multiagent   *Multiagent `json:"multiagent"`
+
+	ContextWindowTokens *int64 `json:"context_window_tokens,omitempty"`
 }
 
 func (config AgentConfig) Normalize() AgentConfig {
@@ -68,6 +70,8 @@ func (config *AgentConfig) UnmarshalJSON(data []byte) error {
 		MCPServers:  decoded.MCPServers,
 		Metadata:    decoded.Metadata,
 		Multiagent:  decoded.Multiagent,
+
+		ContextWindowTokens: decoded.ContextWindowTokens,
 	}.Normalize()
 	return nil
 }
@@ -84,8 +88,9 @@ type Agent struct {
 }
 
 type ModelConfig struct {
-	ID    string `json:"id"`
-	Speed string `json:"speed,omitempty"`
+	ID                  string `json:"id"`
+	Speed               string `json:"speed,omitempty"`
+	ContextWindowTokens *int64 `json:"context_window_tokens,omitempty"`
 }
 
 func (value Agent) MarshalJSON() ([]byte, error) {
@@ -118,7 +123,7 @@ func (value Agent) MarshalJSON() ([]byte, error) {
 		Type:        value.Type,
 		Version:     value.Version,
 		Name:        config.Name,
-		Model:       ModelConfig{ID: config.Model},
+		Model:       ModelConfig{ID: config.Model, ContextWindowTokens: config.ContextWindowTokens},
 		System:      config.System,
 		Description: config.Description,
 		Tools:       tools,

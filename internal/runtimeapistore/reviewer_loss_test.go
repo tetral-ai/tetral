@@ -87,6 +87,10 @@ func whatAReviewLeavesOnItsThread(t *testing.T) []leftOnAReviewerThread {
 			review.opens().asks()
 			return placedCall{}
 		}},
+		{name: "has a summary request that is open", requests: "compaction_summary:failed:runtime_lost", inputs: opening, place: func(review *heldReview) placedCall {
+			review.opens().asksForASummary("sync")
+			return placedCall{}
+		}},
 		{name: "has an input that is not committed", inputs: "approval_review:cancelled", place: func(review *heldReview) placedCall { return placedCall{} }},
 		{name: "has a call that was declared on its open request", requests: "approval_reviewer:failed:runtime_lost", calls: "cancelled:allow:true", inputs: opening, result: noEffect,
 			place: func(review *heldReview) placedCall {

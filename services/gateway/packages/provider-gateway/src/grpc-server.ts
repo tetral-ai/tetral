@@ -9,6 +9,8 @@ import {
   status,
 } from "@grpc/grpc-js";
 import type {
+  sendUnaryData,
+  ServerUnaryCall,
   ServerWritableStream,
   ServiceError,
 } from "@grpc/grpc-js";
@@ -16,6 +18,8 @@ import {
   ProviderGatewayServiceService,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
+  DescribeModelLimitsRequest,
+  DescribeModelLimitsResponse,
   ProviderGatewayServiceServer,
   ProviderRequest,
   ProviderStreamEvent,
@@ -31,7 +35,7 @@ export interface GatewayGrpcServer {
   readonly shutdown: (deadline?: Date) => Promise<void>;
 }
 
-export type GatewayGrpcService = Pick<ProviderGatewayServiceShell, "streamProviderRequest" | "providerFrameDeadline" | "recordProviderWriteTimeout" | "recordCompleteFrameWriteStarted" | "recordCompleteFrameWriteCallback" | "recordCompleteFrameWrite">;
+export type GatewayGrpcService = Pick<ProviderGatewayServiceShell, "streamProviderRequest" | "describeModelLimits" | "providerFrameDeadline" | "recordProviderWriteTimeout" | "recordCompleteFrameWriteStarted" | "recordCompleteFrameWriteCallback" | "recordCompleteFrameWrite">;
 
 export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrpcServer {
   const server = new Server(grpcServerOptions());
@@ -39,6 +43,11 @@ export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrp
   const implementation: ProviderGatewayServiceServer = {
     streamProviderRequest: (call) => {
       const handler = streamProviderRequest(service, call);
+      handlers.add(handler);
+      void handler.then(() => handlers.delete(handler), () => handlers.delete(handler));
+    },
+    describeModelLimits: (call, callback) => {
+      const handler = describeModelLimits(service, call, callback);
       handlers.add(handler);
       void handler.then(() => handlers.delete(handler), () => handlers.delete(handler));
     },
@@ -108,6 +117,18 @@ async function streamProviderRequest(
     call.off("cancelled", abort);
     call.off("error", abort);
     call.off("close", abort);
+  }
+}
+
+async function describeModelLimits(
+  service: GatewayGrpcService,
+  call: ServerUnaryCall<DescribeModelLimitsRequest, DescribeModelLimitsResponse>,
+  callback: sendUnaryData<DescribeModelLimitsResponse>,
+): Promise<void> {
+  try {
+    callback(null, await service.describeModelLimits(call.request, call.metadata));
+  } catch (error) {
+    callback(toServiceError(error));
   }
 }
 

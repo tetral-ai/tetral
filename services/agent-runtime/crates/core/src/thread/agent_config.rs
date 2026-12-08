@@ -1,13 +1,18 @@
 use std::sync::Arc;
 
+use crate::ids::TokenCount;
 use crate::session_config::{ListedAgent, SessionConfig};
 use crate::thread::snapshot::ThreadAgent;
 
 pub(super) fn config_of(agent: &ThreadAgent, session: &Arc<SessionConfig>) -> Arc<SessionConfig> {
-    let of_a_child = |model: &str, system: Option<&String>, tool_policy| {
+    let of_a_child = |model: &str,
+                      context_window_tokens: Option<TokenCount>,
+                      system: Option<&String>,
+                      tool_policy| {
         Arc::new(SessionConfig {
             generation: session.generation,
             model: model.to_owned(),
+            context_window_tokens,
             system: system.cloned(),
             drives: session.drives.clone(),
             tool_policy,
@@ -18,6 +23,7 @@ pub(super) fn config_of(agent: &ThreadAgent, session: &Arc<SessionConfig>) -> Ar
     let own = |system: Option<&String>| {
         of_a_child(
             &session.model,
+            session.context_window_tokens,
             system.or(session.system.as_ref()),
             session.tool_policy.clone(),
         )
@@ -31,16 +37,22 @@ pub(super) fn config_of(agent: &ThreadAgent, session: &Arc<SessionConfig>) -> Ar
                 ListedAgent::Version {
                     name: listed,
                     model,
+                    context_window_tokens,
                     system,
                     tool_policy,
                     ..
-                } if listed == name => Some((model, system, tool_policy)),
+                } if listed == name => Some((model, context_window_tokens, system, tool_policy)),
                 _ => None,
             });
-            let Some((model, system, tool_policy)) = listed else {
+            let Some((model, context_window_tokens, system, tool_policy)) = listed else {
                 panic!("the config of a Session lists each agent that a thread of it runs as");
             };
-            of_a_child(model, system.as_ref(), tool_policy.clone())
+            of_a_child(
+                model,
+                *context_window_tokens,
+                system.as_ref(),
+                tool_policy.clone(),
+            )
         }
     }
 }

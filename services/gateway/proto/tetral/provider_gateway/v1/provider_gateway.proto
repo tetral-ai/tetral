@@ -6,6 +6,7 @@ option go_package = "github.com/tetral-ai/tetral/services/gateway/gen/tetral/pro
 
 service ProviderGatewayService {
   rpc StreamProviderRequest(ProviderRequest) returns (stream ProviderStreamEvent);
+  rpc DescribeModelLimits(DescribeModelLimitsRequest) returns (DescribeModelLimitsResponse);
 }
 
 service McpConnectorService {
@@ -134,6 +135,25 @@ message ProviderRequest {
   string model_request_start_event_id = 20;
   ProviderThreadRole thread_role = 21;
   ProviderThreadVisibility thread_visibility = 22;
+}
+
+message DescribeModelLimitsRequest {
+  string workspace_id = 1;
+  string session_id = 2;
+  string session_thread_id = 3;
+  string binding_id = 4;
+  int64 binding_generation = 5;
+  string runtime_binding_token = 6;
+  string runtime_process_id = 7;
+  ProviderRequestKind request_kind = 8;
+  ModelRef model = 9;
+}
+
+message DescribeModelLimitsResponse {
+  int64 context_window_tokens = 1;
+  optional int64 input_limit_tokens = 2;
+  int64 output_token_limit = 3;
+  int64 native_context_window_tokens = 4;
 }
 
 message ModelRef {

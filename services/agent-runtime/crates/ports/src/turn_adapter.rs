@@ -271,7 +271,6 @@ pub(crate) fn event_written(answer: WriteAnswer<WrittenEvent>) -> WriteResult<Ev
 enum Disposition {
     Ordinary(Option<i64>),
     Rescheduled(String),
-    Compacted,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -577,9 +576,6 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                                 write_request_end_committed::Disposition::Rescheduled(
                                     rescheduled,
                                 ) => Disposition::Rescheduled(rescheduled.effective_deadline),
-                                write_request_end_committed::Disposition::Compacted(_) => {
-                                    Disposition::Compacted
-                                }
                             });
                         Ok(WriteAnswer::Committed(request_ended(
                             asked,
@@ -600,9 +596,6 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                                 write_request_end_duplicate::Disposition::Rescheduled(
                                     rescheduled,
                                 ) => Disposition::Rescheduled(rescheduled.effective_deadline),
-                                write_request_end_duplicate::Disposition::Compacted(_) => {
-                                    Disposition::Compacted
-                                }
                             });
                         Ok(WriteAnswer::Duplicate(request_ended(
                             asked,

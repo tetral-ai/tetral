@@ -52,6 +52,10 @@ agent_controller_methods! {
     AppendRuntimeNotification: AppendRuntimeNotificationRequest => AppendRuntimeNotificationResponse;
     ReadDriveSettings: ReadDriveSettingsRequest => ReadDriveSettingsResponse;
     CheckRuntimeBindings: CheckRuntimeBindingsRequest => CheckRuntimeBindingsResponse;
+    StoreSummary: StoreSummaryRequest => StoreSummaryResponse;
+    CommitCompaction: CommitCompactionRequest => CommitCompactionResponse;
+    VoidSummary: VoidSummaryRequest => VoidSummaryResponse;
+    RecordModelRequestSpans: RecordModelRequestSpansRequest => RecordModelRequestSpansResponse;
     EnsureApprovalReviewerTrunk: EnsureApprovalReviewerTrunkRequest => EnsureApprovalReviewerTrunkResponse;
     EnsureApprovalReviewerSidecar: EnsureApprovalReviewerSidecarRequest => EnsureApprovalReviewerSidecarResponse;
     AdmitApprovalReviewInput: AdmitApprovalReviewInputRequest => AdmitApprovalReviewInputResponse;

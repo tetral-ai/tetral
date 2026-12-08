@@ -73,13 +73,6 @@ pub struct RuntimeToolSettlement {
     pub is_error: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct PrefixConsumptionDraft {
-    #[prost(string, tag="1")]
-    pub child_thread_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub parent_boundary_event_id: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeBindingRef {
     #[prost(string, tag="1")]
     pub binding_id: ::prost::alloc::string::String,
@@ -161,6 +154,27 @@ pub struct LoadContextResponse {
     pub has_earlier_developer_messages: bool,
     #[prost(int32, tag="20")]
     pub current_run_auto_denials: i32,
+    #[prost(message, optional, tag="21")]
+    pub stored_summary: ::core::option::Option<LoadedSummary>,
+    #[prost(string, optional, tag="22")]
+    pub latest_compaction_path: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, repeated, tag="23")]
+    pub open_run_committed_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedSummary {
+    #[prost(string, tag="1")]
+    pub model_request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub path: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(int64, tag="4")]
+    pub covers_through_sequence: i64,
+    #[prost(bool, tag="5")]
+    pub covers_through_parent: bool,
+    #[prost(int64, tag="6")]
+    pub covered_parts: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LoadedDeveloperMessage {
@@ -223,6 +237,8 @@ pub struct LoadedThread {
     pub stop_reason: ::core::option::Option<IdleStopReason>,
     #[prost(int64, tag="16")]
     pub settled_interrupt_order: i64,
+    #[prost(int32, tag="20")]
+    pub background_summary_failures: i32,
     #[prost(oneof="loaded_thread::Agent", tags="17, 18, 19")]
     pub agent: ::core::option::Option<loaded_thread::Agent>,
 }
@@ -909,6 +925,8 @@ pub struct WriteEventRequest {
     pub preallocated_event_id: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, repeated, tag="20")]
     pub run_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, repeated, tag="21")]
+    pub counted_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RuntimeToolDeclaration {
@@ -1035,16 +1053,23 @@ pub struct WriteRequestEndRequest {
     pub reschedule: ::core::option::Option<RequestEndReschedule>,
     #[prost(message, optional, tag="14")]
     pub trailing_context_delta: ::core::option::Option<RuntimeContextDelta>,
-    #[prost(message, optional, tag="15")]
-    pub prefix_consumption: ::core::option::Option<PrefixConsumptionDraft>,
-    #[prost(int64, optional, tag="16")]
-    pub compacted_through_message_sequence: ::core::option::Option<i64>,
-    #[prost(string, tag="17")]
-    pub compaction_event_payload_json: ::prost::alloc::string::String,
     #[prost(message, optional, tag="18")]
     pub interrupt_settlement: ::core::option::Option<RequestEndInterruptSettlement>,
-    #[prost(message, optional, tag="19")]
-    pub compaction_context: ::core::option::Option<RuntimeContextDelta>,
+    #[prost(message, optional, tag="23")]
+    pub sync_summary: ::core::option::Option<StoredSyncSummary>,
+    #[prost(string, repeated, tag="24")]
+    pub counted_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoredSyncSummary {
+    #[prost(string, tag="1")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(int64, tag="2")]
+    pub covers_through_sequence: i64,
+    #[prost(bool, tag="3")]
+    pub covers_through_parent: bool,
+    #[prost(int64, tag="4")]
+    pub covered_parts: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TurnError {
@@ -1091,7 +1116,7 @@ pub struct WriteRequestEndCommitted {
     pub interrupt_tool_results: ::prost::alloc::vec::Vec<RuntimeInterruptToolResult>,
     #[prost(message, optional, tag="7")]
     pub cut_reply_entry: ::core::option::Option<LoadedEntry>,
-    #[prost(oneof="write_request_end_committed::Disposition", tags="2, 3, 4")]
+    #[prost(oneof="write_request_end_committed::Disposition", tags="2, 3")]
     pub disposition: ::core::option::Option<write_request_end_committed::Disposition>,
 }
 /// Nested message and enum types in `WriteRequestEndCommitted`.
@@ -1102,8 +1127,6 @@ pub mod write_request_end_committed {
         Ordinary(super::RequestEndOrdinary),
         #[prost(message, tag="3")]
         Rescheduled(super::RequestEndRescheduled),
-        #[prost(message, tag="4")]
-        Compacted(super::RequestEndCompacted),
     }
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1114,7 +1137,7 @@ pub struct WriteRequestEndDuplicate {
     pub interrupt_tool_results: ::prost::alloc::vec::Vec<RuntimeInterruptToolResult>,
     #[prost(message, optional, tag="7")]
     pub cut_reply_entry: ::core::option::Option<LoadedEntry>,
-    #[prost(oneof="write_request_end_duplicate::Disposition", tags="2, 3, 4")]
+    #[prost(oneof="write_request_end_duplicate::Disposition", tags="2, 3")]
     pub disposition: ::core::option::Option<write_request_end_duplicate::Disposition>,
 }
 /// Nested message and enum types in `WriteRequestEndDuplicate`.
@@ -1125,8 +1148,6 @@ pub mod write_request_end_duplicate {
         Ordinary(super::RequestEndOrdinary),
         #[prost(message, tag="3")]
         Rescheduled(super::RequestEndRescheduled),
-        #[prost(message, tag="4")]
-        Compacted(super::RequestEndCompacted),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1141,13 +1162,6 @@ pub struct RequestEndOrdinary {
 pub struct RequestEndRescheduled {
     #[prost(string, tag="2")]
     pub effective_deadline: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RequestEndCompacted {
-    #[prost(string, tag="1")]
-    pub compaction_event_id: ::prost::alloc::string::String,
-    #[prost(int64, tag="2")]
-    pub checkpoint_message_sequence: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RequestEndReschedule {
@@ -2169,6 +2183,219 @@ pub struct RuntimeBindingStanding {
     pub binding: ::core::option::Option<RuntimeBindingCheck>,
     #[prost(enumeration="RuntimeBindingPresence", tag="2")]
     pub presence: i32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreSummaryRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub model_request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub start_event_id: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub request_kind: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub started_at: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub ended_at: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="7")]
+    pub usage: ::core::option::Option<RequestUsage>,
+    #[prost(string, tag="8")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(int64, tag="9")]
+    pub covers_through_sequence: i64,
+    #[prost(bool, tag="10")]
+    pub covers_through_parent: bool,
+    #[prost(int64, tag="11")]
+    pub covered_parts: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreSummaryResponse {
+    #[prost(oneof="store_summary_response::Outcome", tags="1, 2, 3, 4")]
+    pub outcome: ::core::option::Option<store_summary_response::Outcome>,
+}
+/// Nested message and enum types in `StoreSummaryResponse`.
+pub mod store_summary_response {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Stored(super::StoreSummaryStored),
+        #[prost(message, tag="2")]
+        Duplicate(super::StoreSummaryDuplicate),
+        #[prost(message, tag="3")]
+        SummaryExists(super::StoreSummaryExists),
+        #[prost(message, tag="4")]
+        Stale(super::StoreSummaryStale),
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreSummaryStored {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreSummaryDuplicate {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreSummaryExists {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StoreSummaryStale {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommitCompactionRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub model_request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub system_segments_json: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub tool_definitions_json: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub announced_state_json: ::prost::alloc::string::String,
+    #[prost(int64, optional, tag="7")]
+    pub expected_prompt_version: ::core::option::Option<i64>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommitCompactionResponse {
+    #[prost(oneof="commit_compaction_response::Outcome", tags="1, 2, 3, 4, 5")]
+    pub outcome: ::core::option::Option<commit_compaction_response::Outcome>,
+}
+/// Nested message and enum types in `CommitCompactionResponse`.
+pub mod commit_compaction_response {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Committed(super::CommitCompactionCommitted),
+        #[prost(message, tag="2")]
+        Duplicate(super::CommitCompactionDuplicate),
+        #[prost(message, tag="3")]
+        EntryChanged(super::CommitCompactionEntryChanged),
+        #[prost(message, tag="4")]
+        Stale(super::CommitCompactionStale),
+        #[prost(message, tag="5")]
+        Conflict(super::CommitCompactionConflict),
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommitCompactionCommitted {
+    #[prost(int64, tag="1")]
+    pub message_sequence: i64,
+    #[prost(int32, tag="2")]
+    pub previous_background_summary_failures: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommitCompactionDuplicate {
+    #[prost(int64, tag="1")]
+    pub message_sequence: i64,
+    #[prost(int32, tag="2")]
+    pub previous_background_summary_failures: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommitCompactionEntryChanged {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommitCompactionStale {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommitCompactionConflict {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct VoidSummaryRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub model_request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub reason: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="4")]
+    pub turn_error: ::core::option::Option<TurnError>,
+    #[prost(string, repeated, tag="5")]
+    pub counted_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct VoidSummaryResponse {
+    #[prost(oneof="void_summary_response::Outcome", tags="1, 2, 3")]
+    pub outcome: ::core::option::Option<void_summary_response::Outcome>,
+}
+/// Nested message and enum types in `VoidSummaryResponse`.
+pub mod void_summary_response {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Voided(super::VoidSummaryVoided),
+        #[prost(message, tag="2")]
+        Duplicate(super::VoidSummaryDuplicate),
+        #[prost(message, tag="3")]
+        Stale(super::VoidSummaryStale),
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct VoidSummaryVoided {
+    #[prost(int32, tag="1")]
+    pub background_summary_failures: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct VoidSummaryDuplicate {
+    #[prost(int32, tag="1")]
+    pub background_summary_failures: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct VoidSummaryStale {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecordModelRequestSpansRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub model_request_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub start_event_id: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub request_kind: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub started_at: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub ended_at: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="7")]
+    pub usage: ::core::option::Option<RequestUsage>,
+    #[prost(bool, tag="8")]
+    pub failed: bool,
+    #[prost(string, optional, tag="9")]
+    pub error_kind: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bool, tag="10")]
+    pub attempt_failed: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecordModelRequestSpansResponse {
+    #[prost(oneof="record_model_request_spans_response::Outcome", tags="1, 2, 3")]
+    pub outcome: ::core::option::Option<record_model_request_spans_response::Outcome>,
+}
+/// Nested message and enum types in `RecordModelRequestSpansResponse`.
+pub mod record_model_request_spans_response {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Recorded(super::RecordModelRequestSpansRecorded),
+        #[prost(message, tag="2")]
+        Duplicate(super::RecordModelRequestSpansDuplicate),
+        #[prost(message, tag="3")]
+        Stale(super::RecordModelRequestSpansStale),
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecordModelRequestSpansRecorded {
+    #[prost(int32, tag="1")]
+    pub background_summary_failures: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecordModelRequestSpansDuplicate {
+    #[prost(int32, tag="1")]
+    pub background_summary_failures: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecordModelRequestSpansStale {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]

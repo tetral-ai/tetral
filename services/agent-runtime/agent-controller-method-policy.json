@@ -246,5 +246,29 @@
     "path": "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings",
     "timeoutMs": 3000,
     "kind": "fixed"
+  },
+  {
+    "method": "StoreSummary",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/StoreSummary",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "CommitCompaction",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CommitCompaction",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "VoidSummary",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/VoidSummary",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "RecordModelRequestSpans",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/RecordModelRequestSpans",
+    "timeoutMs": 3000,
+    "kind": "fixed"
   }
 ]

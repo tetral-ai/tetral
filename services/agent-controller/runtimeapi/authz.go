@@ -60,7 +60,11 @@ func isRuntimeMethod(method string) bool {
 		agentcontrollerv1.AgentControllerService_StoreThreadPrompt_FullMethodName,
 		agentcontrollerv1.AgentControllerService_AppendRuntimeNotification_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ReadDriveSettings_FullMethodName,
-		agentcontrollerv1.AgentControllerService_CheckRuntimeBindings_FullMethodName:
+		agentcontrollerv1.AgentControllerService_CheckRuntimeBindings_FullMethodName,
+		agentcontrollerv1.AgentControllerService_StoreSummary_FullMethodName,
+		agentcontrollerv1.AgentControllerService_CommitCompaction_FullMethodName,
+		agentcontrollerv1.AgentControllerService_VoidSummary_FullMethodName,
+		agentcontrollerv1.AgentControllerService_RecordModelRequestSpans_FullMethodName:
 		return true
 	default:
 		return false

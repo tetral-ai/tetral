@@ -25,6 +25,8 @@ type storedAgentConfig struct {
 	MCPServers  RawArray    `json:"mcp_servers"`
 	Metadata    StringMap   `json:"metadata"`
 	Multiagent  *Multiagent `json:"multiagent,omitempty"`
+
+	ContextWindowTokens *int64 `json:"context_window_tokens,omitempty"`
 }
 
 func storedAgentConfigFromAgentConfig(cfg AgentConfig) storedAgentConfig {
@@ -38,6 +40,8 @@ func storedAgentConfigFromAgentConfig(cfg AgentConfig) storedAgentConfig {
 		MCPServers:  cfg.MCPServers,
 		Metadata:    cfg.Metadata,
 		Multiagent:  cfg.Multiagent,
+
+		ContextWindowTokens: cfg.ContextWindowTokens,
 	}
 }
 

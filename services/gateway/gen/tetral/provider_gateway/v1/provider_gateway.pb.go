@@ -840,6 +840,182 @@ func (x *ProviderRequest) GetThreadVisibility() ProviderThreadVisibility {
 	return ProviderThreadVisibility_PROVIDER_THREAD_VISIBILITY_UNSPECIFIED
 }
 
+type DescribeModelLimitsRequest struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId         string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	SessionId           string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	SessionThreadId     string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
+	BindingId           string                 `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	BindingGeneration   int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
+	RuntimeBindingToken string                 `protobuf:"bytes,6,opt,name=runtime_binding_token,json=runtimeBindingToken,proto3" json:"runtime_binding_token,omitempty"`
+	RuntimeProcessId    string                 `protobuf:"bytes,7,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	RequestKind         ProviderRequestKind    `protobuf:"varint,8,opt,name=request_kind,json=requestKind,proto3,enum=tetral.provider_gateway.v1.ProviderRequestKind" json:"request_kind,omitempty"`
+	Model               *ModelRef              `protobuf:"bytes,9,opt,name=model,proto3" json:"model,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *DescribeModelLimitsRequest) Reset() {
+	*x = DescribeModelLimitsRequest{}
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DescribeModelLimitsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DescribeModelLimitsRequest) ProtoMessage() {}
+
+func (x *DescribeModelLimitsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DescribeModelLimitsRequest.ProtoReflect.Descriptor instead.
+func (*DescribeModelLimitsRequest) Descriptor() ([]byte, []int) {
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DescribeModelLimitsRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *DescribeModelLimitsRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *DescribeModelLimitsRequest) GetSessionThreadId() string {
+	if x != nil {
+		return x.SessionThreadId
+	}
+	return ""
+}
+
+func (x *DescribeModelLimitsRequest) GetBindingId() string {
+	if x != nil {
+		return x.BindingId
+	}
+	return ""
+}
+
+func (x *DescribeModelLimitsRequest) GetBindingGeneration() int64 {
+	if x != nil {
+		return x.BindingGeneration
+	}
+	return 0
+}
+
+func (x *DescribeModelLimitsRequest) GetRuntimeBindingToken() string {
+	if x != nil {
+		return x.RuntimeBindingToken
+	}
+	return ""
+}
+
+func (x *DescribeModelLimitsRequest) GetRuntimeProcessId() string {
+	if x != nil {
+		return x.RuntimeProcessId
+	}
+	return ""
+}
+
+func (x *DescribeModelLimitsRequest) GetRequestKind() ProviderRequestKind {
+	if x != nil {
+		return x.RequestKind
+	}
+	return ProviderRequestKind_PROVIDER_REQUEST_KIND_UNSPECIFIED
+}
+
+func (x *DescribeModelLimitsRequest) GetModel() *ModelRef {
+	if x != nil {
+		return x.Model
+	}
+	return nil
+}
+
+type DescribeModelLimitsResponse struct {
+	state                     protoimpl.MessageState `protogen:"open.v1"`
+	ContextWindowTokens       int64                  `protobuf:"varint,1,opt,name=context_window_tokens,json=contextWindowTokens,proto3" json:"context_window_tokens,omitempty"`
+	InputLimitTokens          *int64                 `protobuf:"varint,2,opt,name=input_limit_tokens,json=inputLimitTokens,proto3,oneof" json:"input_limit_tokens,omitempty"`
+	OutputTokenLimit          int64                  `protobuf:"varint,3,opt,name=output_token_limit,json=outputTokenLimit,proto3" json:"output_token_limit,omitempty"`
+	NativeContextWindowTokens int64                  `protobuf:"varint,4,opt,name=native_context_window_tokens,json=nativeContextWindowTokens,proto3" json:"native_context_window_tokens,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *DescribeModelLimitsResponse) Reset() {
+	*x = DescribeModelLimitsResponse{}
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DescribeModelLimitsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DescribeModelLimitsResponse) ProtoMessage() {}
+
+func (x *DescribeModelLimitsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DescribeModelLimitsResponse.ProtoReflect.Descriptor instead.
+func (*DescribeModelLimitsResponse) Descriptor() ([]byte, []int) {
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *DescribeModelLimitsResponse) GetContextWindowTokens() int64 {
+	if x != nil {
+		return x.ContextWindowTokens
+	}
+	return 0
+}
+
+func (x *DescribeModelLimitsResponse) GetInputLimitTokens() int64 {
+	if x != nil && x.InputLimitTokens != nil {
+		return *x.InputLimitTokens
+	}
+	return 0
+}
+
+func (x *DescribeModelLimitsResponse) GetOutputTokenLimit() int64 {
+	if x != nil {
+		return x.OutputTokenLimit
+	}
+	return 0
+}
+
+func (x *DescribeModelLimitsResponse) GetNativeContextWindowTokens() int64 {
+	if x != nil {
+		return x.NativeContextWindowTokens
+	}
+	return 0
+}
+
 type ModelRef struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId    string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
@@ -851,7 +1027,7 @@ type ModelRef struct {
 
 func (x *ModelRef) Reset() {
 	*x = ModelRef{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[1]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -863,7 +1039,7 @@ func (x *ModelRef) String() string {
 func (*ModelRef) ProtoMessage() {}
 
 func (x *ModelRef) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[1]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -876,7 +1052,7 @@ func (x *ModelRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelRef.ProtoReflect.Descriptor instead.
 func (*ModelRef) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{1}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ModelRef) GetProviderId() string {
@@ -911,7 +1087,7 @@ type SystemSegment struct {
 
 func (x *SystemSegment) Reset() {
 	*x = SystemSegment{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[2]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -923,7 +1099,7 @@ func (x *SystemSegment) String() string {
 func (*SystemSegment) ProtoMessage() {}
 
 func (x *SystemSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[2]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -936,7 +1112,7 @@ func (x *SystemSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemSegment.ProtoReflect.Descriptor instead.
 func (*SystemSegment) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{2}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SystemSegment) GetKind() SystemSegmentKind {
@@ -970,7 +1146,7 @@ type ProviderContextEntry struct {
 
 func (x *ProviderContextEntry) Reset() {
 	*x = ProviderContextEntry{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[3]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -982,7 +1158,7 @@ func (x *ProviderContextEntry) String() string {
 func (*ProviderContextEntry) ProtoMessage() {}
 
 func (x *ProviderContextEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[3]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -995,7 +1171,7 @@ func (x *ProviderContextEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderContextEntry.ProtoReflect.Descriptor instead.
 func (*ProviderContextEntry) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{3}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ProviderContextEntry) GetRole() ProviderContextRole {
@@ -1028,7 +1204,7 @@ type ProviderContextItem struct {
 
 func (x *ProviderContextItem) Reset() {
 	*x = ProviderContextItem{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[4]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1040,7 +1216,7 @@ func (x *ProviderContextItem) String() string {
 func (*ProviderContextItem) ProtoMessage() {}
 
 func (x *ProviderContextItem) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[4]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1053,7 +1229,7 @@ func (x *ProviderContextItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderContextItem.ProtoReflect.Descriptor instead.
 func (*ProviderContextItem) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{4}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ProviderContextItem) GetValue() isProviderContextItem_Value {
@@ -1152,7 +1328,7 @@ type ProviderMediaRef struct {
 
 func (x *ProviderMediaRef) Reset() {
 	*x = ProviderMediaRef{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[5]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1164,7 +1340,7 @@ func (x *ProviderMediaRef) String() string {
 func (*ProviderMediaRef) ProtoMessage() {}
 
 func (x *ProviderMediaRef) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[5]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1177,7 +1353,7 @@ func (x *ProviderMediaRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderMediaRef.ProtoReflect.Descriptor instead.
 func (*ProviderMediaRef) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{5}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ProviderMediaRef) GetAttachmentRef() string {
@@ -1203,7 +1379,7 @@ type ProviderContextText struct {
 
 func (x *ProviderContextText) Reset() {
 	*x = ProviderContextText{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[6]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1215,7 +1391,7 @@ func (x *ProviderContextText) String() string {
 func (*ProviderContextText) ProtoMessage() {}
 
 func (x *ProviderContextText) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[6]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1228,7 +1404,7 @@ func (x *ProviderContextText) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderContextText.ProtoReflect.Descriptor instead.
 func (*ProviderContextText) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{6}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ProviderContextText) GetText() string {
@@ -1248,7 +1424,7 @@ type ProviderContextReasoning struct {
 
 func (x *ProviderContextReasoning) Reset() {
 	*x = ProviderContextReasoning{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[7]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1260,7 +1436,7 @@ func (x *ProviderContextReasoning) String() string {
 func (*ProviderContextReasoning) ProtoMessage() {}
 
 func (x *ProviderContextReasoning) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[7]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1273,7 +1449,7 @@ func (x *ProviderContextReasoning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderContextReasoning.ProtoReflect.Descriptor instead.
 func (*ProviderContextReasoning) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{7}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ProviderContextReasoning) GetText() string {
@@ -1301,7 +1477,7 @@ type ProviderToolCall struct {
 
 func (x *ProviderToolCall) Reset() {
 	*x = ProviderToolCall{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[8]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1313,7 +1489,7 @@ func (x *ProviderToolCall) String() string {
 func (*ProviderToolCall) ProtoMessage() {}
 
 func (x *ProviderToolCall) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[8]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1326,7 +1502,7 @@ func (x *ProviderToolCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderToolCall.ProtoReflect.Descriptor instead.
 func (*ProviderToolCall) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{8}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ProviderToolCall) GetModelToolCallId() string {
@@ -1362,7 +1538,7 @@ type ProviderToolResult struct {
 
 func (x *ProviderToolResult) Reset() {
 	*x = ProviderToolResult{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[9]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1374,7 +1550,7 @@ func (x *ProviderToolResult) String() string {
 func (*ProviderToolResult) ProtoMessage() {}
 
 func (x *ProviderToolResult) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[9]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1387,7 +1563,7 @@ func (x *ProviderToolResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderToolResult.ProtoReflect.Descriptor instead.
 func (*ProviderToolResult) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{9}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ProviderToolResult) GetModelToolCallId() string {
@@ -1431,7 +1607,7 @@ type ProviderToolResultPart struct {
 
 func (x *ProviderToolResultPart) Reset() {
 	*x = ProviderToolResultPart{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[10]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1443,7 +1619,7 @@ func (x *ProviderToolResultPart) String() string {
 func (*ProviderToolResultPart) ProtoMessage() {}
 
 func (x *ProviderToolResultPart) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[10]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1456,7 +1632,7 @@ func (x *ProviderToolResultPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderToolResultPart.ProtoReflect.Descriptor instead.
 func (*ProviderToolResultPart) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{10}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ProviderToolResultPart) GetValue() isProviderToolResultPart_Value {
@@ -1511,7 +1687,7 @@ type RuntimeToolDefinition struct {
 
 func (x *RuntimeToolDefinition) Reset() {
 	*x = RuntimeToolDefinition{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[11]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1523,7 +1699,7 @@ func (x *RuntimeToolDefinition) String() string {
 func (*RuntimeToolDefinition) ProtoMessage() {}
 
 func (x *RuntimeToolDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[11]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1536,7 +1712,7 @@ func (x *RuntimeToolDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeToolDefinition.ProtoReflect.Descriptor instead.
 func (*RuntimeToolDefinition) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{11}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RuntimeToolDefinition) GetName() string {
@@ -1570,7 +1746,7 @@ type RuntimeFunctionToolDefinition struct {
 
 func (x *RuntimeFunctionToolDefinition) Reset() {
 	*x = RuntimeFunctionToolDefinition{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[12]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1582,7 +1758,7 @@ func (x *RuntimeFunctionToolDefinition) String() string {
 func (*RuntimeFunctionToolDefinition) ProtoMessage() {}
 
 func (x *RuntimeFunctionToolDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[12]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1595,7 +1771,7 @@ func (x *RuntimeFunctionToolDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeFunctionToolDefinition.ProtoReflect.Descriptor instead.
 func (*RuntimeFunctionToolDefinition) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{12}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RuntimeFunctionToolDefinition) GetInputSchemaJson() string {
@@ -1622,7 +1798,7 @@ type ProviderRequestLimits struct {
 
 func (x *ProviderRequestLimits) Reset() {
 	*x = ProviderRequestLimits{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[13]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1634,7 +1810,7 @@ func (x *ProviderRequestLimits) String() string {
 func (*ProviderRequestLimits) ProtoMessage() {}
 
 func (x *ProviderRequestLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[13]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1647,7 +1823,7 @@ func (x *ProviderRequestLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderRequestLimits.ProtoReflect.Descriptor instead.
 func (*ProviderRequestLimits) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{13}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ProviderRequestLimits) GetMaxOutputTokens() int32 {
@@ -1683,7 +1859,7 @@ type ProviderStreamEvent struct {
 
 func (x *ProviderStreamEvent) Reset() {
 	*x = ProviderStreamEvent{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[14]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1695,7 +1871,7 @@ func (x *ProviderStreamEvent) String() string {
 func (*ProviderStreamEvent) ProtoMessage() {}
 
 func (x *ProviderStreamEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[14]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1708,7 +1884,7 @@ func (x *ProviderStreamEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderStreamEvent.ProtoReflect.Descriptor instead.
 func (*ProviderStreamEvent) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{14}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ProviderStreamEvent) GetType() ProviderStreamEventType {
@@ -1836,7 +2012,7 @@ type ProviderThinkingStartedPayload struct {
 
 func (x *ProviderThinkingStartedPayload) Reset() {
 	*x = ProviderThinkingStartedPayload{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[15]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1848,7 +2024,7 @@ func (x *ProviderThinkingStartedPayload) String() string {
 func (*ProviderThinkingStartedPayload) ProtoMessage() {}
 
 func (x *ProviderThinkingStartedPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[15]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1861,7 +2037,7 @@ func (x *ProviderThinkingStartedPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderThinkingStartedPayload.ProtoReflect.Descriptor instead.
 func (*ProviderThinkingStartedPayload) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{15}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ProviderThinkingStartedPayload) GetProviderPartId() string {
@@ -1889,7 +2065,7 @@ type ProviderTextCompletePayload struct {
 
 func (x *ProviderTextCompletePayload) Reset() {
 	*x = ProviderTextCompletePayload{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[16]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1901,7 +2077,7 @@ func (x *ProviderTextCompletePayload) String() string {
 func (*ProviderTextCompletePayload) ProtoMessage() {}
 
 func (x *ProviderTextCompletePayload) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[16]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1914,7 +2090,7 @@ func (x *ProviderTextCompletePayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderTextCompletePayload.ProtoReflect.Descriptor instead.
 func (*ProviderTextCompletePayload) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{16}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ProviderTextCompletePayload) GetProviderPartId() string {
@@ -1950,7 +2126,7 @@ type ProviderReasoningCompletePayload struct {
 
 func (x *ProviderReasoningCompletePayload) Reset() {
 	*x = ProviderReasoningCompletePayload{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[17]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1962,7 +2138,7 @@ func (x *ProviderReasoningCompletePayload) String() string {
 func (*ProviderReasoningCompletePayload) ProtoMessage() {}
 
 func (x *ProviderReasoningCompletePayload) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[17]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1975,7 +2151,7 @@ func (x *ProviderReasoningCompletePayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderReasoningCompletePayload.ProtoReflect.Descriptor instead.
 func (*ProviderReasoningCompletePayload) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{17}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ProviderReasoningCompletePayload) GetProviderPartId() string {
@@ -2018,7 +2194,7 @@ type ProviderToolCallCompletePayload struct {
 
 func (x *ProviderToolCallCompletePayload) Reset() {
 	*x = ProviderToolCallCompletePayload{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[18]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2030,7 +2206,7 @@ func (x *ProviderToolCallCompletePayload) String() string {
 func (*ProviderToolCallCompletePayload) ProtoMessage() {}
 
 func (x *ProviderToolCallCompletePayload) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[18]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2043,7 +2219,7 @@ func (x *ProviderToolCallCompletePayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderToolCallCompletePayload.ProtoReflect.Descriptor instead.
 func (*ProviderToolCallCompletePayload) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{18}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ProviderToolCallCompletePayload) GetModelToolCallId() string {
@@ -2090,7 +2266,7 @@ type RequestUsage struct {
 
 func (x *RequestUsage) Reset() {
 	*x = RequestUsage{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[19]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2102,7 +2278,7 @@ func (x *RequestUsage) String() string {
 func (*RequestUsage) ProtoMessage() {}
 
 func (x *RequestUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[19]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2115,7 +2291,7 @@ func (x *RequestUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestUsage.ProtoReflect.Descriptor instead.
 func (*RequestUsage) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{19}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RequestUsage) GetInputTotalTokens() int64 {
@@ -2188,7 +2364,7 @@ type ProviderFinishPayload struct {
 
 func (x *ProviderFinishPayload) Reset() {
 	*x = ProviderFinishPayload{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[20]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2200,7 +2376,7 @@ func (x *ProviderFinishPayload) String() string {
 func (*ProviderFinishPayload) ProtoMessage() {}
 
 func (x *ProviderFinishPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[20]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2213,7 +2389,7 @@ func (x *ProviderFinishPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderFinishPayload.ProtoReflect.Descriptor instead.
 func (*ProviderFinishPayload) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{20}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ProviderFinishPayload) GetReason() ProviderFinishReason {
@@ -2272,7 +2448,7 @@ type ProviderError struct {
 
 func (x *ProviderError) Reset() {
 	*x = ProviderError{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[21]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2284,7 +2460,7 @@ func (x *ProviderError) String() string {
 func (*ProviderError) ProtoMessage() {}
 
 func (x *ProviderError) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[21]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2297,7 +2473,7 @@ func (x *ProviderError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderError.ProtoReflect.Descriptor instead.
 func (*ProviderError) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{21}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ProviderError) GetCode() string {
@@ -2352,7 +2528,7 @@ type ProviderErrorPayload struct {
 
 func (x *ProviderErrorPayload) Reset() {
 	*x = ProviderErrorPayload{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[22]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2364,7 +2540,7 @@ func (x *ProviderErrorPayload) String() string {
 func (*ProviderErrorPayload) ProtoMessage() {}
 
 func (x *ProviderErrorPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[22]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2377,7 +2553,7 @@ func (x *ProviderErrorPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderErrorPayload.ProtoReflect.Descriptor instead.
 func (*ProviderErrorPayload) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{22}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ProviderErrorPayload) GetError() *ProviderError {
@@ -2410,7 +2586,7 @@ type RunMcpToolRequest struct {
 
 func (x *RunMcpToolRequest) Reset() {
 	*x = RunMcpToolRequest{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[23]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2422,7 +2598,7 @@ func (x *RunMcpToolRequest) String() string {
 func (*RunMcpToolRequest) ProtoMessage() {}
 
 func (x *RunMcpToolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[23]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2435,7 +2611,7 @@ func (x *RunMcpToolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMcpToolRequest.ProtoReflect.Descriptor instead.
 func (*RunMcpToolRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{23}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *RunMcpToolRequest) GetWorkspaceId() string {
@@ -2507,7 +2683,7 @@ type RunMcpToolResponse struct {
 
 func (x *RunMcpToolResponse) Reset() {
 	*x = RunMcpToolResponse{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[24]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2519,7 +2695,7 @@ func (x *RunMcpToolResponse) String() string {
 func (*RunMcpToolResponse) ProtoMessage() {}
 
 func (x *RunMcpToolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[24]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2532,7 +2708,7 @@ func (x *RunMcpToolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMcpToolResponse.ProtoReflect.Descriptor instead.
 func (*RunMcpToolResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{24}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RunMcpToolResponse) GetStatus() RunMcpToolStatus {
@@ -2582,7 +2758,7 @@ type McpAttachmentRef struct {
 
 func (x *McpAttachmentRef) Reset() {
 	*x = McpAttachmentRef{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[25]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2594,7 +2770,7 @@ func (x *McpAttachmentRef) String() string {
 func (*McpAttachmentRef) ProtoMessage() {}
 
 func (x *McpAttachmentRef) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[25]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2607,7 +2783,7 @@ func (x *McpAttachmentRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpAttachmentRef.ProtoReflect.Descriptor instead.
 func (*McpAttachmentRef) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{25}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *McpAttachmentRef) GetAttachmentRef() string {
@@ -2649,7 +2825,7 @@ type ListMcpToolsRequest struct {
 
 func (x *ListMcpToolsRequest) Reset() {
 	*x = ListMcpToolsRequest{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[26]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2661,7 +2837,7 @@ func (x *ListMcpToolsRequest) String() string {
 func (*ListMcpToolsRequest) ProtoMessage() {}
 
 func (x *ListMcpToolsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[26]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2674,7 +2850,7 @@ func (x *ListMcpToolsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMcpToolsRequest.ProtoReflect.Descriptor instead.
 func (*ListMcpToolsRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{26}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListMcpToolsRequest) GetWorkspaceId() string {
@@ -2709,7 +2885,7 @@ type ListMcpToolsResponse struct {
 
 func (x *ListMcpToolsResponse) Reset() {
 	*x = ListMcpToolsResponse{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[27]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2721,7 +2897,7 @@ func (x *ListMcpToolsResponse) String() string {
 func (*ListMcpToolsResponse) ProtoMessage() {}
 
 func (x *ListMcpToolsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[27]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2734,7 +2910,7 @@ func (x *ListMcpToolsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMcpToolsResponse.ProtoReflect.Descriptor instead.
 func (*ListMcpToolsResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{27}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListMcpToolsResponse) GetTools() []*McpToolDefinition {
@@ -2769,7 +2945,7 @@ type McpToolDefinition struct {
 
 func (x *McpToolDefinition) Reset() {
 	*x = McpToolDefinition{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[28]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2781,7 +2957,7 @@ func (x *McpToolDefinition) String() string {
 func (*McpToolDefinition) ProtoMessage() {}
 
 func (x *McpToolDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[28]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2794,7 +2970,7 @@ func (x *McpToolDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpToolDefinition.ProtoReflect.Descriptor instead.
 func (*McpToolDefinition) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{28}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *McpToolDefinition) GetName() string {
@@ -2828,7 +3004,7 @@ type McpOmittedTool struct {
 
 func (x *McpOmittedTool) Reset() {
 	*x = McpOmittedTool{}
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2840,7 +3016,7 @@ func (x *McpOmittedTool) String() string {
 func (*McpOmittedTool) ProtoMessage() {}
 
 func (x *McpOmittedTool) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[29]
+	mi := &file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2853,7 +3029,7 @@ func (x *McpOmittedTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpOmittedTool.ProtoReflect.Descriptor instead.
 func (*McpOmittedTool) Descriptor() ([]byte, []int) {
-	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{29}
+	return file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *McpOmittedTool) GetName() string {
@@ -2901,7 +3077,25 @@ const file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc = "" +
 	"\vthread_role\x18\x15 \x01(\x0e2..tetral.provider_gateway.v1.ProviderThreadRoleR\n" +
 	"threadRole\x12a\n" +
 	"\x11thread_visibility\x18\x16 \x01(\x0e24.tetral.provider_gateway.v1.ProviderThreadVisibilityR\x10threadVisibilityB\x15\n" +
-	"\x13_output_schema_jsonJ\x04\b\a\x10\bJ\x04\b\x0f\x10\x10R\x10parent_thread_idR\vattachments\"`\n" +
+	"\x13_output_schema_jsonJ\x04\b\a\x10\bJ\x04\b\x0f\x10\x10R\x10parent_thread_idR\vattachments\"\xca\x03\n" +
+	"\x1aDescribeModelLimitsRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12*\n" +
+	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
+	"\n" +
+	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x122\n" +
+	"\x15runtime_binding_token\x18\x06 \x01(\tR\x13runtimeBindingToken\x12,\n" +
+	"\x12runtime_process_id\x18\a \x01(\tR\x10runtimeProcessId\x12R\n" +
+	"\frequest_kind\x18\b \x01(\x0e2/.tetral.provider_gateway.v1.ProviderRequestKindR\vrequestKind\x12:\n" +
+	"\x05model\x18\t \x01(\v2$.tetral.provider_gateway.v1.ModelRefR\x05model\"\x8a\x02\n" +
+	"\x1bDescribeModelLimitsResponse\x122\n" +
+	"\x15context_window_tokens\x18\x01 \x01(\x03R\x13contextWindowTokens\x121\n" +
+	"\x12input_limit_tokens\x18\x02 \x01(\x03H\x00R\x10inputLimitTokens\x88\x01\x01\x12,\n" +
+	"\x12output_token_limit\x18\x03 \x01(\x03R\x10outputTokenLimit\x12?\n" +
+	"\x1cnative_context_window_tokens\x18\x04 \x01(\x03R\x19nativeContextWindowTokensB\x15\n" +
+	"\x13_input_limit_tokens\"`\n" +
 	"\bModelRef\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x19\n" +
@@ -3143,9 +3337,10 @@ const file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc = "" +
 	"\x1cMCP_RETRY_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19MCP_RETRY_STATUS_RETRYING\x10\x01\x12\x1e\n" +
 	"\x1aMCP_RETRY_STATUS_EXHAUSTED\x10\x02\x12\x1d\n" +
-	"\x19MCP_RETRY_STATUS_TERMINAL\x10\x032\x91\x01\n" +
+	"\x19MCP_RETRY_STATUS_TERMINAL\x10\x032\x9a\x02\n" +
 	"\x16ProviderGatewayService\x12w\n" +
-	"\x15StreamProviderRequest\x12+.tetral.provider_gateway.v1.ProviderRequest\x1a/.tetral.provider_gateway.v1.ProviderStreamEvent0\x012\xf5\x01\n" +
+	"\x15StreamProviderRequest\x12+.tetral.provider_gateway.v1.ProviderRequest\x1a/.tetral.provider_gateway.v1.ProviderStreamEvent0\x01\x12\x86\x01\n" +
+	"\x13DescribeModelLimits\x126.tetral.provider_gateway.v1.DescribeModelLimitsRequest\x1a7.tetral.provider_gateway.v1.DescribeModelLimitsResponse2\xf5\x01\n" +
 	"\x13McpConnectorService\x12k\n" +
 	"\n" +
 	"RunMcpTool\x12-.tetral.provider_gateway.v1.RunMcpToolRequest\x1a..tetral.provider_gateway.v1.RunMcpToolResponse\x12q\n" +
@@ -3164,7 +3359,7 @@ func file_tetral_provider_gateway_v1_provider_gateway_proto_rawDescGZIP() []byte
 }
 
 var file_tetral_provider_gateway_v1_provider_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_tetral_provider_gateway_v1_provider_gateway_proto_goTypes = []any{
 	(ProviderRequestKind)(0),                 // 0: tetral.provider_gateway.v1.ProviderRequestKind
 	(SystemSegmentKind)(0),                   // 1: tetral.provider_gateway.v1.SystemSegmentKind
@@ -3178,84 +3373,90 @@ var file_tetral_provider_gateway_v1_provider_gateway_proto_goTypes = []any{
 	(McpErrorKind)(0),                        // 9: tetral.provider_gateway.v1.McpErrorKind
 	(McpRetryStatus)(0),                      // 10: tetral.provider_gateway.v1.McpRetryStatus
 	(*ProviderRequest)(nil),                  // 11: tetral.provider_gateway.v1.ProviderRequest
-	(*ModelRef)(nil),                         // 12: tetral.provider_gateway.v1.ModelRef
-	(*SystemSegment)(nil),                    // 13: tetral.provider_gateway.v1.SystemSegment
-	(*ProviderContextEntry)(nil),             // 14: tetral.provider_gateway.v1.ProviderContextEntry
-	(*ProviderContextItem)(nil),              // 15: tetral.provider_gateway.v1.ProviderContextItem
-	(*ProviderMediaRef)(nil),                 // 16: tetral.provider_gateway.v1.ProviderMediaRef
-	(*ProviderContextText)(nil),              // 17: tetral.provider_gateway.v1.ProviderContextText
-	(*ProviderContextReasoning)(nil),         // 18: tetral.provider_gateway.v1.ProviderContextReasoning
-	(*ProviderToolCall)(nil),                 // 19: tetral.provider_gateway.v1.ProviderToolCall
-	(*ProviderToolResult)(nil),               // 20: tetral.provider_gateway.v1.ProviderToolResult
-	(*ProviderToolResultPart)(nil),           // 21: tetral.provider_gateway.v1.ProviderToolResultPart
-	(*RuntimeToolDefinition)(nil),            // 22: tetral.provider_gateway.v1.RuntimeToolDefinition
-	(*RuntimeFunctionToolDefinition)(nil),    // 23: tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
-	(*ProviderRequestLimits)(nil),            // 24: tetral.provider_gateway.v1.ProviderRequestLimits
-	(*ProviderStreamEvent)(nil),              // 25: tetral.provider_gateway.v1.ProviderStreamEvent
-	(*ProviderThinkingStartedPayload)(nil),   // 26: tetral.provider_gateway.v1.ProviderThinkingStartedPayload
-	(*ProviderTextCompletePayload)(nil),      // 27: tetral.provider_gateway.v1.ProviderTextCompletePayload
-	(*ProviderReasoningCompletePayload)(nil), // 28: tetral.provider_gateway.v1.ProviderReasoningCompletePayload
-	(*ProviderToolCallCompletePayload)(nil),  // 29: tetral.provider_gateway.v1.ProviderToolCallCompletePayload
-	(*RequestUsage)(nil),                     // 30: tetral.provider_gateway.v1.RequestUsage
-	(*ProviderFinishPayload)(nil),            // 31: tetral.provider_gateway.v1.ProviderFinishPayload
-	(*ProviderError)(nil),                    // 32: tetral.provider_gateway.v1.ProviderError
-	(*ProviderErrorPayload)(nil),             // 33: tetral.provider_gateway.v1.ProviderErrorPayload
-	(*RunMcpToolRequest)(nil),                // 34: tetral.provider_gateway.v1.RunMcpToolRequest
-	(*RunMcpToolResponse)(nil),               // 35: tetral.provider_gateway.v1.RunMcpToolResponse
-	(*McpAttachmentRef)(nil),                 // 36: tetral.provider_gateway.v1.McpAttachmentRef
-	(*ListMcpToolsRequest)(nil),              // 37: tetral.provider_gateway.v1.ListMcpToolsRequest
-	(*ListMcpToolsResponse)(nil),             // 38: tetral.provider_gateway.v1.ListMcpToolsResponse
-	(*McpToolDefinition)(nil),                // 39: tetral.provider_gateway.v1.McpToolDefinition
-	(*McpOmittedTool)(nil),                   // 40: tetral.provider_gateway.v1.McpOmittedTool
+	(*DescribeModelLimitsRequest)(nil),       // 12: tetral.provider_gateway.v1.DescribeModelLimitsRequest
+	(*DescribeModelLimitsResponse)(nil),      // 13: tetral.provider_gateway.v1.DescribeModelLimitsResponse
+	(*ModelRef)(nil),                         // 14: tetral.provider_gateway.v1.ModelRef
+	(*SystemSegment)(nil),                    // 15: tetral.provider_gateway.v1.SystemSegment
+	(*ProviderContextEntry)(nil),             // 16: tetral.provider_gateway.v1.ProviderContextEntry
+	(*ProviderContextItem)(nil),              // 17: tetral.provider_gateway.v1.ProviderContextItem
+	(*ProviderMediaRef)(nil),                 // 18: tetral.provider_gateway.v1.ProviderMediaRef
+	(*ProviderContextText)(nil),              // 19: tetral.provider_gateway.v1.ProviderContextText
+	(*ProviderContextReasoning)(nil),         // 20: tetral.provider_gateway.v1.ProviderContextReasoning
+	(*ProviderToolCall)(nil),                 // 21: tetral.provider_gateway.v1.ProviderToolCall
+	(*ProviderToolResult)(nil),               // 22: tetral.provider_gateway.v1.ProviderToolResult
+	(*ProviderToolResultPart)(nil),           // 23: tetral.provider_gateway.v1.ProviderToolResultPart
+	(*RuntimeToolDefinition)(nil),            // 24: tetral.provider_gateway.v1.RuntimeToolDefinition
+	(*RuntimeFunctionToolDefinition)(nil),    // 25: tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
+	(*ProviderRequestLimits)(nil),            // 26: tetral.provider_gateway.v1.ProviderRequestLimits
+	(*ProviderStreamEvent)(nil),              // 27: tetral.provider_gateway.v1.ProviderStreamEvent
+	(*ProviderThinkingStartedPayload)(nil),   // 28: tetral.provider_gateway.v1.ProviderThinkingStartedPayload
+	(*ProviderTextCompletePayload)(nil),      // 29: tetral.provider_gateway.v1.ProviderTextCompletePayload
+	(*ProviderReasoningCompletePayload)(nil), // 30: tetral.provider_gateway.v1.ProviderReasoningCompletePayload
+	(*ProviderToolCallCompletePayload)(nil),  // 31: tetral.provider_gateway.v1.ProviderToolCallCompletePayload
+	(*RequestUsage)(nil),                     // 32: tetral.provider_gateway.v1.RequestUsage
+	(*ProviderFinishPayload)(nil),            // 33: tetral.provider_gateway.v1.ProviderFinishPayload
+	(*ProviderError)(nil),                    // 34: tetral.provider_gateway.v1.ProviderError
+	(*ProviderErrorPayload)(nil),             // 35: tetral.provider_gateway.v1.ProviderErrorPayload
+	(*RunMcpToolRequest)(nil),                // 36: tetral.provider_gateway.v1.RunMcpToolRequest
+	(*RunMcpToolResponse)(nil),               // 37: tetral.provider_gateway.v1.RunMcpToolResponse
+	(*McpAttachmentRef)(nil),                 // 38: tetral.provider_gateway.v1.McpAttachmentRef
+	(*ListMcpToolsRequest)(nil),              // 39: tetral.provider_gateway.v1.ListMcpToolsRequest
+	(*ListMcpToolsResponse)(nil),             // 40: tetral.provider_gateway.v1.ListMcpToolsResponse
+	(*McpToolDefinition)(nil),                // 41: tetral.provider_gateway.v1.McpToolDefinition
+	(*McpOmittedTool)(nil),                   // 42: tetral.provider_gateway.v1.McpOmittedTool
 }
 var file_tetral_provider_gateway_v1_provider_gateway_proto_depIdxs = []int32{
 	0,  // 0: tetral.provider_gateway.v1.ProviderRequest.request_kind:type_name -> tetral.provider_gateway.v1.ProviderRequestKind
-	12, // 1: tetral.provider_gateway.v1.ProviderRequest.model:type_name -> tetral.provider_gateway.v1.ModelRef
-	13, // 2: tetral.provider_gateway.v1.ProviderRequest.system:type_name -> tetral.provider_gateway.v1.SystemSegment
-	14, // 3: tetral.provider_gateway.v1.ProviderRequest.context:type_name -> tetral.provider_gateway.v1.ProviderContextEntry
-	22, // 4: tetral.provider_gateway.v1.ProviderRequest.tools:type_name -> tetral.provider_gateway.v1.RuntimeToolDefinition
-	24, // 5: tetral.provider_gateway.v1.ProviderRequest.limits:type_name -> tetral.provider_gateway.v1.ProviderRequestLimits
+	14, // 1: tetral.provider_gateway.v1.ProviderRequest.model:type_name -> tetral.provider_gateway.v1.ModelRef
+	15, // 2: tetral.provider_gateway.v1.ProviderRequest.system:type_name -> tetral.provider_gateway.v1.SystemSegment
+	16, // 3: tetral.provider_gateway.v1.ProviderRequest.context:type_name -> tetral.provider_gateway.v1.ProviderContextEntry
+	24, // 4: tetral.provider_gateway.v1.ProviderRequest.tools:type_name -> tetral.provider_gateway.v1.RuntimeToolDefinition
+	26, // 5: tetral.provider_gateway.v1.ProviderRequest.limits:type_name -> tetral.provider_gateway.v1.ProviderRequestLimits
 	5,  // 6: tetral.provider_gateway.v1.ProviderRequest.thread_role:type_name -> tetral.provider_gateway.v1.ProviderThreadRole
 	6,  // 7: tetral.provider_gateway.v1.ProviderRequest.thread_visibility:type_name -> tetral.provider_gateway.v1.ProviderThreadVisibility
-	1,  // 8: tetral.provider_gateway.v1.SystemSegment.kind:type_name -> tetral.provider_gateway.v1.SystemSegmentKind
-	2,  // 9: tetral.provider_gateway.v1.SystemSegment.cache_hint:type_name -> tetral.provider_gateway.v1.SystemCacheHint
-	3,  // 10: tetral.provider_gateway.v1.ProviderContextEntry.role:type_name -> tetral.provider_gateway.v1.ProviderContextRole
-	15, // 11: tetral.provider_gateway.v1.ProviderContextEntry.content:type_name -> tetral.provider_gateway.v1.ProviderContextItem
-	17, // 12: tetral.provider_gateway.v1.ProviderContextItem.text:type_name -> tetral.provider_gateway.v1.ProviderContextText
-	18, // 13: tetral.provider_gateway.v1.ProviderContextItem.reasoning:type_name -> tetral.provider_gateway.v1.ProviderContextReasoning
-	19, // 14: tetral.provider_gateway.v1.ProviderContextItem.tool_call:type_name -> tetral.provider_gateway.v1.ProviderToolCall
-	20, // 15: tetral.provider_gateway.v1.ProviderContextItem.tool_result:type_name -> tetral.provider_gateway.v1.ProviderToolResult
-	16, // 16: tetral.provider_gateway.v1.ProviderContextItem.media:type_name -> tetral.provider_gateway.v1.ProviderMediaRef
-	21, // 17: tetral.provider_gateway.v1.ProviderToolResult.parts:type_name -> tetral.provider_gateway.v1.ProviderToolResultPart
-	16, // 18: tetral.provider_gateway.v1.ProviderToolResultPart.media:type_name -> tetral.provider_gateway.v1.ProviderMediaRef
-	23, // 19: tetral.provider_gateway.v1.RuntimeToolDefinition.function:type_name -> tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
-	4,  // 20: tetral.provider_gateway.v1.ProviderStreamEvent.type:type_name -> tetral.provider_gateway.v1.ProviderStreamEventType
-	26, // 21: tetral.provider_gateway.v1.ProviderStreamEvent.thinking_started:type_name -> tetral.provider_gateway.v1.ProviderThinkingStartedPayload
-	27, // 22: tetral.provider_gateway.v1.ProviderStreamEvent.text_complete:type_name -> tetral.provider_gateway.v1.ProviderTextCompletePayload
-	28, // 23: tetral.provider_gateway.v1.ProviderStreamEvent.reasoning_complete:type_name -> tetral.provider_gateway.v1.ProviderReasoningCompletePayload
-	29, // 24: tetral.provider_gateway.v1.ProviderStreamEvent.tool_call_complete:type_name -> tetral.provider_gateway.v1.ProviderToolCallCompletePayload
-	31, // 25: tetral.provider_gateway.v1.ProviderStreamEvent.finish:type_name -> tetral.provider_gateway.v1.ProviderFinishPayload
-	33, // 26: tetral.provider_gateway.v1.ProviderStreamEvent.provider_error:type_name -> tetral.provider_gateway.v1.ProviderErrorPayload
-	7,  // 27: tetral.provider_gateway.v1.ProviderFinishPayload.reason:type_name -> tetral.provider_gateway.v1.ProviderFinishReason
-	30, // 28: tetral.provider_gateway.v1.ProviderFinishPayload.usage:type_name -> tetral.provider_gateway.v1.RequestUsage
-	32, // 29: tetral.provider_gateway.v1.ProviderErrorPayload.error:type_name -> tetral.provider_gateway.v1.ProviderError
-	8,  // 30: tetral.provider_gateway.v1.RunMcpToolResponse.status:type_name -> tetral.provider_gateway.v1.RunMcpToolStatus
-	36, // 31: tetral.provider_gateway.v1.RunMcpToolResponse.attachments:type_name -> tetral.provider_gateway.v1.McpAttachmentRef
-	9,  // 32: tetral.provider_gateway.v1.RunMcpToolResponse.error_kind:type_name -> tetral.provider_gateway.v1.McpErrorKind
-	10, // 33: tetral.provider_gateway.v1.RunMcpToolResponse.retry_status:type_name -> tetral.provider_gateway.v1.McpRetryStatus
-	39, // 34: tetral.provider_gateway.v1.ListMcpToolsResponse.tools:type_name -> tetral.provider_gateway.v1.McpToolDefinition
-	40, // 35: tetral.provider_gateway.v1.ListMcpToolsResponse.omitted_tools:type_name -> tetral.provider_gateway.v1.McpOmittedTool
-	11, // 36: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:input_type -> tetral.provider_gateway.v1.ProviderRequest
-	34, // 37: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:input_type -> tetral.provider_gateway.v1.RunMcpToolRequest
-	37, // 38: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:input_type -> tetral.provider_gateway.v1.ListMcpToolsRequest
-	25, // 39: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:output_type -> tetral.provider_gateway.v1.ProviderStreamEvent
-	35, // 40: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:output_type -> tetral.provider_gateway.v1.RunMcpToolResponse
-	38, // 41: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:output_type -> tetral.provider_gateway.v1.ListMcpToolsResponse
-	39, // [39:42] is the sub-list for method output_type
-	36, // [36:39] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	0,  // 8: tetral.provider_gateway.v1.DescribeModelLimitsRequest.request_kind:type_name -> tetral.provider_gateway.v1.ProviderRequestKind
+	14, // 9: tetral.provider_gateway.v1.DescribeModelLimitsRequest.model:type_name -> tetral.provider_gateway.v1.ModelRef
+	1,  // 10: tetral.provider_gateway.v1.SystemSegment.kind:type_name -> tetral.provider_gateway.v1.SystemSegmentKind
+	2,  // 11: tetral.provider_gateway.v1.SystemSegment.cache_hint:type_name -> tetral.provider_gateway.v1.SystemCacheHint
+	3,  // 12: tetral.provider_gateway.v1.ProviderContextEntry.role:type_name -> tetral.provider_gateway.v1.ProviderContextRole
+	17, // 13: tetral.provider_gateway.v1.ProviderContextEntry.content:type_name -> tetral.provider_gateway.v1.ProviderContextItem
+	19, // 14: tetral.provider_gateway.v1.ProviderContextItem.text:type_name -> tetral.provider_gateway.v1.ProviderContextText
+	20, // 15: tetral.provider_gateway.v1.ProviderContextItem.reasoning:type_name -> tetral.provider_gateway.v1.ProviderContextReasoning
+	21, // 16: tetral.provider_gateway.v1.ProviderContextItem.tool_call:type_name -> tetral.provider_gateway.v1.ProviderToolCall
+	22, // 17: tetral.provider_gateway.v1.ProviderContextItem.tool_result:type_name -> tetral.provider_gateway.v1.ProviderToolResult
+	18, // 18: tetral.provider_gateway.v1.ProviderContextItem.media:type_name -> tetral.provider_gateway.v1.ProviderMediaRef
+	23, // 19: tetral.provider_gateway.v1.ProviderToolResult.parts:type_name -> tetral.provider_gateway.v1.ProviderToolResultPart
+	18, // 20: tetral.provider_gateway.v1.ProviderToolResultPart.media:type_name -> tetral.provider_gateway.v1.ProviderMediaRef
+	25, // 21: tetral.provider_gateway.v1.RuntimeToolDefinition.function:type_name -> tetral.provider_gateway.v1.RuntimeFunctionToolDefinition
+	4,  // 22: tetral.provider_gateway.v1.ProviderStreamEvent.type:type_name -> tetral.provider_gateway.v1.ProviderStreamEventType
+	28, // 23: tetral.provider_gateway.v1.ProviderStreamEvent.thinking_started:type_name -> tetral.provider_gateway.v1.ProviderThinkingStartedPayload
+	29, // 24: tetral.provider_gateway.v1.ProviderStreamEvent.text_complete:type_name -> tetral.provider_gateway.v1.ProviderTextCompletePayload
+	30, // 25: tetral.provider_gateway.v1.ProviderStreamEvent.reasoning_complete:type_name -> tetral.provider_gateway.v1.ProviderReasoningCompletePayload
+	31, // 26: tetral.provider_gateway.v1.ProviderStreamEvent.tool_call_complete:type_name -> tetral.provider_gateway.v1.ProviderToolCallCompletePayload
+	33, // 27: tetral.provider_gateway.v1.ProviderStreamEvent.finish:type_name -> tetral.provider_gateway.v1.ProviderFinishPayload
+	35, // 28: tetral.provider_gateway.v1.ProviderStreamEvent.provider_error:type_name -> tetral.provider_gateway.v1.ProviderErrorPayload
+	7,  // 29: tetral.provider_gateway.v1.ProviderFinishPayload.reason:type_name -> tetral.provider_gateway.v1.ProviderFinishReason
+	32, // 30: tetral.provider_gateway.v1.ProviderFinishPayload.usage:type_name -> tetral.provider_gateway.v1.RequestUsage
+	34, // 31: tetral.provider_gateway.v1.ProviderErrorPayload.error:type_name -> tetral.provider_gateway.v1.ProviderError
+	8,  // 32: tetral.provider_gateway.v1.RunMcpToolResponse.status:type_name -> tetral.provider_gateway.v1.RunMcpToolStatus
+	38, // 33: tetral.provider_gateway.v1.RunMcpToolResponse.attachments:type_name -> tetral.provider_gateway.v1.McpAttachmentRef
+	9,  // 34: tetral.provider_gateway.v1.RunMcpToolResponse.error_kind:type_name -> tetral.provider_gateway.v1.McpErrorKind
+	10, // 35: tetral.provider_gateway.v1.RunMcpToolResponse.retry_status:type_name -> tetral.provider_gateway.v1.McpRetryStatus
+	41, // 36: tetral.provider_gateway.v1.ListMcpToolsResponse.tools:type_name -> tetral.provider_gateway.v1.McpToolDefinition
+	42, // 37: tetral.provider_gateway.v1.ListMcpToolsResponse.omitted_tools:type_name -> tetral.provider_gateway.v1.McpOmittedTool
+	11, // 38: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:input_type -> tetral.provider_gateway.v1.ProviderRequest
+	12, // 39: tetral.provider_gateway.v1.ProviderGatewayService.DescribeModelLimits:input_type -> tetral.provider_gateway.v1.DescribeModelLimitsRequest
+	36, // 40: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:input_type -> tetral.provider_gateway.v1.RunMcpToolRequest
+	39, // 41: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:input_type -> tetral.provider_gateway.v1.ListMcpToolsRequest
+	27, // 42: tetral.provider_gateway.v1.ProviderGatewayService.StreamProviderRequest:output_type -> tetral.provider_gateway.v1.ProviderStreamEvent
+	13, // 43: tetral.provider_gateway.v1.ProviderGatewayService.DescribeModelLimits:output_type -> tetral.provider_gateway.v1.DescribeModelLimitsResponse
+	37, // 44: tetral.provider_gateway.v1.McpConnectorService.RunMcpTool:output_type -> tetral.provider_gateway.v1.RunMcpToolResponse
+	40, // 45: tetral.provider_gateway.v1.McpConnectorService.ListMcpTools:output_type -> tetral.provider_gateway.v1.ListMcpToolsResponse
+	42, // [42:46] is the sub-list for method output_type
+	38, // [38:42] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_tetral_provider_gateway_v1_provider_gateway_proto_init() }
@@ -3264,20 +3465,21 @@ func file_tetral_provider_gateway_v1_provider_gateway_proto_init() {
 		return
 	}
 	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[0].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[4].OneofWrappers = []any{
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[2].OneofWrappers = []any{}
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[6].OneofWrappers = []any{
 		(*ProviderContextItem_Text)(nil),
 		(*ProviderContextItem_Reasoning)(nil),
 		(*ProviderContextItem_ToolCall)(nil),
 		(*ProviderContextItem_ToolResult)(nil),
 		(*ProviderContextItem_Media)(nil),
 	}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[9].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[10].OneofWrappers = []any{
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[11].OneofWrappers = []any{}
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[12].OneofWrappers = []any{
 		(*ProviderToolResultPart_Text)(nil),
 		(*ProviderToolResultPart_Media)(nil),
 	}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[12].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[14].OneofWrappers = []any{
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[14].OneofWrappers = []any{}
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[16].OneofWrappers = []any{
 		(*ProviderStreamEvent_ThinkingStarted)(nil),
 		(*ProviderStreamEvent_TextComplete)(nil),
 		(*ProviderStreamEvent_ReasoningComplete)(nil),
@@ -3285,16 +3487,16 @@ func file_tetral_provider_gateway_v1_provider_gateway_proto_init() {
 		(*ProviderStreamEvent_Finish)(nil),
 		(*ProviderStreamEvent_ProviderError)(nil),
 	}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[19].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[20].OneofWrappers = []any{}
-	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[24].OneofWrappers = []any{}
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[21].OneofWrappers = []any{}
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[22].OneofWrappers = []any{}
+	file_tetral_provider_gateway_v1_provider_gateway_proto_msgTypes[26].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc), len(file_tetral_provider_gateway_v1_provider_gateway_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   30,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

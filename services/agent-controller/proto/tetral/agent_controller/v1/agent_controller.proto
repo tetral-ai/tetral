@@ -46,6 +46,10 @@ service AgentControllerService {
   rpc AppendRuntimeNotification(AppendRuntimeNotificationRequest) returns (AppendRuntimeNotificationResponse);
   rpc ReadDriveSettings(ReadDriveSettingsRequest) returns (ReadDriveSettingsResponse);
   rpc CheckRuntimeBindings(CheckRuntimeBindingsRequest) returns (CheckRuntimeBindingsResponse);
+  rpc StoreSummary(StoreSummaryRequest) returns (StoreSummaryResponse);
+  rpc CommitCompaction(CommitCompactionRequest) returns (CommitCompactionResponse);
+  rpc VoidSummary(VoidSummaryRequest) returns (VoidSummaryResponse);
+  rpc RecordModelRequestSpans(RecordModelRequestSpansRequest) returns (RecordModelRequestSpansResponse);
 }
 
 enum ChildLifecycleDisposition {
@@ -130,11 +134,6 @@ message RuntimeToolSettlement {
   bool is_error = 6;
 }
 
-message PrefixConsumptionDraft {
-  string child_thread_id = 1;
-  string parent_boundary_event_id = 2;
-}
-
 message RuntimeBindingRef {
   string binding_id = 1;
   int64 binding_generation = 2;
@@ -186,6 +185,18 @@ message LoadContextResponse {
   repeated LoadedDeveloperMessage recent_developer_messages = 18;
   bool has_earlier_developer_messages = 19;
   int32 current_run_auto_denials = 20;
+  optional LoadedSummary stored_summary = 21;
+  optional string latest_compaction_path = 22;
+  repeated string open_run_committed_input_ids = 23;
+}
+
+message LoadedSummary {
+  string model_request_id = 1;
+  string path = 2;
+  string text = 3;
+  int64 covers_through_sequence = 4;
+  bool covers_through_parent = 5;
+  int64 covered_parts = 6;
 }
 
 message LoadedDeveloperMessage {
@@ -230,6 +241,7 @@ message LoadedThread {
     SelfCopyAgent self_copy = 18;
     InlineAgent inline = 19;
   }
+  int32 background_summary_failures = 20;
 }
 
 message PredefinedAgent {
@@ -668,6 +680,7 @@ message WriteEventRequest {
   RuntimeToolDeclaration tool_declaration = 18;
   optional string preallocated_event_id = 19;
   repeated string run_input_ids = 20;
+  repeated string counted_input_ids = 21;
 }
 
 enum RuntimeToolEventKind {
@@ -760,13 +773,20 @@ message WriteRequestEndRequest {
   reserved 13;
   reserved "consumed_file_attachments";
   RuntimeContextDelta trailing_context_delta = 14;
-  PrefixConsumptionDraft prefix_consumption = 15;
-  optional int64 compacted_through_message_sequence = 16;
-  string compaction_event_payload_json = 17;
+  reserved 15, 16, 17, 19;
+  reserved "prefix_consumption", "compacted_through_message_sequence", "compaction_event_payload_json", "compaction_context";
   RequestEndInterruptSettlement interrupt_settlement = 18;
-  RuntimeContextDelta compaction_context = 19;
   reserved 20;
   reserved "provider_context_retention";
+  optional StoredSyncSummary sync_summary = 23;
+  repeated string counted_input_ids = 24;
+}
+
+message StoredSyncSummary {
+  string text = 1;
+  int64 covers_through_sequence = 2;
+  bool covers_through_parent = 3;
+  int64 covered_parts = 4;
 }
 
 message TurnError {
@@ -797,8 +817,9 @@ message WriteRequestEndCommitted {
   oneof disposition {
     RequestEndOrdinary ordinary = 2;
     RequestEndRescheduled rescheduled = 3;
-    RequestEndCompacted compacted = 4;
   }
+  reserved 4;
+  reserved "compacted";
   repeated RuntimeInterruptToolResult interrupt_tool_results = 5;
   LoadedEntry cut_reply_entry = 7;
 }
@@ -809,8 +830,9 @@ message WriteRequestEndDuplicate {
   oneof disposition {
     RequestEndOrdinary ordinary = 2;
     RequestEndRescheduled rescheduled = 3;
-    RequestEndCompacted compacted = 4;
   }
+  reserved 4;
+  reserved "compacted";
   repeated RuntimeInterruptToolResult interrupt_tool_results = 5;
   LoadedEntry cut_reply_entry = 7;
 }
@@ -823,11 +845,6 @@ message RequestEndRescheduled {
   reserved "attempt";
   string effective_deadline = 2;
 }
-message RequestEndCompacted {
-  string compaction_event_id = 1;
-  int64 checkpoint_message_sequence = 2;
-}
-
 message RequestEndReschedule {
   int32 attempt = 1;
   string deadline = 2;
@@ -1415,3 +1432,112 @@ message RuntimeBindingStanding {
   RuntimeBindingCheck binding = 1;
   RuntimeBindingPresence presence = 2;
 }
+
+message StoreSummaryRequest {
+  RuntimeScope scope = 1;
+  string model_request_id = 2;
+  string start_event_id = 3;
+  string request_kind = 4;
+  string started_at = 5;
+  string ended_at = 6;
+  RequestUsage usage = 7;
+  string text = 8;
+  int64 covers_through_sequence = 9;
+  bool covers_through_parent = 10;
+  int64 covered_parts = 11;
+}
+
+message StoreSummaryResponse {
+  oneof outcome {
+    StoreSummaryStored stored = 1;
+    StoreSummaryDuplicate duplicate = 2;
+    StoreSummaryExists summary_exists = 3;
+    StoreSummaryStale stale = 4;
+  }
+}
+message StoreSummaryStored {}
+message StoreSummaryDuplicate {}
+message StoreSummaryExists {}
+message StoreSummaryStale {}
+
+message CommitCompactionRequest {
+  RuntimeScope scope = 1;
+  string model_request_id = 2;
+  string text = 3;
+  string system_segments_json = 4;
+  string tool_definitions_json = 5;
+  string announced_state_json = 6;
+  optional int64 expected_prompt_version = 7;
+}
+
+message CommitCompactionResponse {
+  oneof outcome {
+    CommitCompactionCommitted committed = 1;
+    CommitCompactionDuplicate duplicate = 2;
+    CommitCompactionEntryChanged entry_changed = 3;
+    CommitCompactionStale stale = 4;
+    CommitCompactionConflict conflict = 5;
+  }
+}
+message CommitCompactionCommitted {
+  int64 message_sequence = 1;
+  int32 previous_background_summary_failures = 2;
+}
+message CommitCompactionDuplicate {
+  int64 message_sequence = 1;
+  int32 previous_background_summary_failures = 2;
+}
+message CommitCompactionEntryChanged {}
+message CommitCompactionStale {}
+message CommitCompactionConflict {}
+
+message VoidSummaryRequest {
+  RuntimeScope scope = 1;
+  string model_request_id = 2;
+  string reason = 3;
+  TurnError turn_error = 4;
+  repeated string counted_input_ids = 5;
+}
+
+message VoidSummaryResponse {
+  oneof outcome {
+    VoidSummaryVoided voided = 1;
+    VoidSummaryDuplicate duplicate = 2;
+    VoidSummaryStale stale = 3;
+  }
+}
+message VoidSummaryVoided {
+  int32 background_summary_failures = 1;
+}
+message VoidSummaryDuplicate {
+  int32 background_summary_failures = 1;
+}
+message VoidSummaryStale {}
+
+message RecordModelRequestSpansRequest {
+  RuntimeScope scope = 1;
+  string model_request_id = 2;
+  string start_event_id = 3;
+  string request_kind = 4;
+  string started_at = 5;
+  string ended_at = 6;
+  RequestUsage usage = 7;
+  bool failed = 8;
+  optional string error_kind = 9;
+  bool attempt_failed = 10;
+}
+
+message RecordModelRequestSpansResponse {
+  oneof outcome {
+    RecordModelRequestSpansRecorded recorded = 1;
+    RecordModelRequestSpansDuplicate duplicate = 2;
+    RecordModelRequestSpansStale stale = 3;
+  }
+}
+message RecordModelRequestSpansRecorded {
+  int32 background_summary_failures = 1;
+}
+message RecordModelRequestSpansDuplicate {
+  int32 background_summary_failures = 1;
+}
+message RecordModelRequestSpansStale {}

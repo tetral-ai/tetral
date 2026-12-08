@@ -521,11 +521,6 @@ export interface RuntimeToolSettlement {
   isError: boolean;
 }
 
-export interface PrefixConsumptionDraft {
-  childThreadId: string;
-  parentBoundaryEventId: string;
-}
-
 export interface RuntimeBindingRef {
   bindingId: string;
   bindingGeneration: number;
@@ -573,6 +568,18 @@ export interface LoadContextResponse {
   recentDeveloperMessages: LoadedDeveloperMessage[];
   hasEarlierDeveloperMessages: boolean;
   currentRunAutoDenials: number;
+  storedSummary?: LoadedSummary | undefined;
+  latestCompactionPath?: string | undefined;
+  openRunCommittedInputIds: string[];
+}
+
+export interface LoadedSummary {
+  modelRequestId: string;
+  path: string;
+  text: string;
+  coversThroughSequence: number;
+  coversThroughParent: boolean;
+  coveredParts: number;
 }
 
 export interface LoadedDeveloperMessage {
@@ -613,6 +620,7 @@ export interface LoadedThread {
   predefined?: PredefinedAgent | undefined;
   selfCopy?: SelfCopyAgent | undefined;
   inline?: InlineAgent | undefined;
+  backgroundSummaryFailures: number;
 }
 
 export interface PredefinedAgent {
@@ -1014,6 +1022,7 @@ export interface WriteEventRequest {
   toolDeclaration: RuntimeToolDeclaration | undefined;
   preallocatedEventId?: string | undefined;
   runInputIds: string[];
+  countedInputIds: string[];
 }
 
 export interface RuntimeToolDeclaration {
@@ -1087,11 +1096,16 @@ export interface WriteRequestEndRequest {
   consumedAttachmentRefs: string[];
   reschedule: RequestEndReschedule | undefined;
   trailingContextDelta: RuntimeContextDelta | undefined;
-  prefixConsumption: PrefixConsumptionDraft | undefined;
-  compactedThroughMessageSequence?: number | undefined;
-  compactionEventPayloadJson: string;
   interruptSettlement: RequestEndInterruptSettlement | undefined;
-  compactionContext: RuntimeContextDelta | undefined;
+  syncSummary?: StoredSyncSummary | undefined;
+  countedInputIds: string[];
+}
+
+export interface StoredSyncSummary {
+  text: string;
+  coversThroughSequence: number;
+  coversThroughParent: boolean;
+  coveredParts: number;
 }
 
 export interface TurnError {
@@ -1117,7 +1131,6 @@ export interface WriteRequestEndCommitted {
   requestEndEventId: string;
   ordinary?: RequestEndOrdinary | undefined;
   rescheduled?: RequestEndRescheduled | undefined;
-  compacted?: RequestEndCompacted | undefined;
   interruptToolResults: RuntimeInterruptToolResult[];
   cutReplyEntry: LoadedEntry | undefined;
 }
@@ -1126,7 +1139,6 @@ export interface WriteRequestEndDuplicate {
   requestEndEventId: string;
   ordinary?: RequestEndOrdinary | undefined;
   rescheduled?: RequestEndRescheduled | undefined;
-  compacted?: RequestEndCompacted | undefined;
   interruptToolResults: RuntimeInterruptToolResult[];
   cutReplyEntry: LoadedEntry | undefined;
 }
@@ -1140,11 +1152,6 @@ export interface RequestEndOrdinary {
 
 export interface RequestEndRescheduled {
   effectiveDeadline: string;
-}
-
-export interface RequestEndCompacted {
-  compactionEventId: string;
-  checkpointMessageSequence: number;
 }
 
 export interface RequestEndReschedule {
@@ -1732,6 +1739,131 @@ export interface CheckRuntimeBindingsResponse {
 export interface RuntimeBindingStanding {
   binding: RuntimeBindingCheck | undefined;
   presence: RuntimeBindingPresence;
+}
+
+export interface StoreSummaryRequest {
+  scope: RuntimeScope | undefined;
+  modelRequestId: string;
+  startEventId: string;
+  requestKind: string;
+  startedAt: string;
+  endedAt: string;
+  usage: RequestUsage | undefined;
+  text: string;
+  coversThroughSequence: number;
+  coversThroughParent: boolean;
+  coveredParts: number;
+}
+
+export interface StoreSummaryResponse {
+  stored?: StoreSummaryStored | undefined;
+  duplicate?: StoreSummaryDuplicate | undefined;
+  summaryExists?: StoreSummaryExists | undefined;
+  stale?: StoreSummaryStale | undefined;
+}
+
+export interface StoreSummaryStored {
+}
+
+export interface StoreSummaryDuplicate {
+}
+
+export interface StoreSummaryExists {
+}
+
+export interface StoreSummaryStale {
+}
+
+export interface CommitCompactionRequest {
+  scope: RuntimeScope | undefined;
+  modelRequestId: string;
+  text: string;
+  systemSegmentsJson: string;
+  toolDefinitionsJson: string;
+  announcedStateJson: string;
+  expectedPromptVersion?: number | undefined;
+}
+
+export interface CommitCompactionResponse {
+  committed?: CommitCompactionCommitted | undefined;
+  duplicate?: CommitCompactionDuplicate | undefined;
+  entryChanged?: CommitCompactionEntryChanged | undefined;
+  stale?: CommitCompactionStale | undefined;
+  conflict?: CommitCompactionConflict | undefined;
+}
+
+export interface CommitCompactionCommitted {
+  messageSequence: number;
+  previousBackgroundSummaryFailures: number;
+}
+
+export interface CommitCompactionDuplicate {
+  messageSequence: number;
+  previousBackgroundSummaryFailures: number;
+}
+
+export interface CommitCompactionEntryChanged {
+}
+
+export interface CommitCompactionStale {
+}
+
+export interface CommitCompactionConflict {
+}
+
+export interface VoidSummaryRequest {
+  scope: RuntimeScope | undefined;
+  modelRequestId: string;
+  reason: string;
+  turnError: TurnError | undefined;
+  countedInputIds: string[];
+}
+
+export interface VoidSummaryResponse {
+  voided?: VoidSummaryVoided | undefined;
+  duplicate?: VoidSummaryDuplicate | undefined;
+  stale?: VoidSummaryStale | undefined;
+}
+
+export interface VoidSummaryVoided {
+  backgroundSummaryFailures: number;
+}
+
+export interface VoidSummaryDuplicate {
+  backgroundSummaryFailures: number;
+}
+
+export interface VoidSummaryStale {
+}
+
+export interface RecordModelRequestSpansRequest {
+  scope: RuntimeScope | undefined;
+  modelRequestId: string;
+  startEventId: string;
+  requestKind: string;
+  startedAt: string;
+  endedAt: string;
+  usage: RequestUsage | undefined;
+  failed: boolean;
+  errorKind?: string | undefined;
+  attemptFailed: boolean;
+}
+
+export interface RecordModelRequestSpansResponse {
+  recorded?: RecordModelRequestSpansRecorded | undefined;
+  duplicate?: RecordModelRequestSpansDuplicate | undefined;
+  stale?: RecordModelRequestSpansStale | undefined;
+}
+
+export interface RecordModelRequestSpansRecorded {
+  backgroundSummaryFailures: number;
+}
+
+export interface RecordModelRequestSpansDuplicate {
+  backgroundSummaryFailures: number;
+}
+
+export interface RecordModelRequestSpansStale {
 }
 
 function createBaseRuntimeContextDelta(): RuntimeContextDelta {
@@ -2472,90 +2604,6 @@ export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
   },
 };
 
-function createBasePrefixConsumptionDraft(): PrefixConsumptionDraft {
-  return { childThreadId: "", parentBoundaryEventId: "" };
-}
-
-export const PrefixConsumptionDraft: MessageFns<PrefixConsumptionDraft> = {
-  encode(message: PrefixConsumptionDraft, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.childThreadId !== "") {
-      writer.uint32(10).string(message.childThreadId);
-    }
-    if (message.parentBoundaryEventId !== "") {
-      writer.uint32(18).string(message.parentBoundaryEventId);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): PrefixConsumptionDraft {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBasePrefixConsumptionDraft();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.childThreadId = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.parentBoundaryEventId = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): PrefixConsumptionDraft {
-    return {
-      childThreadId: isSet(object.childThreadId)
-        ? globalThis.String(object.childThreadId)
-        : isSet(object.child_thread_id)
-        ? globalThis.String(object.child_thread_id)
-        : "",
-      parentBoundaryEventId: isSet(object.parentBoundaryEventId)
-        ? globalThis.String(object.parentBoundaryEventId)
-        : isSet(object.parent_boundary_event_id)
-        ? globalThis.String(object.parent_boundary_event_id)
-        : "",
-    };
-  },
-
-  toJSON(message: PrefixConsumptionDraft): unknown {
-    const obj: any = {};
-    if (message.childThreadId !== "") {
-      obj.childThreadId = message.childThreadId;
-    }
-    if (message.parentBoundaryEventId !== "") {
-      obj.parentBoundaryEventId = message.parentBoundaryEventId;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<PrefixConsumptionDraft>, I>>(base?: I): PrefixConsumptionDraft {
-    return PrefixConsumptionDraft.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<PrefixConsumptionDraft>, I>>(object: I): PrefixConsumptionDraft {
-    const message = createBasePrefixConsumptionDraft();
-    message.childThreadId = object.childThreadId ?? "";
-    message.parentBoundaryEventId = object.parentBoundaryEventId ?? "";
-    return message;
-  },
-};
-
 function createBaseRuntimeBindingRef(): RuntimeBindingRef {
   return { bindingId: "", bindingGeneration: 0, targetRuntimeId: "", runtimeProcessId: "" };
 }
@@ -3051,6 +3099,9 @@ function createBaseLoadContextResponse(): LoadContextResponse {
     recentDeveloperMessages: [],
     hasEarlierDeveloperMessages: false,
     currentRunAutoDenials: 0,
+    storedSummary: undefined,
+    latestCompactionPath: undefined,
+    openRunCommittedInputIds: [],
   };
 }
 
@@ -3112,6 +3163,15 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     }
     if (message.currentRunAutoDenials !== 0) {
       writer.uint32(160).int32(message.currentRunAutoDenials);
+    }
+    if (message.storedSummary !== undefined) {
+      LoadedSummary.encode(message.storedSummary, writer.uint32(170).fork()).join();
+    }
+    if (message.latestCompactionPath !== undefined) {
+      writer.uint32(178).string(message.latestCompactionPath);
+    }
+    for (const v of message.openRunCommittedInputIds) {
+      writer.uint32(186).string(v!);
     }
     return writer;
   },
@@ -3275,6 +3335,30 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
           message.currentRunAutoDenials = reader.int32();
           continue;
         }
+        case 21: {
+          if (tag !== 170) {
+            break;
+          }
+
+          message.storedSummary = LoadedSummary.decode(reader, reader.uint32());
+          continue;
+        }
+        case 22: {
+          if (tag !== 178) {
+            break;
+          }
+
+          message.latestCompactionPath = reader.string();
+          continue;
+        }
+        case 23: {
+          if (tag !== 186) {
+            break;
+          }
+
+          message.openRunCommittedInputIds.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3369,6 +3453,21 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
         : isSet(object.current_run_auto_denials)
         ? globalThis.Number(object.current_run_auto_denials)
         : 0,
+      storedSummary: isSet(object.storedSummary)
+        ? LoadedSummary.fromJSON(object.storedSummary)
+        : isSet(object.stored_summary)
+        ? LoadedSummary.fromJSON(object.stored_summary)
+        : undefined,
+      latestCompactionPath: isSet(object.latestCompactionPath)
+        ? globalThis.String(object.latestCompactionPath)
+        : isSet(object.latest_compaction_path)
+        ? globalThis.String(object.latest_compaction_path)
+        : undefined,
+      openRunCommittedInputIds: globalThis.Array.isArray(object?.openRunCommittedInputIds)
+        ? object.openRunCommittedInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.open_run_committed_input_ids)
+        ? object.open_run_committed_input_ids.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -3431,6 +3530,15 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     if (message.currentRunAutoDenials !== 0) {
       obj.currentRunAutoDenials = Math.round(message.currentRunAutoDenials);
     }
+    if (message.storedSummary !== undefined) {
+      obj.storedSummary = LoadedSummary.toJSON(message.storedSummary);
+    }
+    if (message.latestCompactionPath !== undefined) {
+      obj.latestCompactionPath = message.latestCompactionPath;
+    }
+    if (message.openRunCommittedInputIds?.length) {
+      obj.openRunCommittedInputIds = message.openRunCommittedInputIds;
+    }
     return obj;
   },
 
@@ -3472,6 +3580,174 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
       object.recentDeveloperMessages?.map((e) => LoadedDeveloperMessage.fromPartial(e)) || [];
     message.hasEarlierDeveloperMessages = object.hasEarlierDeveloperMessages ?? false;
     message.currentRunAutoDenials = object.currentRunAutoDenials ?? 0;
+    message.storedSummary = (object.storedSummary !== undefined && object.storedSummary !== null)
+      ? LoadedSummary.fromPartial(object.storedSummary)
+      : undefined;
+    message.latestCompactionPath = object.latestCompactionPath ?? undefined;
+    message.openRunCommittedInputIds = object.openRunCommittedInputIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseLoadedSummary(): LoadedSummary {
+  return {
+    modelRequestId: "",
+    path: "",
+    text: "",
+    coversThroughSequence: 0,
+    coversThroughParent: false,
+    coveredParts: 0,
+  };
+}
+
+export const LoadedSummary: MessageFns<LoadedSummary> = {
+  encode(message: LoadedSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.modelRequestId !== "") {
+      writer.uint32(10).string(message.modelRequestId);
+    }
+    if (message.path !== "") {
+      writer.uint32(18).string(message.path);
+    }
+    if (message.text !== "") {
+      writer.uint32(26).string(message.text);
+    }
+    if (message.coversThroughSequence !== 0) {
+      writer.uint32(32).int64(message.coversThroughSequence);
+    }
+    if (message.coversThroughParent !== false) {
+      writer.uint32(40).bool(message.coversThroughParent);
+    }
+    if (message.coveredParts !== 0) {
+      writer.uint32(48).int64(message.coveredParts);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LoadedSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLoadedSummary();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.modelRequestId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.path = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.text = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.coversThroughSequence = longToNumber(reader.int64());
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.coversThroughParent = reader.bool();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.coveredParts = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LoadedSummary {
+    return {
+      modelRequestId: isSet(object.modelRequestId)
+        ? globalThis.String(object.modelRequestId)
+        : isSet(object.model_request_id)
+        ? globalThis.String(object.model_request_id)
+        : "",
+      path: isSet(object.path) ? globalThis.String(object.path) : "",
+      text: isSet(object.text) ? globalThis.String(object.text) : "",
+      coversThroughSequence: isSet(object.coversThroughSequence)
+        ? globalThis.Number(object.coversThroughSequence)
+        : isSet(object.covers_through_sequence)
+        ? globalThis.Number(object.covers_through_sequence)
+        : 0,
+      coversThroughParent: isSet(object.coversThroughParent)
+        ? globalThis.Boolean(object.coversThroughParent)
+        : isSet(object.covers_through_parent)
+        ? globalThis.Boolean(object.covers_through_parent)
+        : false,
+      coveredParts: isSet(object.coveredParts)
+        ? globalThis.Number(object.coveredParts)
+        : isSet(object.covered_parts)
+        ? globalThis.Number(object.covered_parts)
+        : 0,
+    };
+  },
+
+  toJSON(message: LoadedSummary): unknown {
+    const obj: any = {};
+    if (message.modelRequestId !== "") {
+      obj.modelRequestId = message.modelRequestId;
+    }
+    if (message.path !== "") {
+      obj.path = message.path;
+    }
+    if (message.text !== "") {
+      obj.text = message.text;
+    }
+    if (message.coversThroughSequence !== 0) {
+      obj.coversThroughSequence = Math.round(message.coversThroughSequence);
+    }
+    if (message.coversThroughParent !== false) {
+      obj.coversThroughParent = message.coversThroughParent;
+    }
+    if (message.coveredParts !== 0) {
+      obj.coveredParts = Math.round(message.coveredParts);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LoadedSummary>, I>>(base?: I): LoadedSummary {
+    return LoadedSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LoadedSummary>, I>>(object: I): LoadedSummary {
+    const message = createBaseLoadedSummary();
+    message.modelRequestId = object.modelRequestId ?? "";
+    message.path = object.path ?? "";
+    message.text = object.text ?? "";
+    message.coversThroughSequence = object.coversThroughSequence ?? 0;
+    message.coversThroughParent = object.coversThroughParent ?? false;
+    message.coveredParts = object.coveredParts ?? 0;
     return message;
   },
 };
@@ -3828,6 +4104,7 @@ function createBaseLoadedThread(): LoadedThread {
     predefined: undefined,
     selfCopy: undefined,
     inline: undefined,
+    backgroundSummaryFailures: 0,
   };
 }
 
@@ -3886,6 +4163,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     }
     if (message.inline !== undefined) {
       InlineAgent.encode(message.inline, writer.uint32(154).fork()).join();
+    }
+    if (message.backgroundSummaryFailures !== 0) {
+      writer.uint32(160).int32(message.backgroundSummaryFailures);
     }
     return writer;
   },
@@ -4041,6 +4321,14 @@ export const LoadedThread: MessageFns<LoadedThread> = {
           message.inline = InlineAgent.decode(reader, reader.uint32());
           continue;
         }
+        case 20: {
+          if (tag !== 160) {
+            break;
+          }
+
+          message.backgroundSummaryFailures = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4122,6 +4410,11 @@ export const LoadedThread: MessageFns<LoadedThread> = {
         ? SelfCopyAgent.fromJSON(object.self_copy)
         : undefined,
       inline: isSet(object.inline) ? InlineAgent.fromJSON(object.inline) : undefined,
+      backgroundSummaryFailures: isSet(object.backgroundSummaryFailures)
+        ? globalThis.Number(object.backgroundSummaryFailures)
+        : isSet(object.background_summary_failures)
+        ? globalThis.Number(object.background_summary_failures)
+        : 0,
     };
   },
 
@@ -4181,6 +4474,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     if (message.inline !== undefined) {
       obj.inline = InlineAgent.toJSON(message.inline);
     }
+    if (message.backgroundSummaryFailures !== 0) {
+      obj.backgroundSummaryFailures = Math.round(message.backgroundSummaryFailures);
+    }
     return obj;
   },
 
@@ -4217,6 +4513,7 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     message.inline = (object.inline !== undefined && object.inline !== null)
       ? InlineAgent.fromPartial(object.inline)
       : undefined;
+    message.backgroundSummaryFailures = object.backgroundSummaryFailures ?? 0;
     return message;
   },
 };
@@ -10781,6 +11078,7 @@ function createBaseWriteEventRequest(): WriteEventRequest {
     toolDeclaration: undefined,
     preallocatedEventId: undefined,
     runInputIds: [],
+    countedInputIds: [],
   };
 }
 
@@ -10818,6 +11116,9 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
     }
     for (const v of message.runInputIds) {
       writer.uint32(162).string(v!);
+    }
+    for (const v of message.countedInputIds) {
+      writer.uint32(170).string(v!);
     }
     return writer;
   },
@@ -10917,6 +11218,14 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
           message.runInputIds.push(reader.string());
           continue;
         }
+        case 21: {
+          if (tag !== 170) {
+            break;
+          }
+
+          message.countedInputIds.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -10979,6 +11288,11 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
         : globalThis.Array.isArray(object?.run_input_ids)
         ? object.run_input_ids.map((e: any) => globalThis.String(e))
         : [],
+      countedInputIds: globalThis.Array.isArray(object?.countedInputIds)
+        ? object.countedInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.counted_input_ids)
+        ? object.counted_input_ids.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -11017,6 +11331,9 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
     if (message.runInputIds?.length) {
       obj.runInputIds = message.runInputIds;
     }
+    if (message.countedInputIds?.length) {
+      obj.countedInputIds = message.countedInputIds;
+    }
     return obj;
   },
 
@@ -11043,6 +11360,7 @@ export const WriteEventRequest: MessageFns<WriteEventRequest> = {
       : undefined;
     message.preallocatedEventId = object.preallocatedEventId ?? undefined;
     message.runInputIds = object.runInputIds?.map((e) => e) || [];
+    message.countedInputIds = object.countedInputIds?.map((e) => e) || [];
     return message;
   },
 };
@@ -12051,11 +12369,9 @@ function createBaseWriteRequestEndRequest(): WriteRequestEndRequest {
     consumedAttachmentRefs: [],
     reschedule: undefined,
     trailingContextDelta: undefined,
-    prefixConsumption: undefined,
-    compactedThroughMessageSequence: undefined,
-    compactionEventPayloadJson: "",
     interruptSettlement: undefined,
-    compactionContext: undefined,
+    syncSummary: undefined,
+    countedInputIds: [],
   };
 }
 
@@ -12094,20 +12410,14 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
     if (message.trailingContextDelta !== undefined) {
       RuntimeContextDelta.encode(message.trailingContextDelta, writer.uint32(114).fork()).join();
     }
-    if (message.prefixConsumption !== undefined) {
-      PrefixConsumptionDraft.encode(message.prefixConsumption, writer.uint32(122).fork()).join();
-    }
-    if (message.compactedThroughMessageSequence !== undefined) {
-      writer.uint32(128).int64(message.compactedThroughMessageSequence);
-    }
-    if (message.compactionEventPayloadJson !== "") {
-      writer.uint32(138).string(message.compactionEventPayloadJson);
-    }
     if (message.interruptSettlement !== undefined) {
       RequestEndInterruptSettlement.encode(message.interruptSettlement, writer.uint32(146).fork()).join();
     }
-    if (message.compactionContext !== undefined) {
-      RuntimeContextDelta.encode(message.compactionContext, writer.uint32(154).fork()).join();
+    if (message.syncSummary !== undefined) {
+      StoredSyncSummary.encode(message.syncSummary, writer.uint32(186).fork()).join();
+    }
+    for (const v of message.countedInputIds) {
+      writer.uint32(194).string(v!);
     }
     return writer;
   },
@@ -12207,30 +12517,6 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
           message.trailingContextDelta = RuntimeContextDelta.decode(reader, reader.uint32());
           continue;
         }
-        case 15: {
-          if (tag !== 122) {
-            break;
-          }
-
-          message.prefixConsumption = PrefixConsumptionDraft.decode(reader, reader.uint32());
-          continue;
-        }
-        case 16: {
-          if (tag !== 128) {
-            break;
-          }
-
-          message.compactedThroughMessageSequence = longToNumber(reader.int64());
-          continue;
-        }
-        case 17: {
-          if (tag !== 138) {
-            break;
-          }
-
-          message.compactionEventPayloadJson = reader.string();
-          continue;
-        }
         case 18: {
           if (tag !== 146) {
             break;
@@ -12239,12 +12525,20 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
           message.interruptSettlement = RequestEndInterruptSettlement.decode(reader, reader.uint32());
           continue;
         }
-        case 19: {
-          if (tag !== 154) {
+        case 23: {
+          if (tag !== 186) {
             break;
           }
 
-          message.compactionContext = RuntimeContextDelta.decode(reader, reader.uint32());
+          message.syncSummary = StoredSyncSummary.decode(reader, reader.uint32());
+          continue;
+        }
+        case 24: {
+          if (tag !== 194) {
+            break;
+          }
+
+          message.countedInputIds.push(reader.string());
           continue;
         }
       }
@@ -12301,31 +12595,21 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
         : isSet(object.trailing_context_delta)
         ? RuntimeContextDelta.fromJSON(object.trailing_context_delta)
         : undefined,
-      prefixConsumption: isSet(object.prefixConsumption)
-        ? PrefixConsumptionDraft.fromJSON(object.prefixConsumption)
-        : isSet(object.prefix_consumption)
-        ? PrefixConsumptionDraft.fromJSON(object.prefix_consumption)
-        : undefined,
-      compactedThroughMessageSequence: isSet(object.compactedThroughMessageSequence)
-        ? globalThis.Number(object.compactedThroughMessageSequence)
-        : isSet(object.compacted_through_message_sequence)
-        ? globalThis.Number(object.compacted_through_message_sequence)
-        : undefined,
-      compactionEventPayloadJson: isSet(object.compactionEventPayloadJson)
-        ? globalThis.String(object.compactionEventPayloadJson)
-        : isSet(object.compaction_event_payload_json)
-        ? globalThis.String(object.compaction_event_payload_json)
-        : "",
       interruptSettlement: isSet(object.interruptSettlement)
         ? RequestEndInterruptSettlement.fromJSON(object.interruptSettlement)
         : isSet(object.interrupt_settlement)
         ? RequestEndInterruptSettlement.fromJSON(object.interrupt_settlement)
         : undefined,
-      compactionContext: isSet(object.compactionContext)
-        ? RuntimeContextDelta.fromJSON(object.compactionContext)
-        : isSet(object.compaction_context)
-        ? RuntimeContextDelta.fromJSON(object.compaction_context)
+      syncSummary: isSet(object.syncSummary)
+        ? StoredSyncSummary.fromJSON(object.syncSummary)
+        : isSet(object.sync_summary)
+        ? StoredSyncSummary.fromJSON(object.sync_summary)
         : undefined,
+      countedInputIds: globalThis.Array.isArray(object?.countedInputIds)
+        ? object.countedInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.counted_input_ids)
+        ? object.counted_input_ids.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -12364,20 +12648,14 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
     if (message.trailingContextDelta !== undefined) {
       obj.trailingContextDelta = RuntimeContextDelta.toJSON(message.trailingContextDelta);
     }
-    if (message.prefixConsumption !== undefined) {
-      obj.prefixConsumption = PrefixConsumptionDraft.toJSON(message.prefixConsumption);
-    }
-    if (message.compactedThroughMessageSequence !== undefined) {
-      obj.compactedThroughMessageSequence = Math.round(message.compactedThroughMessageSequence);
-    }
-    if (message.compactionEventPayloadJson !== "") {
-      obj.compactionEventPayloadJson = message.compactionEventPayloadJson;
-    }
     if (message.interruptSettlement !== undefined) {
       obj.interruptSettlement = RequestEndInterruptSettlement.toJSON(message.interruptSettlement);
     }
-    if (message.compactionContext !== undefined) {
-      obj.compactionContext = RuntimeContextDelta.toJSON(message.compactionContext);
+    if (message.syncSummary !== undefined) {
+      obj.syncSummary = StoredSyncSummary.toJSON(message.syncSummary);
+    }
+    if (message.countedInputIds?.length) {
+      obj.countedInputIds = message.countedInputIds;
     }
     return obj;
   },
@@ -12408,17 +12686,133 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
     message.trailingContextDelta = (object.trailingContextDelta !== undefined && object.trailingContextDelta !== null)
       ? RuntimeContextDelta.fromPartial(object.trailingContextDelta)
       : undefined;
-    message.prefixConsumption = (object.prefixConsumption !== undefined && object.prefixConsumption !== null)
-      ? PrefixConsumptionDraft.fromPartial(object.prefixConsumption)
-      : undefined;
-    message.compactedThroughMessageSequence = object.compactedThroughMessageSequence ?? undefined;
-    message.compactionEventPayloadJson = object.compactionEventPayloadJson ?? "";
     message.interruptSettlement = (object.interruptSettlement !== undefined && object.interruptSettlement !== null)
       ? RequestEndInterruptSettlement.fromPartial(object.interruptSettlement)
       : undefined;
-    message.compactionContext = (object.compactionContext !== undefined && object.compactionContext !== null)
-      ? RuntimeContextDelta.fromPartial(object.compactionContext)
+    message.syncSummary = (object.syncSummary !== undefined && object.syncSummary !== null)
+      ? StoredSyncSummary.fromPartial(object.syncSummary)
       : undefined;
+    message.countedInputIds = object.countedInputIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseStoredSyncSummary(): StoredSyncSummary {
+  return { text: "", coversThroughSequence: 0, coversThroughParent: false, coveredParts: 0 };
+}
+
+export const StoredSyncSummary: MessageFns<StoredSyncSummary> = {
+  encode(message: StoredSyncSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.text !== "") {
+      writer.uint32(10).string(message.text);
+    }
+    if (message.coversThroughSequence !== 0) {
+      writer.uint32(16).int64(message.coversThroughSequence);
+    }
+    if (message.coversThroughParent !== false) {
+      writer.uint32(24).bool(message.coversThroughParent);
+    }
+    if (message.coveredParts !== 0) {
+      writer.uint32(32).int64(message.coveredParts);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoredSyncSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoredSyncSummary();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.text = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.coversThroughSequence = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.coversThroughParent = reader.bool();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.coveredParts = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StoredSyncSummary {
+    return {
+      text: isSet(object.text) ? globalThis.String(object.text) : "",
+      coversThroughSequence: isSet(object.coversThroughSequence)
+        ? globalThis.Number(object.coversThroughSequence)
+        : isSet(object.covers_through_sequence)
+        ? globalThis.Number(object.covers_through_sequence)
+        : 0,
+      coversThroughParent: isSet(object.coversThroughParent)
+        ? globalThis.Boolean(object.coversThroughParent)
+        : isSet(object.covers_through_parent)
+        ? globalThis.Boolean(object.covers_through_parent)
+        : false,
+      coveredParts: isSet(object.coveredParts)
+        ? globalThis.Number(object.coveredParts)
+        : isSet(object.covered_parts)
+        ? globalThis.Number(object.covered_parts)
+        : 0,
+    };
+  },
+
+  toJSON(message: StoredSyncSummary): unknown {
+    const obj: any = {};
+    if (message.text !== "") {
+      obj.text = message.text;
+    }
+    if (message.coversThroughSequence !== 0) {
+      obj.coversThroughSequence = Math.round(message.coversThroughSequence);
+    }
+    if (message.coversThroughParent !== false) {
+      obj.coversThroughParent = message.coversThroughParent;
+    }
+    if (message.coveredParts !== 0) {
+      obj.coveredParts = Math.round(message.coveredParts);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoredSyncSummary>, I>>(base?: I): StoredSyncSummary {
+    return StoredSyncSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoredSyncSummary>, I>>(object: I): StoredSyncSummary {
+    const message = createBaseStoredSyncSummary();
+    message.text = object.text ?? "";
+    message.coversThroughSequence = object.coversThroughSequence ?? 0;
+    message.coversThroughParent = object.coversThroughParent ?? false;
+    message.coveredParts = object.coveredParts ?? 0;
     return message;
   },
 };
@@ -12756,7 +13150,6 @@ function createBaseWriteRequestEndCommitted(): WriteRequestEndCommitted {
     requestEndEventId: "",
     ordinary: undefined,
     rescheduled: undefined,
-    compacted: undefined,
     interruptToolResults: [],
     cutReplyEntry: undefined,
   };
@@ -12772,9 +13165,6 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     }
     if (message.rescheduled !== undefined) {
       RequestEndRescheduled.encode(message.rescheduled, writer.uint32(26).fork()).join();
-    }
-    if (message.compacted !== undefined) {
-      RequestEndCompacted.encode(message.compacted, writer.uint32(34).fork()).join();
     }
     for (const v of message.interruptToolResults) {
       RuntimeInterruptToolResult.encode(v!, writer.uint32(42).fork()).join();
@@ -12816,14 +13206,6 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
           message.rescheduled = RequestEndRescheduled.decode(reader, reader.uint32());
           continue;
         }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.compacted = RequestEndCompacted.decode(reader, reader.uint32());
-          continue;
-        }
         case 5: {
           if (tag !== 42) {
             break;
@@ -12858,7 +13240,6 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
         : "",
       ordinary: isSet(object.ordinary) ? RequestEndOrdinary.fromJSON(object.ordinary) : undefined,
       rescheduled: isSet(object.rescheduled) ? RequestEndRescheduled.fromJSON(object.rescheduled) : undefined,
-      compacted: isSet(object.compacted) ? RequestEndCompacted.fromJSON(object.compacted) : undefined,
       interruptToolResults: globalThis.Array.isArray(object?.interruptToolResults)
         ? object.interruptToolResults.map((e: any) => RuntimeInterruptToolResult.fromJSON(e))
         : globalThis.Array.isArray(object?.interrupt_tool_results)
@@ -12883,9 +13264,6 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     if (message.rescheduled !== undefined) {
       obj.rescheduled = RequestEndRescheduled.toJSON(message.rescheduled);
     }
-    if (message.compacted !== undefined) {
-      obj.compacted = RequestEndCompacted.toJSON(message.compacted);
-    }
     if (message.interruptToolResults?.length) {
       obj.interruptToolResults = message.interruptToolResults.map((e) => RuntimeInterruptToolResult.toJSON(e));
     }
@@ -12907,9 +13285,6 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     message.rescheduled = (object.rescheduled !== undefined && object.rescheduled !== null)
       ? RequestEndRescheduled.fromPartial(object.rescheduled)
       : undefined;
-    message.compacted = (object.compacted !== undefined && object.compacted !== null)
-      ? RequestEndCompacted.fromPartial(object.compacted)
-      : undefined;
     message.interruptToolResults = object.interruptToolResults?.map((e) => RuntimeInterruptToolResult.fromPartial(e)) ||
       [];
     message.cutReplyEntry = (object.cutReplyEntry !== undefined && object.cutReplyEntry !== null)
@@ -12924,7 +13299,6 @@ function createBaseWriteRequestEndDuplicate(): WriteRequestEndDuplicate {
     requestEndEventId: "",
     ordinary: undefined,
     rescheduled: undefined,
-    compacted: undefined,
     interruptToolResults: [],
     cutReplyEntry: undefined,
   };
@@ -12940,9 +13314,6 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
     }
     if (message.rescheduled !== undefined) {
       RequestEndRescheduled.encode(message.rescheduled, writer.uint32(26).fork()).join();
-    }
-    if (message.compacted !== undefined) {
-      RequestEndCompacted.encode(message.compacted, writer.uint32(34).fork()).join();
     }
     for (const v of message.interruptToolResults) {
       RuntimeInterruptToolResult.encode(v!, writer.uint32(42).fork()).join();
@@ -12984,14 +13355,6 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
           message.rescheduled = RequestEndRescheduled.decode(reader, reader.uint32());
           continue;
         }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.compacted = RequestEndCompacted.decode(reader, reader.uint32());
-          continue;
-        }
         case 5: {
           if (tag !== 42) {
             break;
@@ -13026,7 +13389,6 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
         : "",
       ordinary: isSet(object.ordinary) ? RequestEndOrdinary.fromJSON(object.ordinary) : undefined,
       rescheduled: isSet(object.rescheduled) ? RequestEndRescheduled.fromJSON(object.rescheduled) : undefined,
-      compacted: isSet(object.compacted) ? RequestEndCompacted.fromJSON(object.compacted) : undefined,
       interruptToolResults: globalThis.Array.isArray(object?.interruptToolResults)
         ? object.interruptToolResults.map((e: any) => RuntimeInterruptToolResult.fromJSON(e))
         : globalThis.Array.isArray(object?.interrupt_tool_results)
@@ -13051,9 +13413,6 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
     if (message.rescheduled !== undefined) {
       obj.rescheduled = RequestEndRescheduled.toJSON(message.rescheduled);
     }
-    if (message.compacted !== undefined) {
-      obj.compacted = RequestEndCompacted.toJSON(message.compacted);
-    }
     if (message.interruptToolResults?.length) {
       obj.interruptToolResults = message.interruptToolResults.map((e) => RuntimeInterruptToolResult.toJSON(e));
     }
@@ -13074,9 +13433,6 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
       : undefined;
     message.rescheduled = (object.rescheduled !== undefined && object.rescheduled !== null)
       ? RequestEndRescheduled.fromPartial(object.rescheduled)
-      : undefined;
-    message.compacted = (object.compacted !== undefined && object.compacted !== null)
-      ? RequestEndCompacted.fromPartial(object.compacted)
       : undefined;
     message.interruptToolResults = object.interruptToolResults?.map((e) => RuntimeInterruptToolResult.fromPartial(e)) ||
       [];
@@ -13254,90 +13610,6 @@ export const RequestEndRescheduled: MessageFns<RequestEndRescheduled> = {
   fromPartial<I extends Exact<DeepPartial<RequestEndRescheduled>, I>>(object: I): RequestEndRescheduled {
     const message = createBaseRequestEndRescheduled();
     message.effectiveDeadline = object.effectiveDeadline ?? "";
-    return message;
-  },
-};
-
-function createBaseRequestEndCompacted(): RequestEndCompacted {
-  return { compactionEventId: "", checkpointMessageSequence: 0 };
-}
-
-export const RequestEndCompacted: MessageFns<RequestEndCompacted> = {
-  encode(message: RequestEndCompacted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.compactionEventId !== "") {
-      writer.uint32(10).string(message.compactionEventId);
-    }
-    if (message.checkpointMessageSequence !== 0) {
-      writer.uint32(16).int64(message.checkpointMessageSequence);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RequestEndCompacted {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRequestEndCompacted();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.compactionEventId = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 16) {
-            break;
-          }
-
-          message.checkpointMessageSequence = longToNumber(reader.int64());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RequestEndCompacted {
-    return {
-      compactionEventId: isSet(object.compactionEventId)
-        ? globalThis.String(object.compactionEventId)
-        : isSet(object.compaction_event_id)
-        ? globalThis.String(object.compaction_event_id)
-        : "",
-      checkpointMessageSequence: isSet(object.checkpointMessageSequence)
-        ? globalThis.Number(object.checkpointMessageSequence)
-        : isSet(object.checkpoint_message_sequence)
-        ? globalThis.Number(object.checkpoint_message_sequence)
-        : 0,
-    };
-  },
-
-  toJSON(message: RequestEndCompacted): unknown {
-    const obj: any = {};
-    if (message.compactionEventId !== "") {
-      obj.compactionEventId = message.compactionEventId;
-    }
-    if (message.checkpointMessageSequence !== 0) {
-      obj.checkpointMessageSequence = Math.round(message.checkpointMessageSequence);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RequestEndCompacted>, I>>(base?: I): RequestEndCompacted {
-    return RequestEndCompacted.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RequestEndCompacted>, I>>(object: I): RequestEndCompacted {
-    const message = createBaseRequestEndCompacted();
-    message.compactionEventId = object.compactionEventId ?? "";
-    message.checkpointMessageSequence = object.checkpointMessageSequence ?? 0;
     return message;
   },
 };
@@ -23075,6 +23347,2122 @@ export const RuntimeBindingStanding: MessageFns<RuntimeBindingStanding> = {
   },
 };
 
+function createBaseStoreSummaryRequest(): StoreSummaryRequest {
+  return {
+    scope: undefined,
+    modelRequestId: "",
+    startEventId: "",
+    requestKind: "",
+    startedAt: "",
+    endedAt: "",
+    usage: undefined,
+    text: "",
+    coversThroughSequence: 0,
+    coversThroughParent: false,
+    coveredParts: 0,
+  };
+}
+
+export const StoreSummaryRequest: MessageFns<StoreSummaryRequest> = {
+  encode(message: StoreSummaryRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.modelRequestId !== "") {
+      writer.uint32(18).string(message.modelRequestId);
+    }
+    if (message.startEventId !== "") {
+      writer.uint32(26).string(message.startEventId);
+    }
+    if (message.requestKind !== "") {
+      writer.uint32(34).string(message.requestKind);
+    }
+    if (message.startedAt !== "") {
+      writer.uint32(42).string(message.startedAt);
+    }
+    if (message.endedAt !== "") {
+      writer.uint32(50).string(message.endedAt);
+    }
+    if (message.usage !== undefined) {
+      RequestUsage.encode(message.usage, writer.uint32(58).fork()).join();
+    }
+    if (message.text !== "") {
+      writer.uint32(66).string(message.text);
+    }
+    if (message.coversThroughSequence !== 0) {
+      writer.uint32(72).int64(message.coversThroughSequence);
+    }
+    if (message.coversThroughParent !== false) {
+      writer.uint32(80).bool(message.coversThroughParent);
+    }
+    if (message.coveredParts !== 0) {
+      writer.uint32(88).int64(message.coveredParts);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreSummaryRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreSummaryRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.modelRequestId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.startEventId = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.requestKind = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.startedAt = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.endedAt = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.usage = RequestUsage.decode(reader, reader.uint32());
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.text = reader.string();
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.coversThroughSequence = longToNumber(reader.int64());
+          continue;
+        }
+        case 10: {
+          if (tag !== 80) {
+            break;
+          }
+
+          message.coversThroughParent = reader.bool();
+          continue;
+        }
+        case 11: {
+          if (tag !== 88) {
+            break;
+          }
+
+          message.coveredParts = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StoreSummaryRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      modelRequestId: isSet(object.modelRequestId)
+        ? globalThis.String(object.modelRequestId)
+        : isSet(object.model_request_id)
+        ? globalThis.String(object.model_request_id)
+        : "",
+      startEventId: isSet(object.startEventId)
+        ? globalThis.String(object.startEventId)
+        : isSet(object.start_event_id)
+        ? globalThis.String(object.start_event_id)
+        : "",
+      requestKind: isSet(object.requestKind)
+        ? globalThis.String(object.requestKind)
+        : isSet(object.request_kind)
+        ? globalThis.String(object.request_kind)
+        : "",
+      startedAt: isSet(object.startedAt)
+        ? globalThis.String(object.startedAt)
+        : isSet(object.started_at)
+        ? globalThis.String(object.started_at)
+        : "",
+      endedAt: isSet(object.endedAt)
+        ? globalThis.String(object.endedAt)
+        : isSet(object.ended_at)
+        ? globalThis.String(object.ended_at)
+        : "",
+      usage: isSet(object.usage) ? RequestUsage.fromJSON(object.usage) : undefined,
+      text: isSet(object.text) ? globalThis.String(object.text) : "",
+      coversThroughSequence: isSet(object.coversThroughSequence)
+        ? globalThis.Number(object.coversThroughSequence)
+        : isSet(object.covers_through_sequence)
+        ? globalThis.Number(object.covers_through_sequence)
+        : 0,
+      coversThroughParent: isSet(object.coversThroughParent)
+        ? globalThis.Boolean(object.coversThroughParent)
+        : isSet(object.covers_through_parent)
+        ? globalThis.Boolean(object.covers_through_parent)
+        : false,
+      coveredParts: isSet(object.coveredParts)
+        ? globalThis.Number(object.coveredParts)
+        : isSet(object.covered_parts)
+        ? globalThis.Number(object.covered_parts)
+        : 0,
+    };
+  },
+
+  toJSON(message: StoreSummaryRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.modelRequestId !== "") {
+      obj.modelRequestId = message.modelRequestId;
+    }
+    if (message.startEventId !== "") {
+      obj.startEventId = message.startEventId;
+    }
+    if (message.requestKind !== "") {
+      obj.requestKind = message.requestKind;
+    }
+    if (message.startedAt !== "") {
+      obj.startedAt = message.startedAt;
+    }
+    if (message.endedAt !== "") {
+      obj.endedAt = message.endedAt;
+    }
+    if (message.usage !== undefined) {
+      obj.usage = RequestUsage.toJSON(message.usage);
+    }
+    if (message.text !== "") {
+      obj.text = message.text;
+    }
+    if (message.coversThroughSequence !== 0) {
+      obj.coversThroughSequence = Math.round(message.coversThroughSequence);
+    }
+    if (message.coversThroughParent !== false) {
+      obj.coversThroughParent = message.coversThroughParent;
+    }
+    if (message.coveredParts !== 0) {
+      obj.coveredParts = Math.round(message.coveredParts);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreSummaryRequest>, I>>(base?: I): StoreSummaryRequest {
+    return StoreSummaryRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreSummaryRequest>, I>>(object: I): StoreSummaryRequest {
+    const message = createBaseStoreSummaryRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.modelRequestId = object.modelRequestId ?? "";
+    message.startEventId = object.startEventId ?? "";
+    message.requestKind = object.requestKind ?? "";
+    message.startedAt = object.startedAt ?? "";
+    message.endedAt = object.endedAt ?? "";
+    message.usage = (object.usage !== undefined && object.usage !== null)
+      ? RequestUsage.fromPartial(object.usage)
+      : undefined;
+    message.text = object.text ?? "";
+    message.coversThroughSequence = object.coversThroughSequence ?? 0;
+    message.coversThroughParent = object.coversThroughParent ?? false;
+    message.coveredParts = object.coveredParts ?? 0;
+    return message;
+  },
+};
+
+function createBaseStoreSummaryResponse(): StoreSummaryResponse {
+  return { stored: undefined, duplicate: undefined, summaryExists: undefined, stale: undefined };
+}
+
+export const StoreSummaryResponse: MessageFns<StoreSummaryResponse> = {
+  encode(message: StoreSummaryResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.stored !== undefined) {
+      StoreSummaryStored.encode(message.stored, writer.uint32(10).fork()).join();
+    }
+    if (message.duplicate !== undefined) {
+      StoreSummaryDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.summaryExists !== undefined) {
+      StoreSummaryExists.encode(message.summaryExists, writer.uint32(26).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      StoreSummaryStale.encode(message.stale, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreSummaryResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreSummaryResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.stored = StoreSummaryStored.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.duplicate = StoreSummaryDuplicate.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.summaryExists = StoreSummaryExists.decode(reader, reader.uint32());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.stale = StoreSummaryStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StoreSummaryResponse {
+    return {
+      stored: isSet(object.stored) ? StoreSummaryStored.fromJSON(object.stored) : undefined,
+      duplicate: isSet(object.duplicate) ? StoreSummaryDuplicate.fromJSON(object.duplicate) : undefined,
+      summaryExists: isSet(object.summaryExists)
+        ? StoreSummaryExists.fromJSON(object.summaryExists)
+        : isSet(object.summary_exists)
+        ? StoreSummaryExists.fromJSON(object.summary_exists)
+        : undefined,
+      stale: isSet(object.stale) ? StoreSummaryStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: StoreSummaryResponse): unknown {
+    const obj: any = {};
+    if (message.stored !== undefined) {
+      obj.stored = StoreSummaryStored.toJSON(message.stored);
+    }
+    if (message.duplicate !== undefined) {
+      obj.duplicate = StoreSummaryDuplicate.toJSON(message.duplicate);
+    }
+    if (message.summaryExists !== undefined) {
+      obj.summaryExists = StoreSummaryExists.toJSON(message.summaryExists);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = StoreSummaryStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreSummaryResponse>, I>>(base?: I): StoreSummaryResponse {
+    return StoreSummaryResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreSummaryResponse>, I>>(object: I): StoreSummaryResponse {
+    const message = createBaseStoreSummaryResponse();
+    message.stored = (object.stored !== undefined && object.stored !== null)
+      ? StoreSummaryStored.fromPartial(object.stored)
+      : undefined;
+    message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
+      ? StoreSummaryDuplicate.fromPartial(object.duplicate)
+      : undefined;
+    message.summaryExists = (object.summaryExists !== undefined && object.summaryExists !== null)
+      ? StoreSummaryExists.fromPartial(object.summaryExists)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? StoreSummaryStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseStoreSummaryStored(): StoreSummaryStored {
+  return {};
+}
+
+export const StoreSummaryStored: MessageFns<StoreSummaryStored> = {
+  encode(_: StoreSummaryStored, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreSummaryStored {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreSummaryStored();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StoreSummaryStored {
+    return {};
+  },
+
+  toJSON(_: StoreSummaryStored): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreSummaryStored>, I>>(base?: I): StoreSummaryStored {
+    return StoreSummaryStored.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreSummaryStored>, I>>(_: I): StoreSummaryStored {
+    const message = createBaseStoreSummaryStored();
+    return message;
+  },
+};
+
+function createBaseStoreSummaryDuplicate(): StoreSummaryDuplicate {
+  return {};
+}
+
+export const StoreSummaryDuplicate: MessageFns<StoreSummaryDuplicate> = {
+  encode(_: StoreSummaryDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreSummaryDuplicate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreSummaryDuplicate();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StoreSummaryDuplicate {
+    return {};
+  },
+
+  toJSON(_: StoreSummaryDuplicate): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreSummaryDuplicate>, I>>(base?: I): StoreSummaryDuplicate {
+    return StoreSummaryDuplicate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreSummaryDuplicate>, I>>(_: I): StoreSummaryDuplicate {
+    const message = createBaseStoreSummaryDuplicate();
+    return message;
+  },
+};
+
+function createBaseStoreSummaryExists(): StoreSummaryExists {
+  return {};
+}
+
+export const StoreSummaryExists: MessageFns<StoreSummaryExists> = {
+  encode(_: StoreSummaryExists, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreSummaryExists {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreSummaryExists();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StoreSummaryExists {
+    return {};
+  },
+
+  toJSON(_: StoreSummaryExists): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreSummaryExists>, I>>(base?: I): StoreSummaryExists {
+    return StoreSummaryExists.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreSummaryExists>, I>>(_: I): StoreSummaryExists {
+    const message = createBaseStoreSummaryExists();
+    return message;
+  },
+};
+
+function createBaseStoreSummaryStale(): StoreSummaryStale {
+  return {};
+}
+
+export const StoreSummaryStale: MessageFns<StoreSummaryStale> = {
+  encode(_: StoreSummaryStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StoreSummaryStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStoreSummaryStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StoreSummaryStale {
+    return {};
+  },
+
+  toJSON(_: StoreSummaryStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StoreSummaryStale>, I>>(base?: I): StoreSummaryStale {
+    return StoreSummaryStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StoreSummaryStale>, I>>(_: I): StoreSummaryStale {
+    const message = createBaseStoreSummaryStale();
+    return message;
+  },
+};
+
+function createBaseCommitCompactionRequest(): CommitCompactionRequest {
+  return {
+    scope: undefined,
+    modelRequestId: "",
+    text: "",
+    systemSegmentsJson: "",
+    toolDefinitionsJson: "",
+    announcedStateJson: "",
+    expectedPromptVersion: undefined,
+  };
+}
+
+export const CommitCompactionRequest: MessageFns<CommitCompactionRequest> = {
+  encode(message: CommitCompactionRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.modelRequestId !== "") {
+      writer.uint32(18).string(message.modelRequestId);
+    }
+    if (message.text !== "") {
+      writer.uint32(26).string(message.text);
+    }
+    if (message.systemSegmentsJson !== "") {
+      writer.uint32(34).string(message.systemSegmentsJson);
+    }
+    if (message.toolDefinitionsJson !== "") {
+      writer.uint32(42).string(message.toolDefinitionsJson);
+    }
+    if (message.announcedStateJson !== "") {
+      writer.uint32(50).string(message.announcedStateJson);
+    }
+    if (message.expectedPromptVersion !== undefined) {
+      writer.uint32(56).int64(message.expectedPromptVersion);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitCompactionRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCommitCompactionRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.modelRequestId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.text = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.systemSegmentsJson = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.toolDefinitionsJson = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.announcedStateJson = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.expectedPromptVersion = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CommitCompactionRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      modelRequestId: isSet(object.modelRequestId)
+        ? globalThis.String(object.modelRequestId)
+        : isSet(object.model_request_id)
+        ? globalThis.String(object.model_request_id)
+        : "",
+      text: isSet(object.text) ? globalThis.String(object.text) : "",
+      systemSegmentsJson: isSet(object.systemSegmentsJson)
+        ? globalThis.String(object.systemSegmentsJson)
+        : isSet(object.system_segments_json)
+        ? globalThis.String(object.system_segments_json)
+        : "",
+      toolDefinitionsJson: isSet(object.toolDefinitionsJson)
+        ? globalThis.String(object.toolDefinitionsJson)
+        : isSet(object.tool_definitions_json)
+        ? globalThis.String(object.tool_definitions_json)
+        : "",
+      announcedStateJson: isSet(object.announcedStateJson)
+        ? globalThis.String(object.announcedStateJson)
+        : isSet(object.announced_state_json)
+        ? globalThis.String(object.announced_state_json)
+        : "",
+      expectedPromptVersion: isSet(object.expectedPromptVersion)
+        ? globalThis.Number(object.expectedPromptVersion)
+        : isSet(object.expected_prompt_version)
+        ? globalThis.Number(object.expected_prompt_version)
+        : undefined,
+    };
+  },
+
+  toJSON(message: CommitCompactionRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.modelRequestId !== "") {
+      obj.modelRequestId = message.modelRequestId;
+    }
+    if (message.text !== "") {
+      obj.text = message.text;
+    }
+    if (message.systemSegmentsJson !== "") {
+      obj.systemSegmentsJson = message.systemSegmentsJson;
+    }
+    if (message.toolDefinitionsJson !== "") {
+      obj.toolDefinitionsJson = message.toolDefinitionsJson;
+    }
+    if (message.announcedStateJson !== "") {
+      obj.announcedStateJson = message.announcedStateJson;
+    }
+    if (message.expectedPromptVersion !== undefined) {
+      obj.expectedPromptVersion = Math.round(message.expectedPromptVersion);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitCompactionRequest>, I>>(base?: I): CommitCompactionRequest {
+    return CommitCompactionRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitCompactionRequest>, I>>(object: I): CommitCompactionRequest {
+    const message = createBaseCommitCompactionRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.modelRequestId = object.modelRequestId ?? "";
+    message.text = object.text ?? "";
+    message.systemSegmentsJson = object.systemSegmentsJson ?? "";
+    message.toolDefinitionsJson = object.toolDefinitionsJson ?? "";
+    message.announcedStateJson = object.announcedStateJson ?? "";
+    message.expectedPromptVersion = object.expectedPromptVersion ?? undefined;
+    return message;
+  },
+};
+
+function createBaseCommitCompactionResponse(): CommitCompactionResponse {
+  return { committed: undefined, duplicate: undefined, entryChanged: undefined, stale: undefined, conflict: undefined };
+}
+
+export const CommitCompactionResponse: MessageFns<CommitCompactionResponse> = {
+  encode(message: CommitCompactionResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.committed !== undefined) {
+      CommitCompactionCommitted.encode(message.committed, writer.uint32(10).fork()).join();
+    }
+    if (message.duplicate !== undefined) {
+      CommitCompactionDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.entryChanged !== undefined) {
+      CommitCompactionEntryChanged.encode(message.entryChanged, writer.uint32(26).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      CommitCompactionStale.encode(message.stale, writer.uint32(34).fork()).join();
+    }
+    if (message.conflict !== undefined) {
+      CommitCompactionConflict.encode(message.conflict, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitCompactionResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCommitCompactionResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.committed = CommitCompactionCommitted.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.duplicate = CommitCompactionDuplicate.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.entryChanged = CommitCompactionEntryChanged.decode(reader, reader.uint32());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.stale = CommitCompactionStale.decode(reader, reader.uint32());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.conflict = CommitCompactionConflict.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CommitCompactionResponse {
+    return {
+      committed: isSet(object.committed) ? CommitCompactionCommitted.fromJSON(object.committed) : undefined,
+      duplicate: isSet(object.duplicate) ? CommitCompactionDuplicate.fromJSON(object.duplicate) : undefined,
+      entryChanged: isSet(object.entryChanged)
+        ? CommitCompactionEntryChanged.fromJSON(object.entryChanged)
+        : isSet(object.entry_changed)
+        ? CommitCompactionEntryChanged.fromJSON(object.entry_changed)
+        : undefined,
+      stale: isSet(object.stale) ? CommitCompactionStale.fromJSON(object.stale) : undefined,
+      conflict: isSet(object.conflict) ? CommitCompactionConflict.fromJSON(object.conflict) : undefined,
+    };
+  },
+
+  toJSON(message: CommitCompactionResponse): unknown {
+    const obj: any = {};
+    if (message.committed !== undefined) {
+      obj.committed = CommitCompactionCommitted.toJSON(message.committed);
+    }
+    if (message.duplicate !== undefined) {
+      obj.duplicate = CommitCompactionDuplicate.toJSON(message.duplicate);
+    }
+    if (message.entryChanged !== undefined) {
+      obj.entryChanged = CommitCompactionEntryChanged.toJSON(message.entryChanged);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = CommitCompactionStale.toJSON(message.stale);
+    }
+    if (message.conflict !== undefined) {
+      obj.conflict = CommitCompactionConflict.toJSON(message.conflict);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitCompactionResponse>, I>>(base?: I): CommitCompactionResponse {
+    return CommitCompactionResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitCompactionResponse>, I>>(object: I): CommitCompactionResponse {
+    const message = createBaseCommitCompactionResponse();
+    message.committed = (object.committed !== undefined && object.committed !== null)
+      ? CommitCompactionCommitted.fromPartial(object.committed)
+      : undefined;
+    message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
+      ? CommitCompactionDuplicate.fromPartial(object.duplicate)
+      : undefined;
+    message.entryChanged = (object.entryChanged !== undefined && object.entryChanged !== null)
+      ? CommitCompactionEntryChanged.fromPartial(object.entryChanged)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? CommitCompactionStale.fromPartial(object.stale)
+      : undefined;
+    message.conflict = (object.conflict !== undefined && object.conflict !== null)
+      ? CommitCompactionConflict.fromPartial(object.conflict)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCommitCompactionCommitted(): CommitCompactionCommitted {
+  return { messageSequence: 0, previousBackgroundSummaryFailures: 0 };
+}
+
+export const CommitCompactionCommitted: MessageFns<CommitCompactionCommitted> = {
+  encode(message: CommitCompactionCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageSequence !== 0) {
+      writer.uint32(8).int64(message.messageSequence);
+    }
+    if (message.previousBackgroundSummaryFailures !== 0) {
+      writer.uint32(16).int32(message.previousBackgroundSummaryFailures);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitCompactionCommitted {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCommitCompactionCommitted();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.messageSequence = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.previousBackgroundSummaryFailures = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CommitCompactionCommitted {
+    return {
+      messageSequence: isSet(object.messageSequence)
+        ? globalThis.Number(object.messageSequence)
+        : isSet(object.message_sequence)
+        ? globalThis.Number(object.message_sequence)
+        : 0,
+      previousBackgroundSummaryFailures: isSet(object.previousBackgroundSummaryFailures)
+        ? globalThis.Number(object.previousBackgroundSummaryFailures)
+        : isSet(object.previous_background_summary_failures)
+        ? globalThis.Number(object.previous_background_summary_failures)
+        : 0,
+    };
+  },
+
+  toJSON(message: CommitCompactionCommitted): unknown {
+    const obj: any = {};
+    if (message.messageSequence !== 0) {
+      obj.messageSequence = Math.round(message.messageSequence);
+    }
+    if (message.previousBackgroundSummaryFailures !== 0) {
+      obj.previousBackgroundSummaryFailures = Math.round(message.previousBackgroundSummaryFailures);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitCompactionCommitted>, I>>(base?: I): CommitCompactionCommitted {
+    return CommitCompactionCommitted.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitCompactionCommitted>, I>>(object: I): CommitCompactionCommitted {
+    const message = createBaseCommitCompactionCommitted();
+    message.messageSequence = object.messageSequence ?? 0;
+    message.previousBackgroundSummaryFailures = object.previousBackgroundSummaryFailures ?? 0;
+    return message;
+  },
+};
+
+function createBaseCommitCompactionDuplicate(): CommitCompactionDuplicate {
+  return { messageSequence: 0, previousBackgroundSummaryFailures: 0 };
+}
+
+export const CommitCompactionDuplicate: MessageFns<CommitCompactionDuplicate> = {
+  encode(message: CommitCompactionDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageSequence !== 0) {
+      writer.uint32(8).int64(message.messageSequence);
+    }
+    if (message.previousBackgroundSummaryFailures !== 0) {
+      writer.uint32(16).int32(message.previousBackgroundSummaryFailures);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitCompactionDuplicate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCommitCompactionDuplicate();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.messageSequence = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.previousBackgroundSummaryFailures = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CommitCompactionDuplicate {
+    return {
+      messageSequence: isSet(object.messageSequence)
+        ? globalThis.Number(object.messageSequence)
+        : isSet(object.message_sequence)
+        ? globalThis.Number(object.message_sequence)
+        : 0,
+      previousBackgroundSummaryFailures: isSet(object.previousBackgroundSummaryFailures)
+        ? globalThis.Number(object.previousBackgroundSummaryFailures)
+        : isSet(object.previous_background_summary_failures)
+        ? globalThis.Number(object.previous_background_summary_failures)
+        : 0,
+    };
+  },
+
+  toJSON(message: CommitCompactionDuplicate): unknown {
+    const obj: any = {};
+    if (message.messageSequence !== 0) {
+      obj.messageSequence = Math.round(message.messageSequence);
+    }
+    if (message.previousBackgroundSummaryFailures !== 0) {
+      obj.previousBackgroundSummaryFailures = Math.round(message.previousBackgroundSummaryFailures);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitCompactionDuplicate>, I>>(base?: I): CommitCompactionDuplicate {
+    return CommitCompactionDuplicate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitCompactionDuplicate>, I>>(object: I): CommitCompactionDuplicate {
+    const message = createBaseCommitCompactionDuplicate();
+    message.messageSequence = object.messageSequence ?? 0;
+    message.previousBackgroundSummaryFailures = object.previousBackgroundSummaryFailures ?? 0;
+    return message;
+  },
+};
+
+function createBaseCommitCompactionEntryChanged(): CommitCompactionEntryChanged {
+  return {};
+}
+
+export const CommitCompactionEntryChanged: MessageFns<CommitCompactionEntryChanged> = {
+  encode(_: CommitCompactionEntryChanged, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitCompactionEntryChanged {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCommitCompactionEntryChanged();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): CommitCompactionEntryChanged {
+    return {};
+  },
+
+  toJSON(_: CommitCompactionEntryChanged): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitCompactionEntryChanged>, I>>(base?: I): CommitCompactionEntryChanged {
+    return CommitCompactionEntryChanged.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitCompactionEntryChanged>, I>>(_: I): CommitCompactionEntryChanged {
+    const message = createBaseCommitCompactionEntryChanged();
+    return message;
+  },
+};
+
+function createBaseCommitCompactionStale(): CommitCompactionStale {
+  return {};
+}
+
+export const CommitCompactionStale: MessageFns<CommitCompactionStale> = {
+  encode(_: CommitCompactionStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitCompactionStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCommitCompactionStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): CommitCompactionStale {
+    return {};
+  },
+
+  toJSON(_: CommitCompactionStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitCompactionStale>, I>>(base?: I): CommitCompactionStale {
+    return CommitCompactionStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitCompactionStale>, I>>(_: I): CommitCompactionStale {
+    const message = createBaseCommitCompactionStale();
+    return message;
+  },
+};
+
+function createBaseCommitCompactionConflict(): CommitCompactionConflict {
+  return {};
+}
+
+export const CommitCompactionConflict: MessageFns<CommitCompactionConflict> = {
+  encode(_: CommitCompactionConflict, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitCompactionConflict {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCommitCompactionConflict();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): CommitCompactionConflict {
+    return {};
+  },
+
+  toJSON(_: CommitCompactionConflict): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitCompactionConflict>, I>>(base?: I): CommitCompactionConflict {
+    return CommitCompactionConflict.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitCompactionConflict>, I>>(_: I): CommitCompactionConflict {
+    const message = createBaseCommitCompactionConflict();
+    return message;
+  },
+};
+
+function createBaseVoidSummaryRequest(): VoidSummaryRequest {
+  return { scope: undefined, modelRequestId: "", reason: "", turnError: undefined, countedInputIds: [] };
+}
+
+export const VoidSummaryRequest: MessageFns<VoidSummaryRequest> = {
+  encode(message: VoidSummaryRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.modelRequestId !== "") {
+      writer.uint32(18).string(message.modelRequestId);
+    }
+    if (message.reason !== "") {
+      writer.uint32(26).string(message.reason);
+    }
+    if (message.turnError !== undefined) {
+      TurnError.encode(message.turnError, writer.uint32(34).fork()).join();
+    }
+    for (const v of message.countedInputIds) {
+      writer.uint32(42).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoidSummaryRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseVoidSummaryRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.modelRequestId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.reason = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.turnError = TurnError.decode(reader, reader.uint32());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.countedInputIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): VoidSummaryRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      modelRequestId: isSet(object.modelRequestId)
+        ? globalThis.String(object.modelRequestId)
+        : isSet(object.model_request_id)
+        ? globalThis.String(object.model_request_id)
+        : "",
+      reason: isSet(object.reason) ? globalThis.String(object.reason) : "",
+      turnError: isSet(object.turnError)
+        ? TurnError.fromJSON(object.turnError)
+        : isSet(object.turn_error)
+        ? TurnError.fromJSON(object.turn_error)
+        : undefined,
+      countedInputIds: globalThis.Array.isArray(object?.countedInputIds)
+        ? object.countedInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.counted_input_ids)
+        ? object.counted_input_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: VoidSummaryRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.modelRequestId !== "") {
+      obj.modelRequestId = message.modelRequestId;
+    }
+    if (message.reason !== "") {
+      obj.reason = message.reason;
+    }
+    if (message.turnError !== undefined) {
+      obj.turnError = TurnError.toJSON(message.turnError);
+    }
+    if (message.countedInputIds?.length) {
+      obj.countedInputIds = message.countedInputIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<VoidSummaryRequest>, I>>(base?: I): VoidSummaryRequest {
+    return VoidSummaryRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoidSummaryRequest>, I>>(object: I): VoidSummaryRequest {
+    const message = createBaseVoidSummaryRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.modelRequestId = object.modelRequestId ?? "";
+    message.reason = object.reason ?? "";
+    message.turnError = (object.turnError !== undefined && object.turnError !== null)
+      ? TurnError.fromPartial(object.turnError)
+      : undefined;
+    message.countedInputIds = object.countedInputIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseVoidSummaryResponse(): VoidSummaryResponse {
+  return { voided: undefined, duplicate: undefined, stale: undefined };
+}
+
+export const VoidSummaryResponse: MessageFns<VoidSummaryResponse> = {
+  encode(message: VoidSummaryResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.voided !== undefined) {
+      VoidSummaryVoided.encode(message.voided, writer.uint32(10).fork()).join();
+    }
+    if (message.duplicate !== undefined) {
+      VoidSummaryDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      VoidSummaryStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoidSummaryResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseVoidSummaryResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.voided = VoidSummaryVoided.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.duplicate = VoidSummaryDuplicate.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.stale = VoidSummaryStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): VoidSummaryResponse {
+    return {
+      voided: isSet(object.voided) ? VoidSummaryVoided.fromJSON(object.voided) : undefined,
+      duplicate: isSet(object.duplicate) ? VoidSummaryDuplicate.fromJSON(object.duplicate) : undefined,
+      stale: isSet(object.stale) ? VoidSummaryStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: VoidSummaryResponse): unknown {
+    const obj: any = {};
+    if (message.voided !== undefined) {
+      obj.voided = VoidSummaryVoided.toJSON(message.voided);
+    }
+    if (message.duplicate !== undefined) {
+      obj.duplicate = VoidSummaryDuplicate.toJSON(message.duplicate);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = VoidSummaryStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<VoidSummaryResponse>, I>>(base?: I): VoidSummaryResponse {
+    return VoidSummaryResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoidSummaryResponse>, I>>(object: I): VoidSummaryResponse {
+    const message = createBaseVoidSummaryResponse();
+    message.voided = (object.voided !== undefined && object.voided !== null)
+      ? VoidSummaryVoided.fromPartial(object.voided)
+      : undefined;
+    message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
+      ? VoidSummaryDuplicate.fromPartial(object.duplicate)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? VoidSummaryStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseVoidSummaryVoided(): VoidSummaryVoided {
+  return { backgroundSummaryFailures: 0 };
+}
+
+export const VoidSummaryVoided: MessageFns<VoidSummaryVoided> = {
+  encode(message: VoidSummaryVoided, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.backgroundSummaryFailures !== 0) {
+      writer.uint32(8).int32(message.backgroundSummaryFailures);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoidSummaryVoided {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseVoidSummaryVoided();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.backgroundSummaryFailures = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): VoidSummaryVoided {
+    return {
+      backgroundSummaryFailures: isSet(object.backgroundSummaryFailures)
+        ? globalThis.Number(object.backgroundSummaryFailures)
+        : isSet(object.background_summary_failures)
+        ? globalThis.Number(object.background_summary_failures)
+        : 0,
+    };
+  },
+
+  toJSON(message: VoidSummaryVoided): unknown {
+    const obj: any = {};
+    if (message.backgroundSummaryFailures !== 0) {
+      obj.backgroundSummaryFailures = Math.round(message.backgroundSummaryFailures);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<VoidSummaryVoided>, I>>(base?: I): VoidSummaryVoided {
+    return VoidSummaryVoided.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoidSummaryVoided>, I>>(object: I): VoidSummaryVoided {
+    const message = createBaseVoidSummaryVoided();
+    message.backgroundSummaryFailures = object.backgroundSummaryFailures ?? 0;
+    return message;
+  },
+};
+
+function createBaseVoidSummaryDuplicate(): VoidSummaryDuplicate {
+  return { backgroundSummaryFailures: 0 };
+}
+
+export const VoidSummaryDuplicate: MessageFns<VoidSummaryDuplicate> = {
+  encode(message: VoidSummaryDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.backgroundSummaryFailures !== 0) {
+      writer.uint32(8).int32(message.backgroundSummaryFailures);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoidSummaryDuplicate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseVoidSummaryDuplicate();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.backgroundSummaryFailures = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): VoidSummaryDuplicate {
+    return {
+      backgroundSummaryFailures: isSet(object.backgroundSummaryFailures)
+        ? globalThis.Number(object.backgroundSummaryFailures)
+        : isSet(object.background_summary_failures)
+        ? globalThis.Number(object.background_summary_failures)
+        : 0,
+    };
+  },
+
+  toJSON(message: VoidSummaryDuplicate): unknown {
+    const obj: any = {};
+    if (message.backgroundSummaryFailures !== 0) {
+      obj.backgroundSummaryFailures = Math.round(message.backgroundSummaryFailures);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<VoidSummaryDuplicate>, I>>(base?: I): VoidSummaryDuplicate {
+    return VoidSummaryDuplicate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoidSummaryDuplicate>, I>>(object: I): VoidSummaryDuplicate {
+    const message = createBaseVoidSummaryDuplicate();
+    message.backgroundSummaryFailures = object.backgroundSummaryFailures ?? 0;
+    return message;
+  },
+};
+
+function createBaseVoidSummaryStale(): VoidSummaryStale {
+  return {};
+}
+
+export const VoidSummaryStale: MessageFns<VoidSummaryStale> = {
+  encode(_: VoidSummaryStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoidSummaryStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseVoidSummaryStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): VoidSummaryStale {
+    return {};
+  },
+
+  toJSON(_: VoidSummaryStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<VoidSummaryStale>, I>>(base?: I): VoidSummaryStale {
+    return VoidSummaryStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoidSummaryStale>, I>>(_: I): VoidSummaryStale {
+    const message = createBaseVoidSummaryStale();
+    return message;
+  },
+};
+
+function createBaseRecordModelRequestSpansRequest(): RecordModelRequestSpansRequest {
+  return {
+    scope: undefined,
+    modelRequestId: "",
+    startEventId: "",
+    requestKind: "",
+    startedAt: "",
+    endedAt: "",
+    usage: undefined,
+    failed: false,
+    errorKind: undefined,
+    attemptFailed: false,
+  };
+}
+
+export const RecordModelRequestSpansRequest: MessageFns<RecordModelRequestSpansRequest> = {
+  encode(message: RecordModelRequestSpansRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.modelRequestId !== "") {
+      writer.uint32(18).string(message.modelRequestId);
+    }
+    if (message.startEventId !== "") {
+      writer.uint32(26).string(message.startEventId);
+    }
+    if (message.requestKind !== "") {
+      writer.uint32(34).string(message.requestKind);
+    }
+    if (message.startedAt !== "") {
+      writer.uint32(42).string(message.startedAt);
+    }
+    if (message.endedAt !== "") {
+      writer.uint32(50).string(message.endedAt);
+    }
+    if (message.usage !== undefined) {
+      RequestUsage.encode(message.usage, writer.uint32(58).fork()).join();
+    }
+    if (message.failed !== false) {
+      writer.uint32(64).bool(message.failed);
+    }
+    if (message.errorKind !== undefined) {
+      writer.uint32(74).string(message.errorKind);
+    }
+    if (message.attemptFailed !== false) {
+      writer.uint32(80).bool(message.attemptFailed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RecordModelRequestSpansRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRecordModelRequestSpansRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.modelRequestId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.startEventId = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.requestKind = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.startedAt = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.endedAt = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.usage = RequestUsage.decode(reader, reader.uint32());
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.failed = reader.bool();
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.errorKind = reader.string();
+          continue;
+        }
+        case 10: {
+          if (tag !== 80) {
+            break;
+          }
+
+          message.attemptFailed = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RecordModelRequestSpansRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      modelRequestId: isSet(object.modelRequestId)
+        ? globalThis.String(object.modelRequestId)
+        : isSet(object.model_request_id)
+        ? globalThis.String(object.model_request_id)
+        : "",
+      startEventId: isSet(object.startEventId)
+        ? globalThis.String(object.startEventId)
+        : isSet(object.start_event_id)
+        ? globalThis.String(object.start_event_id)
+        : "",
+      requestKind: isSet(object.requestKind)
+        ? globalThis.String(object.requestKind)
+        : isSet(object.request_kind)
+        ? globalThis.String(object.request_kind)
+        : "",
+      startedAt: isSet(object.startedAt)
+        ? globalThis.String(object.startedAt)
+        : isSet(object.started_at)
+        ? globalThis.String(object.started_at)
+        : "",
+      endedAt: isSet(object.endedAt)
+        ? globalThis.String(object.endedAt)
+        : isSet(object.ended_at)
+        ? globalThis.String(object.ended_at)
+        : "",
+      usage: isSet(object.usage) ? RequestUsage.fromJSON(object.usage) : undefined,
+      failed: isSet(object.failed) ? globalThis.Boolean(object.failed) : false,
+      errorKind: isSet(object.errorKind)
+        ? globalThis.String(object.errorKind)
+        : isSet(object.error_kind)
+        ? globalThis.String(object.error_kind)
+        : undefined,
+      attemptFailed: isSet(object.attemptFailed)
+        ? globalThis.Boolean(object.attemptFailed)
+        : isSet(object.attempt_failed)
+        ? globalThis.Boolean(object.attempt_failed)
+        : false,
+    };
+  },
+
+  toJSON(message: RecordModelRequestSpansRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.modelRequestId !== "") {
+      obj.modelRequestId = message.modelRequestId;
+    }
+    if (message.startEventId !== "") {
+      obj.startEventId = message.startEventId;
+    }
+    if (message.requestKind !== "") {
+      obj.requestKind = message.requestKind;
+    }
+    if (message.startedAt !== "") {
+      obj.startedAt = message.startedAt;
+    }
+    if (message.endedAt !== "") {
+      obj.endedAt = message.endedAt;
+    }
+    if (message.usage !== undefined) {
+      obj.usage = RequestUsage.toJSON(message.usage);
+    }
+    if (message.failed !== false) {
+      obj.failed = message.failed;
+    }
+    if (message.errorKind !== undefined) {
+      obj.errorKind = message.errorKind;
+    }
+    if (message.attemptFailed !== false) {
+      obj.attemptFailed = message.attemptFailed;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RecordModelRequestSpansRequest>, I>>(base?: I): RecordModelRequestSpansRequest {
+    return RecordModelRequestSpansRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RecordModelRequestSpansRequest>, I>>(
+    object: I,
+  ): RecordModelRequestSpansRequest {
+    const message = createBaseRecordModelRequestSpansRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.modelRequestId = object.modelRequestId ?? "";
+    message.startEventId = object.startEventId ?? "";
+    message.requestKind = object.requestKind ?? "";
+    message.startedAt = object.startedAt ?? "";
+    message.endedAt = object.endedAt ?? "";
+    message.usage = (object.usage !== undefined && object.usage !== null)
+      ? RequestUsage.fromPartial(object.usage)
+      : undefined;
+    message.failed = object.failed ?? false;
+    message.errorKind = object.errorKind ?? undefined;
+    message.attemptFailed = object.attemptFailed ?? false;
+    return message;
+  },
+};
+
+function createBaseRecordModelRequestSpansResponse(): RecordModelRequestSpansResponse {
+  return { recorded: undefined, duplicate: undefined, stale: undefined };
+}
+
+export const RecordModelRequestSpansResponse: MessageFns<RecordModelRequestSpansResponse> = {
+  encode(message: RecordModelRequestSpansResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.recorded !== undefined) {
+      RecordModelRequestSpansRecorded.encode(message.recorded, writer.uint32(10).fork()).join();
+    }
+    if (message.duplicate !== undefined) {
+      RecordModelRequestSpansDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      RecordModelRequestSpansStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RecordModelRequestSpansResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRecordModelRequestSpansResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.recorded = RecordModelRequestSpansRecorded.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.duplicate = RecordModelRequestSpansDuplicate.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.stale = RecordModelRequestSpansStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RecordModelRequestSpansResponse {
+    return {
+      recorded: isSet(object.recorded) ? RecordModelRequestSpansRecorded.fromJSON(object.recorded) : undefined,
+      duplicate: isSet(object.duplicate) ? RecordModelRequestSpansDuplicate.fromJSON(object.duplicate) : undefined,
+      stale: isSet(object.stale) ? RecordModelRequestSpansStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: RecordModelRequestSpansResponse): unknown {
+    const obj: any = {};
+    if (message.recorded !== undefined) {
+      obj.recorded = RecordModelRequestSpansRecorded.toJSON(message.recorded);
+    }
+    if (message.duplicate !== undefined) {
+      obj.duplicate = RecordModelRequestSpansDuplicate.toJSON(message.duplicate);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = RecordModelRequestSpansStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RecordModelRequestSpansResponse>, I>>(base?: I): RecordModelRequestSpansResponse {
+    return RecordModelRequestSpansResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RecordModelRequestSpansResponse>, I>>(
+    object: I,
+  ): RecordModelRequestSpansResponse {
+    const message = createBaseRecordModelRequestSpansResponse();
+    message.recorded = (object.recorded !== undefined && object.recorded !== null)
+      ? RecordModelRequestSpansRecorded.fromPartial(object.recorded)
+      : undefined;
+    message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
+      ? RecordModelRequestSpansDuplicate.fromPartial(object.duplicate)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? RecordModelRequestSpansStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseRecordModelRequestSpansRecorded(): RecordModelRequestSpansRecorded {
+  return { backgroundSummaryFailures: 0 };
+}
+
+export const RecordModelRequestSpansRecorded: MessageFns<RecordModelRequestSpansRecorded> = {
+  encode(message: RecordModelRequestSpansRecorded, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.backgroundSummaryFailures !== 0) {
+      writer.uint32(8).int32(message.backgroundSummaryFailures);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RecordModelRequestSpansRecorded {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRecordModelRequestSpansRecorded();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.backgroundSummaryFailures = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RecordModelRequestSpansRecorded {
+    return {
+      backgroundSummaryFailures: isSet(object.backgroundSummaryFailures)
+        ? globalThis.Number(object.backgroundSummaryFailures)
+        : isSet(object.background_summary_failures)
+        ? globalThis.Number(object.background_summary_failures)
+        : 0,
+    };
+  },
+
+  toJSON(message: RecordModelRequestSpansRecorded): unknown {
+    const obj: any = {};
+    if (message.backgroundSummaryFailures !== 0) {
+      obj.backgroundSummaryFailures = Math.round(message.backgroundSummaryFailures);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RecordModelRequestSpansRecorded>, I>>(base?: I): RecordModelRequestSpansRecorded {
+    return RecordModelRequestSpansRecorded.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RecordModelRequestSpansRecorded>, I>>(
+    object: I,
+  ): RecordModelRequestSpansRecorded {
+    const message = createBaseRecordModelRequestSpansRecorded();
+    message.backgroundSummaryFailures = object.backgroundSummaryFailures ?? 0;
+    return message;
+  },
+};
+
+function createBaseRecordModelRequestSpansDuplicate(): RecordModelRequestSpansDuplicate {
+  return { backgroundSummaryFailures: 0 };
+}
+
+export const RecordModelRequestSpansDuplicate: MessageFns<RecordModelRequestSpansDuplicate> = {
+  encode(message: RecordModelRequestSpansDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.backgroundSummaryFailures !== 0) {
+      writer.uint32(8).int32(message.backgroundSummaryFailures);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RecordModelRequestSpansDuplicate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRecordModelRequestSpansDuplicate();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.backgroundSummaryFailures = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RecordModelRequestSpansDuplicate {
+    return {
+      backgroundSummaryFailures: isSet(object.backgroundSummaryFailures)
+        ? globalThis.Number(object.backgroundSummaryFailures)
+        : isSet(object.background_summary_failures)
+        ? globalThis.Number(object.background_summary_failures)
+        : 0,
+    };
+  },
+
+  toJSON(message: RecordModelRequestSpansDuplicate): unknown {
+    const obj: any = {};
+    if (message.backgroundSummaryFailures !== 0) {
+      obj.backgroundSummaryFailures = Math.round(message.backgroundSummaryFailures);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RecordModelRequestSpansDuplicate>, I>>(
+    base?: I,
+  ): RecordModelRequestSpansDuplicate {
+    return RecordModelRequestSpansDuplicate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RecordModelRequestSpansDuplicate>, I>>(
+    object: I,
+  ): RecordModelRequestSpansDuplicate {
+    const message = createBaseRecordModelRequestSpansDuplicate();
+    message.backgroundSummaryFailures = object.backgroundSummaryFailures ?? 0;
+    return message;
+  },
+};
+
+function createBaseRecordModelRequestSpansStale(): RecordModelRequestSpansStale {
+  return {};
+}
+
+export const RecordModelRequestSpansStale: MessageFns<RecordModelRequestSpansStale> = {
+  encode(_: RecordModelRequestSpansStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RecordModelRequestSpansStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRecordModelRequestSpansStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): RecordModelRequestSpansStale {
+    return {};
+  },
+
+  toJSON(_: RecordModelRequestSpansStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RecordModelRequestSpansStale>, I>>(base?: I): RecordModelRequestSpansStale {
+    return RecordModelRequestSpansStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RecordModelRequestSpansStale>, I>>(_: I): RecordModelRequestSpansStale {
+    const message = createBaseRecordModelRequestSpansStale();
+    return message;
+  },
+};
+
 export type AgentControllerServiceService = typeof AgentControllerServiceService;
 export const AgentControllerServiceService = {
   registerRuntimeProcess: {
@@ -23539,6 +25927,48 @@ export const AgentControllerServiceService = {
       Buffer.from(CheckRuntimeBindingsResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): CheckRuntimeBindingsResponse => CheckRuntimeBindingsResponse.decode(value),
   },
+  storeSummary: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/StoreSummary" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: StoreSummaryRequest): Buffer => Buffer.from(StoreSummaryRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): StoreSummaryRequest => StoreSummaryRequest.decode(value),
+    responseSerialize: (value: StoreSummaryResponse): Buffer =>
+      Buffer.from(StoreSummaryResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): StoreSummaryResponse => StoreSummaryResponse.decode(value),
+  },
+  commitCompaction: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/CommitCompaction" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CommitCompactionRequest): Buffer =>
+      Buffer.from(CommitCompactionRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CommitCompactionRequest => CommitCompactionRequest.decode(value),
+    responseSerialize: (value: CommitCompactionResponse): Buffer =>
+      Buffer.from(CommitCompactionResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CommitCompactionResponse => CommitCompactionResponse.decode(value),
+  },
+  voidSummary: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/VoidSummary" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: VoidSummaryRequest): Buffer => Buffer.from(VoidSummaryRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): VoidSummaryRequest => VoidSummaryRequest.decode(value),
+    responseSerialize: (value: VoidSummaryResponse): Buffer => Buffer.from(VoidSummaryResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): VoidSummaryResponse => VoidSummaryResponse.decode(value),
+  },
+  recordModelRequestSpans: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/RecordModelRequestSpans" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: RecordModelRequestSpansRequest): Buffer =>
+      Buffer.from(RecordModelRequestSpansRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): RecordModelRequestSpansRequest => RecordModelRequestSpansRequest.decode(value),
+    responseSerialize: (value: RecordModelRequestSpansResponse): Buffer =>
+      Buffer.from(RecordModelRequestSpansResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): RecordModelRequestSpansResponse =>
+      RecordModelRequestSpansResponse.decode(value),
+  },
 } as const;
 
 export interface AgentControllerServiceServer extends UntypedServiceImplementation {
@@ -23592,6 +26022,10 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   appendRuntimeNotification: handleUnaryCall<AppendRuntimeNotificationRequest, AppendRuntimeNotificationResponse>;
   readDriveSettings: handleUnaryCall<ReadDriveSettingsRequest, ReadDriveSettingsResponse>;
   checkRuntimeBindings: handleUnaryCall<CheckRuntimeBindingsRequest, CheckRuntimeBindingsResponse>;
+  storeSummary: handleUnaryCall<StoreSummaryRequest, StoreSummaryResponse>;
+  commitCompaction: handleUnaryCall<CommitCompactionRequest, CommitCompactionResponse>;
+  voidSummary: handleUnaryCall<VoidSummaryRequest, VoidSummaryResponse>;
+  recordModelRequestSpans: handleUnaryCall<RecordModelRequestSpansRequest, RecordModelRequestSpansResponse>;
 }
 
 export interface AgentControllerServiceClient extends Client {
@@ -24209,6 +26643,66 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: CheckRuntimeBindingsResponse) => void,
+  ): ClientUnaryCall;
+  storeSummary(
+    request: StoreSummaryRequest,
+    callback: (error: ServiceError | null, response: StoreSummaryResponse) => void,
+  ): ClientUnaryCall;
+  storeSummary(
+    request: StoreSummaryRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: StoreSummaryResponse) => void,
+  ): ClientUnaryCall;
+  storeSummary(
+    request: StoreSummaryRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: StoreSummaryResponse) => void,
+  ): ClientUnaryCall;
+  commitCompaction(
+    request: CommitCompactionRequest,
+    callback: (error: ServiceError | null, response: CommitCompactionResponse) => void,
+  ): ClientUnaryCall;
+  commitCompaction(
+    request: CommitCompactionRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CommitCompactionResponse) => void,
+  ): ClientUnaryCall;
+  commitCompaction(
+    request: CommitCompactionRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CommitCompactionResponse) => void,
+  ): ClientUnaryCall;
+  voidSummary(
+    request: VoidSummaryRequest,
+    callback: (error: ServiceError | null, response: VoidSummaryResponse) => void,
+  ): ClientUnaryCall;
+  voidSummary(
+    request: VoidSummaryRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: VoidSummaryResponse) => void,
+  ): ClientUnaryCall;
+  voidSummary(
+    request: VoidSummaryRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: VoidSummaryResponse) => void,
+  ): ClientUnaryCall;
+  recordModelRequestSpans(
+    request: RecordModelRequestSpansRequest,
+    callback: (error: ServiceError | null, response: RecordModelRequestSpansResponse) => void,
+  ): ClientUnaryCall;
+  recordModelRequestSpans(
+    request: RecordModelRequestSpansRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: RecordModelRequestSpansResponse) => void,
+  ): ClientUnaryCall;
+  recordModelRequestSpans(
+    request: RecordModelRequestSpansRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: RecordModelRequestSpansResponse) => void,
   ): ClientUnaryCall;
 }
 

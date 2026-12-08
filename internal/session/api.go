@@ -194,6 +194,7 @@ func (value ThreadAgentResponse) MarshalJSON() ([]byte, error) {
 }
 
 type ThreadAgentModelConfig struct {
-	ID    string `json:"id"`
-	Speed string `json:"speed,omitempty"`
+	ID                  string `json:"id"`
+	Speed               string `json:"speed,omitempty"`
+	ContextWindowTokens *int64 `json:"context_window_tokens,omitempty"`
 }

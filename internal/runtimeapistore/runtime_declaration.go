@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,8 +16,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/workload"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
@@ -96,6 +93,7 @@ func writeEventDeclarationDigest(
 	}
 	if request.GetEventType() == "span.model_request_start" {
 		declaration["context_through_message_sequence"] = nullableDeclarationInt64(request.ContextThroughMessageSequence)
+		declaration["counted_input_ids"] = append([]string{}, request.GetCountedInputIds()...)
 		declaration["request_kind"] = nullableDeclarationString(request.GetRequestKind())
 	}
 	raw, err := marshalRuntimeDeclarationObjectWithRawField(declaration, "payload", payloadJSON)
@@ -150,28 +148,14 @@ func writeRequestEndDeclarationDigest(
 	if err != nil {
 		return "", err
 	}
-	compactionContext, err := canonicalRuntimeContextDelta(request.GetCompactionContext())
-	if err != nil {
-		return "", err
-	}
-	var compactionEventPayload any
-	if request.GetCompactionEventPayloadJson() != "" {
-		canonicalPayload, err := canonicalRuntimeDeclarationJSON(request.GetCompactionEventPayloadJson())
-		if err != nil {
-			return "", status.Error(codes.InvalidArgument, "compaction event payload is invalid")
+	var syncSummary any
+	if summary := request.GetSyncSummary(); summary != nil {
+		syncSummary = map[string]any{
+			"covered_parts":           summary.GetCoveredParts(),
+			"covers_through_parent":   summary.GetCoversThroughParent(),
+			"covers_through_sequence": summary.GetCoversThroughSequence(),
+			"text":                    summary.GetText(),
 		}
-		compactionEventPayload = json.RawMessage(canonicalPayload)
-	}
-	var prefixConsumption any
-	if prefix := request.GetPrefixConsumption(); prefix != nil {
-		prefixConsumption = map[string]any{
-			"child_thread_id":          prefix.GetChildThreadId(),
-			"parent_boundary_event_id": prefix.GetParentBoundaryEventId(),
-		}
-	}
-	var compactedThrough any
-	if request.CompactedThroughMessageSequence != nil {
-		compactedThrough = request.GetCompactedThroughMessageSequence()
 	}
 	var reschedule any
 	if value := request.GetReschedule(); value != nil {
@@ -197,23 +181,21 @@ func writeRequestEndDeclarationDigest(
 		}
 	}
 	raw, err := marshalRuntimeDeclarationObject(map[string]any{
-		"compacted_through_message_sequence": compactedThrough,
-		"compaction_context":                 compactionContext,
-		"compaction_event_payload":           compactionEventPayload,
-		"consumed_attachment_refs":           json.RawMessage(consumedTransientJSON),
-		"error_kind":                         nullableDeclarationString(request.GetErrorKind()),
-		"finish_reason":                      finishReason,
-		"interrupt_settlement":               interruptSettlement,
-		"is_error":                           request.GetIsError(),
-		"model_request_id":                   request.GetModelRequestId(),
-		"operation_kind":                     runtimeAPIOpWriteRequestEnd,
-		"prefix_consumption":                 prefixConsumption,
-		"request_kind":                       requestKind,
-		"reschedule":                         reschedule,
-		"session_thread_id":                  request.GetScope().GetSessionThreadId(),
-		"trailing_context_delta":             trailingDelta,
-		"turn_error":                         turnError,
-		"usage":                              usage,
+		"consumed_attachment_refs": json.RawMessage(consumedTransientJSON),
+		"counted_input_ids":        append([]string{}, request.GetCountedInputIds()...),
+		"error_kind":               nullableDeclarationString(request.GetErrorKind()),
+		"finish_reason":            finishReason,
+		"interrupt_settlement":     interruptSettlement,
+		"is_error":                 request.GetIsError(),
+		"model_request_id":         request.GetModelRequestId(),
+		"operation_kind":           runtimeAPIOpWriteRequestEnd,
+		"request_kind":             requestKind,
+		"reschedule":               reschedule,
+		"session_thread_id":        request.GetScope().GetSessionThreadId(),
+		"sync_summary":             syncSummary,
+		"trailing_context_delta":   trailingDelta,
+		"turn_error":               turnError,
+		"usage":                    usage,
 	})
 	if err != nil {
 		return "", err
@@ -432,14 +414,12 @@ func commitWriteEventContextTx(
 }
 
 type requestEndDurableFacts struct {
-	RequestEndEventID         string
-	Disposition               string
-	SealedMessageSequence     *int64
-	EffectiveDeadline         string
-	CompactionEventID         string
-	CheckpointMessageSequence int64
-	InterruptToolResults      []*agentcontrollerv1.RuntimeInterruptToolResult
-	CutReplyEntry             *agentcontrollerv1.LoadedEntry
+	RequestEndEventID     string
+	Disposition           string
+	SealedMessageSequence *int64
+	EffectiveDeadline     string
+	InterruptToolResults  []*agentcontrollerv1.RuntimeInterruptToolResult
+	CutReplyEntry         *agentcontrollerv1.LoadedEntry
 }
 
 func commitWriteRequestEndContextTx(
@@ -452,113 +432,29 @@ func commitWriteRequestEndContextTx(
 	now time.Time,
 ) (requestEndDurableFacts, error) {
 	facts := requestEndDurableFacts{RequestEndEventID: requestEndEventID}
-	if requestKind != runtimecontrol.RequestKindCompactionSummary {
-		if request.GetCompactionContext() != nil || request.GetPrefixConsumption() != nil ||
-			request.CompactedThroughMessageSequence != nil ||
-			request.GetCompactionEventPayloadJson() != "" {
-			return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "ordinary request end declaration is invalid")
-		}
+	if requestKind == runtimecontrol.RequestKindCompactionSummary {
 		if request.GetTrailingContextDelta() != nil {
-			if request.GetIsError() || request.GetReschedule() != nil {
-				return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "unsuccessful request end cannot append assistant context")
-			}
-			write, err := appendRuntimeAssistantContextTx(ctx, tx, request.GetScope(), "model_request", requestEndEventID, request.GetModelRequestId(), request.GetTrailingContextDelta(), now)
-			if err != nil {
-				return requestEndDurableFacts{}, err
-			}
-			facts.SealedMessageSequence = &write.MessageSequence
+			return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "a summary request end appends no assistant context")
 		}
-		sequence, err := sealRuntimeAssistantContextTx(ctx, tx, request, now)
+		return facts, nil
+	}
+	if request.GetTrailingContextDelta() != nil {
+		if request.GetIsError() || request.GetReschedule() != nil {
+			return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "unsuccessful request end cannot append assistant context")
+		}
+		write, err := appendRuntimeAssistantContextTx(ctx, tx, request.GetScope(), "model_request", requestEndEventID, request.GetModelRequestId(), request.GetTrailingContextDelta(), now)
 		if err != nil {
 			return requestEndDurableFacts{}, err
 		}
-		if sequence != nil {
-			facts.SealedMessageSequence = sequence
-		}
-		return facts, nil
+		facts.SealedMessageSequence = &write.MessageSequence
 	}
-	if request.GetIsError() || request.GetReschedule() != nil {
-		if request.GetTrailingContextDelta() != nil || request.GetCompactionContext() != nil ||
-			request.GetPrefixConsumption() != nil ||
-			request.CompactedThroughMessageSequence != nil ||
-			request.GetCompactionEventPayloadJson() != "" {
-			return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "non-successful compaction request end carries checkpoint fields")
-		}
-		if _, err := sealRuntimeAssistantContextTx(ctx, tx, request, now); err != nil {
-			return requestEndDurableFacts{}, err
-		}
-		return facts, nil
-	}
-	if request.GetTrailingContextDelta() != nil || request.GetCompactionContext() == nil ||
-		request.CompactedThroughMessageSequence == nil ||
-		request.GetCompactionEventPayloadJson() == "" {
-		return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "successful compaction request end is incomplete")
-	}
-	var compactionPayload struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal([]byte(request.GetCompactionEventPayloadJson()), &compactionPayload); err != nil ||
-		compactionPayload.Type != "agent.thread_context_compacted" {
-		return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "compaction event payload is invalid")
-	}
-	compactionPayloadJSON, err := canonicalRuntimeDeclarationJSON(request.GetCompactionEventPayloadJson())
-	if err != nil {
-		return requestEndDurableFacts{}, status.Error(codes.InvalidArgument, "compaction event payload is invalid")
-	}
-	var durableBoundary int64
-	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(MAX(sequence), 0)
-		   FROM session_messages
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND session_thread_id = $3`,
-		request.GetScope().GetWorkspaceId(),
-		request.GetScope().GetSessionId(),
-		request.GetScope().GetSessionThreadId(),
-	).Scan(&durableBoundary); err != nil {
-		return requestEndDurableFacts{}, err
-	}
-	if request.GetCompactedThroughMessageSequence() != durableBoundary {
-		return requestEndDurableFacts{}, status.Error(codes.FailedPrecondition, "compaction message boundary is stale")
-	}
-	visibility, sessionVisible := threadScope.PublicProjection("agent.thread_context_compacted")
-	compactionEventID := id.New("evt_")
-	compactionEventSequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, request.GetScope())
+	sequence, err := sealRuntimeAssistantContextTx(ctx, tx, request, now)
 	if err != nil {
 		return requestEndDurableFacts{}, err
 	}
-	if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-		WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
-		SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: compactionEventID, Sequence: compactionEventSequence, Type: "agent.thread_context_compacted",
-		PayloadJSON: compactionPayloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-		RuntimeWriteID: request.GetModelRequestId(), ModelRequestID: request.GetModelRequestId(), CreatedAt: now, ProcessedAt: &now,
-	}); err != nil {
-		return requestEndDurableFacts{}, err
+	if sequence != nil {
+		facts.SealedMessageSequence = sequence
 	}
-	checkpoint, err := insertCompactionContextEntryTx(
-		ctx,
-		tx,
-		request.GetScope(),
-		request.GetCompactionContext(),
-		now,
-	)
-	if err != nil {
-		return requestEndDurableFacts{}, err
-	}
-	if checkpoint.MessageSequence != durableBoundary+1 {
-		return requestEndDurableFacts{}, status.Error(codes.FailedPrecondition, "compaction checkpoint sequence is invalid")
-	}
-	if err := consumeThreadContextPrefixTx(
-		ctx,
-		tx,
-		request.GetScope(),
-		request.GetPrefixConsumption(),
-		checkpoint.MessageID,
-	); err != nil {
-		return requestEndDurableFacts{}, err
-	}
-	facts.CompactionEventID = compactionEventID
-	facts.CheckpointMessageSequence = checkpoint.MessageSequence
 	return facts, nil
 }
 
@@ -581,55 +477,6 @@ func sealRuntimeAssistantContextTx(
 		return nil, err
 	}
 	return &sequence, nil
-}
-
-func consumeThreadContextPrefixTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *agentcontrollerv1.RuntimeScope,
-	requested *agentcontrollerv1.PrefixConsumptionDraft,
-	checkpointMessageID string,
-) error {
-	var parentBoundaryEventID string
-	var consumedBy sql.NullString
-	err := tx.QueryRow(ctx,
-		`SELECT parent_boundary_event_id, consumed_by_checkpoint_message_id
-		   FROM session_thread_context_prefixes
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND child_thread_id = $3
-		  FOR UPDATE`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		scope.GetSessionThreadId(),
-	).Scan(&parentBoundaryEventID, &consumedBy)
-	if dbconnect.IsNoRows(err) {
-		if requested != nil {
-			return status.Error(codes.FailedPrecondition, "thread context prefix does not exist")
-		}
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if consumedBy.Valid {
-		return status.Error(codes.FailedPrecondition, "thread context prefix is already consumed")
-	}
-	if requested == nil {
-		return status.Error(codes.FailedPrecondition, "unconsumed thread context prefix is omitted")
-	}
-	if requested.GetChildThreadId() != scope.GetSessionThreadId() ||
-		requested.GetParentBoundaryEventId() != parentBoundaryEventID {
-		return status.Error(codes.InvalidArgument, "thread context prefix consumption identity is invalid")
-	}
-	consumed, err := runtimecontrol.ConsumeThreadContextPrefixTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), checkpointMessageID)
-	if err != nil {
-		return err
-	}
-	if !consumed {
-		return status.Error(codes.FailedPrecondition, "thread context prefix consumption lost its fence")
-	}
-	return nil
 }
 
 func runtimeAssistantContextParts(delta *agentcontrollerv1.RuntimeContextDelta, preparedTool *preparedRuntimeToolDeclaration) ([]map[string]any, error) {
@@ -734,42 +581,6 @@ func appendPreparedRuntimeAssistantContextTx(
 		return durableContextWrite{}, err
 	}
 	return durableContextWrite{MessageID: written.MessageID, MessageSequence: written.Sequence, CreatedToolUseEventIDs: createdToolIDs}, nil
-}
-
-func insertCompactionContextEntryTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *agentcontrollerv1.RuntimeScope,
-	delta *agentcontrollerv1.RuntimeContextDelta,
-	now time.Time,
-) (durableContextWrite, error) {
-	if delta == nil {
-		return durableContextWrite{}, status.Error(codes.InvalidArgument, "runtime context create identity is invalid")
-	}
-	for _, part := range delta.GetParts() {
-		if part.GetText() == nil {
-			return durableContextWrite{}, status.Error(codes.InvalidArgument, "compaction context must contain only text")
-		}
-	}
-	parts, err := canonicalRuntimeContextParts(delta)
-	if err != nil {
-		return durableContextWrite{}, err
-	}
-	sequence, _, err := runtimecontrol.InsertHistoryEntryTx(ctx, tx, runtimecontrol.HistoryEntry{
-		Scope: scope, Kind: "compaction", Parts: parts, Now: now,
-	})
-	if err != nil {
-		return durableContextWrite{}, err
-	}
-	var messageID string
-	if err := tx.QueryRow(ctx,
-		`SELECT message_id FROM session_messages
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND sequence = $4`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sequence,
-	).Scan(&messageID); err != nil {
-		return durableContextWrite{}, err
-	}
-	return durableContextWrite{MessageID: messageID, MessageSequence: sequence}, nil
 }
 
 type declarationApplicationObservation struct {

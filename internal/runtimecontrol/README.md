@@ -215,6 +215,7 @@ by `internal/sessioneventwrite`.
 | `session_threads` | `running` → `rescheduling`, attempt counted | `CountRetryAttemptTx` | Agent Controller |
 | `session_threads` | `rescheduling` → `running` | `ResumeRescheduledThreadTx` | runtimecontrol |
 | `session_threads` | turn error stored or cleared | `StoreTurnErrorTx`, `ClearTurnErrorTx` | Agent Controller |
+| `session_threads` | a failed background summary counted; the count set to 0 by a swap | `CountBackgroundSummaryFailureTx`, `ResetBackgroundSummaryFailuresTx` | Agent Controller |
 | `session_threads` | run marked interrupted | `InterruptThreadRunTx` | runtimecontrol |
 | `session_threads` | child → `closed_for_runtime` | `CloseChildThreadTx` | Agent Controller |
 | `session_threads` | `closed_for_runtime` → `idle` | `ReopenClosedChildThreadTx` | Agent Controller |
@@ -226,6 +227,8 @@ by `internal/sessioneventwrite`.
 | `session_messages`, `session_message_parts` | assistant parts appended | `AppendAssistantMessagePartsTx` | Agent Controller |
 | `session_model_requests` | request started | `StartModelRequestTx` | Agent Controller |
 | `session_model_requests` | request ended | `EndModelRequestTx` | Agent Controller |
+| `session_model_requests` | an ended background summary request written with both of its spans, at the times the Runtime measured | `RecordEndedModelRequestTx` | Agent Controller |
+| `session_model_requests` | a background request's failure marked as counted, once | `MarkModelRequestFailureCountedTx` | Agent Controller |
 | `session_tool_calls` | call inserted `pending` or `resolving` | `InsertToolCallTx` | Agent Controller |
 | `session_tool_calls` | `pending` → `resolving` by a confirmation | `ResolvePendingToolConfirmationTx` | API (`internal/sessionevent`) |
 | `session_tool_calls` | `resolving`/`cancelled` → `resolved` | `ResolveSettledToolRouteTx` | Agent Controller |
@@ -237,6 +240,7 @@ by `internal/sessioneventwrite`.
 | `session_runtime_inbox` | mail custody inserted | `BirthAgentMailCustodyTx` | Agent Controller |
 | `session_runtime_inbox` | task notification inserted | `TaskNotificationInboxTx` | runtimecontrol |
 | `session_runtime_inbox` | input taken by a run | `OpenThreadRunTx` | Agent Controller |
+| `session_runtime_inbox` | the inputs a summary request's start counted, taken by the thread's open run when that request ends the turn | `ClaimCountedInputsTx` | Agent Controller |
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `committed`, named by the given run when the row names none | `CommitInputRowTx`, called by `CommitInputTx` with the thread's open run after the input's entries (a task notification's entry by `claimedTaskNotificationEntryTx`), by `CommitInterruptTx` with none, and by Agent Controller for a task notification whose entry is already written; for the rows that a run took, `CommitClaimedInputsTx` calls `CommitInputTx` at the commit of an interrupt or at the closing write of a failed turn | Agent Controller |
 | `session_events`, `session_messages`, `session_background_tasks` | a task notification's `runtime_notification` event and entry, whose text is the rendered end of the command (`RenderCommandEnd`), and the task's `terminal_event_id` | `claimedTaskNotificationEntryTx` | Agent Controller |
 | `session_runtime_inbox` | task notification that no run took → `parked` and back to `queued` | `ParkTaskNotificationInboxTx`, `RequeueParkedTaskNotificationTx` | Agent Controller |

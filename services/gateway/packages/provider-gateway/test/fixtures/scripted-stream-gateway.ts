@@ -62,6 +62,9 @@ async function* scripted(request: ProviderRequest, signal: AbortSignal): AsyncGe
 const handlers: GatewayGrpcService = {
   streamProviderRequest: (request: ProviderRequest, _metadata: Metadata, options: { readonly abortSignal?: AbortSignal } = {}) =>
     scripted(request, options.abortSignal ?? new AbortController().signal),
+  describeModelLimits: async () => {
+    throw new Error("the scripted Gateway describes no model limits");
+  },
   providerFrameDeadline: (): number | undefined => undefined,
   recordProviderWriteTimeout: (): void => undefined,
   recordCompleteFrameWriteStarted: (): void => undefined,

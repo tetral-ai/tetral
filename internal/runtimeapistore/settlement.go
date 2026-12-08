@@ -135,8 +135,8 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 	}
 	if delta := request.GetTrailingContextDelta(); delta != nil && len(delta.GetParts()) > 0 && delta.GetParts()[0] != nil {
 		evidence.MessageOrPart = runtimeContextPartKind(delta.GetParts()[0])
-	} else if checkpoint := request.GetCompactionContext(); checkpoint != nil {
-		evidence.MessageOrPart = "compaction"
+	} else if request.GetSyncSummary() != nil {
+		evidence.MessageOrPart = "summary"
 	}
 	defer func() { logRuntimeDeclarationRejected(s.Logger, request.GetScope(), evidence, resultErr) }()
 	if request.GetRuntimeWriteId() == "" {
@@ -181,6 +181,9 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 	if requestKind == runtimecontrol.RequestKindCompactionSummary &&
 		len(consumedTransientAttachments.Refs) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "compaction request end cannot consume attachments")
+	}
+	if err := validateRequestEndSummaryFields(request, requestKind); err != nil {
+		return nil, err
 	}
 	reschedule, err := normalizeRequestEndReschedule(request, requestKind)
 	if err != nil {
@@ -315,7 +318,17 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 			return err
 		}
 		if turnError != nil {
+			if requestKind == runtimecontrol.RequestKindCompactionSummary {
+				if err := claimCountedInputsTx(ctx, tx, request.GetScope(), ended.Request, request.GetCountedInputIds(), now); err != nil {
+					return err
+				}
+			}
 			if err := runtimecontrol.StoreTurnErrorTx(ctx, tx, request.GetScope(), *turnError, request.GetTurnError().GetStopReason(), now); err != nil {
+				return err
+			}
+		}
+		if summary := request.GetSyncSummary(); summary != nil {
+			if err := storeSyncSummaryTx(ctx, tx, request.GetScope(), ended.Request, summary, now); err != nil {
 				return err
 			}
 		}
@@ -349,9 +362,7 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 			facts.CutReplyEntry = cut[0]
 		}
 		facts.Disposition = "ordinary"
-		if facts.CompactionEventID != "" {
-			facts.Disposition = "compacted"
-		} else if disposition != nil && disposition.Status == "accepted" {
+		if disposition != nil && disposition.Status == "accepted" {
 			facts.Disposition = "rescheduled"
 			facts.EffectiveDeadline = disposition.EffectiveDeadline
 		}
@@ -464,8 +475,6 @@ func requestEndCommittedResult(facts requestEndDurableFacts) *agentcontrollerv1.
 		result.Disposition = &agentcontrollerv1.WriteRequestEndCommitted_Ordinary{Ordinary: &agentcontrollerv1.RequestEndOrdinary{SealedMessageSequence: facts.SealedMessageSequence}}
 	case "rescheduled":
 		result.Disposition = &agentcontrollerv1.WriteRequestEndCommitted_Rescheduled{Rescheduled: &agentcontrollerv1.RequestEndRescheduled{EffectiveDeadline: facts.EffectiveDeadline}}
-	case "compacted":
-		result.Disposition = &agentcontrollerv1.WriteRequestEndCommitted_Compacted{Compacted: &agentcontrollerv1.RequestEndCompacted{CompactionEventId: facts.CompactionEventID, CheckpointMessageSequence: facts.CheckpointMessageSequence}}
 	}
 	return result
 }
@@ -481,8 +490,6 @@ func requestEndDuplicateResult(facts requestEndDurableFacts) *agentcontrollerv1.
 		result.Disposition = &agentcontrollerv1.WriteRequestEndDuplicate_Ordinary{Ordinary: &agentcontrollerv1.RequestEndOrdinary{SealedMessageSequence: facts.SealedMessageSequence}}
 	case "rescheduled":
 		result.Disposition = &agentcontrollerv1.WriteRequestEndDuplicate_Rescheduled{Rescheduled: &agentcontrollerv1.RequestEndRescheduled{EffectiveDeadline: facts.EffectiveDeadline}}
-	case "compacted":
-		result.Disposition = &agentcontrollerv1.WriteRequestEndDuplicate_Compacted{Compacted: &agentcontrollerv1.RequestEndCompacted{CompactionEventId: facts.CompactionEventID, CheckpointMessageSequence: facts.CheckpointMessageSequence}}
 	}
 	return result
 }
@@ -516,12 +523,6 @@ func unmarshalRequestEndReplay(raw string) (requestEndDurableFacts, error) {
 		if disposition.Rescheduled != nil {
 			facts.EffectiveDeadline = disposition.Rescheduled.GetEffectiveDeadline()
 		}
-	case *agentcontrollerv1.WriteRequestEndCommitted_Compacted:
-		facts.Disposition = "compacted"
-		if disposition.Compacted != nil {
-			facts.CompactionEventID = disposition.Compacted.GetCompactionEventId()
-			facts.CheckpointMessageSequence = disposition.Compacted.GetCheckpointMessageSequence()
-		}
 	}
 	if err := validateRequestEndDurableFacts(facts); err != nil {
 		return requestEndDurableFacts{}, err
@@ -540,10 +541,6 @@ func validateRequestEndDurableFacts(facts requestEndDurableFacts) error {
 		}
 	case "rescheduled":
 		if facts.EffectiveDeadline == "" {
-			return status.Error(codes.FailedPrecondition, "stored request end result is invalid")
-		}
-	case "compacted":
-		if facts.CompactionEventID == "" || facts.CheckpointMessageSequence <= 0 {
 			return status.Error(codes.FailedPrecondition, "stored request end result is invalid")
 		}
 	default:
@@ -660,8 +657,8 @@ func requestEndTurnError(request *agentcontrollerv1.WriteRequestEndRequest) (*ru
 	if turnError == nil {
 		return nil, nil
 	}
-	if !request.GetIsError() || request.GetReschedule() != nil {
-		return nil, status.Error(codes.InvalidArgument, "a turn error belongs to a request end that failed without a retry")
+	if request.GetReschedule() != nil {
+		return nil, status.Error(codes.InvalidArgument, "a turn error belongs to a request end without a retry")
 	}
 	stored := runtimecontrol.SessionError{Type: turnError.GetErrorType(), Message: turnError.GetMessage(), RetryStatus: turnError.GetRetryStatus()}
 	if err := stored.Validate(); err != nil {
@@ -673,6 +670,25 @@ func requestEndTurnError(request *agentcontrollerv1.WriteRequestEndRequest) (*ru
 		return nil, status.Error(codes.InvalidArgument, "turn error stop reason is invalid")
 	}
 	return &stored, nil
+}
+
+func validateRequestEndSummaryFields(request *agentcontrollerv1.WriteRequestEndRequest, requestKind string) error {
+	ofASummary := requestKind == runtimecontrol.RequestKindCompactionSummary
+	if summary := request.GetSyncSummary(); summary != nil {
+		if !ofASummary || request.GetIsError() || request.GetTurnError() != nil || request.GetReschedule() != nil || len(request.GetCountedInputIds()) > 0 {
+			return status.Error(codes.InvalidArgument, "a summary is stored by a completed summary request that ends no turn")
+		}
+		if summary.GetText() == "" || summary.GetCoversThroughSequence() < 0 || summary.GetCoveredParts() < 0 {
+			return status.Error(codes.InvalidArgument, "the summary of a request end is invalid")
+		}
+	}
+	if request.GetTurnError() != nil && !request.GetIsError() && !ofASummary {
+		return status.Error(codes.InvalidArgument, "a turn error belongs to a request end that failed without a retry")
+	}
+	if len(request.GetCountedInputIds()) > 0 && (!ofASummary || request.GetTurnError() == nil) {
+		return status.Error(codes.InvalidArgument, "counted inputs belong to a summary request end that ends its turn")
+	}
+	return runtimecontrol.ValidateCountedInputIDs(request.GetCountedInputIds())
 }
 
 func requestEndUsage(usage *agentcontrollerv1.RequestUsage) (runtimecontrol.Usage, string, error) {

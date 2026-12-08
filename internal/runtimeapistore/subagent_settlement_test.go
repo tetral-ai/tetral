@@ -12,12 +12,17 @@ import (
 
 func (h *heldThread) losesItsRuntime() {
 	h.t.Helper()
+	h.losesTheProcess(benchProcess)
+}
+
+func (h *heldThread) losesTheProcess(process string) {
+	h.t.Helper()
 	if err := h.client.WithTx(h.ctx, "test.runtime_lost", nil, func(tx *dbconnect.Tx) error {
 		var now time.Time
 		if err := tx.QueryRow(h.ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 			return err
 		}
-		retired, err := runtimecontrol.RetireProcessTx(h.ctx, tx, runtimecontrol.ProcessIdentity{RuntimeID: benchRuntime, ID: benchProcess}, runtimecontrol.AuthorityFrom(h.ctx), now)
+		retired, err := runtimecontrol.RetireProcessTx(h.ctx, tx, runtimecontrol.ProcessIdentity{RuntimeID: benchRuntime, ID: process}, runtimecontrol.AuthorityFrom(h.ctx), now)
 		if err == nil && retired.Sessions == 0 {
 			return fmt.Errorf("the retired process held no Session")
 		}

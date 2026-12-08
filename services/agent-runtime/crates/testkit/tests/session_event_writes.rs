@@ -1054,9 +1054,6 @@ fn request_end(
                 write_request_end_committed::Disposition::Rescheduled(rescheduled) => {
                     write_request_end_duplicate::Disposition::Rescheduled(rescheduled)
                 }
-                write_request_end_committed::Disposition::Compacted(compacted) => {
-                    write_request_end_duplicate::Disposition::Compacted(compacted)
-                }
             }),
             interrupt_tool_results,
             cut_reply_entry: None,
@@ -1079,15 +1076,6 @@ fn rescheduled(deadline: &str) -> Option<write_request_end_committed::Dispositio
     Some(write_request_end_committed::Disposition::Rescheduled(
         agent_controller::RequestEndRescheduled {
             effective_deadline: deadline.to_owned(),
-        },
-    ))
-}
-
-fn compacted(event_id: &str, checkpoint: i64) -> Option<write_request_end_committed::Disposition> {
-    Some(write_request_end_committed::Disposition::Compacted(
-        agent_controller::RequestEndCompacted {
-            compaction_event_id: event_id.to_owned(),
-            checkpoint_message_sequence: checkpoint,
         },
     ))
 }
@@ -1155,13 +1143,6 @@ fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_admi
                 answer(
                     completed_end(),
                     "evt-end",
-                    compacted("evt-compaction", 4),
-                    vec![],
-                )
-                .await,
-                answer(
-                    completed_end(),
-                    "evt-end",
                     ordinary(None),
                     vec![cancelled_tool("")],
                 )
@@ -1209,7 +1190,6 @@ fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_admi
                 schema(),
                 schema(),
                 ended(None, false),
-                schema(),
                 schema(),
                 schema(),
                 ended(Some(7), false),

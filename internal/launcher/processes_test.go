@@ -26,6 +26,25 @@ var reviewSettings = map[string]string{
 	"TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES":                   "8000009",
 }
 
+var compactionSettings = map[string]string{
+	"TETRAL_RUNTIME_COMPACTION_BACKGROUND":                          "false",
+	"TETRAL_AGENT_CONTROLLER_STORE_SUMMARY_TIMEOUT_MS":              "3011",
+	"TETRAL_AGENT_CONTROLLER_COMMIT_COMPACTION_TIMEOUT_MS":          "3012",
+	"TETRAL_AGENT_CONTROLLER_VOID_SUMMARY_TIMEOUT_MS":               "3013",
+	"TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS": "3014",
+}
+
+func settingsOfARuntime() map[string]string {
+	settings := map[string]string{}
+	for name, value := range reviewSettings {
+		settings[name] = value
+	}
+	for name, value := range compactionSettings {
+		settings[name] = value
+	}
+	return settings
+}
+
 const notListed = "TETRAL_RUNTIME_APPROVAL_REVIEW_SETTING_THAT_IS_NOT_LISTED"
 
 func variables(lines []string) map[string]string {
@@ -38,12 +57,16 @@ func variables(lines []string) map[string]string {
 	return held
 }
 
-func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewFromTheLaunchersEnvironmentAndWithNoneThatIsNotListed(t *testing.T) {
+func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewAndOfTheContextCompactionFromTheLaunchersEnvironmentAndWithNoneThatIsNotListed(t *testing.T) {
 	if len(reviewSettings) != 12 {
 		t.Fatalf("the test holds %d settings of the approval review; want twelve", len(reviewSettings))
 	}
+	if len(compactionSettings) != 5 {
+		t.Fatalf("the test holds %d settings of the context compaction; want five", len(compactionSettings))
+	}
+	settings := settingsOfARuntime()
 	seen := map[string]bool{}
-	for name, value := range reviewSettings {
+	for name, value := range settings {
 		if seen[value] {
 			t.Fatalf("the value %q is given to two settings; each needs its own", value)
 		}
@@ -83,16 +106,16 @@ func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewFromTheLaunchersEnvi
 		}
 		if prog.name == "runtime-1" {
 			runtime = &programs[i]
-			for name, value := range reviewSettings {
+			for name, value := range settings {
 				if held[name] != value {
 					t.Fatalf("the environment built for the Runtime holds %s=%q; want %q", name, held[name], value)
 				}
 			}
 			continue
 		}
-		for name := range reviewSettings {
+		for name := range settings {
 			if value, given := held[name]; given {
-				t.Fatalf("the environment of %s holds %s=%q; want the settings of the approval review given to a Runtime only", prog.name, name, value)
+				t.Fatalf("the environment of %s holds %s=%q; want the settings of a Runtime given to a Runtime only", prog.name, name, value)
 			}
 		}
 	}
@@ -115,7 +138,7 @@ func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewFromTheLaunchersEnvi
 		t.Fatalf("the environment the started program reported: %v", err)
 	}
 	held := variables(strings.Split(string(reported), "\n"))
-	for name, value := range reviewSettings {
+	for name, value := range settings {
 		if held[name] != value {
 			t.Fatalf("the started program holds %s=%q; want %q", name, held[name], value)
 		}
