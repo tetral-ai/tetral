@@ -75,16 +75,43 @@ func (c *engineChain) showsNoError(key, session string) {
 	}
 }
 
-func TestAConversationOfAboutAMegabyteAndAHalfOfMixedScriptTextIsSummarizedInTheBackgroundUnderTheSameRequestAndKeepsALargeCommandResultWhole(t *testing.T) {
+func (v *conversation) under(t *testing.T) *conversation {
+	c := *v.c
+	c.t = t
+	provider := *v.provider
+	provider.c = &c
+	shared := *v
+	shared.c, shared.provider = &c, &provider
+	return &shared
+}
+
+func TestLargeAndMixedPayloadsAreCompactedInFourSessionsSideBySideOnOneStack(t *testing.T) {
 	besideOtherTests(t)
-	v := newRelayedConversation(t)
+	v := newRelayedConversationWithPlacesFor(t, 5)
+	for _, payload := range []struct {
+		name string
+		runs func(*testing.T, *conversation)
+	}{
+		{"a conversation of about a megabyte and a half of mixed script text is summarized in the background under the same request and keeps a large command result whole", aMegabyteAndAHalfOfMixedScriptText},
+		{"a kept part of exactly sixty thousand tokens is swapped in whole and one of one more voids the summary uncounted", aKeptPartAtTheLimitAndOneTokenOver},
+		{"old images and documents are left out of a compacted conversation while the message that triggered it keeps its own once", imagesAndDocumentsAroundASummary},
+		{"a shortened transcript of mixed script messages clips each at whole characters", aShortenedTranscriptOfMixedScript},
+	} {
+		t.Run(payload.name, func(t *testing.T) {
+			t.Parallel()
+			payload.runs(t, v.under(t))
+		})
+	}
+}
+
+func aMegabyteAndAHalfOfMixedScriptText(t *testing.T, v *conversation) {
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, "reader", "always_allow"), onTheLaptop(laptop))
 	for turn, reported := range []int{105_000, 210_000} {
 		id := fmt.Sprintf("mixed %d", turn+1)
 		v.provider.expect(providerExpectation{ID: id, Route: "anthropic-messages", Contains: id + " end", Answer: reportedReply("read "+id, reported)})
-		c.sendMessage(v.key, session, mixed(id, 420_000))
+		c.sendMessage(v.key, session, mixed(named("background", id), 420_000))
 		v.provider.reached(id, "finished", 30*time.Second)
 		c.awaitIdle(v.key, session, turn+1)
 	}
@@ -94,13 +121,13 @@ func TestAConversationOfAboutAMegabyteAndAHalfOfMixedScriptTextIsSummarizedInThe
 
 	const summary = "## Objective\nRead the mixed notes."
 	notes := mixed("notes", 100_000)
-	v.provider.expect(providerExpectation{ID: "summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply(summary)})
+	v.provider.expect(providerExpectation{ID: "background summary", Route: "anthropic-messages", Thread: "background", Contains: firstSummaryPrompt, Answer: textReply(summary)})
 	v.provider.expect(providerExpectation{ID: "looks", Route: "anthropic-messages", Contains: "mixed 3 end", Answer: calls(callOf("exec_command",
 		map[string]any{"cmd": "cat notes.txt", "computer_id": computers[0], "max_output_tokens": 100_000}))})
 	v.provider.expect(providerExpectation{ID: "after notes", Route: "anthropic-messages", Contains: "notes end", Answer: textReply("Read them.")})
 	c.sendMessage(v.key, session, mixed("mixed 3", 400_000))
 	looked := laptop.nextTool(30 * time.Second)
-	v.provider.reached("summary", "finished", 30*time.Second)
+	v.provider.reached("background summary", "finished", 30*time.Second)
 	c.awaitSummaries(session, "background stored")
 	laptop.ends(looked, 0, notes, "")
 	after := v.provider.reached("after notes", "finished", 30*time.Second)
@@ -135,9 +162,7 @@ func TestAConversationOfAboutAMegabyteAndAHalfOfMixedScriptTextIsSummarizedInThe
 	c.showsNoError(v.key, session)
 }
 
-func TestAKeptPartOfExactlySixtyThousandTokensIsSwappedInWholeAndOneOfOneMoreVoidsTheSummaryUncounted(t *testing.T) {
-	besideOtherTests(t)
-	v := newRelayedConversation(t)
+func aKeptPartAtTheLimitAndOneTokenOver(t *testing.T, v *conversation) {
 	c := v.c
 	sessions := map[string]string{}
 	replies := map[string]string{"exact": mixed("kept exact", 240_000-len("[Assistant]: ")), "over": mixed("kept over", 240_001-len("[Assistant]: "))}
@@ -145,10 +170,10 @@ func TestAKeptPartOfExactlySixtyThousandTokensIsSwappedInWholeAndOneOfOneMoreVoi
 		session := c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, 0))
 		sessions[name] = session
 		v.provider.expect(providerExpectation{ID: name + " opens", Route: "anthropic-messages", Contains: "first of " + name, Answer: reportedReply("opened "+name, 306_500)})
-		c.sendMessage(v.key, session, "first of "+name)
+		c.sendMessage(v.key, session, named(name, "first of "+name))
 		v.provider.reached(name+" opens", "finished", 30*time.Second)
 		c.awaitIdle(v.key, session, 1)
-		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nOpen " + name + ".")})
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Thread: name, Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nOpen " + name + ".")})
 		v.provider.expect(providerExpectation{ID: name + " replies", Route: "anthropic-messages", Contains: "second of " + name, Answer: textReply(replies[name])})
 		c.sendMessage(v.key, session, "second of "+name)
 		v.provider.reached(name+" replies", "finished", 30*time.Second)
@@ -181,9 +206,7 @@ func TestAKeptPartOfExactlySixtyThousandTokensIsSwappedInWholeAndOneOfOneMoreVoi
 	}
 }
 
-func TestOldImagesAndDocumentsAreLeftOutOfACompactedConversationWhileTheMessageThatTriggeredItKeepsItsOwnOnce(t *testing.T) {
-	besideOtherTests(t)
-	v := newRelayedConversation(t)
+func imagesAndDocumentsAroundASummary(t *testing.T, v *conversation) {
 	c := v.c
 	session := c.createSession(v.key, c.createAgentWithAWindow(v.key, "looking", anthropicModel, 32_000))
 	pictureA, _ := pictureBlock(t, 40, 20)
@@ -198,7 +221,7 @@ func TestOldImagesAndDocumentsAreLeftOutOfACompactedConversationWhileTheMessageT
 		reply    string
 		reported int
 	}{
-		{"first look", []map[string]any{pictureA, paperA}, "saw a " + strings.Repeat("a", 16_000), 2_000},
+		{named("media", "first look"), []map[string]any{pictureA, paperA}, "saw a " + strings.Repeat("a", 16_000), 2_000},
 		{"second look", []map[string]any{pictureB, paperB}, "saw b", 20_000},
 	}
 	for at, turn := range turns {
@@ -208,7 +231,7 @@ func TestOldImagesAndDocumentsAreLeftOutOfACompactedConversationWhileTheMessageT
 		c.awaitIdle(v.key, session, at+1)
 	}
 	const summary = "## Objective\nLook at the pictures."
-	v.provider.expect(providerExpectation{ID: "summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply(summary)})
+	v.provider.expect(providerExpectation{ID: "media summary", Route: "anthropic-messages", Thread: "media", Contains: firstSummaryPrompt, Answer: textReply(summary)})
 	v.provider.expect(providerExpectation{ID: "third look", Route: "anthropic-messages", Contains: "third look", Answer: textReply("saw c")})
 	c.sendContent(v.key, session, textBlock("third look"), pictureC, paperC)
 	v.provider.reached("third look", "finished", 30*time.Second)
@@ -248,12 +271,10 @@ func TestOldImagesAndDocumentsAreLeftOutOfACompactedConversationWhileTheMessageT
 	c.showsNoError(v.key, session)
 }
 
-func TestAShortenedTranscriptOfMixedScriptMessagesClipsEachAtWholeCharacters(t *testing.T) {
-	besideOtherTests(t)
-	v := newRelayedConversation(t)
+func aShortenedTranscriptOfMixedScript(t *testing.T, v *conversation) {
 	c := v.c
 	session := c.createSession(v.key, c.createAgentWithAWindow(v.key, "clipping", anthropicModel, 32_000))
-	parts := []string{mixed("片段 1", 40_000), mixed("片段 2", 40_000), mixed("片段 3", 40_000)}
+	parts := []string{mixed(named("clipped", "片段 1"), 40_000), mixed("片段 2", 40_000), mixed("片段 3", 40_000)}
 	for turn, reported := range []int{2_000, 2_000, 20_000} {
 		id := fmt.Sprintf("片段 %d", turn+1)
 		v.provider.expect(providerExpectation{ID: id, Route: "anthropic-messages", Contains: id + " end", Answer: reportedReply("noted", reported)})
@@ -261,10 +282,10 @@ func TestAShortenedTranscriptOfMixedScriptMessagesClipsEachAtWholeCharacters(t *
 		v.provider.reached(id, "finished", 30*time.Second)
 		c.awaitIdle(v.key, session, turn+1)
 	}
-	v.provider.expect(providerExpectation{ID: "summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nKeep the fragments.")})
-	v.provider.expect(providerExpectation{ID: "after", Route: "anthropic-messages", Contains: "片段 4 end", Answer: textReply("Done.")})
+	v.provider.expect(providerExpectation{ID: "clipped summary", Route: "anthropic-messages", Thread: "clipped", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nKeep the fragments.")})
+	v.provider.expect(providerExpectation{ID: "clipped after", Route: "anthropic-messages", Contains: "片段 4 end", Answer: textReply("Done.")})
 	c.sendMessage(v.key, session, mixed("片段 4", 40_000))
-	v.provider.reached("after", "finished", 30*time.Second)
+	v.provider.reached("clipped after", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 4)
 
 	summaries := v.kindsAskedOf(session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY)
