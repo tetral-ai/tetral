@@ -67,7 +67,9 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_AGENT_CONTROLLER_HTTP_ADDR":     p.addr(portAgentControllerHTTP),
 			"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": s.BindingTokenKey,
 		}},
-		{name: "gateway", role: roletoken.RoleGateway, command: p.script("gateway"), ready: p.url(portGatewayHTTP) + "/readyz", env: map[string]string{
+		{name: "gateway", role: roletoken.RoleGateway, command: p.script("gateway"), ready: p.url(portGatewayHTTP) + "/readyz", inherit: []string{
+			"TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS",
+		}, env: map[string]string{
 			"TETRAL_GATEWAY_HTTP_ADDR":              p.addr(portGatewayHTTP),
 			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR":     p.addr(portProviderGatewayGRPC),
 			"TETRAL_MCP_CONNECTOR_GRPC_ADDR":        p.addr(portMCPConnectorGRPC),
