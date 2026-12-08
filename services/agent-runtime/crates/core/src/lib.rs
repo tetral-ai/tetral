@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod answers;
+pub mod compaction;
 pub mod context;
 pub mod failures;
 pub mod grpc_code;

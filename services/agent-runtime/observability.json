@@ -142,6 +142,54 @@
       "level": "ERROR",
       "log_type": "app"
     },
+    "compaction.background_failed": {
+      "audience": "operators",
+      "fields": {
+        "compaction.reason": "string",
+        "component": "string",
+        "model.id": "string",
+        "provider.id": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "WARN",
+      "log_type": "app"
+    },
+    "compaction.completed": {
+      "audience": "operators",
+      "fields": {
+        "compaction.background_failures": "integer",
+        "compaction.background_started": "integer",
+        "compaction.path": "string",
+        "compaction.reminder": "boolean",
+        "compaction.shrink_rounds": "integer",
+        "compaction.step": "integer",
+        "compaction.wait_ms": "integer",
+        "component": "string",
+        "model.id": "string",
+        "provider.id": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
+    "compaction.failed": {
+      "audience": "operators",
+      "fields": {
+        "compaction.reason": "string",
+        "component": "string",
+        "model.id": "string",
+        "provider.id": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "WARN",
+      "log_type": "app"
+    },
     "config.identity_conflict": {
       "audience": "operators",
       "errors": {
