@@ -39,6 +39,7 @@ var runtimeAPITextFields = map[string]string{
 	"LoadContextResponse.machine_table_json":                       "content:developer",
 	"LoadContextResponse.latest_compaction_path":                   "identifier",
 	"LoadContextResponse.open_run_committed_input_ids":             "identifier",
+	"LoadContextResponse.latest_compaction_run_id":                 "identifier",
 	"LoadedSummary.model_request_id":                               "identifier",
 	"LoadedSummary.path":                                           "identifier",
 	"LoadedSummary.text":                                           "content:model",
