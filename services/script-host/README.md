@@ -1,0 +1,152 @@
+# script-host
+
+The process that runs the scripts a model writes in code mode. It is two
+programs:
+
+- `codex-code-mode-host`, the code-mode host of Codex at the commit in
+  `CODEX_COMMIT` with `codex.patch` applied. It runs scripts in V8 and speaks
+  the gRPC service `codex.code_mode.v1.CodeModeHost` on its standard input and
+  output. The repository holds no Codex source: `scripts/build_codex_host.py`
+  builds the host from the pinned commit into a verified cache.
+- `tetral-script-host`, the supervisor in this crate. It is the service the
+  Runtime calls: it checks the caller, starts one host process per Engine
+  Session, relays the Engine Session's calls to that process only, and ends
+  the process when its sessions are gone.
+
+## The process
+
+`tetral-script-host` serves, on `TETRAL_SCRIPT_HOST_GRPC_ADDR`, the service
+`codex.code_mode.v1.CodeModeHost` and `grpc.health.v1.Health`, and on
+`TETRAL_SCRIPT_HOST_HTTP_ADDR` the paths `/ready` (200 `ready`, 503
+`draining`) and `/metrics`. Frames up to 64 MiB pass both ways, the host's own
+limit (`MAX_FRAME_BYTES`). `codex-code-mode-host` must lie beside it.
+
+### Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `TETRAL_SCRIPT_HOST_GRPC_ADDR` | `127.0.0.1:9090` | gRPC address |
+| `TETRAL_SCRIPT_HOST_HTTP_ADDR` | `127.0.0.1:9464` | `/ready` and `/metrics` |
+| `TETRAL_ROLE_PUBLIC_KEY` | required | the role key that verifies callers |
+| `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS` | 7,200,000 | a session with no request, running script or unread result for this long is closed |
+| `TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS` | 120,000 | an Engine Session that sends no request for this long loses its process |
+| `TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS` | 600,000 | how long a stop waits for open sessions |
+| `TETRAL_SCRIPT_HOST_ENGINE_HOME` | unset | a folder the supervisor must be unable to read; it refuses to start when it can |
+| `TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV` | unset | `1` lets it start without isolation where Linux isolation does not exist |
+
+A time is a positive whole number of milliseconds; any other value stops the
+start with a configuration failure.
+
+### Callers
+
+Every `CodeModeHost` call needs a role token of the role `runtime`
+(`authorization: Bearer …`, verified with `TETRAL_ROLE_PUBLIC_KEY`): without
+one, or with one that does not verify, the call ends `UNAUTHENTICATED`; with
+another role `PERMISSION_DENIED`. It also needs `tetral-session-id`, the
+Engine Session it belongs to (visible ASCII, at most 256 bytes), or ends
+`INVALID_ARGUMENT`. The supervisor forwards `traceparent` and `tracestate`.
+
+`grpc.health.v1.Health/Check` answers anyone for the service `""` or
+`codex.code_mode.v1.CodeModeHost`: `SERVING`, or `NOT_SERVING` while it
+drains. With `tetral-session-id` it needs the runtime token too, and it counts
+as a request of that Engine Session. `Watch` is `UNIMPLEMENTED`.
+
+## States and lifecycle
+
+### One process per Engine Session
+
+`OpenSession` of an Engine Session with no process starts one; every later
+call of that Engine Session goes to that process and to no other, so a session
+or cell ID of another Engine Session ends `NOT_FOUND`. The process ends when
+its last session has closed and no call of it is in flight. Each process is
+reaped by the supervisor.
+
+| Event | Its sessions | Its process | Record |
+| --- | --- | --- | --- |
+| `CloseSession`, or the caller drops the `OpenSession` stream | that session closes | ends with its last session | none |
+| No request, running script or unread result for the idle time | that session's streams end `ABORTED` | ends with its last session | `scripthost.sessions_closed`, reason `idle` |
+| No request of the Engine Session for the peer timeout | all its streams end `ABORTED` | killed | `scripthost.sessions_closed`, reason `peer_timeout` |
+| The process exits on its own | all its streams end with the transport error | reaped; the next `OpenSession` starts a new one | `scripthost.host_exited` (ERROR) with the Engine Session, the exit status and the sessions it held |
+| Stop, sessions close within the drain limit | as above | ends with its last session | none |
+| Stop, drain limit reached | all streams end `UNAVAILABLE` | killed | `scripthost.sessions_closed`, reason `drain_limit` |
+
+A request of the Engine Session (any `CodeModeHost` call, or a `Check` that
+names it) restarts its peer clock; a call on a session restarts that session's
+idle clock, and a running script or a result not yet read by `Wait` keeps the
+session open whatever the idle time. `Wait` and `Terminate` carry the host's
+`codex-code-mode-result-buffered-for-ns`.
+
+### Stop
+
+On SIGTERM or SIGINT the supervisor writes `scripthost.drain_started`,
+answers `/ready` 503 and `Check` `NOT_SERVING`, and ends every new
+`OpenSession` `UNAVAILABLE`. Open sessions keep working; the supervisor exits
+when the last one has closed, or at the drain limit after it has ended them.
+`tetral-server stop` gives it its drain limit and 30 s before SIGKILL.
+
+## Isolation
+
+On Linux the supervisor restricts itself with Landlock (ABI 3) before it
+starts any thread: it may read and execute the system's shared libraries and
+`codex-code-mode-host`, and read `/etc/ld.so.cache`, `/dev/null` and
+`/dev/urandom`; nothing else, and it writes nowhere. It then checks that it
+cannot read `TETRAL_SCRIPT_HOST_ENGINE_HOME` and refuses to start when it can.
+Every host process inherits that restriction and also starts with an empty
+environment, `PR_SET_NO_NEW_PRIVS`, and a seccomp filter that ends `socket`
+and `socketpair` of any family but `AF_UNIX`, `ptrace`,
+`process_vm_readv`, `process_vm_writev`, `perf_event_open`, `bpf` and every
+x32 call with `EPERM`, and kills the process on a call of another
+architecture. The host clears `PR_SET_DUMPABLE` before it starts its runtime,
+so neither the supervisor nor any other process of the user can read its
+memory. Elsewhere the supervisor refuses to start unless
+`TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV=1`.
+
+## What the patch changes in the host
+
+- `tools` is a proxy: `tools.<name>(input)` and `tools.<ns>.<name>(input)`
+  call the tool under the written name, and `search(input?)` calls
+  `$engine`/`search`. A `then` called by a promise resolution resolves the
+  proxy to itself; any other `then` is a tool call.
+- `notify`, `audio`, `generatedImage` and `ALL_TOOLS` are removed.
+- `image(x)` takes one object with `type: "image"` and a string
+  `attachment_ref`, and refuses anything else with a `TypeError`.
+- A session runs at most 64 tool calls at once, shared by its cells; a call
+  beyond them waits, unserialized, until one ends.
+- A script whose heap or external memory passes the session's
+  `max_heap_size_bytes` ends with `Script exceeded the heap limit of N bytes.`;
+  the process and its other sessions go on.
+- The host clears `PR_SET_DUMPABLE` before anything else.
+
+## Records and metrics
+
+Records are those of `observability.json`: `scripthost.host_started`,
+`scripthost.host_exited`, `scripthost.sessions_closed`,
+`scripthost.drain_started`, the shared start records and
+`workload.command_failed`. Repeated failures of one code within the shared
+limiter's window are summarized as `diagnostic.suppressed`. Metrics:
+`scripthost_sessions_in_progress`, `scripthost_cells_in_progress`,
+`scripthost_heap_limit_terminations_total` and the shared start metrics.
+
+## Build and test
+
+Run every `cargo` command inside `services/script-host`, each with `--locked`
+except `cargo fmt`.
+
+- `make build` builds the host into `bin/` through the builder and
+  `tetral-script-host` in release mode beside it.
+- `python3 scripts/build_codex_host.py` (from the repository root) builds or
+  delivers `bin/codex-code-mode-host`; `--verify-only` checks the cache and
+  `bin/` without building. The cache is `~/.cache/tetral-script-host` or
+  `TETRAL_SCRIPT_HOST_CACHE_DIR`; `TETRAL_CODEX_SOURCE_DIR` names a local
+  Codex clone to fetch from. Any cached file whose digest does not match stops
+  the build.
+- `make test` delivers the host from the cache, then runs
+  `cargo nextest run --locked`. The tests run the real host and supervisor:
+  `code_mode` (the patched host behind the supervisor), `auth`, `lifecycle`,
+  `drain`, `sandbox`, `isolation`, `observability`, `chaos`, `build`, and the
+  two tests of pure rules, `peer_clock` (the peer timeout on a paused clock)
+  and `seccomp_rules` (the filter of both architectures).
+- `make lint` runs `cargo fmt --check` and
+  `cargo clippy --locked --all-targets -- -D warnings`.
+- `internal/launcher`'s stop tests run the built programs when
+  `TETRAL_TEST_ENGINE_BIN` names the `bin` folder.

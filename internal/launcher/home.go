@@ -22,7 +22,7 @@ const (
 	firstRuntimeID     = "runtime-1"
 )
 
-var reservedNames = map[string]bool{"agent-controller": true, "gateway": true, "entry": true}
+var reservedNames = map[string]bool{"agent-controller": true, "gateway": true, "entry": true, "script-host": true}
 
 type Home struct {
 	Dir string

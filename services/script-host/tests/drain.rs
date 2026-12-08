@@ -1,0 +1,167 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use std::time::{Duration, Instant};
+
+use codex_code_mode_protocol::grpc as proto;
+use serde_json::json;
+use support::*;
+use tonic::Code;
+use tonic_health::pb::health_check_response::ServingStatus;
+
+const DRAIN_LIMIT: Duration = Duration::from_millis(1_500);
+
+async fn draining(supervisor: &Supervisor) {
+    within("the supervisor's drain", async {
+        while supervisor.get("/ready").await.map(|answer| answer.status) != Some(503) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sigterm_keeps_open_sessions_refuses_new_ones_and_exits_after_the_last_close() {
+    let mut supervisor = Supervisor::start().await;
+    let tenant = supervisor.tenant("tenant-drain").await;
+    let mut busy = tenant.session().await;
+    let mut idle = tenant.session().await;
+    let host = supervisor.only_child();
+    let mut running = busy.execute("text(await tools.finish({}));").await;
+
+    supervisor.signal(libc::SIGTERM);
+    draining(&supervisor).await;
+    assert_eq!(
+        supervisor.check(Credentials::default()).await.unwrap(),
+        ServingStatus::NotServing
+    );
+    for id in ["tenant-drain", "tenant-late"] {
+        let mut client = supervisor.client(supervisor.credentials(id)).await;
+        let refused = client
+            .open_session(proto::OpenSessionRequest {
+                cell_execution_limits: None,
+            })
+            .await
+            .expect_err("a draining supervisor opens a session");
+        assert_eq!(refused.code(), Code::Unavailable, "{id}: {refused:?}");
+    }
+    assert_eq!(supervisor.children(), [host]);
+
+    let call = busy.next_call().await;
+    busy.complete(&call, &json!("finished")).await;
+    assert_eq!(texts(&running.outcome().await), ["finished"]);
+    idle.close().await;
+    assert!(idle.ended().await.is_none());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(supervisor.child.try_wait().unwrap().is_none());
+    busy.close().await;
+    assert!(busy.ended().await.is_none());
+
+    assert!(supervisor.exit().await.success());
+    assert_eq!(process_state(host), None);
+    assert_eq!(
+        supervisor.records.events("scripthost.drain_started").len(),
+        1
+    );
+    assert!(
+        supervisor
+            .records
+            .events("scripthost.host_exited")
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_drain_limit_ends_a_script_that_never_ends() {
+    let mut supervisor = Launch {
+        drain_ms: Some(DRAIN_LIMIT.as_millis() as u64),
+        ..Launch::default()
+    }
+    .start()
+    .await;
+    let tenant = supervisor.tenant("tenant-forever").await;
+    let mut session = tenant.session().await;
+    let host = supervisor.only_child();
+    let mut script = session.execute("for (;;) {}").await;
+
+    let since = Instant::now();
+    supervisor.signal(libc::SIGTERM);
+    assert!(supervisor.exit().await.success());
+    let elapsed = since.elapsed();
+    assert!(
+        elapsed >= DRAIN_LIMIT && elapsed <= DRAIN_LIMIT + Duration::from_secs(2),
+        "{elapsed:?}"
+    );
+    let ended = within("the end of the script's stream", script.stream.message())
+        .await
+        .expect_err("the script's stream ends with an error");
+    assert_eq!(ended.code(), Code::Unavailable, "{ended:?}");
+    let session_end = session
+        .ended()
+        .await
+        .expect("the session ends with an error");
+    assert_eq!(session_end.code(), Code::Unavailable, "{session_end:?}");
+    assert_eq!(process_state(host), None);
+    let closes = supervisor.records.events("scripthost.sessions_closed");
+    assert_eq!(closes.len(), 1, "{closes:#?}");
+    assert_eq!(closes[0]["reason"], "drain_limit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_session_that_meets_sigterm_is_either_refused_or_held_until_it_closes() {
+    let mut outcomes = Vec::new();
+    for round in 0..6_u64 {
+        let mut supervisor = Supervisor::start().await;
+        let tenant = supervisor.tenant("tenant-racing").await;
+        let mut client = tenant.client.clone();
+        let opening = tokio::spawn(async move {
+            client
+                .open_session(proto::OpenSessionRequest {
+                    cell_execution_limits: None,
+                })
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(round)).await;
+        supervisor.signal(libc::SIGTERM);
+        match opening.await.unwrap() {
+            Err(status) => {
+                assert_eq!(status.code(), Code::Unavailable, "{status:?}");
+                outcomes.push("refused");
+            }
+            Ok(response) => {
+                let mut events = response.into_inner();
+                let opened = within("SessionOpened", events.message()).await.unwrap();
+                let Some(proto::SessionEvent {
+                    event: Some(proto::session_event::Event::Opened(opened)),
+                }) = opened
+                else {
+                    panic!("the first session event is {opened:?}");
+                };
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                assert!(supervisor.child.try_wait().unwrap().is_none());
+                let host = supervisor.only_child();
+                tenant
+                    .client
+                    .clone()
+                    .close_session(proto::CloseSessionRequest {
+                        session_id: opened.session_id,
+                    })
+                    .await
+                    .unwrap();
+                assert!(supervisor.exit().await.success());
+                assert_eq!(process_state(host), None);
+                outcomes.push("held");
+                continue;
+            }
+        }
+        assert!(supervisor.exit().await.success());
+        assert!(
+            supervisor
+                .records
+                .events("scripthost.host_exited")
+                .is_empty()
+        );
+    }
+    eprintln!("open sessions meeting SIGTERM: {outcomes:?}");
+}

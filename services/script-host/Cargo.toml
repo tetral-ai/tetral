@@ -7,16 +7,27 @@ publish = false
 
 [dependencies]
 codex-code-mode-protocol = { git = "https://github.com/openai/codex", rev = "6aaac694803004a63c6f393d153c96d22521a6b9" }
+http = { version = "=1.5.0" }
+http-body-util = { version = "=0.1.5" }
+hyper = { version = "=1.12.0", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
-tokio = { version = "=1.54.1", default-features = false, features = ["io-util", "process", "rt", "sync"] }
-tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "transport"] }
+libc = { version = "=0.2.186" }
+ring = { version = "=0.17.14", default-features = false }
+tetral-observability = { path = "../../internal/rs-observability" }
+tokio = { version = "=1.54.1", default-features = false, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { version = "=0.1.18", default-features = false, features = ["net"] }
+tokio-util = { version = "=0.7.20", default-features = false, features = ["rt"] }
+tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "router", "transport"] }
+tonic-health = { version = "=0.14.9", default-features = false }
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { version = "=0.4.4" }
 
 [dev-dependencies]
-libc = { version = "=0.2.186" }
 serde_json = { version = "=1.0.154" }
-tokio = { version = "=1.54.1", default-features = false, features = ["macros", "rt-multi-thread", "time"] }
-tokio-stream = { version = "=0.1.18" }
+tokio = { version = "=1.54.1", default-features = false, features = ["test-util"] }
 
 [lints.rust]
 unused_must_use = "deny"

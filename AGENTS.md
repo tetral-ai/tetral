@@ -35,6 +35,7 @@ is restated here.
 | `services/agent-controller/runtimes` | Commands to a Runtime, and the retirement of one that stopped reporting. |
 | `services/agent-runtime` | The Runtime process (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) and the files other services read beside it. |
 | `services/gateway` | The gateway: one Bun process for everything that calls out. Its two parts are the packages `provider-gateway` (model providers) and `mcp-connector` (MCP servers); `packages/gateway` is the process. |
+| `services/script-host` | The script host: `tetral-script-host`, which runs one isolated Codex code-mode host per Engine Session for the Runtime, and the pinned commit, patch and builder of that host (`codex-code-mode-host`). |
 | `services/entry/eventstream` | Read-only public event list and SSE. |
 | `services/entry/computerhub` | The machine side: CLI connections under `/v1/client/`, instances and their connection credentials, instance requests and Session preparation reports. |
 
@@ -65,8 +66,9 @@ server is a module of its own, see `cli/README.md`): `make build` / `make test` 
 `make lint` / `make vulncheck`; `make run-<workload>` boots one workload
 locally. `make test` needs no Docker, PostgreSQL or MinIO: it runs the Go
 packages whose tests need none of them, `integration/static` among them, the Runtime's
-`cargo nextest run --locked` and the gateway's `bun run test` without its
-three database tests. A package whose
+`cargo nextest run --locked`, the script host's (after the builder has put
+`bin/codex-code-mode-host` there from its cache) and the gateway's
+`bun run test` without its three database tests. A package whose
 tests need a database is run with `go test` and `TETRAL_TEST_DATABASE_URL`
 set to an administrative DSN; each test receives a private cloned database
 and runtime role rather than a shared writable schema.
@@ -91,6 +93,16 @@ from `./scripts/install-cargo-nextest.sh`). `make lint` runs the format and
 clippy checks and `make test` the tests;
 [the testing guide](docs/testing.md#the-runtimes-rust-workspace) describes
 them, and `services/agent-runtime/AGENTS.md` the rules of the code.
+
+Rust (the script host, a crate with its own toolchain and lock file; run every
+`cargo` command inside `services/script-host`, each with `--locked` except
+`cargo fmt`): `cargo build --locked`, `cargo fmt --check`, `cargo clippy
+--locked --all-targets -- -D warnings`, `cargo nextest run --locked`. The
+tests need `bin/codex-code-mode-host`, which
+`python3 services/script-host/scripts/build_codex_host.py` builds or delivers
+from its cache; the repository holds no Codex source.
+[services/script-host/README.md](services/script-host/README.md) gives the
+service, its isolation and its tests.
 
 Repository-wide
 architecture guards live in `integration/static`; when a check fails, the

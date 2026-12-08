@@ -2,10 +2,13 @@ package launcher
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/roletoken"
 )
@@ -21,17 +24,29 @@ const (
 	portProviderGatewayGRPC
 	portGatewayHTTP
 	portMCPConnectorGRPC
+	portScriptHostGRPC
+	portScriptHostHTTP
 	portRuntimeGRPC = 40
 	portRuntimeHTTP = 41
 )
 
+const (
+	scriptHostDrainLimitSetting = "TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS"
+	defaultScriptHostDrainLimit = 600 * time.Second
+	scriptHostStopMargin        = 30 * time.Second
+)
+
+var sharedSettings = []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL", "OTEL_EXPORTER_OTLP_ENDPOINT", "TETRAL_TRACE_SAMPLE_RATIO"}
+
 type program struct {
-	name    string
-	role    roletoken.Role
-	command []string
-	env     map[string]string
-	inherit []string
-	ready   string
+	name          string
+	role          roletoken.Role
+	noCredentials bool
+	command       []string
+	env           map[string]string
+	inherit       []string
+	ready         string
+	stopGrace     time.Duration
 }
 
 type plan struct {
@@ -77,6 +92,16 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": s.BindingTokenKey,
 			"ENGINE_VAULT_KEY":                      s.VaultKey,
 		}},
+		{name: "script-host", noCredentials: true, command: p.binary("tetral-script-host"), ready: p.url(portScriptHostHTTP) + "/ready", stopGrace: scriptHostStopGrace(), inherit: []string{
+			"TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS",
+			"TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS",
+			scriptHostDrainLimitSetting,
+			"TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV",
+		}, env: map[string]string{
+			"TETRAL_SCRIPT_HOST_GRPC_ADDR":   p.addr(portScriptHostGRPC),
+			"TETRAL_SCRIPT_HOST_HTTP_ADDR":   p.addr(portScriptHostHTTP),
+			"TETRAL_SCRIPT_HOST_ENGINE_HOME": p.home.Dir,
+		}},
 	}
 	for _, runtime := range runtimes {
 		programs = append(programs, program{name: runtime.ID, role: roletoken.RoleRuntime, command: p.binary("tetral-agent-runtime"), ready: "http://" + runtime.HTTPAddress + "/ready", inherit: []string{
@@ -107,6 +132,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_RUNTIME_CAPACITY":           strconv.Itoa(runtime.Capacity),
 			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR": p.addr(portAgentControllerGRPC),
 			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR": p.addr(portProviderGatewayGRPC),
+			"TETRAL_RUNTIME_SCRIPT_HOST_ADDR":   p.addr(portScriptHostGRPC),
 		}})
 	}
 	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", env: map[string]string{
@@ -122,6 +148,14 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 }
 
 func (p plan) environment(prog program) ([]string, error) {
+	if prog.noCredentials {
+		values := map[string]string{
+			"TETRAL_DEPLOYMENT_ENVIRONMENT": "local",
+			"TETRAL_SERVICE_VERSION":        "dev",
+			"TETRAL_ROLE_PUBLIC_KEY":        p.secrets.RolePublicKey,
+		}
+		return assemble(values, append([]string{"TETRAL_LOG_LEVEL"}, prog.inherit...), prog.env), nil
+	}
 	token, err := roletoken.Sign(p.secrets.RolePrivateKey, prog.role)
 	if err != nil {
 		return nil, err
@@ -142,19 +176,38 @@ func (p plan) environment(prog program) ([]string, error) {
 		values["TETRAL_DATABASE_TLS_CA_PATH"] = p.settings.DatabaseCAPath
 		values["TETRAL_DATABASE_TLS_SERVER_NAME"] = serverName
 	}
-	for _, key := range append([]string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL"}, prog.inherit...) {
+	return assemble(values, append(append([]string{}, sharedSettings...), prog.inherit...), prog.env), nil
+}
+
+func assemble(values map[string]string, inherit []string, fixed map[string]string) []string {
+	for _, key := range inherit {
 		if value, ok := os.LookupEnv(key); ok {
 			values[key] = value
 		}
 	}
-	for key, value := range prog.env {
+	for key, value := range fixed {
 		values[key] = value
 	}
 	env := make([]string, 0, len(values))
 	for key, value := range values {
 		env = append(env, key+"="+value)
 	}
-	return env, nil
+	return env
+}
+
+func scriptHostStopGrace() time.Duration {
+	limit := defaultScriptHostDrainLimit
+	if raw := strings.TrimSpace(os.Getenv(scriptHostDrainLimitSetting)); raw != "" {
+		milliseconds, err := strconv.ParseUint(strings.TrimPrefix(raw, "+"), 10, 64)
+		if err != nil || milliseconds == 0 {
+			return stopDeadline
+		}
+		if milliseconds > uint64((math.MaxInt64-int64(scriptHostStopMargin))/int64(time.Millisecond)) {
+			return math.MaxInt64
+		}
+		limit = time.Duration(milliseconds) * time.Millisecond
+	}
+	return limit + scriptHostStopMargin
 }
 
 func locateBun() (string, error) {

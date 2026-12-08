@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -22,6 +23,7 @@ const (
 	stopDeadline  = 60 * time.Second
 	commLimit     = 15
 	readyPoll     = 20 * time.Millisecond
+	killSettle    = 200 * time.Millisecond
 )
 
 type child struct {
@@ -60,7 +62,7 @@ func Start(ctx context.Context, home Home, binDir string, out io.Writer) error {
 		for _, started := range children {
 			names = append(names, started.program.name)
 		}
-		_ = home.stopAll(names, stopDeadline)
+		_ = home.stopAll(names)
 		return cause
 	}
 	for _, prog := range p.programs(runtimes) {
@@ -97,13 +99,20 @@ func (p plan) spawn(prog program) (*child, error) {
 	cmd := exec.Command(prog.command[0], prog.command[1:]...) //nolint:gosec
 	cmd.Env = env
 	cmd.Dir = p.home.Dir
+	if prog.noCredentials {
+		cmd.Dir = os.TempDir()
+	}
 	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	record := strconv.Itoa(cmd.Process.Pid) + " " + comm(prog.command[0]) + "\n"
+	grace := prog.stopGrace
+	if grace <= 0 {
+		grace = stopDeadline
+	}
+	record := strconv.Itoa(cmd.Process.Pid) + " " + comm(prog.command[0]) + " " + strconv.FormatInt(grace.Milliseconds(), 10) + "\n"
 	if err := os.WriteFile(p.home.pidFile(prog.name), []byte(record), 0o600); err != nil {
 		_ = cmd.Process.Kill()
 		return nil, err
@@ -172,7 +181,7 @@ func Stop(home Home, out io.Writer) error {
 			names = append(names, name)
 		}
 	}
-	failures := home.stopAll(names, stopDeadline)
+	failures := home.stopAll(names)
 	var failed []string
 	for _, name := range names {
 		if err, ok := failures[name]; ok {
@@ -208,25 +217,38 @@ func (h Home) running() []string {
 }
 
 func (h Home) livePID(name string) (int, bool) {
+	pid, _, live := h.liveProcess(name)
+	return pid, live
+}
+
+func (h Home) liveProcess(name string) (int, time.Duration, bool) {
 	data, err := os.ReadFile(h.pidFile(name))
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	fields := strings.Fields(string(data))
-	if len(fields) != 2 {
-		return 0, false
+	if len(fields) != 2 && len(fields) != 3 {
+		return 0, 0, false
 	}
 	pid, err := strconv.Atoi(fields[0])
 	if err != nil || pid <= 1 {
-		return 0, false
+		return 0, 0, false
+	}
+	grace := stopDeadline
+	if len(fields) == 3 {
+		milliseconds, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil || milliseconds <= 0 {
+			return 0, 0, false
+		}
+		grace = time.Duration(min(milliseconds, math.MaxInt64/int64(time.Millisecond))) * time.Millisecond
 	}
 	if syscall.Kill(pid, 0) != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	if current, live := runningCommand(pid); !live || comm(current) != fields[1] {
-		return 0, false
+		return 0, 0, false
 	}
-	return pid, true
+	return pid, grace, true
 }
 
 func runningCommand(pid int) (string, bool) {
@@ -246,43 +268,44 @@ func runningCommand(pid int) (string, bool) {
 	return stat[from+1 : to], true
 }
 
-func (h Home) stopAll(names []string, grace time.Duration) map[string]error {
+type stopping struct {
+	pid      int
+	deadline time.Time
+	killed   time.Time
+}
+
+func (h Home) stopAll(names []string) map[string]error {
 	failures := map[string]error{}
-	pids := map[string]int{}
+	pids := map[string]*stopping{}
+	started := time.Now()
 	for _, name := range names {
-		if pid, live := h.livePID(name); live {
-			pids[name] = pid
+		if pid, grace, live := h.liveProcess(name); live {
+			pids[name] = &stopping{pid: pid, deadline: started.Add(grace)}
 			_ = syscall.Kill(pid, syscall.SIGTERM)
 		} else if err := os.Remove(h.pidFile(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			failures[name] = err
 		}
 	}
-	deadline := time.Now().Add(grace)
-	for len(pids) > 0 && time.Now().Before(deadline) {
-		for name := range pids {
+	for len(pids) > 0 {
+		now := time.Now()
+		for name, process := range pids {
 			if _, still := h.livePID(name); !still {
 				delete(pids, name)
 				if err := os.Remove(h.pidFile(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					failures[name] = err
 				}
+				continue
+			}
+			switch {
+			case process.killed.IsZero() && !now.Before(process.deadline):
+				_ = syscall.Kill(process.pid, syscall.SIGKILL)
+				process.killed = now
+			case !process.killed.IsZero() && now.Sub(process.killed) >= killSettle:
+				failures[name] = fmt.Errorf("process %d did not end", process.pid)
+				delete(pids, name)
 			}
 		}
 		time.Sleep(readyPoll)
-	}
-	for _, pid := range pids {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}
-	if len(pids) > 0 {
-		time.Sleep(200 * time.Millisecond)
-	}
-	for name, pid := range pids {
-		if _, still := h.livePID(name); still {
-			failures[name] = fmt.Errorf("process %d did not end", pid)
-			continue
-		}
-		if err := os.Remove(h.pidFile(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			failures[name] = err
-		}
 	}
 	return failures
 }

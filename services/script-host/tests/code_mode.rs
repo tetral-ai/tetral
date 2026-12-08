@@ -12,6 +12,7 @@ use serde_json::json;
 use support::*;
 
 const HEAP_LIMIT_TEXT: &str = "Script exceeded the heap limit of 67108864 bytes.";
+const PEAK_RESIDENT_LIMIT: u64 = 512 << 20;
 
 fn ns(namespace: &str) -> Option<String> {
     Some(namespace.to_string())
@@ -19,7 +20,8 @@ fn ns(namespace: &str) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tools_and_search_reach_the_subscription_under_their_written_names() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let mut session = host.session().await;
     let mut execution = session
         .execute(
@@ -56,7 +58,8 @@ text(JSON.stringify(results));
 
 #[tokio::test(flavor = "multi_thread")]
 async fn awaiting_a_tool_proxy_calls_nothing_while_a_tool_named_then_is_still_called() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let mut session = host.session().await;
     let mut execution = session
         .execute(
@@ -84,7 +87,8 @@ text(JSON.stringify(results));
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removed_globals_are_gone_stored_values_cross_cells_and_scripts_are_modules() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let session = host.session().await;
     let first = session
         .run(
@@ -108,7 +112,8 @@ store("kept", { v: 1 });
 
 #[tokio::test(flavor = "multi_thread")]
 async fn image_takes_one_attachment_reference_and_refuses_everything_else_with_a_type_error() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let session = host.session().await;
     let outcome = session
         .run(
@@ -194,7 +199,8 @@ fn indexes(calls: &[proto::ToolCall]) -> BTreeSet<u64> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_runs_64_tool_calls_at_once_and_serializes_the_rest_only_when_a_slot_frees() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let mut session = host.session().await;
     let mut execution = session.execute(SEVENTY_CALLS).await;
     let outcome = execution.outcome().await;
@@ -217,7 +223,8 @@ async fn a_session_runs_64_tool_calls_at_once_and_serializes_the_rest_only_when_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn each_session_of_one_host_has_its_own_64_slots() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let mut first = host.session().await;
     let mut second = host.session().await;
     let mut a = first.execute(SEVENTY_CALLS).await;
@@ -246,7 +253,8 @@ text(JSON.stringify(await late));
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cells_of_one_session_share_64_slots_and_a_terminated_cell_frees_them_at_once() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let mut session = host.session().await;
     for round in 0..10 {
         let mut holder = session.execute(HOLD_64).await;
@@ -286,7 +294,8 @@ async fn cells_of_one_session_share_64_slots_and_a_terminated_cell_frees_them_at
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_65th_call_is_serialized_only_after_a_slot_frees() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let mut session = host.session().await;
     let mut execution = session
         .execute(
@@ -320,7 +329,8 @@ await Promise.all(held);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn waiting_tool_inputs_count_against_the_script_heap() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let session = host.session_with_heap_limit(HEAP_LIMIT).await;
     let outcome = session
         .run(
@@ -338,9 +348,10 @@ text("waiting " + waiting.length);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn heap_limit_ends_only_the_script_on_every_allocation_path() {
-    let mut host = Host::start().await;
-    let pid = host.pid();
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let neighbour = host.session().await;
+    let pid = supervisor.only_child();
     let cases = [
         (
             "js heap",
@@ -374,16 +385,22 @@ async fn heap_limit_ends_only_the_script_on_every_allocation_path() {
         assert!(texts(&outcome).is_empty(), "{name}: {:?}", texts(&outcome));
         let after = session.run(r#"text("same session");"#).await;
         assert_eq!(texts(&after), ["same session"], "{name}");
-        let alive = neighbour.run(r#"text("neighbour");"#).await;
-        assert_eq!(texts(&alive), ["neighbour"], "{name}");
-        assert!(host.is_running(), "{name}");
-        assert_eq!(host.pid(), pid, "{name}");
+        let answered = neighbour.run(r#"text("neighbour");"#).await;
+        assert_eq!(texts(&answered), ["neighbour"], "{name}");
+        assert!(alive(pid), "{name}");
+        assert_eq!(supervisor.children(), [pid], "{name}");
+        let peak = peak_resident_bytes(pid);
+        assert!(
+            peak < PEAK_RESIDENT_LIMIT,
+            "{name}: the host reached {peak} bytes"
+        );
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_8_mib_tool_result_arrives_while_another_session_is_answered() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let mut large = host.session().await;
     let mut small = host.session().await;
     let mut big = large
@@ -406,7 +423,8 @@ async fn an_8_mib_tool_result_arrives_while_another_session_is_answered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn wait_and_terminate_report_how_long_a_finished_result_was_buffered() {
-    let host = Host::start().await;
+    let supervisor = Supervisor::start().await;
+    let host = supervisor.tenant(&next_id("tenant")).await;
     let session = host.session().await;
     let buffered = Duration::from_millis(200);
     for terminate in [false, true] {

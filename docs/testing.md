@@ -36,9 +36,9 @@ process that the test kills for real.
 
 | Command | What it runs | What it needs |
 | --- | --- | --- |
-| `make build` | Builds the four Go programs, the Gateway's bundle and the Runtime's release program into `bin/`, and installs the fake provider's packages. | Go, Bun, `rustup` |
-| `make lint` | `go vet` and golangci-lint over the root module, then `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace. | golangci-lint v2.11.4 |
-| `make test` | The tests that need no infrastructure, below. | cargo-nextest (`./scripts/install-cargo-nextest.sh`) |
+| `make build` | Builds the four Go programs, the Gateway's bundle, the Runtime's release program, the code-mode host (through its builder) and the script host's release program into `bin/`, and installs the fake provider's packages. | Go, Bun, `rustup`, Python 3 |
+| `make lint` | `go vet` and golangci-lint over the root module, then `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace and in the script host. | golangci-lint v2.11.4 |
+| `make test` | The tests that need no infrastructure, below. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3 |
 | `make vulncheck` | `govulncheck` over the root module. | network access |
 | `make integration-test` | `go test -race ./integration`: the whole-system tests and the connection tests, below. | a PostgreSQL, the programs of `make build`, Docker |
 
@@ -50,7 +50,9 @@ workspace's `rust-toolchain.toml` names, which `rustup` installs at the first
 ### `make test`
 
 `make test` starts no Docker container and reads no database or object store.
-It runs three things, one after the other, and stops at the first that fails:
+It first has the builder put `bin/codex-code-mode-host` there from its cache
+(a cold cache builds it from the pinned Codex commit), then runs four things,
+one after the other, and stops at the first that fails:
 
 - `go test` over every package of the root module whose test program does
   not depend on `internal/storage/storagetest`, the package that gives a test
@@ -59,6 +61,9 @@ It runs three things, one after the other, and stops at the first that fails:
   that need a service of their own, the MinIO tests of `internal/blob`, are
   left out by name.
 - `cargo nextest run --locked` in `services/agent-runtime`.
+- `cargo nextest run --locked` in `services/script-host`: the real host and
+  supervisor processes, as [its README](../services/script-host/README.md#build-and-test)
+  lists them.
 - `bun run test` in `services/gateway`, after `bun install --frozen-lockfile`,
   without the three test files named `*-postgresql.test.ts`, which need
   `TETRAL_TEST_DATABASE_URL`: with the variable unset one of them fails and
@@ -131,8 +136,9 @@ it.
 
 ### The Runtime's Rust workspace
 
-Every `cargo` command of Engine runs in `services/agent-runtime` with
-`--locked`, except `cargo fmt`, which has no such flag:
+Every `cargo` command of Engine runs in `services/agent-runtime` or
+`services/script-host` with `--locked`, except `cargo fmt`, which has no such
+flag:
 `TestEngineCargoCommandsRunWithTheLockedLockfile` reads Engine's Makefile and
 scripts for it, and any workflow or action added later. `make lint` runs
 `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`;

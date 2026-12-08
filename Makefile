@@ -1,4 +1,4 @@
-.PHONY: build engine-programs test lint vulncheck integration-test run-agent-controller
+.PHONY: build engine-programs code-mode-host test lint vulncheck integration-test run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -11,6 +11,12 @@ BIN ?= bin
 build: engine-programs
 	cd services/agent-runtime && cargo build --locked --release --bin tetral-agent-runtime
 	cp services/agent-runtime/target/release/tetral-agent-runtime $(BIN)/
+	python3 services/script-host/scripts/build_codex_host.py --out $(abspath $(BIN))/codex-code-mode-host
+	cd services/script-host && cargo build --locked --release --bin tetral-script-host
+	cp services/script-host/target/release/tetral-script-host $(BIN)/
+
+code-mode-host:
+	python3 services/script-host/scripts/build_codex_host.py
 
 engine-programs:
 	@mkdir -p $(BIN)
@@ -23,15 +29,17 @@ GO_UNIT_PACKAGES = go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... |
 	awk '$$1 ~ /\.test$$/ && $$1 !~ /\/integration\/transporttest\.test$$/ && !/\/internal\/storage\/storagetest( |$$)/ { sub(/\.test$$/, "", $$1); print $$1 }'
 GO_OBJECT_STORE_TESTS = ^(TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey|TestTheS3StoreBehavesAsTheFolderStore)$$
 
-test:
+test: code-mode-host
 	go test -count=1 -skip '$(GO_OBJECT_STORE_TESTS)' $$($(GO_UNIT_PACKAGES))
 	cd services/agent-runtime && cargo nextest run --locked
+	cd services/script-host && cargo nextest run --locked
 	cd services/gateway && bun install --frozen-lockfile && bun run test --path-ignore-patterns='**/*-postgresql.test.ts'
 
 lint:
 	go vet ./...
 	golangci-lint run ./...
 	cd services/agent-runtime && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+	cd services/script-host && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 
 vulncheck:
 	"$$(go tool -n govulncheck)" ./...

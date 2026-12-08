@@ -120,6 +120,9 @@ func TestObservabilityTablesKeepTheSharedRules(t *testing.T) {
 	if len(tables) < 3 {
 		t.Fatalf("found %d observability tables; the glob patterns missed the services", len(tables))
 	}
+	if _, found := tables["script-host"]; !found {
+		t.Fatal("found no observability table of the script host; the glob patterns missed it")
+	}
 }
 
 func TestObservabilityRulesRejectEachKindOfDrift(t *testing.T) {

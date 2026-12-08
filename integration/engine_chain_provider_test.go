@@ -274,7 +274,7 @@ func (c *engineChain) withFakeProvider() *fakeProvider {
 	if err := os.Mkdir(private, 0o700); err != nil {
 		c.t.Fatal(err)
 	}
-	for _, program := range []string{"tetral-server", "tetral-entry", "tetral-agent-controller", "tetral-agent-runtime"} {
+	for _, program := range []string{"tetral-server", "tetral-entry", "tetral-agent-controller", "tetral-agent-runtime", "tetral-script-host", "codex-code-mode-host"} {
 		if err := os.Link(filepath.Join(c.bin, program), filepath.Join(private, program)); err != nil {
 			data, readErr := os.ReadFile(filepath.Join(c.bin, program)) //nolint:gosec
 			if readErr != nil {

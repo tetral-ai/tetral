@@ -100,7 +100,7 @@ func (c *engineChain) noLogOrOutputHolds(name, secret string) {
 func (c *engineChain) commandLinesHold(secret string) []string {
 	c.t.Helper()
 	var holding []string
-	for _, name := range []string{"entry", "agent-controller", "gateway", "runtime-1"} {
+	for _, name := range []string{"entry", "agent-controller", "gateway", "runtime-1", "script-host"} {
 		data, err := os.ReadFile("/proc/" + strconv.Itoa(c.pid(name)) + "/cmdline") //nolint:gosec
 		if err != nil {
 			c.t.Fatalf("the command line of %s: %v", name, err)
@@ -178,7 +178,7 @@ func (c *engineChain) initWorkspacesStartStopAndRepeat() {
 		t.Fatal("a repeated init changed the keys")
 	}
 	c.stop()
-	for _, name := range []string{"entry", "runtime-1"} {
+	for _, name := range []string{"entry", "runtime-1", "script-host"} {
 		if _, err := os.Stat(filepath.Join(c.home, "run", name+".pid")); err == nil {
 			t.Fatalf("stop left the PID file of %s", name)
 		}

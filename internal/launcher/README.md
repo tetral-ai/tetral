@@ -15,7 +15,7 @@ next `start`.
 | `secrets/` | `init`, once each | the keys below, mode 0600; never rewritten |
 | `runtimes/<id>.json` | `init` writes `runtime-1.json` when it makes the folder; a person adds more | `id`, `grpc_address`, `http_address`, `capacity` |
 | `logs/<name>.log` | `start`; `init` writes `init.log` | each process's records, appended |
-| `run/<name>.pid` | `start` | PID and program name of each started process |
+| `run/<name>.pid` | `start` | PID, program name and stop grace in milliseconds of each started process |
 | `objects/` | the services | the folder object store |
 | `data/` | the API | its data directory |
 
@@ -27,14 +27,18 @@ every service and no Runtime.
 
 | File | Reader |
 | --- | --- |
-| `role.key` | `start`, which signs each process's role token from it and passes the token as `TETRAL_ROLE_TOKEN`; no token is written to a file |
+| `role.key` | `start`, which signs each process's role token from it and passes the token as `TETRAL_ROLE_TOKEN`; no token is written to a file; the script host gets none |
 | `role.pub` | every process (`TETRAL_ROLE_PUBLIC_KEY`), to verify a caller's role token |
 | `binding.key` | Agent Controller and the gateway (`TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY`) |
 | `vault.key` | the public entry, the gateway (`ENGINE_VAULT_KEY`) and `provider-key add`, which encrypts with it |
 | `page-token.key` | the public entry (`TETRAL_ENTRY_PAGE_TOKEN_KEY`) |
 
 Each key reaches its processes in their environment only, never on a command
-line. A repeated `init` keeps every key, so tokens, principals and stored
+line. The script host runs scripts that models write, so it gets no key, no
+role token and no database address: of the home's values only
+`TETRAL_ROLE_PUBLIC_KEY`, and the home's path as
+`TETRAL_SCRIPT_HOST_ENGINE_HOME` so that it can check at start that it cannot
+read the home. It runs in the system's temporary folder, not in the home. A repeated `init` keeps every key, so tokens, principals and stored
 secrets stay valid.
 
 ## Commands
@@ -52,7 +56,11 @@ secrets stay valid.
   absent; running it again finishes it.
 - `start` refuses while a recorded process still runs. A process gets its
   addresses and keys from the home and, of `start`'s own environment, only
-  `PATH`, `HOME`, `TMPDIR`, `LANG` and `TETRAL_LOG_LEVEL`; Agent Controller
+  `PATH`, `HOME`, `TMPDIR`, `LANG`, `TETRAL_LOG_LEVEL`,
+  `OTEL_EXPORTER_OTLP_ENDPOINT` and `TETRAL_TRACE_SAMPLE_RATIO`; the script
+  host only `TETRAL_LOG_LEVEL`, `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS`,
+  `TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS`, `TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS`
+  and `TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV`; Agent Controller
   also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL`,
   `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS`,
   `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS`,
@@ -83,14 +91,22 @@ secrets stay valid.
   detached, in its own session, with its log and PID file, and waits up to
   120 s for each readiness address (the entry: its port accepting); if one
   fails it stops the ones it started and fails. Ports are the settings' base
-  plus a fixed offset per service (0 the entry, the public API); a Runtime
-  listens where its file says.
+  plus a fixed offset per service (0 the entry, the public API; 15 and 16 the
+  script host's gRPC and HTTP); a Runtime listens where its file says and
+  gets the script host's address as `TETRAL_RUNTIME_SCRIPT_HOST_ADDR`.
 - `stop` sends SIGTERM together to each process named by a PID file whose
-  program name still matches, and nothing else, and sends SIGKILL to any
-  still running after 60 s, the Gateway's shutdown allocation and the longest
-  of the programs it starts (Agent Controller's is 45 s, and so is a Runtime's
-  drain time unless `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` sets another). A start that fails stops the
-  ones it started the same way. The database is left as it is.
+  program name still matches, and nothing else, sends SIGKILL to each one
+  still running when its own grace, written in its PID file at start, has
+  passed, and returns as soon as every process has ended. The grace is 60 s,
+  the Gateway's shutdown allocation and the longest of the other programs
+  (Agent Controller's is 45 s, and so is a Runtime's drain time unless
+  `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` sets another), except the script host's:
+  its drain limit (`TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS` as `start` passed it,
+  600 s when unset) and 30 s, so that a script still running when the stop
+  begins can finish and a slow service is not waited for longer. A PID file
+  without a grace, written by an earlier `start`, gets 60 s. A start that
+  fails stops the ones it started the same way. The database is left as it
+  is.
 - `workspace create NAME` makes the workspace and its first API key in one
   transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An
   existing name is refused and no key is made.

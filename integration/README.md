@@ -1,7 +1,7 @@
 # integration
 
 Tests that cross more than one component. The main one is the **whole-system
-fixture**: a test starts the four real processes through `tetral-server` on a
+fixture**: a test starts the five real processes through `tetral-server` on a
 real PostgreSQL, calls the public address as a developer does, and reads the
 rows. A path of the product is proven by one such test.
 
@@ -36,7 +36,8 @@ export TETRAL_TEST_ENGINE_BIN="$PWD/bin"
 ```
 
 `make build` puts `tetral-server`, `tetral-entry`, `tetral-agent-controller`,
-`tetral-auth-policy`, `tetral-agent-runtime` and `gateway.js` there, and installs
+`tetral-auth-policy`, `tetral-agent-runtime`, `tetral-script-host`,
+`codex-code-mode-host` and `gateway.js` there, and installs
 the fake provider's packages. After a change, build again: a test runs what is in
 that folder, not the source.
 
@@ -288,7 +289,8 @@ runs the turn. `provider := c.withModel()`, called after `c.init()` and before
 `c.start()`, starts the [fake provider](fakeprovider/README.md) on two ports
 of the test's block, stores a platform key for it and gives the launcher a bin
 directory of the test's own: the real `tetral-server`, `tetral-entry`,
-`tetral-agent-controller` and `tetral-agent-runtime`, and a `gateway.js` built
+`tetral-agent-controller`, `tetral-agent-runtime`, `tetral-script-host` and
+`codex-code-mode-host`, and a `gateway.js` built
 for the test from the production entry, whose provider requests go to the fake
 provider. `newConversation(t)` is the same with one workspace and one agent
 made. `c.createAgent` makes an agent of the model the key is for.
