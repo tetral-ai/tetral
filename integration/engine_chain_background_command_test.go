@@ -232,8 +232,17 @@ func (c *engineChain) awaitIdle(key, session string, turns int) {
 				rests++
 			}
 		}
-		return rests == turns && lines[len(lines)-1] == "session.status_idle end_turn", fmt.Sprint(lines)
+		return rests == turns && lastStatusOf(lines) == "session.status_idle end_turn", fmt.Sprint(lines)
 	})
+}
+
+func lastStatusOf(lines []string) string {
+	for at := len(lines) - 1; at >= 0; at-- {
+		if strings.HasPrefix(lines[at], "session.status_") {
+			return lines[at]
+		}
+	}
+	return ""
 }
 
 func stdinOf(instruction toolInstruction) map[string]any {

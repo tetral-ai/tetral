@@ -42,7 +42,7 @@ func (c *engineChain) awaitIdleStops(key, session string, stops ...string) {
 				rests = append(rests, stop)
 			}
 		}
-		return slices.Equal(rests, stops) && strings.HasPrefix(lines[len(lines)-1], "session.status_idle "), fmt.Sprint(rests)
+		return slices.Equal(rests, stops) && strings.HasPrefix(lastStatusOf(lines), "session.status_idle "), fmt.Sprintf("%v, last status %q", rests, lastStatusOf(lines))
 	})
 }
 
