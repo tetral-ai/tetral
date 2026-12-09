@@ -456,6 +456,8 @@ func between(at string, bounds []any, got any) error {
 	return nil
 }
 
+func (b *Bindings) Bind(kind, name, identity string) { b.capture(kind, name, identity) }
+
 func (b *Bindings) capture(kind, name, text string) {
 	switch {
 	case name == "" && kind == "connection":
