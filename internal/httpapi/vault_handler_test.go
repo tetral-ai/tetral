@@ -688,47 +688,6 @@ func TestGetCredentialWriteOnly(t *testing.T) {
 	}
 }
 
-func TestListCredentials(t *testing.T) {
-	t.Parallel()
-	router := newVaultTestRouter(t)
-
-	createVaultRec := httptest.NewRecorder()
-	createVaultReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"list-vault"}`))
-	createVaultReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createVaultReq)
-	router.ServeHTTP(createVaultRec, createVaultReq)
-
-	var vaultObj map[string]any
-	_ = json.Unmarshal(createVaultRec.Body.Bytes(), &vaultObj)
-	vaultID := vaultObj["id"].(string)
-
-	for i := 0; i < 2; i++ {
-		body := staticBearerCredentialBody("cred"+string(rune('a'+i)), "sk-list-"+string(rune('a'+i)))
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		setAuthHeader(req)
-		router.ServeHTTP(rec, req)
-	}
-
-	listRec := httptest.NewRecorder()
-	listReq := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vaultID+"/credentials", nil)
-	setAuthHeader(listReq)
-	router.ServeHTTP(listRec, listReq)
-
-	if listRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", listRec.Code)
-	}
-
-	var response struct {
-		Data []any `json:"data"`
-	}
-	_ = json.Unmarshal(listRec.Body.Bytes(), &response)
-	if len(response.Data) != 2 {
-		t.Errorf("expected 2 credentials, got %d", len(response.Data))
-	}
-}
-
 func TestListVaultsPagesThroughTheRealRoute(t *testing.T) {
 	t.Parallel()
 	router, env := newVaultAuthTestRouter(t)
@@ -851,6 +810,7 @@ func TestVaultAndCredentialHTTPArchivedFilteringAndWorkspaceIsolation(t *testing
 	credentialVaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"credential-list-vault"}`)
 	activeCredentialID := createCredentialViaHTTP(t, router, env.envKey, credentialVaultID, staticBearerCredentialBody("active-credential", "sk-active-list"))
 	archivedCredentialID := createCredentialViaHTTP(t, router, env.envKey, credentialVaultID, staticBearerCredentialBody("archived-credential", "sk-archived-list"))
+	requireIDs(t, listCredentialIDsViaHTTP(t, router, env.envKey, "/v1/vaults/"+credentialVaultID+"/credentials"), activeCredentialID, archivedCredentialID)
 	archiveCredentialRec := vaultRequest(t, router, http.MethodPost, "/v1/vaults/"+credentialVaultID+"/credentials/"+archivedCredentialID+"/archive", env.envKey, "")
 	if archiveCredentialRec.Code != http.StatusOK {
 		t.Fatalf("archive credential status = %d body=%s", archiveCredentialRec.Code, archiveCredentialRec.Body.String())

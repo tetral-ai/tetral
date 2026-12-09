@@ -462,37 +462,6 @@ func TestGetAgentNonexistent(t *testing.T) {
 	}
 }
 
-func TestListAgents(t *testing.T) {
-	t.Parallel()
-	router := newAgentTestRouter(t)
-
-	for i := 0; i < 2; i++ {
-		body := `{"name":"agent` + string(rune('a'+i)) + `","model":"anthropic/claude-opus-5-5"}`
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		setAuthHeader(req)
-		router.ServeHTTP(rec, req)
-	}
-
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
-	setAuthHeader(request)
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", recorder.Code)
-	}
-
-	var response struct {
-		Data []any `json:"data"`
-	}
-	_ = json.Unmarshal(recorder.Body.Bytes(), &response)
-	if len(response.Data) != 2 {
-		t.Errorf("expected 2 agents, got %d", len(response.Data))
-	}
-}
-
 func TestUpdateAgentValid(t *testing.T) {
 	t.Parallel()
 	router := newAgentTestRouter(t)
@@ -922,8 +891,25 @@ func TestListAgentsUsesAnthropicEnvelopeAndExcludesArchivedByDefault(t *testing.
 	if archivedRec.Code != http.StatusOK {
 		t.Fatalf("create archived: %d %s", archivedRec.Code, archivedRec.Body.String())
 	}
-	var archived map[string]any
+	var live, archived map[string]any
+	_ = json.Unmarshal(liveRec.Body.Bytes(), &live)
 	_ = json.Unmarshal(archivedRec.Body.Bytes(), &archived)
+	beforeRec := getAgentPath(t, router, "/v1/agents")
+	var before struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(beforeRec.Body.Bytes(), &before); err != nil {
+		t.Fatalf("decode the list before the archive: %v", err)
+	}
+	listed := map[string]bool{}
+	for _, agent := range before.Data {
+		listed[agent.ID] = true
+	}
+	if len(before.Data) != 2 || !listed[live["id"].(string)] || !listed[archived["id"].(string)] {
+		t.Fatalf("Agent list before the archive = %s; want the two Agents just created", beforeRec.Body.String())
+	}
 	archiveRec := postAgentRequest(t, router, "/v1/agents/"+archived["id"].(string)+"/archive", "")
 	if archiveRec.Code != http.StatusOK {
 		t.Fatalf("archive: %d %s", archiveRec.Code, archiveRec.Body.String())
