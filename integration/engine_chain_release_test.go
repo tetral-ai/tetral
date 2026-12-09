@@ -11,14 +11,11 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 func newOneSlotChain(t *testing.T, settings ...string) (c *engineChain, provider *fakeProvider, key, agent string) {
 	t.Helper()
 	c = newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider = c.withModel()
 	c.setCapacity("runtime-1", 1)

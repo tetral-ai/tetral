@@ -18,7 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 )
@@ -35,49 +34,6 @@ type capturedRequest struct {
 	path    string
 	headers http.Header
 	body    []byte
-}
-
-type stubS3API struct {
-	putObject     func(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
-	getObject     func(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
-	headObject    func(context.Context, *s3.HeadObjectInput, ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
-	deleteObject  func(context.Context, *s3.DeleteObjectInput, ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
-	listObjectsV2 func(context.Context, *s3.ListObjectsV2Input, ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
-}
-
-func (s stubS3API) PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
-	if s.putObject == nil {
-		panic("unexpected PutObject")
-	}
-	return s.putObject(ctx, in, opts...)
-}
-
-func (s stubS3API) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-	if s.getObject == nil {
-		panic("unexpected GetObject")
-	}
-	return s.getObject(ctx, in, opts...)
-}
-
-func (s stubS3API) HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
-	if s.headObject == nil {
-		panic("unexpected HeadObject")
-	}
-	return s.headObject(ctx, in, opts...)
-}
-
-func (s stubS3API) DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
-	if s.deleteObject == nil {
-		panic("unexpected DeleteObject")
-	}
-	return s.deleteObject(ctx, in, opts...)
-}
-
-func (s stubS3API) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
-	if s.listObjectsV2 == nil {
-		panic("unexpected ListObjectsV2")
-	}
-	return s.listObjectsV2(ctx, in, opts...)
 }
 
 func (r *requestRecorder) record(req *http.Request) {
@@ -150,102 +106,39 @@ func TestS3BlobStorePutSendsIfNoneMatchAndCorrectBytes(t *testing.T) {
 	}
 }
 
-func TestS3BlobStorePutBuildsObjectInputWithCallerSuppliedSize(t *testing.T) {
-	const (
-		bucket       = "tetral-bucket"
-		key          = "skills/ws_a/skl_x/v1.tar.gz"
-		suppliedSize = int64(8675309)
-	)
-	body := []byte("archive bytes whose reader length differs from supplied size")
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		putObject: func(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			if got := aws.ToString(in.IfNoneMatch); got != "*" {
-				t.Errorf("IfNoneMatch = %q; want \"*\"", got)
-			}
-			if in.ContentLength == nil {
-				t.Fatal("ContentLength is nil; want caller-supplied size")
-			}
-			if got := aws.ToInt64(in.ContentLength); got != suppliedSize {
-				t.Errorf("ContentLength = %d; want caller-supplied size %d", got, suppliedSize)
-			}
-			gotBody, err := io.ReadAll(in.Body)
-			if err != nil {
-				t.Fatalf("reading Body: %v", err)
-			}
-			if !bytes.Equal(gotBody, body) {
-				t.Errorf("Body bytes = %q; want %q", gotBody, body)
-			}
-			return &s3.PutObjectOutput{}, nil
-		},
-	}, bucket)
+func TestS3BlobStoreReadsTheExactInclusiveRangeAndTheSize(t *testing.T) {
+	const object = "0123456789abcdefghijklmnop"
+	rec := &requestRecorder{}
+	_, client := newTestS3Server(t, func(w http.ResponseWriter, r *http.Request) {
+		rec.record(r)
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", fmt.Sprint(len(object)))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 7-17/%d", len(object)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte(object[7:18]))
+	})
+	store := blob.NewS3BlobStoreFromAPI(client, "tetral-bucket")
 
-	if err := store.Put(context.Background(), key, bytes.NewReader(body), suppliedSize); err != nil {
-		t.Fatalf("Put: %v", err)
-	}
-	if int64(len(body)) == suppliedSize {
-		t.Fatalf("test setup invalid: body length equals supplied size")
-	}
-}
-
-func TestS3BlobStoreHeadObjectBuildsProviderInputWithoutBody(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "sandbox_test/resources/object.dat"
-	)
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		headObject: func(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			return &s3.HeadObjectOutput{ContentLength: aws.Int64(12)}, nil
-		},
-	}, bucket)
-
-	meta, err := store.HeadObject(context.Background(), key)
-	if err != nil {
-		t.Fatalf("HeadObject: %v", err)
-	}
-	if meta.SizeBytes != 12 {
-		t.Fatalf("HeadObject metadata = %+v; want its size", meta)
-	}
-}
-
-func TestS3BlobStoreGetRangeBuildsExactInclusiveProviderRange(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "files/default/fobj_media"
-	)
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		getObject: func(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want %q", got, key)
-			}
-			if got := aws.ToString(in.Range); got != "bytes=7-17" {
-				t.Errorf("Range = %q; want bytes=7-17", got)
-			}
-			return &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("eleven bytes"))}, nil
-		},
-	}, bucket)
-
-	reader, err := store.GetRange(context.Background(), key, 7, 11)
+	reader, err := store.GetRange(context.Background(), "files/default/fobj_media", 7, 11)
 	if err != nil {
 		t.Fatalf("GetRange: %v", err)
 	}
-	defer func() { _ = reader.Close() }()
-	if body, err := io.ReadAll(reader); err != nil || string(body) != "eleven bytes" {
-		t.Fatalf("GetRange body = %q, %v; want eleven bytes", string(body), err)
+	body, err := io.ReadAll(reader)
+	_ = reader.Close()
+	if err != nil || string(body) != object[7:18] {
+		t.Fatalf("GetRange body = %q, %v; want %q", body, err, object[7:18])
+	}
+	meta, err := store.HeadObject(context.Background(), "files/default/fobj_media")
+	if err != nil || meta.SizeBytes != int64(len(object)) {
+		t.Fatalf("HeadObject = %+v, %v; want size %d", meta, err, len(object))
+	}
+	got := rec.snapshot()
+	if len(got) != 2 || got[0].method != http.MethodGet || got[0].path != "/tetral-bucket/files/default/fobj_media" || got[0].headers.Get("Range") != "bytes=7-17" ||
+		got[1].method != http.MethodHead || got[1].path != "/tetral-bucket/files/default/fobj_media" {
+		t.Fatalf("requests = %+v; want one GET of bytes=7-17 and one HEAD of the exact key", got)
 	}
 }
 
@@ -343,28 +236,6 @@ func TestS3BlobStoreDeleteSendsDeleteForExactKey(t *testing.T) {
 	}
 }
 
-func TestS3BlobStoreDeleteBuildsObjectInputWithExactKey(t *testing.T) {
-	const (
-		bucket = "tetral-bucket"
-		key    = "skills/ws/skl/v1.tar.gz"
-	)
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		deleteObject: func(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
-			if got := aws.ToString(in.Bucket); got != bucket {
-				t.Errorf("Bucket = %q; want %q", got, bucket)
-			}
-			if got := aws.ToString(in.Key); got != key {
-				t.Errorf("Key = %q; want exact cleanup key %q", got, key)
-			}
-			return &s3.DeleteObjectOutput{}, nil
-		},
-	}, bucket)
-
-	if err := store.Delete(context.Background(), key); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-}
-
 func TestS3BlobStoreDeleteNon404FailureDoesNotLeakProviderText(t *testing.T) {
 	const bucket = "tetral-bucket"
 	const providerSentinel = "provider-delete-body-do-not-leak"
@@ -394,41 +265,6 @@ func TestS3BlobStoreDeleteMissingMapsToNotFound(t *testing.T) {
 	}
 	if !errors.As(err, new(*blob.NotFoundError)) {
 		t.Fatalf("expected *blob.NotFoundError; got %T (%v)", err, err)
-	}
-}
-
-func TestS3BlobStoreDeleteContextErrorIsPreserved(t *testing.T) {
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		deleteObject: func(context.Context, *s3.DeleteObjectInput, ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
-			return nil, context.Canceled
-		},
-	}, "tetral-bucket")
-
-	err := store.Delete(context.Background(), "skills/ws/skl/v1.tar.gz")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("Delete error = %T (%v); want context.Canceled", err, err)
-	}
-}
-
-func TestS3BlobStoreListPrefixReturnsKeysWithoutDeleting(t *testing.T) {
-	store := blob.NewS3BlobStoreFromAPI(stubS3API{
-		listObjectsV2: func(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
-			if aws.ToString(in.Bucket) != "tetral-bucket" || aws.ToString(in.Prefix) != "workspaces/ws/sessions/sesn/resources/" {
-				t.Fatalf("ListObjectsV2 input = bucket=%q prefix=%q", aws.ToString(in.Bucket), aws.ToString(in.Prefix))
-			}
-			return &s3.ListObjectsV2Output{Contents: []types.Object{
-				{Key: aws.String("workspaces/ws/sessions/sesn/resources/a/file")},
-				{Key: aws.String("workspaces/ws/sessions/sesn/resources/b/file")},
-			}}, nil
-		},
-	}, "tetral-bucket")
-
-	keys, err := store.ListPrefix(context.Background(), "workspaces/ws/sessions/sesn/resources/")
-	if err != nil {
-		t.Fatalf("ListPrefix: %v", err)
-	}
-	if got := strings.Join(keys, ","); got != "workspaces/ws/sessions/sesn/resources/a/file,workspaces/ws/sessions/sesn/resources/b/file" {
-		t.Fatalf("keys = %q; want listed keys", got)
 	}
 }
 

@@ -33,6 +33,7 @@ func independentPrincipal(t *testing.T, db *sql.DB) auth.Principal {
 }
 
 func TestCreateForPrincipalReturnsRawKeyOnceAndStoresMetadataOnly(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	issuer := independentPrincipal(t, db)
@@ -82,6 +83,7 @@ func TestCreateForPrincipalReturnsRawKeyOnceAndStoresMetadataOnly(t *testing.T) 
 }
 
 func TestCreateForPrincipalRejectsInvalidName(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	issuer := independentPrincipal(t, db)
@@ -99,6 +101,7 @@ func TestCreateForPrincipalRejectsInvalidName(t *testing.T) {
 }
 
 func TestCreateForPrincipalRejectsOversizedName(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	issuer := independentPrincipal(t, db)
@@ -114,6 +117,7 @@ func TestCreateForPrincipalRejectsOversizedName(t *testing.T) {
 }
 
 func TestListActiveForWorkspaceReturnsMetadataOnly(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	ctx := context.Background()
@@ -148,6 +152,7 @@ func TestListActiveForWorkspaceReturnsMetadataOnly(t *testing.T) {
 }
 
 func TestListActiveForWorkspaceExcludesRevoked(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	ctx := context.Background()
@@ -170,6 +175,7 @@ func TestListActiveForWorkspaceExcludesRevoked(t *testing.T) {
 }
 
 func TestListActiveForWorkspaceHonorsLimitAndCursor(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	ctx := context.Background()
@@ -201,6 +207,7 @@ func TestListActiveForWorkspaceHonorsLimitAndCursor(t *testing.T) {
 }
 
 func TestListActiveForWorkspaceRejectsCrossWorkspaceCursor(t *testing.T) {
+	t.Parallel()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	_ = runtime
 	store := auth.NewAPIKeyStore(admin)
@@ -226,6 +233,7 @@ func TestListActiveForWorkspaceRejectsCrossWorkspaceCursor(t *testing.T) {
 }
 
 func TestRevokeForWorkspaceMarksRowAndBlocksReauth(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	resolver := auth.NewAuthorityResolver(db, nil)
@@ -254,6 +262,7 @@ func TestRevokeForWorkspaceMarksRowAndBlocksReauth(t *testing.T) {
 }
 
 func TestRevokeForWorkspaceReturnsNotFoundForMissingKey(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	err := store.RevokeForWorkspace(context.Background(), workspace.DefaultID, "ak_missing")
@@ -267,6 +276,7 @@ func TestRevokeForWorkspaceReturnsNotFoundForMissingKey(t *testing.T) {
 }
 
 func TestRevokeForWorkspaceReturnsNotFoundForAlreadyRevoked(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
 	ctx := context.Background()
@@ -288,6 +298,7 @@ func TestRevokeForWorkspaceReturnsNotFoundForAlreadyRevoked(t *testing.T) {
 }
 
 func TestRevokeForWorkspaceCannotCrossWorkspace(t *testing.T) {
+	t.Parallel()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	store := auth.NewAPIKeyStore(admin)
 	ctx := context.Background()
@@ -312,6 +323,7 @@ func TestRevokeForWorkspaceCannotCrossWorkspace(t *testing.T) {
 }
 
 func TestAuthenticateKeyReturnsTheKeysWorkspace(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	envKey := seedDefaultKey(t, db)
 	result, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), envKey)
@@ -330,6 +342,7 @@ func TestAuthenticateKeyReturnsTheKeysWorkspace(t *testing.T) {
 }
 
 func TestAuthenticateKeyPropagatesAPIKeyIDInPrincipal(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	created, err := authtest.SeedIndependentKey(context.Background(), db, workspace.DefaultID, "principal-key")
 	if err != nil {
@@ -351,6 +364,7 @@ func TestAuthenticateKeyPropagatesAPIKeyIDInPrincipal(t *testing.T) {
 }
 
 func TestAuthenticateKeyRejectsUnknownKey(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	_ = seedDefaultKey(t, db)
 	_, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), "tetral_sk_unknown_"+strings.Repeat("x", 32))
@@ -364,6 +378,7 @@ func TestAuthenticateKeyRejectsUnknownKey(t *testing.T) {
 }
 
 func TestAuthenticateKeyRejectsEmpty(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	_, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), "")
 	if err == nil {

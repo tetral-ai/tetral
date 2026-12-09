@@ -107,7 +107,6 @@ All public endpoints require an admitted credential.
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
 | Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog |
 | API keys | Owned by the `auth` service |
-| Health (`GET /health`) | Live (200), unauthenticated |
 
 ### Session computers
 
@@ -653,13 +652,10 @@ decision records carry `request.id`, the API's own `req_` ID that is also the
 `request-id` response header and error `request_id`. An incoming
 `X-Request-Id` header never supplies it.
 
-A configuration validation error of another package (`blob.ConfigError`,
-`auth.WeakBootstrapKeyError`) becomes a `workload.ConfigError` in one place,
-`asStartupConfigError` (`tetralapi.go`), so the startup failure record states
-`config_error` and the problem; only configuration validation sites call it, and
-database, schema and blob store construction failures stay `startup_error`.
-Every message so converted names a configuration key and never a value.
-`EnsureDataDir` names `ENGINE_DATA_DIR` and the rejected mode but never the
+A configuration validation error is a `workload.ConfigError`, so the startup
+failure record states `config_error` and the problem; database, schema and blob
+store construction failures stay `startup_error`. Each such message names a
+configuration key and never a value. `EnsureDataDir` names `ENGINE_DATA_DIR` and the rejected mode but never the
 path, which can hold a secret-shaped segment. `ValidateVaultKey` checks that
 `ENGINE_VAULT_KEY` is hex before `encryption.NewAES256GCMEncryptor` decodes it,
 because the `encoding/hex` error echoes the offending byte.

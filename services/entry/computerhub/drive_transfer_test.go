@@ -14,6 +14,7 @@ import (
 // A commit body that cannot be read is refused with Engine's sentence, and
 // its refusal record carries the read's own error after it.
 func TestCommitBodyReadFailureRecordsTheReadError(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	handler := &clientHandler{logger: workloadtest.Logger(t, &logs, ServiceName, "")}
 	request := httptest.NewRequest(http.MethodPost, "/v1/client/drives/drv_x/commits", iotest.ErrReader(errors.New("connection reset by peer")))

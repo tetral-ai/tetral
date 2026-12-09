@@ -18,6 +18,7 @@ func crossArrayConfig(toolsRaw []string, serversRaw []string) AgentConfig {
 }
 
 func TestValidateCrossArrayHappyPath(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(
 		[]string{
 			`{"type":"tetral_agent_toolset"}`,
@@ -31,6 +32,7 @@ func TestValidateCrossArrayHappyPath(t *testing.T) {
 }
 
 func TestValidateCrossArrayRejectsMissingMCPReference(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(
 		[]string{`{"type":"mcp_toolset","mcp_server_name":"github"}`},
 		nil,
@@ -45,6 +47,7 @@ func TestValidateCrossArrayRejectsMissingMCPReference(t *testing.T) {
 }
 
 func TestValidateCrossArrayRejectsDuplicateMCPServerName(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(
 		nil,
 		[]string{
@@ -62,6 +65,7 @@ func TestValidateCrossArrayRejectsDuplicateMCPServerName(t *testing.T) {
 }
 
 func TestValidateCrossArrayAllowsUnreferencedMCPServer(t *testing.T) {
+	t.Parallel()
 	cfg := crossArrayConfig(nil, []string{`{"type":"url","name":"orphan","url":"https://api.githubcopilot.com/mcp/"}`})
 	if err := ValidateCrossArray(cfg); err != nil {
 		t.Errorf("ValidateCrossArray must allow unreferenced server; got %v", err)

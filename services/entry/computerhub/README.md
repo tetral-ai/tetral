@@ -226,9 +226,10 @@ answers `503`; callers retry the unchanged request.
   which also ends the live connection of the claim credential the writer
   revoked; a request already in the target state answers `200` unchanged, any
   other `409 request_not_claimed_error`. A returned or failed `new` claim
-  revokes its credential (causes `new_claim_returned`, `request_ended`), which
-  retires its instance; a failed `wake` claim revokes its credential only
-  while it is still `pending`.
+  revokes its credential (causes `new_claim_returned`, `request_ended`); its
+  instance, never made the computer's current one, stays registered and reads
+  unused. A failed `wake` claim revokes its credential only while it is still
+  `pending`.
 - An accepted ready fulfils the requests of its instance
   (`hubflow.AcceptReady`): a claimed `new` request, whose instance becomes the
   computer's current instance, and a pending or claimed `wake` request.

@@ -212,14 +212,6 @@ impl StoredThread {
         }
     }
 
-    pub fn release_the_commands(&mut self) {
-        self.children.command_waits = CommandWaits::AnsweredAtOnce;
-        for (operation, held) in std::mem::take(&mut self.children.waiting) {
-            let ended = self.children.end_of(&operation);
-            let _ = held.answer(&ended);
-        }
-    }
-
     pub(super) fn accepted_text_of(&self, index: usize) -> Option<String> {
         let call = &self.calls[index];
         let accepted = self

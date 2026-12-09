@@ -223,7 +223,7 @@ of Neon (`storage_controller`, `control_plane`, `test_runner`) and Temporal
 | Membership of the nodes that work | a Runtime registers and reports; the database retires a silent one | nodes register with the controller, which heartbeats them | a gossip ring |
 | Owed work | on the object's own row, committed with the state change; calls in flight held in memory | pending operations on a small table of their own; a reconcile on change and on a timer | task rows committed with the state |
 | Calling out | decide and commit, send outside any lock, store the answer later | | validates and releases its lock before calling out |
-| How it is tested | each path is one test that starts the real processes through the launcher on a real PostgreSQL and reads the rows ([integration](../integration/README.md)) | Python tests that start the real binaries through `neon_local` | functional tests against a whole server started inside the test |
+| How it is tested | each path is one test that starts the real processes through the launcher on a real PostgreSQL and reads the rows ([integration](../integration/README.md)); together they reach every call of the API file, and each pull request runs them ([CI](testing.md#ci)) | Python tests that start the real binaries through `neon_local` | functional tests against a whole server started inside the test |
 
 ## Noted and left as it is
 

@@ -261,7 +261,7 @@ func TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry(t *testing.T) {
 		defer cancel()
 		request, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+"/v1/sessions/"+session+"/events/stream?beta=true", nil)
 		request.Header = apiKey(first)
-		response, err := http.DefaultClient.Do(request)
+		response, err := (&http.Client{Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
 		if err != nil || response.StatusCode != 200 {
 			t.Fatalf("open the stream: %v", err)
 		}

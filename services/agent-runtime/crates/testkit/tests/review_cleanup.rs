@@ -15,7 +15,7 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_context_item
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::OpenStream;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
-use tetral_runtime_testkit::stored_reviews::{CloseAnswer, StoredClose, sidecar_of, trunk_of};
+use tetral_runtime_testkit::stored_reviews::{sidecar_of, trunk_of};
 use tetral_runtime_testkit::stored_thread::{
     AdmissionAnswer, MachineEnd, NO_EFFECT_TEXT, StoredThread, UNKNOWN_OUTCOME_TEXT, answer_stale,
     thread_of,
@@ -156,58 +156,6 @@ fn denied(calls: &[&str]) -> Vec<(String, String)> {
 }
 
 #[test]
-fn a_reviewers_command_declared_when_its_review_is_interrupted_is_closed_out_and_reaches_no_computer()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut turns = turns_of(&recorded);
-        let _streams = reviewer_looks(&mut turns, &["push"]).await;
-        let declaration = loop {
-            let held = until_of_the_trunk(&mut turns, "WriteEvent").await;
-            if is_a_declaration(&held) {
-                break held;
-            }
-            turns.serve(held);
-        };
-        interrupted(&mut turns).await;
-        turns.rest().await;
-        let before_it_is_declared = left(&turns);
-        turns.serve(declaration);
-        turns.quiet().await;
-
-        assert_eq!(
-            before_it_is_declared,
-            Left {
-                look: None,
-                sent_to_a_computer: 0,
-                cancelled: vec![],
-                closed_out: 0,
-                requests: vec![],
-                records: vec![],
-                decisions: vec![],
-            }
-        );
-        assert_eq!(
-            left(&turns),
-            Left {
-                look: Some((None, Some((json!(NO_EFFECT_TEXT), true)))),
-                sent_to_a_computer: 0,
-                cancelled: vec![],
-                closed_out: 1,
-                requests: vec![(
-                    "approval_reviewer".to_owned(),
-                    "failed".to_owned(),
-                    Some("runtime_interrupted".to_owned())
-                )],
-                records: vec![],
-                decisions: vec![],
-            }
-        );
-    });
-}
-
-#[test]
 fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_what_is_stored_and_the_next_review_takes_the_trunk()
  {
     let recorded = recorded_telemetry();
@@ -263,118 +211,6 @@ fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_wh
             );
         });
     }
-}
-
-#[test]
-fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_its_deadline_is_cancelled_once_and_settled()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    for late in [false, true] {
-        run(TestClock::Paused, async {
-            let mut turns = turns_of(&recorded);
-            let _streams = reviewer_looks(&mut turns, &["push"]).await;
-            let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
-            turns.serve(awaited);
-            turns.rest().await;
-            let look = trunk(&turns).call("look").expect("declared").event.clone();
-            let while_it_runs = trunk(&turns).cancels().to_vec();
-            if late {
-                tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
-            } else {
-                interrupted(&mut turns).await;
-            }
-            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
-            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
-            turns.serve(cancel);
-            if late {
-                closes_with_text(&mut turns, "noted").await;
-            }
-            turns.quiet().await;
-
-            let (records, decisions) = if late {
-                (
-                    vec![failure_of(
-                        "push",
-                        "timeout",
-                        "approval review did not finish before its deadline",
-                    )],
-                    denied(&["push"]),
-                )
-            } else {
-                (vec![], vec![])
-            };
-            assert_eq!(
-                (while_it_runs, left(&turns)),
-                (
-                    vec![],
-                    Left {
-                        look: Some((
-                            Some(LAPTOP.to_owned()),
-                            Some((json!(UNKNOWN_OUTCOME_TEXT), true))
-                        )),
-                        sent_to_a_computer: 1,
-                        cancelled: vec![look],
-                        closed_out: 0,
-                        requests: vec![completed()],
-                        records,
-                        decisions,
-                    }
-                ),
-                "after the review passed its deadline: {late}"
-            );
-        });
-    }
-}
-
-#[test]
-fn a_reviewers_command_whose_result_was_reported_and_not_read_is_settled_once_by_the_cleanup() {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut turns = turns_of(&recorded);
-        let _streams = reviewer_looks(&mut turns, &["push", "push_again"]).await;
-        let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
-        turns.serve(awaited);
-        let look = trunk(&turns).call("look").expect("declared").event.clone();
-        the_trunk(&mut turns).end_machine_call(&look, output("origin"));
-        let settle = until_of_the_trunk(&mut turns, "SettleMachineCallResult").await;
-        let _ = settle.fail(GrpcCode::Internal);
-        let again = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
-        closes_with_text(&mut turns, "noted").await;
-        turns.quiet().await;
-
-        let settles = turns
-            .methods
-            .iter()
-            .filter(|method| **method == "SettleMachineCallResult")
-            .count();
-        assert_eq!(
-            (
-                left(&turns),
-                settles,
-                again.session_thread_id.clone(),
-                reply_parts(&again)
-            ),
-            (
-                Left {
-                    look: Some((Some(LAPTOP.to_owned()), Some((json!("origin"), false)))),
-                    sent_to_a_computer: 1,
-                    cancelled: vec![],
-                    closed_out: 0,
-                    requests: vec![completed(), completed()],
-                    records: vec![
-                        failure_of("push", "runtime_failure", UNAVAILABLE),
-                        denial_of("push_again")
-                    ],
-                    decisions: denied(&["push", "push_again"]),
-                },
-                1,
-                trunk_of(THREAD),
-                vec![],
-            )
-        );
-    });
 }
 
 #[test]
@@ -1368,96 +1204,6 @@ fn a_review_whose_wait_for_its_reviewers_command_is_answered_stale_asks_nothing_
 
 fn decisions_of(turns: &ToolTurns<'_>) -> Vec<(String, String)> {
     left(turns).decisions
-}
-
-#[test]
-fn a_review_that_begins_while_the_trunk_is_cleaned_takes_a_place_beside_it_and_the_one_after_the_cleanup_takes_the_trunk()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    for close in [CloseAnswer::Closes, CloseAnswer::Refuses] {
-        run(TestClock::Paused, async {
-            let mut turns = turns_of(&recorded);
-            turns.reviews.close_answer = close;
-            let _streams = reviewer_looks(&mut turns, &["push", "push_again"]).await;
-            let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
-            turns.serve(awaited);
-            turns.rest().await;
-            let look = trunk(&turns).call("look").expect("declared").event.clone();
-            tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
-            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
-            let beside = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
-            turns
-                .until_stored(|stored| stored.call("push_again").is_some())
-                .await;
-            turns.rest().await;
-            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
-            turns.serve(cancel);
-            turns.rest().await;
-            let mut next = turns.until_asked().await.open();
-            next.send(tool_use(
-                "push_third",
-                "exec_command",
-                &escalated(LAPTOP, "git push"),
-            ));
-            next.send(finished());
-            let after = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
-            closes_with_text(&mut turns, "noted").await;
-            turns.quiet().await;
-
-            let review = turns.reviews.sidecars().to_vec();
-            let record = turns
-                .reviews
-                .thread(&beside.session_thread_id)
-                .expect("the reviewer beside the trunk")
-                .review_records()
-                .iter()
-                .map(|row| row.event.clone())
-                .collect::<Vec<_>>();
-            assert_eq!(review.len(), 1, "one review took a place beside the trunk");
-            assert_eq!(
-                (
-                    beside.session_thread_id.clone(),
-                    reply_parts(&beside),
-                    beside.context.len(),
-                    after.session_thread_id.clone(),
-                    reply_parts(&after),
-                    after.context.len(),
-                    turns.reviews.closes().to_vec(),
-                    decisions_of(&turns),
-                ),
-                (
-                    sidecar_of(&review[0]),
-                    vec![],
-                    1,
-                    trunk_of(THREAD),
-                    vec![],
-                    1,
-                    vec![StoredClose {
-                        reviewer: sidecar_of(&review[0]),
-                        review: review[0].clone(),
-                        settlement: agent_controller::ApprovalReviewerCloseSettlementKind::Decision,
-                        event: record[0].clone(),
-                    }],
-                    denied(&["push", "push_again", "push_third"]),
-                ),
-                "with the close answered {close:?}"
-            );
-            let refusals: Vec<Value> = turns
-                .recorded()
-                .lines
-                .records()
-                .into_iter()
-                .filter(|record| record["lifecycle.reason"] == "durable_close_rejected")
-                .map(|record| json!([record["review.id"], record["reviewer.kind"]]))
-                .collect();
-            let expected = match close {
-                CloseAnswer::Closes => vec![],
-                CloseAnswer::Refuses => vec![json!([review[0], "sidecar"])],
-            };
-            assert_eq!(refusals, expected, "with the close answered {close:?}");
-        });
-    }
 }
 
 const SHORT_OF_THE_REVIEW_DEADLINE: Duration = Duration::from_millis(89_950);

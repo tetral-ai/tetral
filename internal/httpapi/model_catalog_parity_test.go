@@ -18,6 +18,7 @@ type gatewayCatalogLimits struct {
 }
 
 func TestModelCatalogIsTheLineupWithTheGatewayLimits(t *testing.T) {
+	t.Parallel()
 	command := exec.Command("bun", "-e", `
 import { GatewayModelCatalog } from "./packages/provider-gateway/src/providers/catalog.ts";
 console.log(JSON.stringify(GatewayModelCatalog.map((entry) => ({

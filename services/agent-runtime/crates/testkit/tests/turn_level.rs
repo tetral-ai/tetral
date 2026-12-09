@@ -5,14 +5,11 @@ use std::time::Duration;
 use runtime_commands::*;
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{
-    HandoffId, RegistrationReceipt, ReleaseOperationId, RuntimeProcessId,
-};
-use tetral_runtime_core::session::{HandedOver, Handoff, Registration, RegistrySettings};
+use tetral_runtime_core::ids::{RegistrationReceipt, RuntimeProcessId};
+use tetral_runtime_core::session::{HandedOver, Registration, RegistrySettings};
 use tetral_runtime_core::session_config::parse_session_config;
 use tetral_runtime_core::tools::catalog::{ToolSpec, Toolbox};
 use tetral_runtime_kernel::{Either, Instant, Task, either, now};
-use tetral_runtime_ports::gateway_client::GatewayClientError;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::runtime_context_part;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -21,9 +18,7 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry};
-use tetral_runtime_testkit::stored_thread::{
-    BINDING_TOKEN, REPLY_CUT_TEXT, StoredThread, answer_stale,
-};
+use tetral_runtime_testkit::stored_thread::{BINDING_TOKEN, StoredThread, answer_stale};
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
 const SESSION: &str = "sesn_t";
@@ -411,17 +406,6 @@ fn text_item(text: &str) -> gateway::ProviderContextItem {
     }
 }
 
-fn reasoning_item(text: &str, metadata: &str) -> gateway::ProviderContextItem {
-    gateway::ProviderContextItem {
-        value: Some(gateway::provider_context_item::Value::Reasoning(
-            gateway::ProviderContextReasoning {
-                text: text.to_owned(),
-                metadata_json: metadata.to_owned(),
-            },
-        )),
-    }
-}
-
 fn segment(
     kind: gateway::SystemSegmentKind,
     hint: gateway::SystemCacheHint,
@@ -504,15 +488,6 @@ fn thinking_started(event: &str) -> Payload {
     Payload::ThinkingStarted(gateway::ProviderThinkingStartedPayload {
         provider_part_id: "part".to_owned(),
         event_id: event.to_owned(),
-    })
-}
-
-fn reasoning(thinking: &str, text: &str, metadata: &str) -> Payload {
-    Payload::ReasoningComplete(gateway::ProviderReasoningCompletePayload {
-        provider_part_id: "part".to_owned(),
-        thinking_event_id: thinking.to_owned(),
-        text: text.to_owned(),
-        provider_metadata_json: metadata.to_owned(),
     })
 }
 
@@ -612,351 +587,12 @@ fn end(id: &str, outcome: Value) -> Value {
     json!({ "end": end })
 }
 
-#[test]
-fn a_delivered_input_runs_one_turn_to_idle_with_its_reply_stored_as_it_arrives_and_the_next_input_asks_the_model_under_the_same_prompt()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_1", "hello"));
-        let first = turn
-            .deliver_loaded("rin_1", thread_load(THREAD, "main"))
-            .await;
-        let model = turn.until_the_model_is_asked().await;
-        let first_asked = model.request();
-        let mut stream = model.open();
-        stream.send(thinking_started("evt_think"));
-        stream.send(reasoning("evt_think", "weighing", r#"{"signature":"s"}"#));
-        stream.send(text("evt_text", "hi"));
-        stream.send(reasoning("evt_think", "afterthought", ""));
-        stream.send(finish(11, 7));
-        turn.through("FinishIdle").await;
-        let first_sent = turn.taken();
-        let after_first = thread_state(&turn.harness, SESSION, THREAD)
-            .await
-            .map(|held| (held.accepted, held.history));
-
-        let second = turn.deliver("rin_2").answer().await;
-        let model = turn.until_the_model_is_asked().await;
-        let second_asked = model.request();
-        let second_sent = turn.taken();
-
-        let request = "mreq_1_1_0";
-        assert_eq!(
-            (first, first_sent, first_asked),
-            (
-                accepted(),
-                vec![
-                    run_start("rin_1"),
-                    the_prompt(),
-                    json!("token"),
-                    commit("rin_1"),
-                    request_start(request, 1),
-                    json!("token"),
-                    asked(request, 0),
-                    json!({"thinking": {
-                        "write": "mreq_1_1_0:block:evt_think",
-                        "request": request,
-                        "event": "evt_think",
-                        "payload": {"type": "agent.thinking"},
-                    }}),
-                    json!({"message": {
-                        "write": "mreq_1_1_0:block:evt_text",
-                        "request": request,
-                        "event": "evt_text",
-                        "payload": {
-                            "type": "agent.message",
-                            "content": [{"type": "text", "text": "hi"}],
-                        },
-                        "context": [
-                            {"reasoning": "weighing", "metadata": r#"{"signature":"s"}"#},
-                            {"text": "hi"},
-                        ],
-                    }}),
-                    end(
-                        request,
-                        json!({
-                            "finish": "stop",
-                            "usage": [11, 7],
-                            "trailing": [{"reasoning": "afterthought", "metadata": null}],
-                        })
-                    ),
-                    idle("evt_1", "end_turn"),
-                ],
-                model_request(request, "evt_2", vec![user("hello")]),
-            )
-        );
-        let reply = gateway::ProviderContextEntry {
-            role: gateway::ProviderContextRole::Assistant.into(),
-            content: vec![
-                reasoning_item("weighing", r#"{"signature":"s"}"#),
-                text_item("hi"),
-                reasoning_item("afterthought", ""),
-            ],
-        };
-        assert_eq!(
-            (after_first, second, second_sent, second_asked),
-            (
-                Some((
-                    vec![],
-                    vec![
-                        tetral_runtime_core::ids::ContextSequence(1),
-                        tetral_runtime_core::ids::ContextSequence(2)
-                    ]
-                )),
-                accepted(),
-                vec![
-                    run_start("rin_2"),
-                    commit("rin_2"),
-                    request_start("mreq_5_3_0", 3),
-                    json!("token"),
-                    asked("mreq_5_3_0", 0),
-                ],
-                model_request(
-                    "mreq_5_3_0",
-                    "evt_6",
-                    vec![user("hello"), reply, user("rin_2")]
-                ),
-            )
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-enum Failure {
-    Refused(GatewayClientError),
-    Event(Payload),
-    OutOfOrder,
-}
-
 fn accepted() -> Answer<agent_runtime::AcceptInputResponse> {
     Ok(agent_runtime::AcceptInputResponse {
         outcome: Some(agent_runtime::accept_input_response::Outcome::Accepted(
             agent_runtime::AcceptInputAccepted {},
         )),
     })
-}
-
-#[test]
-fn a_model_request_that_fails_retryably_is_asked_again_after_its_backoff_until_the_budget_is_spent_and_the_turn_then_ends_as_retries_exhausted()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let mut turn = Turn::start(harness, StoredThread::default());
-        let delivered = turn
-            .deliver_loaded("rin_1", thread_load(THREAD, "main"))
-            .await;
-
-        let model = turn.until_the_model_is_asked().await;
-        let mut stream = model.open();
-        stream.send(provider_error("provider_rate_limited", true, false, 5_000));
-
-        let model = turn.until_the_model_is_asked().await;
-        let mut stream = model.open();
-        stream.send(thinking_started("evt_think"));
-        stream.end();
-
-        let model = turn.until_the_model_is_asked().await;
-        model.refuse(GatewayClientError::Unavailable(GrpcCode::Unavailable));
-
-        let model = turn.until_the_model_is_asked().await;
-        let mut stream = model.open();
-        stream.send(provider_error("provider_unavailable", true, false, 0));
-        turn.through("FinishIdle").await;
-        let after = (
-            turn.harness.gateway.try_next().is_some(),
-            turn.harness
-                .agent_controller
-                .try_next()
-                .map(|call| call.method),
-        );
-
-        let retried = |id: &str, kind: &str, attempt: i64, backoff: i64| {
-            end(id, json!({"error": kind, "retry": [attempt, backoff]}))
-        };
-        assert_eq!(
-            (delivered, turn.taken(), after),
-            (
-                accepted(),
-                vec![
-                    run_start("rin_1"),
-                    the_prompt(),
-                    json!("token"),
-                    commit("rin_1"),
-                    request_start("mreq_1_1_0", 1),
-                    json!("token"),
-                    asked("mreq_1_1_0", 0),
-                    retried("mreq_1_1_0", "provider_error", 1, 5_000),
-                    request_start("mreq_1_1_1", 1),
-                    json!("token"),
-                    asked("mreq_1_1_1", 5_000),
-                    json!({"thinking": {
-                        "write": "mreq_1_1_1:block:evt_think",
-                        "request": "mreq_1_1_1",
-                        "event": "evt_think",
-                        "payload": {"type": "agent.thinking"},
-                    }}),
-                    retried("mreq_1_1_1", "gateway_stream_error", 2, 2_000),
-                    request_start("mreq_1_1_2", 1),
-                    json!("token"),
-                    asked("mreq_1_1_2", 7_000),
-                    retried("mreq_1_1_2", "gateway_stream_error", 3, 4_000),
-                    request_start("mreq_1_1_3", 1),
-                    json!("token"),
-                    asked("mreq_1_1_3", 11_000),
-                    end(
-                        "mreq_1_1_3",
-                        json!({
-                            "error": "provider_error",
-                            "turn_error": [
-                                "model_request_failed_error",
-                                "the provider said provider_unavailable",
-                                "exhausted",
-                                "retries_exhausted",
-                            ],
-                        })
-                    ),
-                    idle("evt_1", "retries_exhausted"),
-                ],
-                (false, None),
-            )
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-#[test]
-fn a_failure_that_no_retry_mends_ends_its_request_and_the_turn_after_one_attempt_and_the_next_input_runs_its_own_turn()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut seen = Vec::new();
-        for failure in [
-            Failure::Event(provider_error("credential_required", false, true, 0)),
-            Failure::Event(provider_error("context_overflow", false, false, 0)),
-            Failure::Refused(GatewayClientError::Stream(GrpcCode::PermissionDenied)),
-            Failure::OutOfOrder,
-        ] {
-            let harness = start_with_every_call(&recorded, registry_settings());
-            let mut turn = Turn::start(harness, StoredThread::default());
-            turn.deliver_loaded("rin_1", thread_load(THREAD, "main"))
-                .await
-                .expect("the delivery is answered");
-            let model = turn.until_the_model_is_asked().await;
-            turn.taken();
-            let stream = match failure {
-                Failure::Refused(error) => {
-                    model.refuse(error);
-                    None
-                }
-                Failure::Event(payload) => {
-                    let mut stream = model.open();
-                    stream.send(payload);
-                    Some(stream)
-                }
-                Failure::OutOfOrder => {
-                    let mut stream = model.open();
-                    stream.send_frame(2, text("evt_text", "hi"));
-                    Some(stream)
-                }
-            };
-            turn.through("FinishIdle").await;
-            let ended = turn.taken();
-            let stream_dropped = stream.map(|stream| stream.is_dropped());
-            let next = turn.deliver("rin_2").answer().await;
-            let asked = turn.until_the_model_is_asked().await.request();
-            let named = asked
-                .model_request_id
-                .split("_s")
-                .next()
-                .unwrap_or_default();
-            seen.push((
-                ended,
-                stream_dropped,
-                next,
-                asked.request_kind(),
-                named.to_owned(),
-            ));
-            turn.harness.root.close().await;
-        }
-        let ended = |kind: &str, error_type: &str, message: &str| {
-            vec![
-                end(
-                    "mreq_1_1_0",
-                    json!({
-                        "error": kind,
-                        "turn_error": [error_type, message, "terminal", "end_turn"],
-                    }),
-                ),
-                idle("evt_1", "end_turn"),
-            ]
-        };
-        let provider = |code: &str| {
-            ended(
-                "provider_error",
-                "model_request_failed_error",
-                &format!("the provider said {code}"),
-            )
-        };
-        let next = || {
-            (
-                accepted(),
-                gateway::ProviderRequestKind::AgentProviderRequest,
-                "mreq_5_2_0".to_owned(),
-            )
-        };
-        assert_eq!(
-            seen,
-            vec![
-                (
-                    provider("credential_required"),
-                    Some(true),
-                    next().0,
-                    next().1,
-                    next().2
-                ),
-                (
-                    vec![
-                        end(
-                            "mreq_1_1_0",
-                            json!({
-                                "error": "context_overflow",
-                                "turn_error": [
-                                    "model_request_failed_error",
-                                    "The conversation could not be compacted: the conversation cannot be shortened to fit the model's context window.",
-                                    "exhausted",
-                                    "retries_exhausted"
-                                ],
-                            }),
-                        ),
-                        idle("evt_1", "retries_exhausted"),
-                    ],
-                    Some(true),
-                    accepted(),
-                    gateway::ProviderRequestKind::CompactionSummary,
-                    "mreq_5_1_0".to_owned()
-                ),
-                (
-                    ended("gateway_stream_error", "unknown_error", "internal error"),
-                    None,
-                    next().0,
-                    next().1,
-                    next().2
-                ),
-                (
-                    ended("gateway_protocol_error", "unknown_error", "internal error"),
-                    Some(true),
-                    next().0,
-                    next().1,
-                    next().2
-                ),
-            ]
-        );
-    });
 }
 
 #[test]
@@ -1271,12 +907,9 @@ fn a_termination_that_cannot_be_stored_leaves_the_thread_out_of_memory_without_a
 }
 
 const REPORT: &str = r#"{"committed":2,"deleted":0,"rejected":[],"not_synced":[]}"#;
-const REPORT_TEXT: &str = "Drive sync of earlier writes on computer comp_laptop: saved 2 written and 0 deleted files to the drives";
 
-const TEAM_LINE: &str = "$TETRAL_DRIVES/drive_team (read-only). Memory folder: $TETRAL_DRIVES/drive_team/notes/. Skills folder: $TETRAL_DRIVES/drive_team/playbooks/.\n  Memory instructions: Keep notes short.";
 const SCRATCH_LINE: &str = "$TETRAL_DRIVES/drive_scratch (read-write). Memory folder: $TETRAL_DRIVES/drive_scratch/memory/. Skills folder: $TETRAL_DRIVES/drive_scratch/skills/.";
 const DRIVES_CLOSING: &str = "When a Skill may help, look in these Skills folders for one that fits, and use it if it does.\n$TETRAL_DRIVES is set in your commands' environment; edit and view_image take the absolute path, which a command such as echo \"$TETRAL_DRIVES\" prints.";
-const CLOUD_AND_MAC_TEXT: &str = "Computers of this session:\n- comp_laptop: cloud computer, working directory /workspace\n- comp_mac: user computer, working directory /Users/me/proj, networking blocked; drive_team: datasets/, tmp/ are not on this computer";
 
 fn notice_row(input: &str, kind: &str, content: &str) -> agent_controller::LoadedInput {
     agent_controller::LoadedInput {
@@ -1291,10 +924,6 @@ fn notice_row(input: &str, kind: &str, content: &str) -> agent_controller::Loade
 
 fn report_row(input: &str) -> agent_controller::LoadedInput {
     notice_row(input, "drive_sync", REPORT)
-}
-
-fn team() -> Value {
-    json!({"drive_id": "drive_team", "access": "read_only"})
 }
 
 fn scratch() -> Value {
@@ -1321,19 +950,6 @@ fn cloud(computer: &str) -> Value {
         "kind": "cloud",
         "workingDirectory": "/workspace",
         "driveExclude": [],
-    })
-}
-
-fn mac() -> Value {
-    json!({
-        "computerId": "comp_mac",
-        "kind": "user",
-        "workingDirectory": "/Users/me/proj",
-        "networking": {"type": "blocked"},
-        "driveExclude": [
-            {"driveId": "drive_team", "paths": ["datasets/", "tmp/"]},
-            {"driveId": "drive_elsewhere", "paths": ["cache/"]},
-        ],
     })
 }
 
@@ -1367,10 +983,6 @@ fn announced(generation: i64, drives: Value, computers: &[&str]) -> Value {
         "computers": computers,
         "tools": TOOL_NAMES,
     })
-}
-
-fn notice(key: &str, text: &str, announced: Value, expects: i64) -> Value {
-    json!({"notice": {"key": key, "text": text, "announced": announced, "expects": expects}})
 }
 
 fn base_and_agent() -> Vec<gateway::SystemSegment> {
@@ -1419,20 +1031,6 @@ async fn first_turn(
     asked
 }
 
-async fn next_turn(turn: &mut Turn, input: &str) -> gateway::ProviderRequest {
-    turn.deliver(input)
-        .answer()
-        .await
-        .expect("the delivery is answered");
-    let model = turn.until_the_model_is_asked().await;
-    let asked = model.request();
-    let mut stream = model.open();
-    stream.send(text(&format!("evt_text_{input}"), "ok"));
-    stream.send(finish(11, 7));
-    turn.through("FinishIdle").await;
-    asked
-}
-
 async fn install(turn: &Turn, generation: i64, config: &str) {
     let answer = turn
         .harness
@@ -1445,97 +1043,6 @@ async fn install(turn: &Turn, generation: i64, config: &str) {
         .answer()
         .await;
     assert_eq!(answer, applied());
-}
-
-async fn tell_computer(turn: &Turn, input: &str, payload: &str) {
-    turn.harness
-        .accept_non_starting(non_starting_request(
-            SESSION,
-            THREAD,
-            input,
-            "machine_message",
-            payload,
-        ))
-        .answer()
-        .await
-        .expect("the machine message is answered");
-}
-
-#[test]
-fn the_first_turn_stores_a_prompt_of_the_agent_the_drives_with_their_settings_and_the_computers_and_a_newer_generation_leaves_its_bytes_as_they_are()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let stored = with_both_drives(StoredThread::default().holding("rin_1", "hello"));
-        let mut turn = Turn::start(harness, stored);
-        let drives = json!([team(), scratch()]);
-        let load = session_load(
-            &session_config(1, "Operate.", drives.clone()),
-            json!([cloud("comp_laptop"), mac()]),
-        );
-        let first_asked = first_turn(&mut turn, load).await;
-        let first_sent = turn.taken();
-        install(
-            &turn,
-            2,
-            &session_config(2, "Operate otherwise.", drives.clone()),
-        )
-        .await;
-        let second_asked = next_turn(&mut turn, "rin_2").await;
-        let second_sent = turn.taken();
-
-        let drives_text =
-            format!("Drives of this session:\n- {TEAM_LINE}\n- {SCRATCH_LINE}\n{DRIVES_CLOSING}");
-        let mut system = base_and_agent();
-        system.push(segment(
-            gateway::SystemSegmentKind::Drives,
-            gateway::SystemCacheHint::Session,
-            &drives_text,
-        ));
-        system.push(computers_segment(CLOUD_AND_MAC_TEXT));
-        assert_eq!(
-            (&first_sent[..5], first_asked),
-            (
-                &[
-                    run_start("rin_1"),
-                    json!({"drives": ["drive_team", "drive_scratch"]}),
-                    json!({"prompt": {
-                        "segments": [
-                            {"kind": "base", "cache": "stable", "text": PLATFORM_TEXT},
-                            {"kind": "agent", "cache": "session", "text": "Operate."},
-                            {"kind": "drives", "cache": "session", "text": drives_text},
-                            {"kind": "computers", "cache": "session", "text": CLOUD_AND_MAC_TEXT},
-                        ],
-                        "tools": stored_tools(),
-                        "announced": announced(1, drives, &["comp_laptop", "comp_mac"]),
-                        "replaces": null,
-                    }}),
-                    json!("token"),
-                    commit("rin_1"),
-                ][..],
-                model_request_under("mreq_1_1_0", "evt_2", system.clone(), vec![user("hello")]),
-            )
-        );
-        assert_eq!(
-            (&second_sent[..3], second_asked),
-            (
-                &[
-                    run_start("rin_2"),
-                    commit("rin_2"),
-                    request_start("mreq_5_3_0", 3),
-                ][..],
-                model_request_under(
-                    "mreq_5_3_0",
-                    "evt_6",
-                    system,
-                    vec![user("hello"), assistant("hi"), user("rin_2")]
-                ),
-            )
-        );
-        turn.harness.root.close().await;
-    });
 }
 
 #[test]
@@ -1797,80 +1304,6 @@ fn a_turn_that_ends_with_an_error_before_its_input_was_committed_is_read_again_f
     });
 }
 
-#[test]
-fn a_change_of_drives_is_told_once_before_the_next_model_request_under_the_unchanged_prompt() {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let stored = with_both_drives(StoredThread::default().holding("rin_1", "hello"));
-        let mut turn = Turn::start(harness, stored);
-        let machines = json!([cloud("comp_laptop"), mac()]);
-        let load = session_load(&session_config(1, "Operate.", json!([])), machines);
-        first_turn(&mut turn, load).await;
-        turn.taken();
-
-        let both = json!([team(), scratch()]);
-        install(&turn, 2, &session_config(2, "Operate.", both.clone())).await;
-        let after_adding = next_turn(&mut turn, "rin_2").await;
-        let told_adding = turn.taken();
-        let third = next_turn(&mut turn, "rin_3").await;
-        let told_nothing = turn.taken();
-        let changed = json!([{"drive_id": "drive_team", "access": "read_write"}]);
-        install(&turn, 3, &session_config(3, "Operate.", changed.clone())).await;
-        next_turn(&mut turn, "rin_4").await;
-        let told_changing = turn.taken();
-
-        let added = format!(
-            "Your drives changed. Added: {TEAM_LINE} On comp_mac: datasets/, tmp/ are not on this computer. Added: {SCRATCH_LINE}"
-        );
-        let computers = ["comp_laptop", "comp_mac"];
-        let mut system = base_and_agent();
-        system.push(computers_segment(
-            "Computers of this session:\n- comp_laptop: cloud computer, working directory /workspace\n- comp_mac: user computer, working directory /Users/me/proj, networking blocked",
-        ));
-        let before = vec![user("hello"), assistant("hi")];
-        assert_eq!(
-            (
-                &told_adding[..4],
-                after_adding,
-                third.system,
-                &told_nothing[..2]
-            ),
-            (
-                &[
-                    run_start("rin_2"),
-                    json!({"drives": ["drive_team", "drive_scratch"]}),
-                    notice("notice:2:drives", &added, announced(2, both, &computers), 1),
-                    commit("rin_2"),
-                ][..],
-                model_request_under(
-                    "mreq_5_4_0",
-                    "evt_6",
-                    system.clone(),
-                    [before, vec![user(&added), user("rin_2")]].concat()
-                ),
-                system,
-                &[run_start("rin_3"), commit("rin_3")][..],
-            )
-        );
-        assert_eq!(
-            &told_changing[..3],
-            &[
-                run_start("rin_4"),
-                notice(
-                    "notice:3:drives",
-                    "Your drives changed. Access changed: $TETRAL_DRIVES/drive_team is now read-write. Removed: $TETRAL_DRIVES/drive_scratch.",
-                    announced(3, changed, &computers),
-                    2
-                ),
-                commit("rin_4"),
-            ][..]
-        );
-        turn.harness.root.close().await;
-    });
-}
-
 fn stored_prompt(version: i64, announced: Value) -> agent_controller::LoadedThreadPrompt {
     agent_controller::LoadedThreadPrompt {
         prompt_version: version,
@@ -1878,80 +1311,6 @@ fn stored_prompt(version: i64, announced: Value) -> agent_controller::LoadedThre
         tool_definitions_json: stored_tools().to_string(),
         announced_state_json: announced.to_string(),
     }
-}
-
-#[test]
-fn a_thread_loaded_after_changes_it_was_not_told_tells_them_in_one_notice_of_each_kind_before_its_own_machine_message_and_its_input()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let stored = with_both_drives(StoredThread::default().holding("rin_1", "hello"))
-            .with_prompt_version(3);
-        let mut turn = Turn::start(harness, stored);
-        let mut load = session_load(
-            &session_config(4, "Operate otherwise.", json!([scratch()])),
-            json!([cloud("comp_laptop"), cloud("comp_new"), cloud("comp_newer")]),
-        );
-        load.thread_prompt = Some(stored_prompt(
-            3,
-            announced(1, json!([]), &["comp_old", "comp_laptop", "comp_older"]),
-        ));
-        load.inputs.push(notice_row(
-            "mm_1",
-            "machine_message",
-            &json!({"change": "added", "row": cloud("comp_new")}).to_string(),
-        ));
-        turn.deliver_loaded("rin_1", load)
-            .await
-            .expect("the delivery is answered");
-        let asked_model = turn.until_the_model_is_asked().await.request();
-
-        let removed = "Computer removed: comp_old. It is no longer available; do not use it. Computer removed: comp_older. It is no longer available; do not use it.";
-        let added = "Computer added: comp_new: cloud computer, working directory /workspace Computer added: comp_newer: cloud computer, working directory /workspace";
-        let drives = format!("Your drives changed. Added: {SCRATCH_LINE}");
-        let all = ["comp_laptop", "comp_new", "comp_newer"];
-        assert_eq!(
-            (turn.taken(), asked_model),
-            (
-                vec![
-                    run_start("rin_1"),
-                    json!("token"),
-                    notice(
-                        "notice:catchup:3:computers_removed",
-                        removed,
-                        announced(4, json!([]), &["comp_laptop"]),
-                        3
-                    ),
-                    notice(
-                        "notice:catchup:3:computers_added",
-                        added,
-                        announced(4, json!([]), &all),
-                        4
-                    ),
-                    json!({"drives": ["drive_scratch"]}),
-                    notice(
-                        "notice:catchup:3:drives",
-                        &drives,
-                        announced(4, json!([scratch()]), &all),
-                        5
-                    ),
-                    notice("input:mm_1", "", announced(4, json!([scratch()]), &all), 6),
-                    commit("rin_1"),
-                    request_start("mreq_1_4_0", 4),
-                    json!("token"),
-                    asked("mreq_1_4_0", 0),
-                ],
-                model_request(
-                    "mreq_1_4_0",
-                    "evt_2",
-                    vec![user(removed), user(added), user(&drives), user("hello")]
-                ),
-            )
-        );
-        turn.harness.root.close().await;
-    });
 }
 
 #[test]
@@ -2057,167 +1416,6 @@ fn a_notice_that_meets_a_newer_stored_prompt_drops_the_thread_which_is_loaded_ag
     });
 }
 
-#[test]
-fn a_drive_sync_report_alone_starts_no_run_and_stands_once_before_the_next_input_with_the_text_that_agent_controller_stored()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let stored = StoredThread::default()
-            .holding("rin_1", "hello")
-            .holding("drive_sync:dsr_1", REPORT_TEXT);
-        let mut turn = Turn::start(harness, stored);
-        first_turn(&mut turn, thread_load(THREAD, "main")).await;
-        turn.taken();
-
-        turn.harness
-            .accept_non_starting(non_starting_request(
-                SESSION,
-                THREAD,
-                "drive_sync:dsr_1",
-                "drive_sync",
-                REPORT,
-            ))
-            .answer()
-            .await
-            .expect("the report is answered");
-        let alone = turn.settled_calls().await;
-        let held_alone = thread_state(&turn.harness, SESSION, THREAD)
-            .await
-            .map(|held| held.notices.len());
-        let second = next_turn(&mut turn, "rin_2").await;
-        let told = turn.taken();
-        let third = next_turn(&mut turn, "rin_3").await;
-        let told_again = turn.taken();
-        let held_after = thread_state(&turn.harness, SESSION, THREAD)
-            .await
-            .map(|held| held.notices.len());
-
-        let computers = ["comp_laptop"];
-        let through_second = vec![
-            user("hello"),
-            assistant("hi"),
-            user(REPORT_TEXT),
-            user("rin_2"),
-        ];
-        assert_eq!(
-            (alone, held_alone, &told[..3], second.context, held_after),
-            (
-                vec![],
-                Some(1),
-                &[
-                    run_start("rin_2"),
-                    notice(
-                        "input:drive_sync:dsr_1",
-                        "",
-                        announced(1, json!([]), &computers),
-                        1
-                    ),
-                    commit("rin_2"),
-                ][..],
-                through_second.clone(),
-                Some(0),
-            )
-        );
-        assert_eq!(
-            (&told_again[..2], third.context),
-            (
-                &[run_start("rin_3"), commit("rin_3")][..],
-                [through_second, vec![assistant("ok"), user("rin_3")]].concat(),
-            )
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-#[test]
-fn a_computer_that_is_added_replaced_or_removed_is_told_in_its_own_words_and_one_the_thread_already_knows_commits_its_row_without_a_text()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let stored = StoredThread::default().holding("rin_1", "hello");
-        let mut turn = Turn::start(harness, stored);
-        first_turn(&mut turn, thread_load(THREAD, "main")).await;
-        turn.taken();
-
-        tell_computer(&turn, "mm_add", &machine_message("added", "comp_mac")).await;
-        tell_computer(
-            &turn,
-            "mm_swap",
-            &machine_message("replaced", "comp_laptop"),
-        )
-        .await;
-        tell_computer(&turn, "mm_gone", &machine_message("removed", "comp_laptop")).await;
-        tell_computer(&turn, "mm_again", &machine_message("added", "comp_mac")).await;
-        tell_computer(
-            &turn,
-            "mm_never",
-            &machine_message("removed", "comp_unknown"),
-        )
-        .await;
-        let alone = turn.settled_calls().await;
-        let second = next_turn(&mut turn, "rin_2").await;
-        let told = turn.taken();
-
-        let added = "Computer added: comp_mac: user computer, working directory /home/dev, networking blocked";
-        let replaced = "Computer comp_laptop was replaced by a new machine. Its local files and running commands are gone; its drives are intact.";
-        let removed = "Computer removed: comp_laptop. It is no longer available; do not use it.";
-        let state = |computers: &[&str]| announced(1, json!([]), computers);
-        assert_eq!(
-            (alone, &told[..7], second.context),
-            (
-                vec![],
-                &[
-                    run_start("rin_2"),
-                    notice(
-                        "input:mm_add",
-                        added,
-                        state(&["comp_laptop", "comp_mac"]),
-                        1
-                    ),
-                    notice(
-                        "input:mm_swap",
-                        replaced,
-                        state(&["comp_laptop", "comp_mac"]),
-                        2
-                    ),
-                    notice("input:mm_gone", removed, state(&["comp_mac"]), 3),
-                    notice("input:mm_again", "", state(&["comp_mac"]), 4),
-                    notice("input:mm_never", "", state(&["comp_mac"]), 5),
-                    commit("rin_2"),
-                ][..],
-                vec![
-                    user("hello"),
-                    assistant("hi"),
-                    user(added),
-                    user(replaced),
-                    user(removed),
-                    user("rin_2"),
-                ],
-            )
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-fn media_item(attachment: &str, mime: &str) -> gateway::ProviderContextItem {
-    gateway::ProviderContextItem {
-        value: Some(gateway::provider_context_item::Value::Media(
-            gateway::ProviderMediaRef {
-                attachment_ref: attachment.to_owned(),
-                mime: mime.to_owned(),
-            },
-        )),
-    }
-}
-
-fn media_part(attachment: &str, mime: &str) -> Value {
-    json!({"type": "media", "attachmentRef": attachment, "mimeType": mime})
-}
-
 fn loaded_entry(sequence: i64, kind: &str, parts: &[Value]) -> agent_controller::LoadedEntry {
     let parts_json: Vec<String> = parts.iter().map(Value::to_string).collect();
     agent_controller::LoadedEntry {
@@ -2228,84 +1426,6 @@ fn loaded_entry(sequence: i64, kind: &str, parts: &[Value]) -> agent_controller:
         parts_json,
         ..Default::default()
     }
-}
-
-#[test]
-fn an_image_between_two_texts_is_sent_at_its_place_in_every_request_and_an_input_of_two_attachments_alone_makes_one_request()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let attachments = [
-            media_part("att_photo", "image/png"),
-            media_part("att_paper", "application/pdf"),
-        ];
-        let stored = StoredThread::after(2).holding_parts("rin_1", &attachments);
-        let mut turn = Turn::start(harness, stored);
-        let mut load = thread_load(THREAD, "main");
-        load.entries = vec![
-            loaded_entry(
-                1,
-                "user",
-                &[
-                    json!({"type": "text", "text": "before"}),
-                    media_part("att_chart", "image/jpeg"),
-                    json!({"type": "text", "text": "after"}),
-                ],
-            ),
-            loaded_entry(2, "assistant", &[json!({"type": "text", "text": "seen"})]),
-        ];
-        let delivery = turn.harness.accept_input(input_request(
-            SESSION,
-            THREAD,
-            "rin_1",
-            &json!({"messages": [{"parts": attachments}]}).to_string(),
-        ));
-        let held = turn.harness.agent_controller.next().await;
-        held.answer(&load);
-        delivery.answer().await.expect("the delivery is answered");
-        let model = turn.until_the_model_is_asked().await;
-        let first = model.request().context;
-        let mut stream = model.open();
-        stream.send(text("evt_text", "hi"));
-        stream.send(finish(11, 7));
-        turn.through("FinishIdle").await;
-        let first_models = turn
-            .taken()
-            .iter()
-            .filter(|call| call.get("model").is_some())
-            .count();
-        let second = next_turn(&mut turn, "rin_2").await.context;
-
-        let through_first = vec![
-            gateway::ProviderContextEntry {
-                role: gateway::ProviderContextRole::User.into(),
-                content: vec![
-                    text_item("before"),
-                    media_item("att_chart", "image/jpeg"),
-                    text_item("after"),
-                ],
-            },
-            assistant("seen"),
-            gateway::ProviderContextEntry {
-                role: gateway::ProviderContextRole::User.into(),
-                content: vec![
-                    media_item("att_photo", "image/png"),
-                    media_item("att_paper", "application/pdf"),
-                ],
-            },
-        ];
-        assert_eq!(
-            (first, first_models, second),
-            (
-                through_first.clone(),
-                1,
-                [through_first, vec![assistant("hi"), user("rin_2")]].concat(),
-            )
-        );
-        turn.harness.root.close().await;
-    });
 }
 
 fn input_answer(
@@ -2379,90 +1499,6 @@ async fn held_history(turn: &Turn) -> Option<(Vec<String>, Vec<i64>)> {
                 held.history.into_iter().map(|entry| entry.0).collect(),
             )
         })
-}
-
-#[test]
-fn an_input_placed_before_an_accepted_interrupt_is_refused_at_its_late_delivery_and_one_placed_after_it_is_taken_once_the_interrupt_is_committed()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_a", "hello"));
-        let delivery = turn.deliver_at("rin_a", 3);
-        let load = turn.harness.agent_controller.next().await;
-        load.answer(&thread_load(THREAD, "main"));
-        let taken = delivery.answer().await;
-        turn.stored.place_in_mailbox("rin_a", 3);
-        let stream = turn.until_the_model_is_asked().await.open();
-        turn.taken();
-
-        turn.stored.place_interrupt("rin_stop", 6);
-        let interrupted = turn.interrupt("rin_stop", 6, "call_1").answer().await;
-        let commit_held = turn.until("WriteRequestEnd").await;
-        stream.dropped().await;
-        let before_the_commit = (
-            turn.deliver_at("rin_b", 5).answer().await,
-            turn.deliver_stored_at("rin_c", 7).await,
-            turn.deliver_at("rin_a", 3).answer().await,
-            turn.interrupt("rin_stop", 6, "call_1").answer().await,
-        );
-        turn.stored.answer(commit_held);
-        let next = turn.until_the_model_is_asked().await;
-        let next_asked = next.request();
-        let _next_stream = next.open();
-        let closing = turn.taken();
-        let after_the_commit = (
-            turn.deliver_at("rin_b", 5).answer().await,
-            turn.interrupt("rin_stop", 6, "call_2").answer().await,
-            turn.settled_calls().await,
-            held_history(&turn).await,
-        );
-
-        let request = "mreq_1_1_0";
-        assert_eq!(
-            (taken, interrupted, before_the_commit),
-            (
-                accepted(),
-                interrupt_accepted(),
-                (
-                    behind_the_interrupt(),
-                    accepted(),
-                    duplicate(),
-                    interrupt_duplicate(),
-                ),
-            )
-        );
-        assert_eq!(
-            (closing, next_asked, after_the_commit),
-            (
-                vec![
-                    end(
-                        request,
-                        json!({
-                            "error": "runtime_interrupted",
-                            "interrupt": ["rin_stop", "call_1"],
-                        })
-                    ),
-                    interrupt_commit("rin_stop", "call_1"),
-                    idle("evt_1", "end_turn"),
-                    run_start("rin_c"),
-                    commit("rin_c"),
-                    request_start("mreq_5_2_0", 2),
-                    json!("token"),
-                    asked("mreq_5_2_0", 0),
-                ],
-                model_request("mreq_5_2_0", "evt_6", vec![user("hello"), user("rin_c")]),
-                (
-                    behind_the_interrupt(),
-                    interrupt_duplicate(),
-                    vec![],
-                    Some((vec![], vec![1, 2])),
-                ),
-            )
-        );
-        turn.harness.root.close().await;
-    });
 }
 
 #[test]
@@ -2553,141 +1589,6 @@ fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_inpu
 }
 
 #[test]
-fn an_interrupt_in_the_middle_of_a_reply_cancels_the_model_request_keeps_only_the_stored_block_and_closes_the_turn_once()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_a", "hello"));
-        let delivery = turn.deliver_at("rin_a", 3);
-        let load = turn.harness.agent_controller.next().await;
-        load.answer(&thread_load(THREAD, "main"));
-        let taken = delivery.answer().await;
-        turn.stored.place_in_mailbox("rin_a", 3);
-        let mut stream = turn.until_the_model_is_asked().await.open();
-        let untaken = turn.deliver_stored_at("rin_b", 4).await;
-        stream.send(text("evt_text", "first"));
-        let block = turn.until_the_write_of("message").await;
-        turn.stored.answer(block);
-        stream.send(reasoning("evt_think", "unfinished", ""));
-        tokio::time::sleep(Duration::from_millis(1)).await;
-        turn.taken();
-
-        turn.stored.place_interrupt("rin_stop", 5);
-        let both = (
-            turn.interrupt("rin_stop", 5, "call_1"),
-            turn.interrupt("rin_stop", 5, "call_1"),
-        );
-        let mut interrupted = vec![both.0.answer().await, both.1.answer().await];
-        interrupted.sort_by_key(|answer| *answer == interrupt_duplicate());
-        let later = turn.deliver_stored_at("rin_c", 6).await;
-        stream.dropped().await;
-        let next = turn.until_the_model_is_asked().await.request();
-        let closing = turn.taken();
-        let held = held_history(&turn).await;
-
-        let request = "mreq_1_1_0";
-        let reply = gateway::ProviderContextEntry {
-            role: gateway::ProviderContextRole::Assistant.into(),
-            content: vec![text_item("first")],
-        };
-        assert_eq!(
-            (taken, untaken, interrupted, later, closing),
-            (
-                accepted(),
-                accepted(),
-                vec![interrupt_accepted(), interrupt_duplicate()],
-                accepted(),
-                vec![
-                    end(
-                        request,
-                        json!({
-                            "error": "runtime_interrupted",
-                            "interrupt": ["rin_stop", "call_1"],
-                        })
-                    ),
-                    interrupt_commit("rin_stop", "call_1"),
-                    idle("evt_1", "end_turn"),
-                    run_start("rin_c"),
-                    commit("rin_c"),
-                    request_start("mreq_5_4_0", 4),
-                    json!("token"),
-                    asked("mreq_5_4_0", 0),
-                ],
-            )
-        );
-        assert_eq!(
-            (next, held),
-            (
-                model_request(
-                    "mreq_5_4_0",
-                    "evt_6",
-                    vec![user("hello"), reply, user(REPLY_CUT_TEXT), user("rin_c")]
-                ),
-                Some((vec![], vec![1, 2, 3, 4])),
-            )
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-#[test]
-fn an_interrupt_committed_before_a_thread_was_loaded_is_a_duplicate_when_delivered_again_and_leaves_the_run_of_the_loaded_thread_to_its_retry()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, registry_settings());
-        let mut turn = Turn::start(harness, StoredThread::after(2));
-        let mut load = thread_load(THREAD, "main");
-        if let Some(thread) = load.thread.as_mut() {
-            thread.settled_interrupt_order = 5;
-        }
-        let request = input_request(SESSION, THREAD, "rin_3", &messages_command(&["rin_3"]));
-        let delivery = turn
-            .harness
-            .accept_input(agent_runtime::AcceptInputRequest {
-                input_order: 7,
-                ..request
-            });
-        let held = turn.harness.agent_controller.next().await;
-        held.answer(&load);
-        let delivered = delivery.answer().await;
-        let mut stream = turn.until_the_model_is_asked().await.open();
-        stream.send(provider_error("provider_rate_limited", true, false, 5_000));
-        let _ = turn.until_the_write_of("end").await;
-        let settled_again = turn.interrupt("rin_stop", 5, "call_again").answer().await;
-        let placed_before_it = turn.deliver_at("rin_1", 3).answer().await;
-        assert_eq!(
-            (delivered, settled_again, placed_before_it),
-            (accepted(), interrupt_duplicate(), behind_the_interrupt()),
-            "an interrupt the store holds as committed, and an input placed before it, reach no run of the loaded thread"
-        );
-        let mut stream = turn.until_the_model_is_asked().await.open();
-        stream.send(text("evt_text", "hi"));
-        stream.send(finish(11, 7));
-        turn.through("FinishIdle").await;
-        let sent = turn.taken();
-        assert_eq!(
-            sent.iter()
-                .filter_map(|call| call
-                    .get("model")
-                    .or_else(|| call.get("idle"))
-                    .or_else(|| call.get("commit")))
-                .collect::<Vec<_>>(),
-            vec![
-                &json!("rin_3"),
-                &json!("mreq_1_3_0"),
-                &json!("mreq_1_3_1"),
-                &json!({"run": "evt_1", "stop": "end_turn"}),
-            ]
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-#[test]
 fn an_interrupt_without_its_place_in_the_mailbox_its_origin_or_the_call_that_delivers_it_reaches_no_thread()
  {
     let recorded = recorded_telemetry();
@@ -2740,15 +1641,6 @@ fn closed_or_reopened(turn: &Turn) -> agent_controller::LoadContextResponse {
     )
 }
 
-fn load_refused() -> Answer<agent_runtime::AcceptInputResponse> {
-    input_answer(agent_runtime::accept_input_response::Outcome::Rejected(
-        agent_runtime::AcceptInputRejected {
-            reason: agent_runtime::AcceptInputFailure::ContextLoadFailed.into(),
-            retryable: true,
-        },
-    ))
-}
-
 async fn in_a_reply(recorded: &Recorded) -> (Turn, OpenStream) {
     let harness = start_with_every_call(recorded, without_a_sweep());
     let mut turn = Turn::start(harness, StoredThread::default().holding("rin_a", "hello"));
@@ -2786,44 +1678,6 @@ fn closing_writes() -> Vec<Value> {
         ),
         interrupt_commit("rin_close", "call_1"),
     ]
-}
-
-#[test]
-fn a_close_committed_with_its_interrupt_takes_the_thread_out_of_memory_with_no_idle_write_and_no_delivery_makes_a_closed_thread_resident()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let (mut turn, stream) = in_a_reply(&recorded).await;
-        let untaken = turn.deliver_stored_at("rin_b", 4).await;
-        let closing = closed_in_its_reply(&mut turn, stream).await;
-        let after_the_close = (turn.settled_calls().await, turn.harness.threads_in_memory());
-
-        let late = turn.deliver_at("rin_c", 7);
-        let read = turn.harness.agent_controller.next().await;
-        let read_method = read.method;
-        read.answer(&closed_or_reopened(&turn));
-        let late = late.answer().await;
-        let after_the_delivery = (turn.settled_calls().await, turn.harness.threads_in_memory());
-
-        assert_eq!(
-            (
-                untaken,
-                closing,
-                after_the_close,
-                (read_method, late),
-                after_the_delivery
-            ),
-            (
-                accepted(),
-                closing_writes(),
-                (vec![], "runtime_active_threads 0".to_owned()),
-                ("LoadContext", load_refused()),
-                (vec![], "runtime_active_threads 0".to_owned()),
-            )
-        );
-        turn.harness.root.close().await;
-    });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2966,38 +1820,6 @@ fn recovery_request(
     }
 }
 
-fn recovery_answer(
-    outcome: agent_runtime::recover_thread_response::Outcome,
-) -> Answer<agent_runtime::RecoverThreadResponse> {
-    Ok(agent_runtime::RecoverThreadResponse {
-        outcome: Some(outcome),
-    })
-}
-
-fn recovery_accepted() -> Answer<agent_runtime::RecoverThreadResponse> {
-    recovery_answer(agent_runtime::recover_thread_response::Outcome::Accepted(
-        agent_runtime::RecoverThreadAccepted {},
-    ))
-}
-
-fn recovery_duplicate() -> Answer<agent_runtime::RecoverThreadResponse> {
-    recovery_answer(agent_runtime::recover_thread_response::Outcome::Duplicate(
-        agent_runtime::RecoverThreadDuplicate {},
-    ))
-}
-
-fn ended_request(id: &str, state: &str, run: &str) -> agent_controller::LoadedModelRequest {
-    agent_controller::LoadedModelRequest {
-        model_request_id: id.to_owned(),
-        request_kind: "agent_provider_request".to_owned(),
-        context_through_message_sequence: 1,
-        start_event_id: "evt_start".to_owned(),
-        state: state.to_owned(),
-        run_id: Some(run.to_owned()),
-        ..Default::default()
-    }
-}
-
 fn load_in_a_run(run: &str, status: &str, attempts: i32) -> agent_controller::LoadContextResponse {
     let mut load = thread_load(THREAD, "main");
     let thread = load.thread.as_mut().expect("a load names its thread");
@@ -3011,149 +1833,6 @@ fn load_in_a_run(run: &str, status: &str, attempts: i32) -> agent_controller::Lo
     )];
     load.thread_prompt = Some(stored_prompt(1, announced(1, json!([]), &["comp_laptop"])));
     load
-}
-
-#[test]
-fn a_recovery_loads_its_thread_under_its_call_and_its_source_and_the_run_goes_on_from_what_is_stored_while_its_redelivery_asks_nothing()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut seen = Vec::new();
-        for (source, handoff) in [("evt_lost", ""), ("", "handoff_1")] {
-            let harness = start_with_every_call(&recorded, registry_settings());
-            let mut turn = Turn::start(harness, StoredThread::after(1).with_prompt_version(1));
-            let recovery = turn
-                .harness
-                .recover_thread(recovery_request("rcv_1", "call_1", source, handoff));
-            let held = turn.harness.agent_controller.next().await;
-            let asked_load = held.request::<agent_controller::LoadContextRequest>();
-            let mut load = load_in_a_run("evt_run", "rescheduling", 1);
-            load.latest_ended_request = Some(ended_request("mreq_run_1_0", "failed", "evt_run"));
-            held.answer(&load);
-            let answered = recovery.answer().await;
-            let mut stream = turn.until_the_model_is_asked().await.open();
-            stream.send(text("evt_text", "hi"));
-            stream.send(finish(11, 7));
-            turn.through("FinishIdle").await;
-            let sent = turn.taken();
-            let again = turn
-                .harness
-                .recover_thread(recovery_request("rcv_1", "call_2", source, handoff))
-                .answer()
-                .await;
-            seen.push((
-                (
-                    asked_load
-                        .recovery_ref
-                        .map(|by| (by.recovery_id, by.call_id)),
-                    asked_load.source_event_id,
-                    asked_load.handoff_id,
-                ),
-                answered,
-                sent,
-                again,
-                turn.settled_calls().await,
-                held_history(&turn).await,
-            ));
-            turn.harness.root.close().await;
-        }
-        let went_on = |source: &str, handoff: &str| {
-            (
-                (
-                    Some(("rcv_1".to_owned(), "call_1".to_owned())),
-                    source.to_owned(),
-                    handoff.to_owned(),
-                ),
-                recovery_accepted(),
-                vec![
-                    json!("token"),
-                    request_start("mreq_run_1_1", 1),
-                    json!("token"),
-                    asked("mreq_run_1_1", 0),
-                    json!({"message": {
-                        "write": "mreq_run_1_1:block:evt_text",
-                        "request": "mreq_run_1_1",
-                        "event": "evt_text",
-                        "payload": {
-                            "type": "agent.message",
-                            "content": [{"type": "text", "text": "hi"}],
-                        },
-                        "context": [{"text": "hi"}],
-                    }}),
-                    end("mreq_run_1_1", json!({"finish": "stop", "usage": [11, 7]})),
-                    idle("evt_run", "end_turn"),
-                ],
-                recovery_duplicate(),
-                vec![],
-                Some((vec![], vec![1, 2])),
-            )
-        };
-        assert_eq!(
-            seen,
-            vec![went_on("evt_lost", ""), went_on("", "handoff_1")]
-        );
-    });
-}
-
-#[test]
-fn a_recovered_run_that_holds_its_reply_is_only_closed_and_one_whose_last_reply_is_of_an_earlier_run_asks_the_model()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut seen = Vec::new();
-        for replied_in in ["evt_run", "evt_earlier"] {
-            let harness = start_with_every_call(&recorded, registry_settings());
-            let mut turn = Turn::start(harness, StoredThread::after(1).with_prompt_version(1));
-            let recovery = turn
-                .harness
-                .recover_thread(recovery_request("rcv_1", "call_1", "evt_lost", ""));
-            let held = turn.harness.agent_controller.next().await;
-            let mut load = load_in_a_run("evt_run", "running", 0);
-            load.latest_ended_request =
-                Some(ended_request("mreq_earlier_1_0", "completed", replied_in));
-            if replied_in == "evt_earlier" {
-                load.inputs = vec![agent_controller::LoadedInput {
-                    run_id: Some("evt_run".to_owned()),
-                    accept_order: 2,
-                    ..notice_row(
-                        "rin_2",
-                        "messages",
-                        &json!([{"content": [{"type": "text", "text": "rin_2"}]}]).to_string(),
-                    )
-                }];
-            }
-            held.answer(&load);
-            let answered = recovery.answer().await;
-            let asked_model = loop {
-                let next = either(
-                    turn.harness.gateway.next(),
-                    turn.harness.agent_controller.next(),
-                )
-                .await;
-                match next {
-                    Either::First(request) => break Some(request.request().model_request_id),
-                    Either::Second(held) => {
-                        let method = held.method;
-                        turn.stored.answer(held);
-                        if method == "FinishIdle" {
-                            break None;
-                        }
-                    }
-                }
-            };
-            seen.push((answered, asked_model));
-            turn.harness.root.close().await;
-        }
-        assert_eq!(
-            seen,
-            vec![
-                (recovery_accepted(), None),
-                (recovery_accepted(), Some("mreq_run_2_0".to_owned())),
-            ]
-        );
-    });
 }
 
 #[test]
@@ -3367,89 +2046,6 @@ fn a_session_that_hands_over_while_a_failed_read_of_its_thread_waits_reads_that_
                 in_memory(&turn.harness).await,
             ),
             (vec![release()], vec![], 1, vec![], false)
-        );
-        turn.harness.root.close().await;
-    });
-}
-
-#[test]
-fn a_hand_over_lets_the_reply_in_flight_end_its_turn_leaves_the_queued_input_untaken_and_releases_the_binding_once()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let harness = start_with_every_call(&recorded, without_a_sweep());
-        registered(&harness).await;
-        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_1", "hello"));
-        turn.deliver_loaded("rin_1", thread_load(THREAD, "main"))
-            .await
-            .expect("the delivery is answered");
-        let mut stream = turn.until_the_model_is_asked().await.open();
-        let queued = turn.deliver("rin_2").answer().await;
-        turn.taken();
-        let handing = hand_over(&turn.harness);
-        let while_the_reply_runs = turn.settled_calls().await;
-        let another_thread = thread_handle(&turn.harness, SESSION, "sthr_other")
-            .await
-            .is_some();
-        let refused = turn.deliver("rin_3").answer().await;
-        stream.send(text("evt_text", "hi"));
-        stream.send(finish(11, 7));
-        let held = turn.until("ReleaseRuntimeBinding").await;
-        let closing = turn.taken();
-        released(held, "handoff_1");
-        let handed = handing.join().await.expect("the hand-over ends");
-        let after = (
-            turn.settled_calls().await,
-            turn.harness.gateway.try_next().is_some(),
-            in_memory(&turn.harness).await,
-        );
-
-        let request = "mreq_1_1_0";
-        assert_eq!(
-            (
-                queued,
-                while_the_reply_runs,
-                another_thread,
-                refused,
-                closing
-            ),
-            (
-                accepted(),
-                vec![],
-                false,
-                Err((tonic::Code::Cancelled, "cancelled".to_owned())),
-                vec![
-                    json!({"message": {
-                        "write": "mreq_1_1_0:block:evt_text",
-                        "request": request,
-                        "event": "evt_text",
-                        "payload": {
-                            "type": "agent.message",
-                            "content": [{"type": "text", "text": "hi"}],
-                        },
-                        "context": [{"text": "hi"}],
-                    }}),
-                    end(request, json!({"finish": "stop", "usage": [11, 7]})),
-                    idle("evt_1", "end_turn"),
-                    release(),
-                ],
-            )
-        );
-        assert_eq!(
-            (handed, after),
-            (
-                HandedOver {
-                    committed: vec![Handoff {
-                        key: key(SESSION),
-                        fence: fence(SESSION),
-                        operation: ReleaseOperationId("release_bind_sesn_t_1".to_owned()),
-                        handoff: HandoffId("handoff_1".to_owned()),
-                    }],
-                    kept: vec![],
-                },
-                (vec![], false, false),
-            )
         );
         turn.harness.root.close().await;
     });

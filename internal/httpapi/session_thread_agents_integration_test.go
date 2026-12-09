@@ -55,6 +55,7 @@ func threadAsListed(t *testing.T, raw json.RawMessage) listedThread {
 }
 
 func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNorAVersion(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	create := func(body string) string {
 		t.Helper()
@@ -136,6 +137,7 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 }
 
 func TestAThreadThatRunsAsAnEarlierVersionOfTheSessionsAgentIsListedAsThatVersion(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	first := env.request(http.MethodPost, "/v1/agents", `{"name":"worker","model":"anthropic/claude-haiku-5-5","system":"You dig."}`)
 	assertHTTPStatus(t, first, http.StatusOK)

@@ -236,11 +236,31 @@ struct Mix<'r, 'c> {
     closed_with_the_next_review: BTreeSet<String>,
     held_record: Option<(usize, HeldCall)>,
     held_cleanups: Vec<(usize, HeldCall)>,
+    unheard_cleanups: Vec<UnheardCleanup>,
     withheld_read: Option<HeldCall>,
     names: u64,
     child_recoveries: u32,
     down: bool,
     ended: bool,
+}
+
+struct UnheardCleanup {
+    side: usize,
+    method: &'static str,
+    event: String,
+}
+
+fn event_of_a_cleanup(held: &HeldCall) -> String {
+    match held.method {
+        "CancelToolCall" => {
+            held.request::<agent_controller::CancelToolCallRequest>()
+                .tool_use_event_id
+        }
+        _ => {
+            held.request::<agent_controller::CloseOutApprovalReviewerCallRequest>()
+                .tool_use_event_id
+        }
+    }
 }
 
 fn side_of(thread: &str) -> Option<usize> {
@@ -326,6 +346,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             closed_with_the_next_review: BTreeSet::new(),
             held_record: None,
             held_cleanups: Vec::new(),
+            unheard_cleanups: Vec::new(),
             withheld_read: None,
             names: 0,
             child_recoveries: 0,
@@ -354,6 +375,25 @@ impl<'r, 'c> Mix<'r, 'c> {
                 None => panic!("the mix holds the child"),
             },
         }
+    }
+
+    fn answer_a_cleanup(&mut self, side: usize, held: HeldCall) {
+        let method = held.method;
+        let event = event_of_a_cleanup(&held);
+        self.unheard_cleanups.retain(|unheard| {
+            (unheard.side, unheard.method, unheard.event.as_str()) != (side, method, event.as_str())
+        });
+        if held.is_dropped() {
+            self.note(format!(
+                "  the answer of its {method} of {event} reaches no live attempt"
+            ));
+            self.unheard_cleanups.push(UnheardCleanup {
+                side,
+                method,
+                event,
+            });
+        }
+        self.turns.serve(held);
     }
 
     fn stored_of(&mut self, thread: &str) -> Option<&mut StoredThread> {
@@ -652,6 +692,11 @@ impl<'r, 'c> Mix<'r, 'c> {
                 self.note("  held".to_owned());
                 self.held_cleanups.retain(|(earlier, _)| *earlier != side);
                 self.held_cleanups.push((side, held));
+                return;
+            }
+            if of_a_cleanup && thread == trunk_of(THREADS[side]) {
+                self.answer_a_cleanup(side, held);
+                self.judge_what_is_declared();
                 return;
             }
         }
@@ -1286,7 +1331,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             let held = std::mem::take(&mut self.held_cleanups);
             for (side, call) in held {
                 self.sides[side].hold_cleanup = false;
-                self.turns.serve(call);
+                self.answer_a_cleanup(side, call);
             }
             self.time_passes(then.duration_since(now)).await;
         }
@@ -1849,7 +1894,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         let written = self.side_of_the_held_record();
         let (side, held) = self.held_cleanups.remove(0);
         self.sides[side].hold_cleanup = false;
-        self.turns.serve(held);
+        self.answer_a_cleanup(side, held);
         self.after_the_event(written, "a cleanup was answered")
             .await;
     }
@@ -2324,7 +2369,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 if once_seen == OnceSeen::IsAnswered {
                     let (side, held) = self.held_cleanups.remove(live);
                     self.sides[side].hold_cleanup = false;
-                    self.turns.serve(held);
+                    self.answer_a_cleanup(side, held);
                 }
             }
             if not_seen.is_empty() {
@@ -2375,13 +2420,18 @@ impl<'r, 'c> Mix<'r, 'c> {
                         .hit("a recorded review", "is left undeclared by a restart");
                 }
             }
-            if self.is_cleaned(side) {
+            let unheard = self
+                .unheard_cleanups
+                .iter()
+                .any(|unheard| unheard.side == side);
+            if self.is_cleaned(side) || unheard {
                 self.cut.insert(trunk_of(THREADS[side]));
             }
             self.sides[side] = Side::default();
         }
         self.held_record = None;
         self.held_cleanups.clear();
+        self.unheard_cleanups.clear();
         self.oracle.kept = [None, None];
         self.oracle.active_at = [None, None];
         self.oracle.left_memory = [true, true];
@@ -2471,6 +2521,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             }
             if self.all_is_idle()
                 && (0..2).all(|side| self.stored(side).unsettled_inputs().is_empty())
+                && self.unheard_cleanups.is_empty()
             {
                 return;
             }
@@ -2913,9 +2964,11 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
         .keys()
         .filter(|cell| !reachable.contains(*cell))
         .collect();
+    let judged = seed == DEFAULT_SEED && groups >= DEFAULT_GROUPS && only.is_none();
     let report = json!({
         "seed": seed,
         "groups": groups,
+        "coverage_judged": judged,
         "reachable_cells": reachable.len(),
         "reachable_cells_reached": reachable.len() - missed.len(),
         "reachable_cells_missed": missed,
@@ -2930,7 +2983,7 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
         Vec::<&String>::new(),
         "with {SEED_VARIABLE}={seed}, every cell the groups reach is one the lists name as reachable"
     );
-    if groups >= DEFAULT_GROUPS && only.is_none() {
+    if judged {
         assert_eq!(
             missed,
             Vec::<&String>::new(),

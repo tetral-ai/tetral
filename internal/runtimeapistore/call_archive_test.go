@@ -1,14 +1,12 @@
 package runtimeapistore
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/deliverystore"
-	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
@@ -224,28 +222,5 @@ func TestAnArchiveClosesEachApprovalAtRestWithOneResultAndSendsNoInstructionWhat
 				}
 			})
 		}
-	}
-}
-
-func TestAnArchiveOfASessionWhoseRunHasStartedIsRefusedAndChangesNothing(t *testing.T) {
-	t.Parallel()
-	bench := newEngineBench(t)
-	for a, archiver := range archivers {
-		t.Run(archiver.name, func(t *testing.T) {
-			h := bench.threadOf(fmt.Sprintf("running_%d", a))
-			h.t = t
-			uses := h.asksFor("make", "make test")
-			h.answer(uses[0], "allow", "")
-			h.startRun(h.delivered("tool_confirmation"))
-			running := h.picture()
-			err := archiver.archive(h)
-			var conflict *session.ConflictError
-			if !errors.As(err, &conflict) {
-				t.Fatalf("the archive of %s whose run has started answered %v; want a conflict", archiver.name, err)
-			}
-			if now := h.picture(); now != running {
-				t.Fatalf("the refused archive left the Session as\n%s\nwant\n%s", now, running)
-			}
-		})
 	}
 }

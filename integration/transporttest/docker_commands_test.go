@@ -76,7 +76,7 @@ func TestNewFixtureRemovesAContainerOwnedByADeadProcess(t *testing.T) {
 	}
 	defer func() { _ = removeContainer(context.Background(), name) }()
 	if err := runQuiet(ctx, "docker", "run", "-d", "--rm", "--name", name,
-		"--label", "tetral.test.owner=testinfra",
+		"--label", "tetral.test.owner=transporttest",
 		"--label", "tetral.test.owner-pid=999999999",
 		"--label", "tetral.test.owner-start=dead",
 		postgresImage, "sh", "-c", "sleep 300"); err != nil {

@@ -14,6 +14,7 @@ import (
 )
 
 func TestFirstClientMessageRejectsCrossRouteReplay(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"ready", "heartbeat"} {
 		t.Run(route, func(t *testing.T) {
 			f := newHubFixture(t, 720*time.Hour)
@@ -50,6 +51,7 @@ func TestFirstClientMessageRejectsCrossRouteReplay(t *testing.T) {
 }
 
 func TestClientDependencyFailureDoesNotAcceptFirstMessage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, route, statement string
 		// fail arms the fault on statement so that only the request meets

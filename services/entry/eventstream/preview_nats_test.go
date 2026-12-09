@@ -36,6 +36,7 @@ func fixtureNATSCredentials(t *testing.T) NATSConfig {
 }
 
 func TestNATSSubscriberConnectBudgetCoversTLSAndINFO(t *testing.T) {
+	t.Parallel()
 	authority := transporttest.Must(transporttest.NewAuthority("subscriber-budget"))
 	serverLeaf := transporttest.Must(authority.ValidLeaf("localhost"))
 	clientLeaf := transporttest.Must(authority.ValidLeaf("client.nats.test"))
@@ -122,6 +123,7 @@ func TestNATSSubscriberConnectBudgetCoversTLSAndINFO(t *testing.T) {
 }
 
 func TestNATSSubscriberShutdownJoinsUnavailableConnect(t *testing.T) {
+	t.Parallel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +168,7 @@ func TestNATSSubscriberShutdownJoinsUnavailableConnect(t *testing.T) {
 }
 
 func TestNATSSubscriberUnavailableRecordCarriesTheConnectError(t *testing.T) {
+	t.Parallel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +201,7 @@ func TestNATSSubscriberUnavailableRecordCarriesTheConnectError(t *testing.T) {
 }
 
 func TestNATSPreviewTransportStartupKeepsTheErrorOfAFileItCannotLoad(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing")
 	for _, test := range []struct {
 		name   string

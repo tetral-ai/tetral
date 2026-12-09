@@ -12,6 +12,7 @@ import (
 )
 
 func TestDriveRetrieveReportsStoredBytesAfterCleanup(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	for _, body := range []string{"first", "current"} {

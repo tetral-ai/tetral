@@ -42,9 +42,9 @@ func (e *authTestEnv) router(opts ...httpapi.RouterOption) http.Handler {
 
 func (e *authTestEnv) unchecked(opts ...httpapi.RouterOption) http.Handler {
 	options := []httpapi.RouterOption{
-		httpapi.WithAuthenticator(auth.AuthenticatorFunc(auth.NewAuthorityResolver(e.runtime, nil).AuthenticateKey)),
+		httpapi.WithAdmission(&auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(e.runtime, nil)}),
 	}
-	return httpapi.NewRouter(nil, "", append(options, opts...)...)
+	return httpapi.NewRouter(nil, append(options, opts...)...)
 }
 
 func (e *authTestEnv) seedWorkspace(t *testing.T, id, name string) {

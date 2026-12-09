@@ -19,6 +19,7 @@ func (unencodable) MarshalJSON() ([]byte, error) {
 }
 
 func TestWriteJSONEncodesBeforeItWritesAnything(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		status int

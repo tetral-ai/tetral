@@ -51,6 +51,7 @@ func decodeCreateAgentWithClaudeToolsetForTest(body []byte) (CreateAgentRequest,
 }
 
 func TestDecodeCreateAgentAcceptsMinimalBody(t *testing.T) {
+	t.Parallel()
 	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"demo","model":"anthropic/claude-opus-5-5"}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateAgentRequest(minimal): %v", err)
@@ -70,6 +71,7 @@ func TestDecodeCreateAgentAcceptsMinimalBody(t *testing.T) {
 }
 
 func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
+	t.Parallel()
 	body := `{
 		"name":"full",
 		"model":"anthropic/claude-opus-5-5",
@@ -95,6 +97,7 @@ func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
 }
 
 func TestDecodeCreateAgentAcceptsStandardSpeedAsOmitted(t *testing.T) {
+	t.Parallel()
 	omitted, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"omitted","model":{"id":"openai/gpt-6.2-astra"}}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateAgentRequest(model object omitted speed): %v", err)
@@ -119,6 +122,7 @@ func TestDecodeCreateAgentAcceptsStandardSpeedAsOmitted(t *testing.T) {
 }
 
 func TestDecodeCreateAgentTreatsNullAndEmptyOptionalStringsAsNil(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"name":"x","model":"anthropic/claude-opus-5-5","system":null,"description":null}`,
 		`{"name":"x","model":"anthropic/claude-opus-5-5","system":"","description":""}`,
@@ -134,6 +138,7 @@ func TestDecodeCreateAgentTreatsNullAndEmptyOptionalStringsAsNil(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsRequiredFieldShapes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -170,6 +175,7 @@ func TestDecodeCreateAgentRejectsRequiredFieldShapes(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsUnapprovedModelIDs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -195,6 +201,7 @@ func TestDecodeCreateAgentRejectsUnapprovedModelIDs(t *testing.T) {
 }
 
 func TestValidateAndCanonicalizeConfigRejectsInternalModelVariant(t *testing.T) {
+	t.Parallel()
 	_, err := ValidateAndCanonicalizeConfig(AgentConfig{Name: "x", Model: "openai/gpt-6.2-astra", ModelVariant: "fast"})
 	if err == nil {
 		t.Fatal("expected internal model variant to reject")
@@ -205,6 +212,7 @@ func TestValidateAndCanonicalizeConfigRejectsInternalModelVariant(t *testing.T) 
 }
 
 func TestDecodeCreateAgentRejectsUnsupportedTopLevelFields(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"speed", "effort", "reasoning_effort", "callable_agents", "unknown"} {
 		body := `{"name":"x","model":"anthropic/claude-opus-5-5","` + field + `":1}`
 		_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
@@ -218,6 +226,7 @@ func TestDecodeCreateAgentRejectsUnsupportedTopLevelFields(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsInvalidContainers(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -248,6 +257,7 @@ func TestDecodeCreateAgentRejectsInvalidContainers(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsUnsupportedToolAndSkillShapes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -273,6 +283,7 @@ func TestDecodeCreateAgentRejectsUnsupportedToolAndSkillShapes(t *testing.T) {
 }
 
 func TestDecodeCreateAgentValidatesMCPToolConfigNames(t *testing.T) {
+	t.Parallel()
 	body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
 		strings.Repeat("a", 129) + `"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 	_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
@@ -285,6 +296,7 @@ func TestDecodeCreateAgentValidatesMCPToolConfigNames(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsDuplicateMCPToolConfigNames(t *testing.T) {
+	t.Parallel()
 	body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"issues"},{"name":"issues"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 	_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body))
 	if err == nil {
@@ -296,6 +308,7 @@ func TestDecodeCreateAgentRejectsDuplicateMCPToolConfigNames(t *testing.T) {
 }
 
 func TestAgentPatchMaterializeRejectsDuplicateMCPToolConfigNames(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:       "x",
 		Model:      "anthropic/claude-opus-5-5",
@@ -312,6 +325,7 @@ func TestAgentPatchMaterializeRejectsDuplicateMCPToolConfigNames(t *testing.T) {
 }
 
 func TestDecodeCreateAgentValidatesMCPToolConfigNameUnicodeBoundaries(t *testing.T) {
+	t.Parallel()
 	exactConfigName := strings.Repeat("界", maxMCPToolConfigNameCodePoints)
 	body := `{"name":"x","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"` +
 		exactConfigName + `"}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
@@ -331,6 +345,7 @@ func TestDecodeCreateAgentValidatesMCPToolConfigNameUnicodeBoundaries(t *testing
 }
 
 func TestDecodeCreateAgentRejectsInvalidMCPToolConfigNameLowerBound(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		configJSON string
@@ -355,6 +370,7 @@ func TestDecodeCreateAgentRejectsInvalidMCPToolConfigNameLowerBound(t *testing.T
 }
 
 func TestAgentPatchMaterializeRejectsEmptyMCPToolConfigName(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	patch := decodePatchForTest(t, `{
 		"version":1,
@@ -371,6 +387,7 @@ func TestAgentPatchMaterializeRejectsEmptyMCPToolConfigName(t *testing.T) {
 }
 
 func TestValidateConfigRequiresNameAndModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		cfg  AgentConfig
@@ -398,6 +415,7 @@ func TestValidateConfigRequiresNameAndModel(t *testing.T) {
 }
 
 func TestValidateGenericLimits(t *testing.T) {
+	t.Parallel()
 	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	cases := []struct {
 		name string
@@ -435,6 +453,7 @@ func TestValidateGenericLimits(t *testing.T) {
 }
 
 func TestValidateGenericLimitsCountsUnicodeCodePoints(t *testing.T) {
+	t.Parallel()
 	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	cases := []struct {
 		name    string
@@ -482,6 +501,7 @@ func TestValidateGenericLimitsCountsUnicodeCodePoints(t *testing.T) {
 }
 
 func TestValidateGenericLimitsBoundsSystemByUTF8Bytes(t *testing.T) {
+	t.Parallel()
 	base := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	for _, test := range []struct {
 		name    string
@@ -508,6 +528,7 @@ func TestValidateGenericLimitsBoundsSystemByUTF8Bytes(t *testing.T) {
 }
 
 func TestDecodeCreateAgentValidatesMCPServerNameUnicodeBoundaries(t *testing.T) {
+	t.Parallel()
 	exactName := strings.Repeat("界", maxMCPServerNameCodePoints)
 	body := `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"` + exactName + `","url":"https://api.githubcopilot.com/mcp/"}]}`
 	if _, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(body)); err != nil {
@@ -536,6 +557,7 @@ func TestDecodeCreateAgentValidatesMCPServerNameUnicodeBoundaries(t *testing.T) 
 }
 
 func TestAgentPatchRequiresVersion(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{`{"name":"x"}`, `{"version":null}`, `{"version":"abc"}`} {
 		var patch AgentPatch
 		err := json.Unmarshal([]byte(body), &patch)
@@ -546,6 +568,7 @@ func TestAgentPatchRequiresVersion(t *testing.T) {
 }
 
 func TestAgentPatchPrevalidateRejectsUnsupportedFields(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"speed", "effort", "reasoning_effort", "callable_agents", "unknown"} {
 		patch := decodePatchForTest(t, `{"version":1,"`+field+`":1}`)
 		err := patch.Prevalidate()
@@ -559,6 +582,7 @@ func TestAgentPatchPrevalidateRejectsUnsupportedFields(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsUnsupportedNestedToolConfigFields(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		tool string
@@ -586,6 +610,7 @@ func TestDecodeCreateAgentRejectsUnsupportedNestedToolConfigFields(t *testing.T)
 }
 
 func TestDecodeCreateAgentRejectsMCPServerCredentialAndAuthFields(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"unknown", "authorization", "headers", "credential", "credentials", "vault_id"} {
 		t.Run(field, func(t *testing.T) {
 			body := `{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/","` + field + `":"secret"}]}`
@@ -604,6 +629,7 @@ func TestDecodeCreateAgentRejectsMCPServerCredentialAndAuthFields(t *testing.T) 
 }
 
 func TestDecodeCreateAgentCanonicalizesMCPServerURL(t *testing.T) {
+	t.Parallel()
 	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"https://API.GITHUBCOPILOT.COM/mcp"}]}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateAgentRequest: %v", err)
@@ -620,6 +646,7 @@ func TestDecodeCreateAgentCanonicalizesMCPServerURL(t *testing.T) {
 }
 
 func TestDecodeCreateAgentRejectsNonCatalogMCPServerURLWithoutEchoingRawInput(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		"https://not-github.example.com/mcp",
 		"https://api.githubcopilot.com/mcp/extra-secret",
@@ -642,6 +669,7 @@ func TestDecodeCreateAgentRejectsNonCatalogMCPServerURLWithoutEchoingRawInput(t 
 }
 
 func TestDecodeCreateAgentRejectsUnsafeMCPServerURLsWithoutEchoingRawInput(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		raw         string
@@ -686,6 +714,7 @@ func TestDecodeCreateAgentRejectsUnsafeMCPServerURLsWithoutEchoingRawInput(t *te
 }
 
 func TestCanonicalAgentSnapshotDoesNotPersistRejectedMCPServerCredentialFields(t *testing.T) {
+	t.Parallel()
 	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":"anthropic/claude-opus-5-5","mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateAgentRequest: %v", err)
@@ -702,6 +731,7 @@ func TestCanonicalAgentSnapshotDoesNotPersistRejectedMCPServerCredentialFields(t
 }
 
 func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:       "current",
 		Model:      "anthropic/claude-opus-5-5",
@@ -766,6 +796,7 @@ func TestAgentPatchMaterializeArrayReplacementAndClearSemantics(t *testing.T) {
 }
 
 func TestAgentPatchMaterializeRejectsNonCatalogMCPServerURL(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:       "current",
 		Model:      "anthropic/claude-opus-5-5",
@@ -791,6 +822,7 @@ func mustMarshalJSONForTest(t *testing.T, value any) []byte {
 }
 
 func TestAgentPatchMaterializePreservesOmittedFields(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:        "current",
 		Model:       "anthropic/claude-opus-5-5",
@@ -811,6 +843,7 @@ func TestAgentPatchMaterializePreservesOmittedFields(t *testing.T) {
 }
 
 func TestAgentPatchMaterializeAppliesAnthropicPatchSemantics(t *testing.T) {
+	t.Parallel()
 	current := AgentConfig{
 		Name:        "current",
 		Model:       "anthropic/claude-opus-5-5",

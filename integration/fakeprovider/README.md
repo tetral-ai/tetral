@@ -8,7 +8,7 @@ It has two parts.
 
 | Part | What it is |
 | --- | --- |
-| `src/` | the fake provider: an HTTP server on loopback that answers the Anthropic Messages, OpenAI Responses and OpenAI Chat Completions routes as a test scripted them |
+| `src/` | the fake provider: an HTTP server on loopback that answers the Anthropic Messages, OpenAI Responses and OpenAI Chat Completions routes, and the OpenAI sign-in's token route (`openai-oauth-token`, a path ending in `/oauth/token`), as a test scripted them |
 | `gateway/` | the Gateway's test bundle: the production assembly with one change, which sends each provider request to the fake provider's address |
 
 The replies' wire frames are made by [`emulate`](https://www.npmjs.com/package/emulate)
@@ -110,7 +110,8 @@ An answer is one of:
   (`input_tokens`, `output_tokens`) the stream states that usage, on the
   Messages route only;
 - `error`: a status, a message and headers, in the route's own error envelope;
-- `redirect`: a status and a `Location`.
+- `redirect`: a status and a `Location`;
+- `json`: a status and a `body`, sent as JSON; the answer of the token route.
 
 The fake provider is strict. A request that matches no expectation is
 answered 599 and recorded as a violation, and every later wait fails at once.
@@ -157,7 +158,7 @@ A test that sends many Sessions through many turns does not script each
 request. It tells the fake provider a model once:
 
 ```json
-{"seed": 7, "max_tool_rounds": 3, "rate_limit_percent": 6, "cut_percent": 6,
+{"seed": "7", "max_tool_rounds": 3, "rate_limit_percent": 6, "cut_percent": 6,
  "usage": {"input_tokens": 1200, "output_tokens": 34},
  "sessions": [{"marker": "storm-session-1", "tools": ["edit", "exec_command"],
                "credential": "the-session's-key", "sub_agents": true}]}
@@ -187,6 +188,10 @@ by the model. The model reads the request itself:
 - a turn that has had `max_tool_rounds` replies with calls since its last
   message is finished with a text, or with an object made from the schema
   where the request asks for one.
+
+The seed is a whole number written as a string of decimal digits, so a seed
+of any size reaches the model whole; a model whose seed is anything else is
+refused with a 400.
 
 What the model decides depends on the seed, the Session's marker, the thread,
 the number of messages in the request, how often that request came before and

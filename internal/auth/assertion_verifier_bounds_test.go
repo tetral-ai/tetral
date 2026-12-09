@@ -94,6 +94,7 @@ func boundsAssertUnavailable(t *testing.T, err error) {
 }
 
 func TestAssertionVerifierConcurrentRefreshSingleflight(t *testing.T) {
+	t.Parallel()
 	for _, warm := range []bool{false, true} {
 		name := "cold known key"
 		if warm {
@@ -151,6 +152,7 @@ func TestAssertionVerifierConcurrentRefreshSingleflight(t *testing.T) {
 }
 
 func TestAssertionVerifierRevisionRefreshIsolation(t *testing.T) {
+	t.Parallel()
 	oldIssuer := newControlledIssuer(t)
 	newIssuer := newControlledIssuer(t)
 	verifier, _ := boundsVerifier(t)
@@ -182,6 +184,7 @@ func TestAssertionVerifierRevisionRefreshIsolation(t *testing.T) {
 }
 
 func TestAssertionVerifierRefreshAndCacheCapacity(t *testing.T) {
+	t.Parallel()
 	issuer := newControlledIssuer(t)
 	verifier, _ := boundsVerifier(t)
 	rule := boundsDirectRule(issuer)
@@ -301,6 +304,7 @@ func TestAssertionVerifierRefreshAndCacheCapacity(t *testing.T) {
 }
 
 func TestAssertionVerifierActiveRefreshSurvivesCachePressure(t *testing.T) {
+	t.Parallel()
 	issuer := newControlledIssuer(t)
 	verifier, _ := boundsVerifier(t)
 	rule := boundsDirectRule(issuer)
@@ -361,6 +365,7 @@ func TestAssertionVerifierActiveRefreshSurvivesCachePressure(t *testing.T) {
 }
 
 func TestAssertionVerifierFailedRefreshCooldown(t *testing.T) {
+	t.Parallel()
 	for _, expired := range []bool{false, true} {
 		for _, unavailable := range []bool{false, true} {
 			name := fmt.Sprintf("expired=%t/unavailable=%t", expired, unavailable)
@@ -461,6 +466,7 @@ func boundsJoinLiveCaller(t *testing.T, verifier *AssertionVerifier, rule Federa
 // never discards keys that already loaded. Live failures keep their cooldown in
 // TestAssertionVerifierFailedRefreshCooldown.
 func TestAssertionVerifierCallerCancellationDoesNotRecordIssuerFailure(t *testing.T) {
+	t.Parallel()
 	for _, deadline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("joined caller retries/deadline=%t", deadline), func(t *testing.T) {
 			issuer := newControlledIssuer(t)
@@ -556,6 +562,7 @@ func TestAssertionVerifierCallerCancellationDoesNotRecordIssuerFailure(t *testin
 }
 
 func TestAssertionVerifierRecordedValidityOutageBoundary(t *testing.T) {
+	t.Parallel()
 	for _, ttl := range []time.Duration{0, time.Second - time.Nanosecond, 10*time.Minute + time.Nanosecond} {
 		verifier, err := NewConfiguredAssertionVerifier(context.Background(), AssertionVerifierConfig{KeyCacheTTL: ttl})
 		var invalid *ValidationError
@@ -617,6 +624,7 @@ func TestAssertionVerifierRecordedValidityOutageBoundary(t *testing.T) {
 }
 
 func TestAssertionVerifierSameRevisionKeyRetirement(t *testing.T) {
+	t.Parallel()
 	issuer := newControlledIssuer(t)
 	newSigner := newControlledIssuer(t)
 	verifier, clock := boundsVerifier(t)

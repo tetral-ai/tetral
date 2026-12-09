@@ -7,6 +7,7 @@ import (
 )
 
 func TestSDKCompatibilityAgentUpdateMetadataNullClearsAllMetadata(t *testing.T) {
+	t.Parallel()
 	var patch AgentPatch
 	if err := json.Unmarshal([]byte(`{"version":1,"metadata":null}`), &patch); err != nil {
 		t.Fatalf("Unmarshal AgentPatch: %v", err)
@@ -30,6 +31,7 @@ func TestSDKCompatibilityAgentUpdateMetadataNullClearsAllMetadata(t *testing.T) 
 }
 
 func TestAnAgentHoldsAtMostOneTetralToolset(t *testing.T) {
+	t.Parallel()
 	_, err := DecodeCreateAgentRequest([]byte(`{"name":"agent","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"},{"type":"tetral_agent_toolset"}]}`))
 	assertAgentValidationMessage(t, err, "tools[1] is a second tetral_agent_toolset entry; at most one is allowed")
 }
@@ -43,6 +45,7 @@ func assertAgentValidationMessage(t *testing.T, err error, want string) {
 }
 
 func TestAResponseResolvesEachToolsetSettingAndAddsNoEntry(t *testing.T) {
+	t.Parallel()
 	canonical := RawArray{
 		json.RawMessage(`{"type":"tetral_agent_toolset","configs":[{"name":"edit","enabled":false}]}`),
 		json.RawMessage(`{"type":"mcp_toolset","mcp_server_name":"github","default_config":{"enabled":false},"configs":[{"name":"github_search","permission_policy":{"type":"always_allow"}}]}`),

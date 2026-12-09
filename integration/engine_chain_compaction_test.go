@@ -164,6 +164,7 @@ func TestAConversationLongerThanTheSmallestWindowIsSummarizedFromAShortenedTrans
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "small", "model": modelOf(anthropicModel, 32_000), "tools": underAuto}))
+	stream := c.follow(v.key, session)
 	part := func(turn int) string {
 		return fmt.Sprintf("part %d ", turn) + strings.Repeat("w", 40_000) + fmt.Sprintf(" end %d", turn)
 	}
@@ -225,6 +226,9 @@ func TestAConversationLongerThanTheSmallestWindowIsSummarizedFromAShortenedTrans
 	events := c.sessionEvents(v.key, session)
 	if got := compactedEventsOf(t, events); got != 1 {
 		t.Fatalf("the Session's events show %d compactions; want 1", got)
+	}
+	if got := stream.await(compactedEvent, 1); len(got) != 1 {
+		t.Fatalf("the Session stream gave %d compactions; want 1", len(got))
 	}
 	for _, line := range transcript(events) {
 		if strings.HasPrefix(line, "session.error") || strings.Contains(line, "Keep the parts.") {

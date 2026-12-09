@@ -111,7 +111,8 @@ next run handles it again:
   end not executed, and its running background commands become
   `unknown_outcome` with one task notification each;
 - a timed-out claim returns to `pending` through `hubflow.ReturnTimedOutClaim`,
-  which retires the claim's instance and revokes its credential;
+  which revokes the claim's credential and ends the connection under it;
+  the claim's instance stays registered and reads unused;
 - an overdue pending request expires through `computer.Expire`, which ends
   the calls waiting on it not executed.
 

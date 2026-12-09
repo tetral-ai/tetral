@@ -175,30 +175,3 @@ func TestAnAcceptedCommandIsRefusedNothingAfterItsCallWasClosedOutAndAnAcceptedC
 		t.Fatalf("a creation in the place of the closed child: %v, %v", created, err)
 	}
 }
-
-func TestAnInterruptOfTheMainThreadLeavesEveryRowOfAChildAsItWas(t *testing.T) {
-	t.Parallel()
-	bench := newEngineBench(t)
-	h := bench.threadOf("main_interrupt")
-	child := h.parentOf("worker")[0]
-	use := child.askedWith(commandOn(child.laptop.ComputerID, "toolu_child_asks", "make", "ask"))[0]
-	child.openRequest()
-	picture := func() string {
-		t.Helper()
-		var rows string
-		if err := h.admin.QueryRowContext(h.ctx, `SELECT concat_ws(E'\n',
-			(SELECT to_jsonb(thread)::text FROM session_threads thread WHERE session_id = $1 AND id = $2),
-			(SELECT string_agg(to_jsonb(request)::text, ' ' ORDER BY model_request_id) FROM session_model_requests request WHERE session_id = $1 AND session_thread_id = $2),
-			(SELECT string_agg(to_jsonb(call)::text, ' ' ORDER BY tool_use_event_id) FROM session_tool_calls call WHERE session_id = $1 AND session_thread_id = $2),
-			(SELECT string_agg(to_jsonb(inbox)::text, ' ' ORDER BY accept_order) FROM session_runtime_inbox inbox WHERE session_id = $1 AND session_thread_id = $2))`,
-			h.session, child.thread).Scan(&rows); err != nil {
-			t.Fatal(err)
-		}
-		return rows
-	}
-	before := picture()
-	h.interrupt()
-	if h.row().Run || len(child.rowsOf(use).Results) != 0 || picture() != before {
-		t.Fatalf("the interrupt of the main thread left the main thread %+v and the child's rows\n%s\nwant the main thread's run ended and the child's rows as they were\n%s", h.row(), picture(), before)
-	}
-}

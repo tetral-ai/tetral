@@ -106,6 +106,7 @@ func (f *hubFixture) openOnline() (*enginetest.CLI, *testStream) {
 }
 
 func TestResumeOnAnotherReplicaResendsEachUnreportedInstructionOnce(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	b := f.addReplica(secondReplica)
 	cli, stream := f.openOnline()
@@ -178,6 +179,7 @@ func TestResumeOnAnotherReplicaResendsEachUnreportedInstructionOnce(t *testing.T
 }
 
 func TestLateResumeHeartbeatRenewsBeyondTheEarlierGrant(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	b := f.addReplica(secondReplica)
 	cli, stream := f.openOnline()
@@ -202,6 +204,7 @@ func TestLateResumeHeartbeatRenewsBeyondTheEarlierGrant(t *testing.T) {
 }
 
 func TestStartsWithoutTheLiveConnectionReplaceNothing(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	resume := true
@@ -244,6 +247,7 @@ func TestStartsWithoutTheLiveConnectionReplaceNothing(t *testing.T) {
 }
 
 func TestResumeFalseWaitsForTheRemainingLease(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	before := f.connectionRow(stream.connectionID)
@@ -273,6 +277,7 @@ func TestResumeFalseWaitsForTheRemainingLease(t *testing.T) {
 }
 
 func TestRetryAfterIsTheLeaseLeftInMillisecondsRoundedUp(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		left time.Duration
@@ -290,6 +295,7 @@ func TestRetryAfterIsTheLeaseLeftInMillisecondsRoundedUp(t *testing.T) {
 }
 
 func TestStreamEndsAtItsMaximumAgeAndTheConnectionResumes(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour, withStreamMaxAge(10*time.Minute))
 	cli, stream := f.openOnline()
 	f.clock.waitTimers(t, 1)
@@ -316,6 +322,7 @@ func TestStreamEndsAtItsMaximumAgeAndTheConnectionResumes(t *testing.T) {
 }
 
 func TestEveryStreamOfAStoppingReplicaGetsItsDisconnect(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	const count = 12
 	var streams []*testStream
@@ -359,6 +366,7 @@ func TestEveryStreamOfAStoppingReplicaGetsItsDisconnect(t *testing.T) {
 }
 
 func TestNoticesReachOnlyTheReplicaHoldingTheStream(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	b := f.addReplica(secondReplica)
 	cli, stream := f.openOnline()
@@ -382,6 +390,7 @@ func TestNoticesReachOnlyTheReplicaHoldingTheStream(t *testing.T) {
 }
 
 func TestStreamsHeldBeforeTheFirstListenAreWokenOnceItIsInPlace(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	streams := NewStreams(f.client, "computer-hub-test-early", DefaultStreamMaxAge, newManualClock(), f.logger, newHubMetrics())
 	held := streams.hold(f.ws, "conn_early", 1)
@@ -406,6 +415,7 @@ func TestStreamsHeldBeforeTheFirstListenAreWokenOnceItIsInPlace(t *testing.T) {
 }
 
 func TestSixtyFourInstructionsGoOutBeforeTheFirstSessionReport(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	sessions := map[string]bool{}
@@ -440,6 +450,7 @@ func TestSixtyFourInstructionsGoOutBeforeTheFirstSessionReport(t *testing.T) {
 }
 
 func TestRevocationAndInstructionWritesNeverInterleave(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	revoke := func(cli *enginetest.CLI) chan int {
 		done := make(chan int, 1)
@@ -509,6 +520,7 @@ func TestRevocationAndInstructionWritesNeverInterleave(t *testing.T) {
 }
 
 func TestWritersCommitWhileAPassTakesItsLocks(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	b := f.addReplica(secondReplica)
 	request := func(method, path string) func() <-chan int {
@@ -594,6 +606,7 @@ func TestWritersCommitWhileAPassTakesItsLocks(t *testing.T) {
 }
 
 func TestFailedPassesWaitLongerUntilAPassCommits(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 
 	const passLock = "FROM instances WHERE workspace_id=$1 AND id=$2 FOR SHARE"
@@ -641,6 +654,7 @@ func TestFailedPassesWaitLongerUntilAPassCommits(t *testing.T) {
 }
 
 func TestAPassHeldPastItsDeadlineFailsAndRetries(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	f.clock.waitTimers(t, 2)
@@ -684,6 +698,7 @@ func TestAPassHeldPastItsDeadlineFailsAndRetries(t *testing.T) {
 }
 
 func TestFirstWriteIsRecordedWithoutAResendWhenItsRecordingPassFails(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name   string
 		commit bool
@@ -845,6 +860,7 @@ func TestResentInstructionKeepsItsTraceAndMakesOneDeliverSpan(t *testing.T) {
 }
 
 func TestInstructionWithoutAStreamCountsAsQueued(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	_, stream := f.openOnline()
 	oldest := f.issueInstruction(f.ctx, stream.connectionID, "sess_written")

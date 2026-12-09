@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -26,7 +27,7 @@ func (s observedPutStore) Put(ctx context.Context, key string, r io.Reader, size
 func TestContentReservationSurvivesFailureAfterBytesAreStored(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
-	fake := blob.NewFakeBlobStore()
+	fake := blobtest.NewFakeBlobStore()
 	var observedKey string
 	failure := errors.New("failed after writing object")
 	store := observedPutStore{BlobStore: fake, put: func(ctx context.Context, key string, r io.Reader, size int64) error {

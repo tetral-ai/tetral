@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 func failedRequest() []string {
@@ -119,7 +117,6 @@ func TestAModelRequestThatFailsPastItsRetriesEndsTheTurnWithAnErrorAndTheNextMes
 func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfterOneAttemptAndTheNextMessageIsAnswered(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withModel()
 	key := c.createWorkspace("first")

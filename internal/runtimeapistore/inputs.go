@@ -182,7 +182,7 @@ func (s *PostgreSQLStore) CommitInputs(ctx context.Context, request *agentcontro
 	whole := &agentcontrollerv1.CommitInputsResponse{Outcome: &agentcontrollerv1.CommitInputsResponse_Committed{
 		Committed: committed,
 	}}
-	if proto.Size(whole) <= loadAnswerLimitBytes {
+	if proto.Size(whole) <= s.loadAnswerLimitBytes {
 		return whole, nil
 	}
 	continuation, err := s.commitReceiptContinuation(request.GetScope(), key, inputKind, 0)

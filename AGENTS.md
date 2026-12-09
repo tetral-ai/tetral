@@ -44,8 +44,11 @@ is restated here.
 Two products, each verified by its own commands; `docs/testing.md` holds the
 test layers and what each command runs and needs. A change under `cli/` runs
 the CLI's command only; a change under `protocol/` runs both; any other change
-runs Engine's. The repository holds no CI workflow at present: the commands
-are run by hand.
+runs Engine's. Before a push, run the check of
+[Before a push](docs/testing.md#before-a-push), which coding agents reach as
+the `verify` skill; on GitHub, `.github/workflows/engine-pr.yml`,
+`cli-pr.yml` and `nightly-chaos.yml` run the commands again
+([CI](docs/testing.md#ci)).
 
 - Engine: `make build`, `make lint`, `make test`, and the whole-system tests
   as [integration/README.md](integration/README.md) gives them.
@@ -63,7 +66,10 @@ connection tests of `integration/` start their containers in Docker.
 
 Go (the root module, run from the repository root; the CLI's reference control
 server is a module of its own, see `cli/README.md`): `make build` / `make test` /
-`make lint` / `make vulncheck`; `make run-<workload>` boots one workload
+`make lint` / `make vulncheck`, each stack's part of the last three as
+`make test-go`, `make lint-runtime` and the like, `make test-db` for the tests
+that need a database, and `make integration-test` for the whole-system tests
+and the gate of the API file; `make run-<workload>` boots one workload
 locally. `make test` needs no Docker, PostgreSQL or MinIO: it runs the Go
 packages whose tests need none of them, `integration/static` among them, the Runtime's
 `cargo nextest run --locked`, the script host's (after the builder has put
@@ -115,8 +121,9 @@ understands are not. Before opening a PR, run the self-check in
 [CONTRIBUTING.md](CONTRIBUTING.md) and paste the filled answer sheet into the
 PR description — the PR template carries its headings. A PR without the sheet
 gets the short review path. Coding agents reach the same procedure as a
-`pr-selfcheck` skill (`.agents/skills/` for Codex, `.claude/skills/` for
-Claude Code); both point at the same text.
+`pr-selfcheck` skill, and the check before a push as a `verify` skill
+(`.agents/skills/` for Codex, `.claude/skills/` for Claude Code); each pair
+points at the same text.
 
 - Commits: [Conventional Commits](https://www.conventionalcommits.org/),
   `<type>(<scope>): <description>`, with the types `feat`, `fix`, `test`,

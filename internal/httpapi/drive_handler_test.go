@@ -21,6 +21,7 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/httpapi"
@@ -65,7 +66,7 @@ func (a *driveAPI) streamed(method, path string, body io.Reader, contentType str
 
 func newDriveAPI(t *testing.T, budgetBytesPerMinute int64, options ...httpapi.DriveHandlerOption) *driveAPI {
 	t.Helper()
-	return newDriveAPIWithStore(t, budgetBytesPerMinute, blob.NewFakeBlobStore(), t.TempDir(), options...)
+	return newDriveAPIWithStore(t, budgetBytesPerMinute, blobtest.NewFakeBlobStore(), t.TempDir(), options...)
 }
 
 func newDriveAPIWithStore(t *testing.T, budgetBytesPerMinute int64, store blob.BlobStore, dataDir string, options ...httpapi.DriveHandlerOption) *driveAPI {
@@ -214,6 +215,7 @@ func digest(content string) string {
 }
 
 func TestDriveRoutes(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 
 	t.Run("drives", func(t *testing.T) {
@@ -723,6 +725,7 @@ func TestDriveRoutes(t *testing.T) {
 // A file part over the per-file limit, in a body under the route cap, on a
 // full budget of its own.
 func TestDriveUploadOverThePerFileLimit(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	reader, writer := io.Pipe()
 	form := multipart.NewWriter(writer)
@@ -750,6 +753,7 @@ func (zeros) Read(p []byte) (int, error) {
 // refills, and an upload refused for its precondition has spent the budget
 // as one that was stored.
 func TestDriveUploadBudgetRefusal(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.MinUploadCount)
 	now := time.Now()
 	api.budget.WithClock(func() time.Time { return now })
@@ -770,6 +774,7 @@ func TestDriveUploadBudgetRefusal(t *testing.T) {
 // every read, and a file rewritten 12 times keeps 10 old versions while all
 // its change records stay listed.
 func TestDriveRetentionThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 
 	t.Run("a file rewritten 12 times", func(t *testing.T) {

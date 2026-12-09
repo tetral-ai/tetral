@@ -7,6 +7,7 @@ import (
 )
 
 func TestPoolConfigFromEnvAppliesValidatedDefaultsAndOverrides(t *testing.T) {
+	t.Parallel()
 	defaults, err := PoolConfigFromEnv(func(string) string { return "" })
 	if err != nil {
 		t.Fatalf("PoolConfigFromEnv defaults: %v", err)
@@ -40,6 +41,7 @@ func TestPoolConfigFromEnvAppliesValidatedDefaultsAndOverrides(t *testing.T) {
 }
 
 func TestPoolConfigFromEnvRejectsNonPositiveAndInconsistentValues(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name  string
 		key   string
@@ -67,6 +69,7 @@ func TestPoolConfigFromEnvRejectsNonPositiveAndInconsistentValues(t *testing.T) 
 }
 
 func TestStatementTimeoutMillisecondsRoundsPositiveDurationsUpToPostgreSQLGranularity(t *testing.T) {
+	t.Parallel()
 	if got := statementTimeoutMilliseconds(time.Nanosecond); got != 1 {
 		t.Fatalf("statement timeout milliseconds = %d; want positive sub-millisecond duration rounded to 1", got)
 	}
@@ -103,6 +106,7 @@ func TestOpenPlainDSNAppliesPoolBoundsAndStatementTimeout(t *testing.T) {
 }
 
 func TestApplyPoolConfigSetsEveryBound(t *testing.T) {
+	t.Parallel()
 	target := &recordingPoolConfigurator{}
 	applyPoolConfig(target, PoolConfig{
 		MaxOpenConns:    7,

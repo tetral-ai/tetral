@@ -18,6 +18,7 @@ import (
 )
 
 func TestMigrationLogsObserveRollbackAndRetryWithTheDriverErrorAsCause(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	_, err := db.Exec(`CREATE SCHEMA schema_fault; CREATE FUNCTION schema_fault.reject_migration() RETURNS event_trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -75,6 +76,7 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 }
 
 func TestMigrationCommitAcknowledgementLossLogsUnknown(t *testing.T) {
+	t.Parallel()
 	admin := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	config, err := pgx.ParseConfig(storagetest.AdminDatabaseURL(t, admin))
 	if err != nil {

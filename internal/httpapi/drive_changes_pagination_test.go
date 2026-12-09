@@ -12,6 +12,7 @@ import (
 )
 
 func TestDriveChangesTraverseCommitPositions(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	ctx := context.Background()

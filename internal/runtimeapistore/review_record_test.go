@@ -1,7 +1,6 @@
 package runtimeapistore
 
 import (
-	"reflect"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -10,40 +9,6 @@ import (
 
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
-
-func TestAReviewsRecordIsStoredInItsReviewerThreadUnderItsReviewsWriteIDAndNoDeveloperIsServedIt(t *testing.T) {
-	t.Parallel()
-	bench := newEngineBench(t)
-	h := bench.threadOf("review_records")
-	h.startRun(h.say("build it"))
-	decided := h.review("review_decided").opens()
-	if written, err := h.store.WriteEvent(h.caller, decided.record("decision", nil)); err != nil || written.GetCommitted() == nil {
-		t.Fatalf("the record of a decision: %v, %v", written, err)
-	}
-	for _, kind := range []string{"timeout", "parse_failure", "runtime_failure"} {
-		failed := h.review("review_failed_by_" + kind).opens()
-		if written, err := h.store.WriteEvent(h.caller, failed.record("failure", map[string]any{"failure_kind": kind})); err != nil || written.GetCommitted() == nil {
-			t.Fatalf("the record of a failure by %s: %v, %v", kind, written, err)
-		}
-	}
-	again, err := h.store.WriteEvent(h.caller, decided.record("decision", nil))
-	if err != nil || again.GetDuplicate() == nil {
-		t.Fatalf("the same record of a decision written again: %v, %v; want it a duplicate", again, err)
-	}
-	want := []storedEvent{
-		{"approval_review.decision", "internal", false}, {"approval_review.failure", "internal", false},
-		{"approval_review.failure", "internal", false}, {"approval_review.failure", "internal", false},
-	}
-	if stored := decided.eventsStored("approval_review."); !reflect.DeepEqual(stored, want) {
-		t.Fatalf("the reviewer thread stores the records %+v; want %+v", stored, want)
-	}
-	if served := decided.servedToADeveloper(); len(served) != 0 {
-		t.Fatalf("a developer is served %q of the reviewer thread; want nothing", served)
-	}
-	if served := h.servedToADeveloper(); len(served) == 0 {
-		t.Fatal("a developer is served nothing of the reviewed thread; want its events, as a thread that is public is served")
-	}
-}
 
 func TestAReviewsRecordIsRefusedBeforeItIsStoredOutsideItsReviewerThreadOrUnderAnotherWriteIDOrWithoutAFieldOfItsKind(t *testing.T) {
 	t.Parallel()

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,7 +11,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-func NewRouter(sessionHandler *SessionHandler, apiKey string, options ...RouterOption) http.Handler {
+func NewRouter(sessionHandler *SessionHandler, options ...RouterOption) http.Handler {
 	router := chi.NewRouter()
 
 	opts := &routerOptions{}
@@ -25,29 +24,7 @@ func NewRouter(sessionHandler *SessionHandler, apiKey string, options ...RouterO
 	router.Use(RequestLogMiddleware(opts.logger, WithRequestLogMetrics(opts.requestMetrics), WithLongRoutes(driveLongRoutes...)))
 	router.Use(recoveryMiddleware(opts.logger))
 
-	registerRoutes(router, sessionHandler, resolveAuthenticator(apiKey, opts), opts)
-
-	return router
-}
-
-func NewRouterWithPanicHandler(sessionHandler *SessionHandler, apiKey string, options ...RouterOption) http.Handler {
-	router := chi.NewRouter()
-
-	opts := &routerOptions{}
-	for _, o := range options {
-		o(opts)
-	}
-	applyRouterOptionDefaults(opts)
-
-	router.Use(RequestIDMiddleware)
-	router.Use(RequestLogMiddleware(opts.logger, WithRequestLogMetrics(opts.requestMetrics), WithLongRoutes(driveLongRoutes...)))
-	router.Use(recoveryMiddleware(opts.logger))
-
-	registerRoutes(router, sessionHandler, resolveAuthenticator(apiKey, opts), opts)
-
-	router.Get("/__test_panic", func(_ http.ResponseWriter, _ *http.Request) {
-		panic("test panic")
-	})
+	registerRoutes(router, sessionHandler, opts)
 
 	return router
 }
@@ -60,7 +37,6 @@ type routerOptions struct {
 	driveHandler        *DriveHandler
 	sessionEventHandler *SessionEventHandler
 	sessionEventList    SessionEventListHandler
-	authenticator       auth.Authenticator
 	admission           auth.Admitter
 	logger              *slog.Logger
 	requestMetrics      RequestMetricsRecorder
@@ -91,10 +67,6 @@ func WithSessionEventListHandler(h SessionEventListHandler) RouterOption {
 	return func(o *routerOptions) { o.sessionEventList = h }
 }
 
-func WithAuthenticator(a auth.Authenticator) RouterOption {
-	return func(o *routerOptions) { o.authenticator = a }
-}
-
 func WithAdmission(a auth.Admitter) RouterOption {
 	return func(o *routerOptions) { o.admission = a }
 }
@@ -113,109 +85,68 @@ func applyRouterOptionDefaults(opts *routerOptions) {
 	}
 }
 
-func resolveAuthenticator(_ string, opts *routerOptions) auth.Authenticator {
-	if opts.authenticator != nil {
-		return opts.authenticator
-	}
-	return auth.AuthenticatorFunc(func(_ context.Context, _ string) (auth.Principal, error) {
-		return auth.Principal{}, &auth.AuthenticationError{Message: "authentication unavailable"}
-	})
-}
-
-func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authenticator auth.Authenticator, opts *routerOptions) {
-	router.Get("/health", healthHandler)
-
+func registerRoutes(router chi.Router, sessionHandler *SessionHandler, opts *routerOptions) {
 	router.Route("/v1", func(r chi.Router) {
-		if opts.admission != nil {
-			r.Use(auth.AdmissionMiddleware(opts.admission, auth.RequestCredentials, WriteError))
-		} else {
-			r.Use(authMiddleware(authenticator, opts.logger))
-		}
+		r.Use(auth.AdmissionMiddleware(opts.admission, auth.RequestCredentials, WriteError))
 
-		registerPublicRoute(r, http.MethodPost, "/sessions", sessionHandler.createSession, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/sessions", sessionHandler.listSessions, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}", sessionHandler.getSession, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}", sessionHandler.updateSession, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}", sessionHandler.deleteSession, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/archive", sessionHandler.archiveSession, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/threads", sessionHandler.listThreads, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/threads/{thread_id}", sessionHandler.getThread, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/threads/{thread_id}/archive", sessionHandler.archiveThread, sessionHandler, opts, false)
+		registerPublicRoute(r, http.MethodPost, "/sessions", sessionHandler.createSession, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodGet, "/sessions", sessionHandler.listSessions, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}", sessionHandler.getSession, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}", sessionHandler.updateSession, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}", sessionHandler.deleteSession, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/archive", sessionHandler.archiveSession, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/threads", sessionHandler.listThreads, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/threads/{thread_id}", sessionHandler.getThread, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/threads/{thread_id}/archive", sessionHandler.archiveThread, sessionHandler, opts)
 		if opts.sessionEventHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/events", opts.sessionEventHandler.appendClientEvents, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/events", stubHandler, sessionHandler, opts, true)
+			registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/events", opts.sessionEventHandler.appendClientEvents, sessionHandler, opts)
 		}
 		if opts.sessionEventList != nil {
-			registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/events", opts.sessionEventList.ServeSessionEvents, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/threads/{thread_id}/events", opts.sessionEventList.ServeThreadEvents, sessionHandler, opts, false)
+			registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/events", opts.sessionEventList.ServeSessionEvents, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/threads/{thread_id}/events", opts.sessionEventList.ServeThreadEvents, sessionHandler, opts)
 		}
 
-		registerPublicRoute(r, http.MethodGet, "/models", listModels, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/models/*", retrieveModel, sessionHandler, opts, false)
+		registerPublicRoute(r, http.MethodGet, "/models", listModels, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodGet, "/models/*", retrieveModel, sessionHandler, opts)
 
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/computers", sessionHandler.addComputer, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/computers/{computer_id}", sessionHandler.getComputer, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}/computers/{computer_id}", sessionHandler.removeComputer, sessionHandler, opts, false)
+		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/computers", sessionHandler.addComputer, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodGet, "/sessions/{session_id}/computers/{computer_id}", sessionHandler.getComputer, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}/computers/{computer_id}", sessionHandler.removeComputer, sessionHandler, opts)
 
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/drives", sessionHandler.addDrive, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/drives/{drive_id}", sessionHandler.updateDrive, sessionHandler, opts, false)
-		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}/drives/{drive_id}", sessionHandler.removeDrive, sessionHandler, opts, false)
+		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/drives", sessionHandler.addDrive, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodPost, "/sessions/{session_id}/drives/{drive_id}", sessionHandler.updateDrive, sessionHandler, opts)
+		registerPublicRoute(r, http.MethodDelete, "/sessions/{session_id}/drives/{drive_id}", sessionHandler.removeDrive, sessionHandler, opts)
 
 		if opts.agentHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/agents", opts.agentHandler.createAgent, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/agents", opts.agentHandler.listAgents, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}", opts.agentHandler.getAgent, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}", opts.agentHandler.updateAgent, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}/archive", opts.agentHandler.archiveAgent, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}/versions", opts.agentHandler.listAgentVersions, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/agents", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/agents", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}/archive", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}/versions", stubHandler, sessionHandler, opts, true)
+			registerPublicRoute(r, http.MethodPost, "/agents", opts.agentHandler.createAgent, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/agents", opts.agentHandler.listAgents, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}", opts.agentHandler.getAgent, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}", opts.agentHandler.updateAgent, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodPost, "/agents/{agent_id}/archive", opts.agentHandler.archiveAgent, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/agents/{agent_id}/versions", opts.agentHandler.listAgentVersions, sessionHandler, opts)
 		}
 
 		if opts.vaultHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/vaults", opts.vaultHandler.createVault, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/vaults", opts.vaultHandler.listVaults, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}", opts.vaultHandler.getVault, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}", opts.vaultHandler.updateVault, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/vaults/{vault_id}", opts.vaultHandler.deleteVault, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/vaults", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/vaults", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/vaults/{vault_id}", stubHandler, sessionHandler, opts, true)
+			registerPublicRoute(r, http.MethodPost, "/vaults", opts.vaultHandler.createVault, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/vaults", opts.vaultHandler.listVaults, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}", opts.vaultHandler.getVault, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}", opts.vaultHandler.updateVault, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodDelete, "/vaults/{vault_id}", opts.vaultHandler.deleteVault, sessionHandler, opts)
 		}
 		if opts.vaultHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/archive", opts.vaultHandler.archiveVault, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/archive", stubHandler, sessionHandler, opts, true)
+			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/archive", opts.vaultHandler.archiveVault, sessionHandler, opts)
 		}
 
 		if opts.vaultHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials", opts.vaultHandler.createCredential, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}/credentials", opts.vaultHandler.listCredentials, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}/credentials/{credential_id}", opts.vaultHandler.getCredential, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}", opts.vaultHandler.updateCredential, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/mcp_oauth_validate", opts.vaultHandler.validateMCPOAuthCredential, sessionHandler, opts, false)
-			registerPublicRoute(r, http.MethodDelete, "/vaults/{vault_id}/credentials/{credential_id}", opts.vaultHandler.deleteCredential, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}/credentials", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}/credentials/{credential_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/mcp_oauth_validate", stubHandler, sessionHandler, opts, true)
-			registerPublicRoute(r, http.MethodDelete, "/vaults/{vault_id}/credentials/{credential_id}", stubHandler, sessionHandler, opts, true)
+			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials", opts.vaultHandler.createCredential, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}/credentials", opts.vaultHandler.listCredentials, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodGet, "/vaults/{vault_id}/credentials/{credential_id}", opts.vaultHandler.getCredential, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}", opts.vaultHandler.updateCredential, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/mcp_oauth_validate", opts.vaultHandler.validateMCPOAuthCredential, sessionHandler, opts)
+			registerPublicRoute(r, http.MethodDelete, "/vaults/{vault_id}/credentials/{credential_id}", opts.vaultHandler.deleteCredential, sessionHandler, opts)
 		}
 		if opts.vaultHandler != nil {
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/archive", opts.vaultHandler.archiveCredential, sessionHandler, opts, false)
-		} else {
-			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/archive", stubHandler, sessionHandler, opts, true)
+			registerPublicRoute(r, http.MethodPost, "/vaults/{vault_id}/credentials/{credential_id}/archive", opts.vaultHandler.archiveCredential, sessionHandler, opts)
 		}
 
 		if opts.driveHandler != nil {
@@ -236,27 +167,27 @@ var driveLongRoutes = []string{
 }
 
 func registerDriveRoutes(r chi.Router, h *DriveHandler, sessionHandler *SessionHandler, opts *routerOptions) {
-	registerPublicRoute(r, http.MethodPost, "/drives", h.createDrive, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives", h.listDrives, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/usage", h.getUsage, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}", h.getDrive, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}", h.updateDrive, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}", h.deleteDrive, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/files", h.uploadFile, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/files", h.listFiles, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/files/content", h.downloadFile, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}/files", h.deleteFile, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/files/versions", h.listVersions, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/versions/{version_id}", h.getVersion, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/versions/{version_id}/content", h.getVersionContent, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/versions/{version_id}/redact", h.redactVersion, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/changes", h.listChanges, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/changes/stream", h.streamChanges, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/restore", h.restore, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/skills", h.uploadSkill, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/skills", h.listSkills, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/skills/{name}", h.getSkill, sessionHandler, opts, false)
-	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}/skills/{name}", h.deleteSkill, sessionHandler, opts, false)
+	registerPublicRoute(r, http.MethodPost, "/drives", h.createDrive, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives", h.listDrives, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/usage", h.getUsage, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}", h.getDrive, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}", h.updateDrive, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}", h.deleteDrive, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/files", h.uploadFile, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/files", h.listFiles, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/files/content", h.downloadFile, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}/files", h.deleteFile, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/files/versions", h.listVersions, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/versions/{version_id}", h.getVersion, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/versions/{version_id}/content", h.getVersionContent, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/versions/{version_id}/redact", h.redactVersion, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/changes", h.listChanges, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/changes/stream", h.streamChanges, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/restore", h.restore, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodPost, "/drives/{drive_id}/skills", h.uploadSkill, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/skills", h.listSkills, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/skills/{name}", h.getSkill, sessionHandler, opts)
+	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}/skills/{name}", h.deleteSkill, sessionHandler, opts)
 }
 
 func unsupportedV1SurfaceHandler(w http.ResponseWriter, r *http.Request) {

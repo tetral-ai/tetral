@@ -10,6 +10,7 @@ import (
 )
 
 func TestEveryModelEnumOfTheFileIsTheLineup(t *testing.T) {
+	t.Parallel()
 	data, err := api.Files.ReadFile(api.File)
 	if err != nil {
 		t.Fatal(err)

@@ -319,13 +319,22 @@ Invariants a replacement must preserve:
 
 `crates/testkit/tests/tool_call_mixes.rs` runs seeded mixes of calls,
 answers, ends, faults, interrupts, config changes and restarts against these
-invariants on a paused clock. `TETRAL_CHAOS_SEED` sets the seed,
+invariants on a paused clock. It keeps the calls the model makes apart from
+what the Runtime stores: each call of a reply the model finished holds one
+declaration and one result before the model is asked again and when the
+thread rests, unless an interrupt or a cold load came first, and a call to a
+computer the session lacked when the call was judged, by an enabled tool, is
+refused as `Unknown computer_id <id>: it is not one of this session's
+computers.` and reaches no machine. `TETRAL_CHAOS_SEED` sets the seed,
 `TETRAL_TOOL_MIX_GROUPS` the number of mixes and `TETRAL_TOOL_MIX_GROUP`
-replays one; a failure prints all three. Each run writes the states it
-reached to `target/tmp/tool-call-mix-cells.json`.
+replays one; a failure prints all three. Without `TETRAL_CHAOS_SEED` it runs
+its two own seeds, the second of which once found a call whose computer a
+configuration change removed while its review waited, and the cells to reach
+are counted over both, that call's cell among them. Each run writes the
+states it reached to `target/tmp/tool-call-mix-cells.json`.
 
-Three more seeded tests on a paused clock take the same seed and fail when a
-state they must reach was reached by no mix:
+Three more seeded tests on a paused clock take the same seed and, on their
+own seed, fail when a state they must reach was reached by no mix:
 
 | Test | What it mixes | Its variables | Its report |
 | --- | --- | --- | --- |
@@ -346,9 +355,29 @@ as a run may is asked no further review; a review that failed, passed its deadli
 what the trunk kept as it was; a review that was ended or whose record alone
 was written counts nothing; no call of a thread is at a computer while its
 review is asked; a review is given the messages that a read of what is stored
-would list at that moment; at rest nothing is open; a thread that left memory starts
+would list at that moment; at rest nothing is open, and rest is judged only after the
+Runtime has heard the answer of each cleanup of a trunk's command (an answer given to
+an attempt the Runtime had already dropped is not heard, and the mix waits for the
+Runtime to ask again); a thread that left memory starts
 its next review with nothing kept. Its report lists each state and event it
 reached, each one it can never reach with the reason, and the seed.
+
+`crates/testkit/tests/summary_states.rs` takes a thread's summary through
+400,000 seeded events and fails when one leaves the table
+`crates/testkit/testdata/compaction.states.json` or, on its own seed, a
+transition of the table is reached by none. It writes the seed and how often each transition was
+reached to `target/tmp/summary-state-transitions.json`.
+
+Each of these five tests runs its own seeds, the same in every run, when
+`TETRAL_CHAOS_SEED` is not set, and only the seed it holds when it is. Every
+run holds each group to every rule. Only a run of all the groups on the
+test's own seeds judges what was reached: whether one seed reaches a state is
+a matter of its dice, and the own seeds, which each pull request runs, prove
+every state. Each report says whether it was judged (`coverage_judged`). The
+reply mix gives its first six groups the replies of as many blocks as a
+request may hold, of those that then end the thread and of one block more,
+each behind a held store and behind an awaited review, so every run of six
+groups or more makes all six.
 
 ### Sub-agent host
 

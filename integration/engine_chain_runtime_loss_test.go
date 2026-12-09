@@ -126,10 +126,12 @@ func (c *engineChain) scopeOf(session string, b sessionBinding) *agentcontroller
 		Binding: &agentcontrollerv1.RuntimeBindingRef{BindingId: b.bindingID, BindingGeneration: b.generation, TargetRuntimeId: b.runtimeID, RuntimeProcessId: b.processID}}
 }
 
+const afterTheLongestPause = time.Minute + 30*time.Second
+
 func (c *engineChain) awaitDelivered(session string, inputs int, runtimeID string) sessionBinding {
 	c.t.Helper()
 	var bound sessionBinding
-	c.eventually(fmt.Sprintf("%d inputs of %s delivered to %s", inputs, session, runtimeID), time.Minute, func() (bool, string) {
+	c.eventually(fmt.Sprintf("%d inputs of %s delivered to %s", inputs, session, runtimeID), afterTheLongestPause, func() (bool, string) {
 		b, ok := c.binding(session)
 		state := c.inputs(session)
 		bound = b
@@ -139,12 +141,14 @@ func (c *engineChain) awaitDelivered(session string, inputs int, runtimeID strin
 	return bound
 }
 
+const rowsOfASession = `SELECT
+	(SELECT coalesce(string_agg(binding_id || '/' || binding_generation || '/' || runtime_process_id, ','), '') FROM session_runtime_bindings WHERE session_id=$1) || ' ' ||
+	(SELECT coalesce(string_agg(runtime_input_id || '/' || status || '/' || coalesce(binding_id,''), ',' ORDER BY runtime_input_id), '') FROM session_runtime_inbox WHERE session_id=$1)`
+
 func (c *engineChain) rowsOf(session string) string {
 	c.t.Helper()
 	var rows string
-	if err := c.admin.QueryRow(`SELECT
-		(SELECT coalesce(string_agg(binding_id || '/' || binding_generation || '/' || runtime_process_id, ','), '') FROM session_runtime_bindings WHERE session_id=$1) || ' ' ||
-		(SELECT coalesce(string_agg(runtime_input_id || '/' || status || '/' || coalesce(binding_id,''), ',' ORDER BY runtime_input_id), '') FROM session_runtime_inbox WHERE session_id=$1)`, session).Scan(&rows); err != nil {
+	if err := c.admin.QueryRow(rowsOfASession, session).Scan(&rows); err != nil {
 		c.t.Fatal(err)
 	}
 	return rows

@@ -31,6 +31,7 @@ type modelResponse struct {
 }
 
 func TestModelsListServesTheLineupInItsOrder(t *testing.T) {
+	t.Parallel()
 	router := newTestRouter(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
@@ -93,6 +94,7 @@ func TestModelsListServesTheLineupInItsOrder(t *testing.T) {
 }
 
 func TestModelsListHonorsStableCatalogCursorsAndLimit(t *testing.T) {
+	t.Parallel()
 	router := newTestRouter(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(
@@ -122,6 +124,7 @@ func TestModelsListHonorsStableCatalogCursorsAndLimit(t *testing.T) {
 }
 
 func TestModelsListWalksTheLineupAcrossShortPages(t *testing.T) {
+	t.Parallel()
 	router := newTestRouter(t)
 	wantIDs := []string{
 		"openai/gpt-6.2-astra",
@@ -185,6 +188,7 @@ func requestModelPage(t *testing.T, router http.Handler, path string) modelListR
 }
 
 func TestModelsRetrieveTakesTheRestOfThePathAsTheID(t *testing.T) {
+	t.Parallel()
 	router := newTestRouter(t)
 	for _, row := range []struct {
 		path, id string
@@ -219,6 +223,7 @@ func TestModelsRetrieveTakesTheRestOfThePathAsTheID(t *testing.T) {
 }
 
 func TestBetaModelsRetrieveAddsFallbackFieldWithoutChangingCatalogData(t *testing.T) {
+	t.Parallel()
 	router := newTestRouter(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/v1/models/moonshotai/kimi-k3.1-pro?beta=true", nil)

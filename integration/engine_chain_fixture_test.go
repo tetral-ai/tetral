@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,7 +83,7 @@ func newEngineChainOnAnEmptyDatabase(t *testing.T) *engineChain {
 
 func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, initArgs ...string) *engineChain {
 	t.Helper()
-	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs}
+	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs, developer: enginetest.NewDeveloper(t)}
 	c.entry = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase))
 	t.Cleanup(c.stopAll)
 	return c
@@ -221,12 +224,32 @@ func (c *engineChain) stopAll() {
 	if c.t.Failed() {
 		c.t.Log(c.recordedFailures())
 	}
-	if _, err := os.Stat(filepath.Join(c.home, "run")); err != nil {
-		return
+	if _, err := os.Stat(filepath.Join(c.home, "run")); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_, _ = c.command(ctx, nil, nil, "stop")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	_, _ = c.command(ctx, nil, nil, "stop")
+	if undeclared := c.recordsOf(`"event":"diagnostic.invalid_event"`); undeclared != "" {
+		c.t.Errorf("the processes wrote records their tables do not declare:%s", undeclared)
+	}
+}
+
+func (c *engineChain) recordsOf(text string) string {
+	const width = 700
+	var found strings.Builder
+	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
+	for _, path := range logs {
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.Contains(line, text) {
+				found.WriteString("\n" + filepath.Base(path) + ": " + line[:min(len(line), width)])
+			}
+		}
+	}
+	return found.String()
 }
 
 func (c *engineChain) recordedFailures() string {
@@ -282,7 +305,7 @@ func (c *engineChain) kill(name string) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		c.t.Fatalf("kill %s: %v", name, err)
 	}
-	for deadline := time.Now().Add(10 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); anyThreadRuns(pid); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			c.t.Fatalf("%s did not end", name)
 		}
@@ -296,6 +319,21 @@ func processAlive(pid int) bool {
 	}
 	fields := strings.Fields(string(data))
 	return len(fields) > 2 && fields[2] != "Z"
+}
+
+func anyThreadRuns(pid int) bool {
+	threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", pid))
+	for _, thread := range threads {
+		data, err := os.ReadFile(thread) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		stat := string(data)
+		if after := strings.LastIndexByte(stat, ')'); after >= 0 && len(stat) > after+2 && stat[after+2] != 'Z' {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *engineChain) writeRuntime(id string, grpcOffset, httpOffset, capacity int) {
@@ -376,13 +414,48 @@ func (c *engineChain) callMarked(invalid bool, method, path string, header http.
 	if invalid {
 		request = enginetest.InvalidRequest(request)
 	}
-	transport := http.DefaultTransport
-	if c.developer != nil {
-		transport = c.developer.Transport(transport)
-	}
-	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: transport}).Do(request)
+	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
 	if err != nil {
 		c.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return publicAnswer{status: response.StatusCode, header: response.Header, body: data}
+}
+
+func (c *engineChain) callForm(path, key string, fields map[string]string, files map[string][]byte) publicAnswer {
+	c.t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if err := form.WriteField(name, fields[name]); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		part, err := form.CreateFormFile(name, name)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		if _, err := part.Write(files[name]); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		c.t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, c.entry+path+"?beta=true", &body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	request.Header = apiKey(key)
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
+	if err != nil {
+		c.t.Fatalf("POST %s: %v", path, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	data, err := io.ReadAll(response.Body)

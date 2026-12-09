@@ -7,6 +7,7 @@ import (
 )
 
 func TestAgentProjectionNormalizesScannedTimestampsToUTC(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatalf("load location: %v", err)

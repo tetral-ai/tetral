@@ -52,6 +52,7 @@ func messageOf(text string) string {
 }
 
 func TestALoadSelectsTheInputsStillOpenForItsThreadAndNoBodyOfACommittedMessage(t *testing.T) {
+	t.Parallel()
 	const sessionID, mainThread, childThread, runtimeID = "sesn_load_inputs", "sthr_load_inputs_main", "sthr_load_inputs_child", "runtime-1"
 	ctx := context.Background()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -146,14 +147,12 @@ func TestALoadSelectsTheInputsStillOpenForItsThreadAndNoBodyOfACommittedMessage(
 		WorkspaceId: "default", SessionId: sessionID, SessionThreadId: mainThread,
 		Binding: &agentcontrollerv1.RuntimeBindingRef{BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetRuntimeId: runtimeID, RuntimeProcessId: process.ID},
 	}
-	whole := loadAnswerLimitBytes
-	t.Cleanup(func() { loadAnswerLimitBytes = whole })
 	selections.taken()
 	fits, err := store.LoadContext(caller, &agentcontrollerv1.LoadContextRequest{Scope: scope})
 	if err != nil {
 		t.Fatalf("LoadContext: %v", err)
 	}
-	loadAnswerLimitBytes = len(fits.GetRuntimeConfigJson()) + len(fits.GetMachineTableJson()) + len(fits.GetRuntimeBindingToken()) + 2*len(bodies["rin_queued"])
+	store.loadAnswerLimitBytes = len(fits.GetRuntimeConfigJson()) + len(fits.GetMachineTableJson()) + len(fits.GetRuntimeBindingToken()) + 2*len(bodies["rin_queued"])
 	selections.taken()
 	paged, err := store.LoadContext(caller, &agentcontrollerv1.LoadContextRequest{Scope: scope})
 	if err != nil {

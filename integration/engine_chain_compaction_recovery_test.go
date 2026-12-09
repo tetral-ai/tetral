@@ -230,8 +230,7 @@ func TestThreeCompactionsOfAThreadKeptInMemoryAskTheSameRequestsAsTheSameTurnsLo
 		rests := c.threadRests(session)
 		return strings.HasPrefix(rests, "idle stop=end_turn run=false"), rests
 	})
-	rested := c.rowsOf(session)
-	checkpoint := c.holdCheckpoint()
+	checkpoint, rested := c.holdCheckpoint(session)
 	last, _ := pictureBlock(t, 17, 9)
 	turns := [][]map[string]any{{textBlock("second look")}, {textBlock("third look")}, {textBlock("fourth look"), last}}
 	play := func(phase string, between func()) []*providergatewayv1.ProviderRequest {

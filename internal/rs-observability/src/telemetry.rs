@@ -259,13 +259,6 @@ impl Telemetry {
         self.shared.recorder.stats()
     }
 
-    pub fn spans_dropped(&self) -> u64 {
-        self.shared
-            .span_queue
-            .as_ref()
-            .map_or(0, |queue| queue.dropped())
-    }
-
     pub fn metrics_text(&self) -> String {
         self.metrics().text()
     }

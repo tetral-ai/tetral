@@ -10,6 +10,7 @@ import (
 )
 
 func TestDriveRecreationDoesNotReviveExpiredDeletion(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	decodeDrive(t, api.upload(id, "recreated.txt", "old"), http.StatusCreated, nil)

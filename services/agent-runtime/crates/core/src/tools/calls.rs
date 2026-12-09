@@ -86,12 +86,6 @@ impl CallTable {
             .collect()
     }
 
-    pub fn has_a_step_to_take(&self) -> bool {
-        self.open
-            .iter()
-            .any(|call| call.standing != Standing::AwaitsAnswer)
-    }
-
     pub fn announce(&mut self, session: ModelSessionId, task: TaskId) {
         self.processes.insert(session, task);
     }

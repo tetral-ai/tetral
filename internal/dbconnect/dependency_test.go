@@ -12,6 +12,7 @@ import (
 )
 
 func TestConfirmedStoreRuntimeClientBoundaryStaticGuards(t *testing.T) {
+	t.Parallel()
 	engineRoot := engineRootDirForDBConnectTest(t)
 	for _, packagePath := range []string{
 		"internal/agent",

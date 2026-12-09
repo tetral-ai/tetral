@@ -48,6 +48,7 @@ enum Stored {
 
 enum Reviewed {
     Decided(Review),
+    ComputerLeft,
     Cut,
     EndsTheThread,
 }
@@ -288,6 +289,14 @@ where
                 Err(failure) => return Err(failed_call(&failure, Refusal::OfATurnWrite)),
             }
         };
+        let Some(machine) = thread
+            .machine_table
+            .iter()
+            .find(|row| row.computer_id == subject.computer)
+            .cloned()
+        else {
+            return Ok(Reviewed::ComputerLeft);
+        };
         let cleaned = thread.cleanups.begin();
         let (handing, handed) = bounded_queue(1);
         let taken = thread.review_seat.take(&messages, &cleaned, handed);
@@ -299,14 +308,6 @@ where
             .chain(thread.stored.history.view())
             .cloned()
             .collect();
-        let Some(machine) = thread
-            .machine_table
-            .iter()
-            .find(|row| row.computer_id == subject.computer)
-            .cloned()
-        else {
-            panic!("a call under review addresses a computer of its thread's table");
-        };
         let review_token = thread.next_review_token();
         let Some(run) = thread.stored.facts.run.as_ref() else {
             panic!("a call is reviewed in a run");
@@ -496,13 +497,15 @@ where
     let mut verdict = judged(thread, None);
     let mut reviewed_and_denied = false;
     if let Judgement::Review(subject) = &verdict.judgement {
-        let review = match reviewed(desk, thread, commands, work, hearing, &said, subject).await? {
-            Reviewed::Decided(review) => review,
+        verdict = match reviewed(desk, thread, commands, work, hearing, &said, subject).await? {
+            Reviewed::Decided(review) => {
+                reviewed_and_denied = matches!(review, Review::Deny { .. });
+                judged(thread, Some(&review))
+            }
+            Reviewed::ComputerLeft => judged(thread, None),
             Reviewed::Cut => return Ok(Stored::Cut),
             Reviewed::EndsTheThread => return Ok(Stored::EndsTheThread),
         };
-        reviewed_and_denied = matches!(review, Review::Deny { .. });
-        verdict = judged(thread, Some(&review));
     }
     let (permission, standing, deny_message) = match verdict.judgement {
         Judgement::Run(_) | Judgement::RunUngated => (Permission::Allow, Standing::Runnable, None),

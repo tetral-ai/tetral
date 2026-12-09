@@ -461,8 +461,8 @@ it preserves the stated invariants and passes the named suites.
   events, messages, or usage; credentials never reach Runtime or Agent Controller; a
   deterministic request-shape rejection is `INVALID_ARGUMENT` and non-retryable.
 - **Conformance.** `packages/protocol/test/unit`, plus
-  `packages/provider-gateway/test/unit/service.test.ts`,
-  `grpc-server.test.ts`, `bounds.test.ts`.
+  `packages/provider-gateway/test/unit/service.test.ts` and
+  `grpc-server.test.ts`.
 
 ### Provider lowering rules
 
@@ -549,7 +549,7 @@ it preserves the stated invariants and passes the named suites.
   provider — each maps to a bounded public `provider-error` with `retryable =
   false` and leaks no internal step. A session credential never falls back to
   platform access. Plaintext lifecycle per the responsibilities note.
-- **Conformance.** `credentials.test.ts`, `credentials-postgresql.test.ts`,
+- **Conformance.** `platform-pool.test.ts`, `credentials-postgresql.test.ts`,
   `openai-oauth-refresh.test.ts`, and `leak-guards.test.ts` (sentinel scan of
   every captured log/event/error channel).
 
@@ -760,7 +760,9 @@ it preserves the stated invariants and passes the named suites.
   password, a missing database, a server starting up or out of connections) as a
   server answer too. The driver's text can hold the connection string, so only
   its SQLSTATE or error code is kept.
-- **Conformance.** `packages/provider-gateway/test/unit/schema-startup.test.ts`.
+- **Conformance.** `packages/gateway/src/command.ts` runs this check at every
+  start, so each chain test in `integration/` starts the Gateway through it on
+  the migrated schema; no unit test reads it alone.
 
 ## Testing guide
 
@@ -776,11 +778,10 @@ it preserves the stated invariants and passes the named suites.
 | `platform-pool.test.ts`, `platform-key-cli.test.ts` | Body-level classification, cool/quarantine transitions, pre-first-byte failover and switch cap, cooldown clamp, weighted selection, cache-scope startup refusal, operator-CLI round-trip |
 | `leak-guards.test.ts` | No key/token sentinel appears in any captured log, event, or error payload |
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
-| `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
 | `packages/gateway/test/unit/http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
 | `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes, the pages stated for each PDF with a PDF of no pages kept, the failed read of a PDF whose pages are not stated as a count, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings. The answer-bound test awaits each failed read itself and then matches it: on Bun 1.4.5 `expect(promise).rejects` given a call still pending right after a 10 MiB answer leaves that call unanswered until its deadline, while the same call awaited directly fails at once |
 | `ai-sdk-pins.test.ts` | The exact AI SDK versions the workspace and the package both declare |
-| `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
+| `preview-protocol.test.ts`, `preview-publisher.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 
 Run from `services/gateway`. The whole workspace suite (the process package,
 both parts and the shared packages) is `bun run test` — the `test` script in
@@ -1136,8 +1137,8 @@ it preserves the stated invariants and passes the named suites.
   never changes discovery or a tool settlement. A call forcibly cancelled at
   shutdown stays owned until it joins, and a command closes the clients it
   requires only after that.
-- **Conformance.** `service.test.ts`, `bounds.test.ts`, `auth.test.ts`,
-  `http-server.test.ts`.
+- **Conformance.** `service.test.ts`, `bounds.test.ts` and
+  `packages/gateway/test/unit/http-server.test.ts`.
 
 The shared logger emits fixed owner phase records for server/credential resolution,
 refresh, connect, complete readiness, call, Claim and first
@@ -1170,7 +1171,7 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   ceiling, and the initializer aborts when its last waiter leaves. Reconnect
   exhaustion is synthesized by the connector and settles every in-flight call
   exactly once; SDK message wording never establishes authentication provenance.
-- **Conformance.** `catalog.test.ts`, `adapter-routing.test.ts`, `client.test.ts`,
+- **Conformance.** `adapter-routing.test.ts`, `client.test.ts`,
   `client-readiness.test.ts`, `discovery.test.ts`, `execution-budget.test.ts` and
   `rpc-readiness.test.ts` exercise the owning boundaries, including real SDK HTTP.
 
@@ -1226,15 +1227,12 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 | Suite | Proves |
 | --- | --- |
 | `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, terminal-record uniqueness, manifest production |
-| `auth.test.ts` | Role-token admission of the Runtime; wrong methods and every other caller rejected |
 | `bounds.test.ts` | Request/response envelope validation |
-| `catalog.test.ts` | Registered adapters, exact endpoint normalization and rejection of unregistered endpoints |
 | `client.test.ts` | Connection cache keying, idle close, reconnect backoff, auth-retry, terminal-exhaustion settlement and cache eviction |
 | `credential.test.ts`, `credential-postgresql.test.ts` | The full match/fail-closed enumeration, single-flight refresh, rotation write-back, and the `mcp-credential-vectors.json` set |
 | `agent-controller-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
 | `formatter.test.ts` | Closed content mapping goldens, attachment bounds, omission lines, `structuredContent` guard |
 | `static-boundaries.test.ts` | The no-`lowering`/no-`provider-gateway` import guard |
-| `logger.test.ts` | The leak-free structured log envelope |
 
 If a PR changes the adapter registry, the installed Server resolver, the credential match or refresh path, the connection
 policy, the idempotency RPCs, the formatter table, or the error

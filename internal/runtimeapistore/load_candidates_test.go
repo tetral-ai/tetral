@@ -16,7 +16,7 @@ const (
 
 func TestTheFirstAnswerOfALoadFillsNoMoreInputsBeforeItIsFittedThanTheirCostsSayFit(t *testing.T) {
 	t.Parallel()
-	e := aThreadWithRowsOfFourMebibytes(t, "filled", true, rowsBeyondOneAnswer, nil)
+	e := aThreadWithRowsOfASixteenthOfAnAnswer(t, "filled", true, rowsBeyondOneAnswer, nil)
 	scope := e.l.scope(e.thread)
 	var response *agentcontrollerv1.LoadContextResponse
 	var contents []loadedInputContent
@@ -31,7 +31,7 @@ func TestTheFirstAnswerOfALoadFillsNoMoreInputsBeforeItIsFittedThanTheirCostsSay
 	if len(items) != rowsBeyondOneAnswer || len(items) <= rowsOneAnswerHasRoomFor {
 		t.Fatalf("the thread's load holds %d contents; want the %d stored, more than the %d one answer has room for", len(items), rowsBeyondOneAnswer, rowsOneAnswerHasRoomFor)
 	}
-	filled := fillWhatItsCostSaysFits(items, proto.Size(response))
+	filled := fillWhatItsCostSaysFits(items, proto.Size(response), e.l.store.loadAnswerLimitBytes)
 	carried := 0
 	for _, input := range response.GetInputs() {
 		if input.ContentJson != nil {
@@ -47,7 +47,7 @@ func TestTheFirstAnswerOfALoadFillsNoMoreInputsBeforeItIsFittedThanTheirCostsSay
 
 func TestALaterPageTakesNoMoreInputsToReadThanTheirCostsSayFit(t *testing.T) {
 	t.Parallel()
-	e := aThreadWithRowsOfFourMebibytes(t, "taken", true, rowsBeyondOneAnswer, nil)
+	e := aThreadWithRowsOfASixteenthOfAnAnswer(t, "taken", true, rowsBeyondOneAnswer, nil)
 	scope := e.l.scope(e.thread)
 	first, err := e.l.load(e.thread, bytesOfARow)
 	if err != nil {
@@ -75,7 +75,7 @@ func TestALaterPageTakesNoMoreInputsToReadThanTheirCostsSayFit(t *testing.T) {
 	if len(units) != len(listed.RuntimeInputIDs) || len(units) <= rowsOneAnswerHasRoomFor {
 		t.Fatalf("the first answer leaves %d inputs to later pages, named as %d; want more than the %d one page has room for", len(units), len(listed.RuntimeInputIDs), rowsOneAnswerHasRoomFor)
 	}
-	taken := unitsItsCostSaysFit(units)
+	taken := unitsItsCostSaysFit(units, e.l.store.loadAnswerLimitBytes)
 	page, err := e.l.store.ReadInputContent(e.l.ctx, &agentcontrollerv1.ReadInputContentRequest{Scope: scope, Continuation: first.GetContinuation()})
 	if err != nil {
 		t.Fatalf("ReadInputContent: %v", err)

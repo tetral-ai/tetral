@@ -151,6 +151,15 @@ enum Hold {
     Review,
 }
 
+const IN_EVERY_RUN: [(Theme, Hold); 6] = [
+    (Theme::Full, Hold::Store),
+    (Theme::Full, Hold::Review),
+    (Theme::FullThenEnded, Hold::Store),
+    (Theme::FullThenEnded, Hold::Review),
+    (Theme::OneBlockMore, Hold::Store),
+    (Theme::OneBlockMore, Hold::Review),
+];
+
 const THEMES: [Theme; 14] = [
     Theme::StoreHeld,
     Theme::SettlementHeld,
@@ -283,13 +292,21 @@ fn any_kind(dice: &mut Dice, asked_allowed: bool) -> Kind {
     }
 }
 
-fn script_of(dice: &mut Dice, names: &mut Names, theme: Theme, line: usize) -> Script {
+fn script_of(
+    dice: &mut Dice,
+    names: &mut Names,
+    theme: Theme,
+    line: usize,
+    given: Option<Hold>,
+) -> Script {
     if let Some((count, end)) = at_the_limit(theme) {
-        let hold = if dice.chance(50) {
-            Hold::Store
-        } else {
-            Hold::Review
-        };
+        let hold = given.unwrap_or_else(|| {
+            if dice.chance(50) {
+                Hold::Store
+            } else {
+                Hold::Review
+            }
+        });
         let mut blocks = vec![names.thinking()];
         if hold == Hold::Review {
             blocks.push(names.call(Kind::Reviewed));
@@ -546,14 +563,20 @@ fn runs(call: &StoredCall) -> bool {
 impl<'r, 'c> Mix<'r, 'c> {
     fn start(
         recorded: &'r Recorded,
+        group: u64,
         mut dice: Dice,
         cells: &'c mut Cells,
         steps: Arc<Mutex<Vec<String>>>,
     ) -> Mix<'r, 'c> {
-        let theme = match dice.below(100) {
-            0..30 => Theme::Any,
-            drawn @ 30..36 => AT_THE_LIMIT[(drawn as usize - 30) / 2],
-            _ => THEMES[dice.below(THEMES.len() as u64) as usize],
+        let given = usize::try_from(group)
+            .ok()
+            .and_then(|group| IN_EVERY_RUN.get(group))
+            .copied();
+        let theme = match (given, dice.below(100)) {
+            (Some((theme, _)), _) => theme,
+            (None, 0..30) => Theme::Any,
+            (None, drawn @ 30..36) => AT_THE_LIMIT[(drawn as usize - 30) / 2],
+            (None, _) => THEMES[dice.below(THEMES.len() as u64) as usize],
         };
         let beside = theme == Theme::TwoThreads || (theme == Theme::Any && dice.chance(25));
         let may_interrupt = dice.chance(30);
@@ -570,13 +593,19 @@ impl<'r, 'c> Mix<'r, 'c> {
         };
         let mut lines = vec![Line::of(
             THREAD,
-            script_of(&mut dice, &mut names, theme, MAIN),
+            script_of(
+                &mut dice,
+                &mut names,
+                theme,
+                MAIN,
+                given.map(|(_, hold)| hold),
+            ),
             fault,
         )];
         if beside {
             lines.push(Line::of(
                 CHILD,
-                script_of(&mut dice, &mut names, theme, BESIDE),
+                script_of(&mut dice, &mut names, theme, BESIDE, None),
                 Fault::None,
             ));
         }
@@ -1818,7 +1847,7 @@ fn any_reply_with_any_mix_of_held_stores_reviews_approvals_and_cuts_is_stored_in
         |worker, group, cells, steps| {
             let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
             run(TestClock::Paused, async {
-                let mut mix = Mix::start(worker.recorded, dice, cells, Arc::clone(steps));
+                let mut mix = Mix::start(worker.recorded, group, dice, cells, Arc::clone(steps));
                 for _ in 0..80 {
                     if !mix.step().await {
                         break;
@@ -1845,9 +1874,11 @@ fn any_reply_with_any_mix_of_held_stores_reviews_approvals_and_cuts_is_stored_in
         .iter()
         .filter(|cell| !cells.0.contains_key(*cell))
         .collect();
+    let judged = seed == DEFAULT_SEED && groups >= DEFAULT_GROUPS && only.is_none();
     let report = json!({
         "seed": seed,
         "groups": groups,
+        "coverage_judged": judged,
         "cells_that_must_be_reached": wanted.len(),
         "cells_reached": wanted.len() - missed.len(),
         "cells_missed": missed,
@@ -1857,7 +1888,7 @@ fn any_reply_with_any_mix_of_held_stores_reviews_approvals_and_cuts_is_stored_in
     let path =
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("reply-stream-mix-cells.json");
     std::fs::write(&path, format!("{report:#}")).expect("the report is written");
-    if groups >= DEFAULT_GROUPS && only.is_none() {
+    if judged {
         assert_eq!(
             missed,
             Vec::<&String>::new(),

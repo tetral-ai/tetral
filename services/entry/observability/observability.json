@@ -14,7 +14,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -43,7 +42,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -72,7 +70,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "operation": "string",
         "request.id": "string"
       }
@@ -90,7 +87,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -139,7 +135,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -168,7 +163,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -197,7 +191,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -226,29 +219,8 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "operation": "string",
         "request.id": "string"
-      }
-    },
-    "auth.external_authorization.panic": {
-      "level": "ERROR",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "operation": "string"
-      },
-      "errors": {
-        "internal_error": {
-          "class": "panic",
-          "message_safe": "internal error",
-          "cause": true
-        }
       }
     },
     "auth.grant.denied": {
@@ -264,7 +236,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -293,7 +264,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -309,55 +279,6 @@
         }
       }
     },
-    "auth.grpc.failed": {
-      "level": "ERROR",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "listener.transport": "string",
-        "operation": "string",
-        "startup.cause": "string",
-        "startup.config_problem": "string"
-      },
-      "errors": {
-        "config_error": {
-          "class": "config_error",
-          "message_safe": "configuration invalid",
-          "cause": true
-        },
-        "startup_error": {
-          "class": "startup_error",
-          "message_safe": "startup failed",
-          "cause": true
-        }
-      }
-    },
-    "auth.grpc.shutdown.complete": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "listener.transport": "string",
-        "operation": "string"
-      }
-    },
-    "auth.grpc.started": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "listener.transport": "string",
-        "operation": "string"
-      }
-    },
     "auth.input.denied": {
       "level": "WARN",
       "log_type": "app",
@@ -371,7 +292,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -400,7 +320,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -429,7 +348,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -458,7 +376,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -487,7 +404,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -516,7 +432,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "operation": "string",
         "request.id": "string"
       }
@@ -534,7 +449,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -563,7 +477,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -592,7 +505,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -621,7 +533,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -650,7 +561,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -679,7 +589,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -708,7 +617,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -737,7 +645,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -766,7 +673,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -795,7 +701,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -824,7 +729,6 @@
         "auth.rule.revision": "string",
         "auth.stage": "string",
         "component": "string",
-        "edge.request.id": "string",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -1075,35 +979,6 @@
         "workspace.id": "string"
       }
     },
-    "http.auth": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "auth.result": "string",
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "http.request.method": "string",
-        "operation": "string",
-        "request.id": "string"
-      },
-      "errors": {
-        "authentication_backend_error": {
-          "class": "auth_error",
-          "message_safe": "authentication backend error",
-          "cause": true
-        },
-        "authentication_error": {
-          "class": "authentication_error",
-          "message_safe": "authentication failed",
-          "cause": true
-        }
-      }
-    },
     "instance_credential_audit": {
       "level": "INFO",
       "log_type": "audit",
@@ -1112,7 +987,6 @@
         "actor.credential.id": "string",
         "actor.credential.kind": "string",
         "credential.id": "string",
-        "edge.request.id": "string",
         "instance.id": "string",
         "operation": "string",
         "request.id": "string",

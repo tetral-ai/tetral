@@ -100,6 +100,7 @@ func assertViewer(t *testing.T, v *PreviewViewer, bytes, frames int, lost bool) 
 }
 
 func TestPreviewHubExactIngressAndViewerQueuedByteBounds(t *testing.T) {
+	t.Parallel()
 	for _, boundary := range []string{"ingress", "viewer"} {
 		for _, offset := range []int{-1, 0, 1} {
 			t.Run(fmt.Sprintf("%s/%+d", boundary, offset), func(t *testing.T) {
@@ -144,6 +145,7 @@ func TestPreviewHubExactIngressAndViewerQueuedByteBounds(t *testing.T) {
 }
 
 func TestPreviewHubExactFanoutByteBounds(t *testing.T) {
+	t.Parallel()
 	for _, offset := range []int{-1, 0, 1} {
 		t.Run(fmt.Sprintf("%+d", offset), func(t *testing.T) {
 			config := DefaultStreamConfig()
@@ -180,6 +182,7 @@ func TestPreviewHubExactFanoutByteBounds(t *testing.T) {
 }
 
 func TestPreviewHubIngressCountRemainsChargedDuringFanout(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{1, 2, 3} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
 			config := DefaultStreamConfig()
@@ -212,6 +215,7 @@ func TestPreviewHubIngressCountRemainsChargedDuringFanout(t *testing.T) {
 }
 
 func TestPreviewViewerExactQueuedInflightEncodingByteBounds(t *testing.T) {
+	t.Parallel()
 	for _, offset := range []int{-1, 0, 1} {
 		t.Run(fmt.Sprintf("%+d", offset), func(t *testing.T) {
 			config := DefaultStreamConfig()
@@ -262,6 +266,7 @@ func TestPreviewViewerExactQueuedInflightEncodingByteBounds(t *testing.T) {
 }
 
 func TestPreviewHubExactAggregateEncodingByteBounds(t *testing.T) {
+	t.Parallel()
 	for _, offset := range []int{-1, 0, 1} {
 		t.Run(fmt.Sprintf("%+d", offset), func(t *testing.T) {
 			config := DefaultStreamConfig()
@@ -301,6 +306,7 @@ func TestPreviewHubExactAggregateEncodingByteBounds(t *testing.T) {
 }
 
 func TestPreviewViewerCountIncludesCurrentWrite(t *testing.T) {
+	t.Parallel()
 	config := DefaultStreamConfig()
 	config.ViewerMaxFrames = 2
 	hub, tr := boundsHub(t, config)

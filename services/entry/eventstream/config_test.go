@@ -7,6 +7,7 @@ import (
 )
 
 func TestStreamConfigDefaultsOverridesAndInvalidBounds(t *testing.T) {
+	t.Parallel()
 	cfg, err := StreamConfigFromEnv(func(string) string { return "" })
 	if err != nil {
 		t.Fatal(err)
@@ -31,6 +32,7 @@ func TestStreamConfigDefaultsOverridesAndInvalidBounds(t *testing.T) {
 }
 
 func TestNATSConfigOptionalDisabledAndStrictCredentialReferences(t *testing.T) {
+	t.Parallel()
 	config, err := NATSConfigFromEnv(func(string) string { return "" })
 	if err != nil || config.Enabled() {
 		t.Fatalf("optional config=%+v %v", config, err)
@@ -58,6 +60,7 @@ func TestNATSConfigOptionalDisabledAndStrictCredentialReferences(t *testing.T) {
 }
 
 func TestNATSHeartbeatConfigRangesAndFailFast(t *testing.T) {
+	t.Parallel()
 	for _, item := range []struct {
 		key     string
 		valid   []string

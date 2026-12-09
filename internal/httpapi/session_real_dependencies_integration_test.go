@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/agent"
-	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/httpapi"
@@ -81,16 +80,14 @@ func newSessionRealDependenciesIntegrationEnvWithEncryptor(t *testing.T, encrypt
 	archiveSessionRealDependenciesVault(t, vaultService, workspace.DefaultID, env.archivedVaultID)
 	env.otherWorkspaceVaultID = createSessionRealDependenciesVault(t, vaultService, otherWorkspaceID, "Other Workspace Vault")
 
-	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_real_dependencies"), nil //nolint:gosec // G101: synthetic test API key id
-	})
-	env.router = newRouter(t, httpapi.NewSessionHandler(sessionService), httpapi.WithAuthenticator(authenticator),
+	env.router = newRouter(t, httpapi.NewSessionHandler(sessionService), admitTestKey(workspace.DefaultID, "ak_session_real_dependencies"),
 		httpapi.WithVaultHandler(httpapi.NewVaultHandler(vaultService)), httpapi.WithAgentHandler(httpapi.NewAgentHandler(agentService)),
 		httpapi.WithSessionEventListHandler(eventstream.NewListHandler(eventstream.NewPostgreSQLReader(runtimeClient))))
 	return env
 }
 
 func TestSessionRealDependenciesIntegrationCreatesThroughPublicRoute(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 
 	recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", env.createBody(
@@ -110,6 +107,7 @@ func TestSessionRealDependenciesIntegrationCreatesThroughPublicRoute(t *testing.
 }
 
 func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithoutAToolset(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	createdRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 		"agent":{"type":"agent","id":"`+env.agentID+`","version":1},
@@ -141,6 +139,7 @@ func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithou
 }
 
 func TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	credentialID := createSessionRealDependenciesProviderCredential(t, env.vaults, workspace.DefaultID, env.vaultID, "provider_api_key", "anthropic", "user_api_key")
 
@@ -177,6 +176,7 @@ func TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding(t 
 }
 
 func TestSessionRealDependenciesProviderSelectorRejectsInvalidCredentialsFailClosed(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		credentialSeed func(t *testing.T, env *sessionRealDependenciesIntegrationEnv) string
@@ -282,6 +282,7 @@ func TestSessionRealDependenciesProviderSelectorRejectsInvalidCredentialsFailClo
 }
 
 func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRows(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		body       func(*sessionRealDependenciesIntegrationEnv) string
@@ -376,6 +377,7 @@ func (e *sessionRealDependenciesIntegrationEnv) requestWithKey(method, path, key
 }
 
 func TestSessionCreationReplayAfterDependencyArchive(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"unchanged", "agent", "vault"} {
 		t.Run(change, func(t *testing.T) {
 			env := newSessionRealDependenciesIntegrationEnv(t)

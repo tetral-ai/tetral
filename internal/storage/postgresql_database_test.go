@@ -27,6 +27,7 @@ func requirePostgreSQLTestDSN(t testing.TB) string {
 }
 
 func TestOpenPostgreSQLDatabaseReturnsErrorWhenDSNEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, err := OpenPostgreSQLDatabase(ctx, "TETRAL_DATABASE_URL", "")
 	if err == nil {
@@ -104,6 +105,7 @@ func assertRedacted(t *testing.T, err error, dsn string) {
 }
 
 func TestOpenPostgreSQLDatabaseRedactsMalformedDSN(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// "@@@" is malformed for both the URL parser and pgx's keyword/value
 	// parser, forcing the parse-stage redaction path.
@@ -119,6 +121,7 @@ func TestOpenPostgreSQLDatabaseRedactsMalformedDSN(t *testing.T) {
 }
 
 func TestOpenPostgreSQLDatabaseRedactsUnreachableDSN(t *testing.T) {
+	t.Parallel()
 	// 127.0.0.1:1 is reserved + unbound on test hosts → fast deterministic
 	// "connection refused" without external dependencies.
 	const unreachableHost = "127.0.0.1:1"
@@ -133,6 +136,7 @@ func TestOpenPostgreSQLDatabaseRedactsUnreachableDSN(t *testing.T) {
 }
 
 func TestOpenPostgreSQLDatabaseOpensValidConnection(t *testing.T) {
+	t.Parallel()
 	dsn := requirePostgreSQLTestDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -193,6 +197,7 @@ func TestOpenPostgreSQLDatabaseFromEnvDoesNotFallBackToTestVar(t *testing.T) {
 }
 
 func TestConfigurePostgreSQLConnectionPreservesSecureSslmode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		sslmode string

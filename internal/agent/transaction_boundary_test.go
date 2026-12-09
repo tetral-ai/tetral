@@ -11,6 +11,7 @@ import (
 )
 
 func TestAgentSkillProductionTransactionBoundaryDoesNotExposeSQLTx(t *testing.T) {
+	t.Parallel()
 	for _, directory := range []string{"."} {
 		entries, err := os.ReadDir(directory)
 		if err != nil {

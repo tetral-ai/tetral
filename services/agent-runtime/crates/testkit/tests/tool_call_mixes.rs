@@ -30,7 +30,7 @@ use tool_turns::*;
 const SEED_VARIABLE: &str = "TETRAL_CHAOS_SEED";
 const GROUPS_VARIABLE: &str = "TETRAL_TOOL_MIX_GROUPS";
 const GROUP_VARIABLE: &str = "TETRAL_TOOL_MIX_GROUP";
-const DEFAULT_SEED: u64 = 20_261_203;
+const DEFAULT_SEEDS: [u64; 2] = [20_261_203, 2_751_651_037];
 const DEFAULT_GROUPS: u64 = 600;
 const TOOLS: [&str; 4] = ["exec_command", "write_stdin", "edit", "view_image"];
 const POLICIES: [&str; 3] = ["always_allow", "always_ask", "auto"];
@@ -176,6 +176,20 @@ impl Gates {
     }
 }
 
+struct Made {
+    desk: bool,
+    absent: bool,
+    left: bool,
+}
+
+fn disabled(tools: &[(&'static str, bool, &'static str)]) -> BTreeSet<&'static str> {
+    tools
+        .iter()
+        .filter(|(_, enabled, _)| !enabled)
+        .map(|(tool, ..)| *tool)
+        .collect()
+}
+
 struct Cells(BTreeMap<String, u64>);
 
 impl Cells {
@@ -206,7 +220,7 @@ struct Mix<'r, 'c> {
     steps: Arc<Mutex<Vec<String>>>,
     waiting: Option<HeldRequest>,
     stream: Option<OpenStream>,
-    reviews: Vec<HeldReview>,
+    reviews: Vec<(u64, HeldReview)>,
     sent_answers: Vec<agent_runtime::ResolveToolConfirmationRequest>,
     sent_interrupts: Vec<agent_runtime::InterruptRequest>,
     loaded_again: bool,
@@ -218,7 +232,14 @@ struct Mix<'r, 'c> {
     down: bool,
     desk: bool,
     first_admitted: BTreeSet<String>,
-    never_reviewed: Vec<Value>,
+    reviews_asked: u64,
+    last_reviews: BTreeMap<String, (u64, bool)>,
+    enabled_for_the_request: Vec<&'static str>,
+    disabled_since_taken: BTreeSet<&'static str>,
+    made: BTreeMap<String, Made>,
+    on_the_stream: Option<(String, Vec<String>)>,
+    owed: BTreeSet<String>,
+    judged: BTreeSet<String>,
 }
 
 impl<'r, 'c> Mix<'r, 'c> {
@@ -235,6 +256,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         let (port, reviewer) = fake_reviewer();
         let harness = start_reviewed(recorded, registry_settings(), port);
         let turns = ToolTurns::over(recorded, harness, tool_config(1, MODEL, &tools));
+        let disabled_since_taken = disabled(&tools);
         Mix {
             turns,
             reviewer,
@@ -256,7 +278,71 @@ impl<'r, 'c> Mix<'r, 'c> {
             down: false,
             desk: false,
             first_admitted: BTreeSet::new(),
-            never_reviewed: Vec::new(),
+            reviews_asked: 0,
+            last_reviews: BTreeMap::new(),
+            enabled_for_the_request: Vec::new(),
+            disabled_since_taken,
+            made: BTreeMap::new(),
+            on_the_stream: None,
+            owed: BTreeSet::new(),
+            judged: BTreeSet::new(),
+        }
+    }
+
+    fn excuse(&mut self) {
+        self.made.clear();
+        self.owed.clear();
+        self.on_the_stream = None;
+    }
+
+    fn finishes_the_stream(&mut self) {
+        if let Some((request, made)) = self.on_the_stream.take()
+            && self.turns.stored.open_request() == Some(request.as_str())
+        {
+            self.owed.extend(made);
+        }
+    }
+
+    fn owed_calls_hold_their_results(&mut self) {
+        let unknown =
+            format!("Unknown computer_id {DESK}: it is not one of this session's computers.");
+        for call in std::mem::take(&mut self.owed) {
+            let made = self.made.remove(&call);
+            let stored: Vec<&StoredCall> = self
+                .turns
+                .stored
+                .calls()
+                .iter()
+                .filter(|stored| stored.call == call)
+                .collect();
+            let [stored] = stored.as_slice() else {
+                panic!(
+                    "the call {call} of a reply the model finished is declared {} times; {}",
+                    stored.len(),
+                    self.picture()
+                );
+            };
+            let Some(result) = &stored.result else {
+                panic!("the call {call} of a reply the model finished holds no result");
+            };
+            if let Some(made) = made.filter(|made| made.desk && made.absent) {
+                assert!(
+                    stored.permission == "deny"
+                        && stored.deny_message.as_deref() == Some(unknown.as_str())
+                        && stored.machine.is_none()
+                        && result.is_error
+                        && result.output == json!(unknown),
+                    "the call {call} addresses {DESK}, which the session lacked when the call was judged, and is not refused as an unknown computer: {stored:?}"
+                );
+                self.cells.hit(
+                    "addressed to",
+                    if made.left {
+                        "a computer that left before it was judged"
+                    } else {
+                        "a computer the session did not have"
+                    },
+                );
+            }
         }
     }
 
@@ -329,6 +415,9 @@ impl<'r, 'c> Mix<'r, 'c> {
             })
             .flatten()
             .map(|declared| declared.model_tool_call_id);
+        if let Some(call) = &declared {
+            self.judged.insert(call.clone());
+        }
         let declares = declared.is_some();
         let mut admitted_event = None;
         if method == "AppendRuntimeNotification" {
@@ -337,6 +426,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         match method {
             "LoadContext" => {
                 self.thread_event("cold load");
+                self.excuse();
                 self.gates.loaded(&self.turns.stored);
                 self.down = false;
                 self.loaded_again = true;
@@ -415,6 +505,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             self.down = true;
             self.waiting = None;
             self.stream = None;
+            self.excuse();
         }
         let repeatable = declares
             || matches!(
@@ -588,10 +679,21 @@ impl<'r, 'c> Mix<'r, 'c> {
                 open.is_empty(),
                 "the model is asked while {open:?} have no result"
             );
+            self.owed_calls_hold_their_results();
+            self.enabled_for_the_request = self
+                .tools
+                .iter()
+                .filter(|(tool, enabled, _)| *enabled && !self.disabled_since_taken.contains(tool))
+                .map(|(tool, ..)| *tool)
+                .collect();
+            self.disabled_since_taken = disabled(&self.tools);
             self.waiting = Some(model);
         }
         while let Some(review) = self.reviewer.try_next() {
-            self.reviews.push(review);
+            self.reviews_asked += 1;
+            self.last_reviews
+                .insert(review.input.call.0.clone(), (self.reviews_asked, false));
+            self.reviews.push((self.reviews_asked, review));
         }
         self.forget_dropped_reviews(false);
     }
@@ -616,14 +718,17 @@ impl<'r, 'c> Mix<'r, 'c> {
     }
 
     fn forget_dropped_reviews(&mut self, all: bool) {
-        let (dropped, held): (Vec<HeldReview>, Vec<HeldReview>) = std::mem::take(&mut self.reviews)
+        let (dropped, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.reviews)
             .into_iter()
-            .partition(|review| all || review.is_dropped());
+            .partition(|(_, review): &(u64, HeldReview)| all || review.is_dropped());
         self.reviews = held;
-        for review in dropped {
+        for (attempt, review) in dropped {
             self.cells.hit("under review", "its review is cancelled");
-            let input = serde_json::from_str(&review.input.input).unwrap_or_default();
-            self.never_reviewed.push(input);
+            if let Some(last) = self.last_reviews.get_mut(&review.input.call.0)
+                && last.0 == attempt
+            {
+                last.1 = true;
+            }
         }
     }
 
@@ -653,6 +758,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 let _ = self.answered(interrupted).await;
                 self.stream = None;
                 self.waiting = None;
+                self.excuse();
             }
             self.quiet().await;
         }
@@ -766,19 +872,37 @@ impl<'r, 'c> Mix<'r, 'c> {
         let Some(model) = self.waiting.take() else {
             return;
         };
+        let request = model.request().model_request_id;
         let mut stream = model.open();
         if !with_calls || self.dice.chance(22) {
             stream.send(said("evt_text", "noted"));
             stream.send(finished());
             return;
         }
+        let mut made = Vec::new();
         for _ in 0..=self.dice.below(4) {
             let (name, tool, input) = self.tool_use();
             stream.send(tool_use(&name, tool, &input));
+            let desk = input["computer_id"] == DESK && self.enabled_for_the_request.contains(&tool);
+            self.made.insert(
+                name.clone(),
+                Made {
+                    desk,
+                    absent: !self.desk,
+                    left: false,
+                },
+            );
+            made.push(name);
         }
         match self.dice.below(100) {
-            0..=59 => stream.send(finished()),
-            60..=84 => self.stream = Some(stream),
+            0..=59 => {
+                stream.send(finished());
+                self.owed.extend(made);
+            }
+            60..=84 => {
+                self.stream = Some(stream);
+                self.on_the_stream = Some((request, made));
+            }
             85..=93 => stream.send(provider_error("overloaded", true)),
             _ => stream.send(provider_error("invalid_request", false)),
         }
@@ -934,7 +1058,9 @@ impl<'r, 'c> Mix<'r, 'c> {
                     && self.dice.chance(85)
                 {
                     stream.send(finished());
+                    self.finishes_the_stream();
                 }
+                self.on_the_stream = None;
             }
             "machine" => {
                 let call = self.dice.pick(&running).clone();
@@ -982,7 +1108,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 );
             }
             "review" => {
-                let review = self.reviews.swap_remove(0);
+                let (_, review) = self.reviews.swap_remove(0);
                 if self.dice.chance(50) {
                     self.cells.hit("under review", "allowed");
                     review.answer(allowed());
@@ -1010,6 +1136,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 let config = tool_config(self.generation, MODEL, &tools);
                 let applied = self.turns.apply_config(config);
                 let _ = self.answered(applied).await;
+                self.disabled_since_taken.extend(disabled(&tools));
                 self.tools = tools;
             }
             "computer" => {
@@ -1039,6 +1166,21 @@ impl<'r, 'c> Mix<'r, 'c> {
                     }
                 }
                 self.desk = true;
+                let unjudged: Vec<String> = self
+                    .made
+                    .keys()
+                    .filter(|call| !self.judged.contains(*call))
+                    .cloned()
+                    .collect();
+                if change == "added" {
+                    for call in &unjudged {
+                        if let Some(made) = self.made.get_mut(call) {
+                            made.absent = false;
+                            made.left = false;
+                        }
+                    }
+                }
+                let sent_at = tokio::time::Instant::now();
                 let input = self.name("machine_message:mmsg");
                 let payload = machine_message(change, DESK);
                 let request =
@@ -1054,6 +1196,14 @@ impl<'r, 'c> Mix<'r, 'c> {
                     taken || self.down,
                     "the change of a computer is taken: {answer:?}"
                 );
+                if change == "removed" && taken && tokio::time::Instant::now() == sent_at {
+                    for call in &unjudged {
+                        if let Some(made) = self.made.get_mut(call) {
+                            made.absent = true;
+                            made.left = true;
+                        }
+                    }
+                }
                 self.desk = change != "removed";
             }
             "interrupt" => {
@@ -1065,6 +1215,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 let _ = self.answered(interrupted).await;
                 self.stream = None;
                 self.waiting = None;
+                self.excuse();
             }
             "recovery" => {
                 let recovery = self.turns.recover();
@@ -1095,6 +1246,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         let (port, reviewer) = fake_reviewer();
         let recorded = self.turns.recorded();
         let fresh = start_reviewed(recorded, registry_settings(), port);
+        self.excuse();
         Mix {
             turns: self.turns.restarted_as(fresh),
             reviewer,
@@ -1122,10 +1274,11 @@ impl<'r, 'c> Mix<'r, 'c> {
             }
             if let Some(mut stream) = self.stream.take() {
                 stream.send(finished());
+                self.finishes_the_stream();
                 continue;
             }
             if !self.reviews.is_empty() {
-                self.reviews.swap_remove(0).answer(allowed());
+                self.reviews.swap_remove(0).1.answer(allowed());
                 continue;
             }
             if let Some(call) = self.unanswered_calls().first().cloned() {
@@ -1199,10 +1352,13 @@ impl<'r, 'c> Mix<'r, 'c> {
             );
         }
         for call in stored.calls() {
-            let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
+            let cancelled = self
+                .last_reviews
+                .get(&call.call)
+                .is_some_and(|(_, cancelled)| *cancelled);
             assert!(
-                !self.never_reviewed.contains(&input),
-                "the call {} is declared and its review was cancelled",
+                !cancelled,
+                "the call {} is declared though its last review was cancelled",
                 call.call
             );
             let denied = call.permission == "deny" || call.decision.as_deref() == Some("deny");
@@ -1232,7 +1388,7 @@ const THREAD_EVENTS: [&str; 8] = [
     "computer removed",
     "computer replaced",
 ];
-const OTHER_CELLS: [(&str, &[&str]); 9] = [
+const OTHER_CELLS: [(&str, &[&str]); 10] = [
     ("awaits its answer", &["allowed", "denied"]),
     (
         "runs on its computer",
@@ -1301,6 +1457,13 @@ const OTHER_CELLS: [(&str, &[&str]); 9] = [
             "LoadContext",
         ],
     ),
+    (
+        "addressed to",
+        &[
+            "a computer the session did not have",
+            "a computer that left before it was judged",
+        ],
+    ),
 ];
 const RARELY_REACHED: [&str; 1] = ["may run / computer replaced"];
 
@@ -1331,53 +1494,63 @@ fn number(variable: &str, default: u64) -> u64 {
 #[test]
 fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_each_call_one_result()
  {
-    let seed = number(SEED_VARIABLE, DEFAULT_SEED);
+    let seeds = match std::env::var(SEED_VARIABLE) {
+        Ok(_) => vec![number(SEED_VARIABLE, 0)],
+        Err(_) => DEFAULT_SEEDS.to_vec(),
+    };
     let groups = number(GROUPS_VARIABLE, DEFAULT_GROUPS);
     let only = std::env::var(GROUP_VARIABLE)
         .ok()
         .map(|_| number(GROUP_VARIABLE, 0));
-    let ran = each_group_on_a_worker(
-        groups,
-        only,
-        || Cells(BTreeMap::new()),
-        |worker, group, cells, steps| {
-            let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
-            run(TestClock::Paused, async {
-                let mut mix = Mix::start(worker.recorded, dice, cells, Arc::clone(steps));
-                let first = mix.turns.message("rin_first");
-                let _ = mix.answered(first).await;
-                for _ in 0..12 + mix.dice.below(30) {
-                    mix.step().await;
-                    if !mix.down && mix.dice.chance(4) {
-                        mix.note("restart".to_owned());
-                        mix.thread_event("restart");
-                        mix = mix.restarted();
+    let mut of_seeds = Vec::new();
+    for &seed in &seeds {
+        let ran = each_group_on_a_worker(
+            groups,
+            only,
+            || Cells(BTreeMap::new()),
+            |worker, group, cells, steps| {
+                let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
+                run(TestClock::Paused, async {
+                    let mut mix = Mix::start(worker.recorded, dice, cells, Arc::clone(steps));
+                    let first = mix.turns.message("rin_first");
+                    let _ = mix.answered(first).await;
+                    for _ in 0..12 + mix.dice.below(30) {
+                        mix.step().await;
+                        if !mix.down && mix.dice.chance(4) {
+                            mix.note("restart".to_owned());
+                            mix.thread_event("restart");
+                            mix = mix.restarted();
+                        }
                     }
-                }
-                mix.settles().await;
-                mix.rests_clean();
-            });
-        },
-    );
-    let cells = match ran {
-        Ok(of_workers) => Cells(summed(of_workers.into_iter().map(|cells| cells.0))),
-        Err(failed) => {
-            let shown = 90;
-            let steps = &failed.steps[failed.steps.len().saturating_sub(shown)..];
-            panic!(
-                "with {SEED_VARIABLE}={seed}, group {} fails: {}\nits steps: {steps:?}",
-                failed.group, failed.panic
-            );
+                    mix.settles().await;
+                    mix.owed_calls_hold_their_results();
+                    mix.rests_clean();
+                });
+            },
+        );
+        match ran {
+            Ok(of_workers) => of_seeds.extend(of_workers.into_iter().map(|cells| cells.0)),
+            Err(failed) => {
+                let shown = 90;
+                let steps = &failed.steps[failed.steps.len().saturating_sub(shown)..];
+                panic!(
+                    "with {SEED_VARIABLE}={seed}, group {} fails: {}\nits steps: {steps:?}",
+                    failed.group, failed.panic
+                );
+            }
         }
-    };
+    }
+    let cells = Cells(summed(of_seeds));
     let reachable = reachable_cells();
     let missed: Vec<&String> = reachable
         .iter()
         .filter(|cell| !cells.0.contains_key(*cell))
         .collect();
+    let judged = seeds == DEFAULT_SEEDS && groups >= DEFAULT_GROUPS && only.is_none();
     let report = json!({
-        "seed": seed,
+        "seeds": seeds,
         "groups": groups,
+        "coverage_judged": judged,
         "reachable_cells": reachable.len(),
         "reachable_cells_reached": reachable.len() - missed.len(),
         "reachable_cells_missed": missed,
@@ -1385,11 +1558,11 @@ fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_
     });
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("tool-call-mix-cells.json");
     std::fs::write(&path, format!("{report:#}")).expect("the report is written");
-    if groups >= DEFAULT_GROUPS && only.is_none() {
+    if judged {
         assert_eq!(
             missed,
             Vec::<&String>::new(),
-            "with {SEED_VARIABLE}={seed}, {groups} groups reach every reachable cell"
+            "with the seeds {seeds:?}, {groups} groups of each reach every reachable cell"
         );
     }
 }

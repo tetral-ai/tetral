@@ -6,6 +6,7 @@ import (
 )
 
 func TestMCPEndpointAdmissionMatchesRegisteredAdapters(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, endpoint, canonical string
 	}{

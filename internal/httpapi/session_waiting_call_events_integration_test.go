@@ -13,6 +13,7 @@ import (
 )
 
 func TestTheEventsOfASubAgentsCallThatWaitsForTheClientAreListedWithinTheAPIsDescriptionWithTheirThreadOnTheSessionsListAndWithoutItOnTheThreadsOwn(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	created := env.request(http.MethodPost, "/v1/sessions", env.createBody(env.agentID, env.vaultID))
 	assertHTTPStatus(t, created, http.StatusOK)

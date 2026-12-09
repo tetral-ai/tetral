@@ -11,8 +11,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 const runtimeServicePath = "/tetral.agent_runtime.v1.AgentRuntimeService/"
@@ -100,7 +98,6 @@ func (c *engineChain) inbox(session string) []inboxRow {
 func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withModel()
 	c.env = append(c.env, "TETRAL_LOG_LEVEL=debug")
@@ -181,7 +178,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		if err := syscall.Kill(controller, syscall.SIGKILL); err != nil {
 			t.Fatal(err)
 		}
-		c.eventually("Agent Controller ended", 10*time.Second, func() (bool, string) { return !processAlive(controller), "" })
+		c.eventually("Agent Controller ended", 10*time.Second, func() (bool, string) { return !anyThreadRuns(controller), "" })
 		before := c.inbox(session)
 		for _, operation := range operations {
 			operation()

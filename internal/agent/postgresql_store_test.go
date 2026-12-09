@@ -43,6 +43,7 @@ func basicAgentTools() agent.RawArray {
 }
 
 func TestPostgreSQLAgentStoreCreateAndGet(t *testing.T) {
+	t.Parallel()
 	runtime, _ := newPGAgentEnv(t)
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()
@@ -64,6 +65,7 @@ func TestPostgreSQLAgentStoreCreateAndGet(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreCrossWorkspaceGetReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	runtime, admin := newPGAgentEnv(t)
 	seedAgentWorkspace(t, admin, "workspace_b", "B")
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
@@ -84,6 +86,7 @@ func TestPostgreSQLAgentStoreCrossWorkspaceGetReturnsNotFound(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreListScopesByWorkspace(t *testing.T) {
+	t.Parallel()
 	runtime, admin := newPGAgentEnv(t)
 	seedAgentWorkspace(t, admin, "workspace_b", "B")
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
@@ -120,6 +123,7 @@ func TestPostgreSQLAgentStoreListScopesByWorkspace(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreUpdateVersionConflict(t *testing.T) {
+	t.Parallel()
 	runtime, _ := newPGAgentEnv(t)
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()
@@ -139,6 +143,7 @@ func TestPostgreSQLAgentStoreUpdateVersionConflict(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreUpdatePatchVersionConflict(t *testing.T) {
+	t.Parallel()
 	runtime, _ := newPGAgentEnv(t)
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()
@@ -171,6 +176,7 @@ func TestPostgreSQLAgentStoreUpdatePatchVersionConflict(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreUpdateNoOpReturnsCurrent(t *testing.T) {
+	t.Parallel()
 	runtime, _ := newPGAgentEnv(t)
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()
@@ -189,6 +195,7 @@ func TestPostgreSQLAgentStoreUpdateNoOpReturnsCurrent(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreCrossWorkspaceUpdateReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	runtime, admin := newPGAgentEnv(t)
 	seedAgentWorkspace(t, admin, "workspace_b", "B")
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
@@ -209,6 +216,7 @@ func TestPostgreSQLAgentStoreCrossWorkspaceUpdateReturnsNotFound(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreGetVersionScopedToWorkspace(t *testing.T) {
+	t.Parallel()
 	runtime, admin := newPGAgentEnv(t)
 	seedAgentWorkspace(t, admin, "workspace_b", "B")
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
@@ -228,6 +236,7 @@ func TestPostgreSQLAgentStoreGetVersionScopedToWorkspace(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreCrossWorkspacePageTokenReturnsInvalidRequest(t *testing.T) {
+	t.Parallel()
 	runtime, admin := newPGAgentEnv(t)
 	seedAgentWorkspace(t, admin, "workspace_b", "B")
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
@@ -259,6 +268,7 @@ func TestPostgreSQLAgentStoreCrossWorkspacePageTokenReturnsInvalidRequest(t *tes
 }
 
 func TestPostgreSQLAgentStoreListRequiresVisibleCurrentVersion(t *testing.T) {
+	t.Parallel()
 	runtime, admin := newPGAgentEnv(t)
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()
@@ -303,6 +313,7 @@ func TestPostgreSQLAgentStoreListRequiresVisibleCurrentVersion(t *testing.T) {
 }
 
 func TestPostgreSQLAgentStoreConfigJsonByteStability(t *testing.T) {
+	t.Parallel()
 	runtime, admin := newPGAgentEnv(t)
 	store := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()

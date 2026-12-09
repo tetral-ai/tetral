@@ -382,6 +382,7 @@ func seedIdleChange(t *testing.T, admin *sql.DB, scope ReadScope, eventID string
 }
 
 func TestSharedIdleCheckStatementsFollowUniqueSessions(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_count")
 	seedIdleSessions(t, f.admin, ws, 129)
@@ -447,6 +448,7 @@ func batchSizes(batches [][]string) []int {
 }
 
 func TestSharedIdleCheckWakesEveryViewerOfASession(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_shared")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -540,6 +542,7 @@ func (f *idleFixture) startWithWaitingViewer(t *testing.T, scope ReadScope) *idl
 }
 
 func TestUnchangedIdleChecksWakeNoViewer(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_unchanged")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -570,6 +573,7 @@ func TestUnchangedIdleChecksWakeNoViewer(t *testing.T) {
 }
 
 func TestIdleViewerWakesOnTheFirstCheckAfterRegistration(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_first")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -600,6 +604,7 @@ func TestIdleViewerWakesOnTheFirstCheckAfterRegistration(t *testing.T) {
 }
 
 func TestIdleViewerRereadsWhenACheckChangesDuringItsEmptyRead(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_race")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -645,6 +650,7 @@ func TestIdleViewerRereadsWhenACheckChangesDuringItsEmptyRead(t *testing.T) {
 }
 
 func TestIdleViewerWakesForAChangePrunedBeforeTheCheckRan(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_prune")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -672,6 +678,7 @@ func TestIdleViewerWakesForAChangePrunedBeforeTheCheckRan(t *testing.T) {
 }
 
 func TestIdleThreadViewerWakesWhenOnlyItsSessionIsDeleted(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_parent")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -709,6 +716,7 @@ func (s *failingSignals) ReadSessionSignals(ctx context.Context, ws workspace.ID
 }
 
 func TestFailedIdleCheckClosesItsViewersAndReplacesTheRegistration(t *testing.T) {
+	t.Parallel()
 	signals := &failingSignals{fail: map[workspace.ID]bool{}}
 	f := newIdleFixture(t, func(real SessionSignalReader) SessionSignalReader {
 		signals.SessionSignalReader = real
@@ -763,6 +771,7 @@ func TestFailedIdleCheckClosesItsViewersAndReplacesTheRegistration(t *testing.T)
 }
 
 func TestInFlightIdleCheckCannotUpdateAReplacedRegistration(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws := workspace.ID("ws_idle_cancel")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -803,6 +812,7 @@ func TestInFlightIdleCheckCannotUpdateAReplacedRegistration(t *testing.T) {
 }
 
 func TestIdleCheckShutdownCancelsAndJoinsABlockedCheck(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	ws, other := workspace.ID("ws_idle_shutdown"), workspace.ID("ws_idle_other")
 	seedIdleSessions(t, f.admin, ws, 1)
@@ -878,6 +888,7 @@ func TestIdleCheckShutdownCancelsAndJoinsABlockedCheck(t *testing.T) {
 }
 
 func TestSlowWorkspaceDoesNotStallOtherIdleChecks(t *testing.T) {
+	t.Parallel()
 	f := newIdleFixture(t, nil)
 	slow := workspace.ID("ws_idle_slow")
 	fast := []workspace.ID{"ws_idle_fast_1", "ws_idle_fast_2", "ws_idle_fast_3", "ws_idle_fast_4"}

@@ -342,13 +342,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if err != nil {
 		return err
 	}
-	if sess.AgentVersionID == "" {
-		versionID, err := lookupAgentVersionID(ctx, t.tx, t.workspaceID, sess.AgentID, sess.AgentVersion)
-		if err != nil {
-			return err
-		}
-		sess.AgentVersionID = versionID
-	}
 	if _, err := t.tx.Exec(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, title, metadata_json, status, lifecycle_state, archived_at,
@@ -393,28 +386,6 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		return mapPostgreSQLSessionError(err)
 	}
 	return nil
-}
-
-func lookupAgentVersionID(ctx context.Context, tx txExecutor, ws workspace.ID, agentID string, version int) (string, error) {
-	var versionID string
-	err := tx.QueryRowScanner(ctx,
-		`SELECT id
-		   FROM agent_versions
-		  WHERE workspace_id = $1
-		    AND agent_id = $2
-		    AND version = $3`,
-		string(ws), agentID, version,
-	).Scan(&versionID)
-	if dbconnect.IsNoRows(err) {
-		return "", &ValidationError{Message: "agent version is required"}
-	}
-	if err != nil {
-		return "", err
-	}
-	if versionID == "" {
-		return "", &ValidationError{Message: "agent version is required"}
-	}
-	return versionID, nil
 }
 
 func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread *Thread) error {

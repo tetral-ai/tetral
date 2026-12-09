@@ -204,40 +204,8 @@ func (w *statusTrackingWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-func authMiddleware(authenticator auth.Authenticator, logger *slog.Logger) func(http.Handler) http.Handler {
-	return PublicAuthMiddleware(authenticator, logger)
-}
-
-func PublicAuthMiddleware(authenticator auth.Authenticator, logger *slog.Logger) func(http.Handler) http.Handler {
-	return auth.MiddlewareWithAudit(authenticator, WriteError, RequestIDFromContext, authLogRecorder{logger: logger})
-}
-
 type authLogRecorder struct {
 	logger *slog.Logger
-}
-
-func (r authLogRecorder) RecordAuthEvent(ctx context.Context, event auth.AuditEvent) {
-	if event.Stage != "" {
-		r.recordDecision(ctx, event)
-		return
-	}
-	eventKind := "auth_failure"
-	if event.Result == "error" {
-		eventKind = "auth_error"
-	}
-	attrs := []any{
-		slog.String("operation", "http.auth"),
-		slog.String("event.kind", eventKind),
-		slog.String("component", "http-api"),
-		slog.String("auth.result", event.Result),
-		slog.String("request.id", event.RequestID),
-		slog.String("http.request.method", event.Method),
-	}
-	code := "authentication_error"
-	if event.ErrorType != "" {
-		code = "authentication_backend_error"
-	}
-	workload.WriteFailure(ctx, r.logger, "http.auth", code, workload.CauseOf(event.Failure()), attrs...)
 }
 
 func recoveryMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
@@ -265,7 +233,7 @@ func PublicRecoveryMiddleware(logger *slog.Logger) func(http.Handler) http.Handl
 	}
 }
 
-func (r authLogRecorder) recordDecision(ctx context.Context, event auth.AuditEvent) {
+func (r authLogRecorder) RecordAuthEvent(ctx context.Context, event auth.AuditEvent) {
 	if r.logger == nil {
 		return
 	}

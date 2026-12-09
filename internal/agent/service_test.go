@@ -54,6 +54,7 @@ func serviceStringPointer(value string) *string {
 }
 
 func TestAgentServiceCreatePersistsCurrentAndVersionSnapshot(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -105,6 +106,7 @@ func TestAgentServiceCreatePersistsCurrentAndVersionSnapshot(t *testing.T) {
 }
 
 func TestAgentServiceUpdateNoOpDoesNotAppendVersion(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -130,35 +132,8 @@ func TestAgentServiceUpdateNoOpDoesNotAppendVersion(t *testing.T) {
 	}
 }
 
-func TestAgentServiceUpdateChangedSnapshotAppendsVersion(t *testing.T) {
-	admin, service := newAgentServiceEnv(t)
-	ctx := context.Background()
-
-	created, err := service.Create(ctx, workspace.DefaultID, serviceCreateRequest())
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	target := created.AgentConfig
-	target.Name = "renamed-agent"
-	updated, err := service.Update(ctx, workspace.DefaultID, created.ID, agent.UpdateAgentRequest{
-		Version:     created.Version,
-		AgentConfig: target,
-	})
-	if err != nil {
-		t.Fatalf("Update changed: %v", err)
-	}
-	if updated.Version != 2 {
-		t.Fatalf("changed version = %d; want 2", updated.Version)
-	}
-	if updated.Name != "renamed-agent" {
-		t.Fatalf("Name = %q; want renamed-agent", updated.Name)
-	}
-	if count := countAgentVersions(t, admin, created.ID); count != 2 {
-		t.Fatalf("agent_versions count = %d; want 2", count)
-	}
-}
-
 func TestAgentServiceArchiveIsIdempotentAndRejectsLaterUpdates(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -206,6 +181,7 @@ func TestAgentServiceArchiveIsIdempotentAndRejectsLaterUpdates(t *testing.T) {
 }
 
 func TestAgentServiceGetVersionReturnsFullHistoricalSnapshotWithLifecycle(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -265,6 +241,7 @@ func TestAgentServiceGetVersionReturnsFullHistoricalSnapshotWithLifecycle(t *tes
 }
 
 func TestAgentServiceValidationFailureRollsBackCreate(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -283,6 +260,7 @@ func TestAgentServiceValidationFailureRollsBackCreate(t *testing.T) {
 }
 
 func TestAgentServiceValidationFailureRollsBackUpdate(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 

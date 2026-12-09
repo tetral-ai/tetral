@@ -9,6 +9,7 @@ import (
 )
 
 func TestStateRowsNeedTheirRequestAndOutliveTheirEvents(t *testing.T) {
+	t.Parallel()
 	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	ctx := context.Background()
 	seedStorageSchemaSession(t, admin, "workspace_state_rows", "sesn_state_rows")

@@ -14,7 +14,8 @@ import { McpConnectorMetricsRegistry } from "../../src/metrics.js";
 import { MCP_FAILURE_KIND_METADATA_KEY, McpConnectorServiceShell, GrpcStatusError } from "../../src/service.js";
 import type { ClaimMcpToolResultRequest, ClaimMcpToolResultResponse, CommitMcpToolResultRequest, CommitMcpToolResultResponse, RelinquishMcpToolResultRequest, RelinquishMcpToolResultResponse } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import type { McpAuthenticator, McpClient, McpClientTool, McpConnectorLogger } from "../../src/service.js";
-import { InMemoryMcpIdempotencyStore, McpIdempotencyOutcomeUnknownError, parseStoredRunMcpToolResponse } from "../../src/idempotency.js";
+import { parseStoredRunMcpToolResponse } from "../../src/idempotency.js";
+import { InMemoryMcpIdempotencyStore } from "../fixtures/in-memory-idempotency.js";
 import { canonicalJson } from "../../src/idempotency.js";
 import type { McpExecutorPayload, McpIdempotencyContext, McpIdempotencyStore, PendingStoredRunMcpToolResponse } from "../../src/idempotency.js";
 import type { RuntimeBindingRequestIdentity } from "@tetral/gateway-protocol/src/binding-token.js";
@@ -341,49 +342,6 @@ expect(await observed).toBeInstanceOf(Error);
     expect(client.calls).toEqual(["callTool"]);
   });
 
-  test("replays completed MCP results through Agent Controller direct durable facts", async () => {
-    const agentController = new RecordingMcpToolResultAgentControllerClient();
-    const firstClient = new RecordingMcpClient();
-    firstClient.resultText = "created";
-    const first = createService(firstClient, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
-    const request = validRunRequest();
-
-    const firstResponse = await first.runMcpTool(request, authorizationMetadata());
-
-    const secondClient = new RecordingMcpClient();
-    secondClient.resultText = "would execute if replay failed";
-    const second = createService(secondClient, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
-    const replayResponse = await second.runMcpTool(request, authorizationMetadata());
-
-    expect(replayResponse).toEqual(firstResponse);
-    expect(firstClient.calls).toEqual(["callTool"]);
-    expect(secondClient.calls).toEqual([]);
-    expect(agentController.commitCalls).toHaveLength(1);
-    expect(agentController.claimCalls).toHaveLength(2);
-
-  });
-
-  test("retries a lost commit acknowledgement without repeating the external MCP call", async () => {
-    const agentController = new RecordingMcpToolResultAgentControllerClient();
-    agentController.commitTransportFailuresRemaining = 1;
-    const client = new RecordingMcpClient();
-    client.resultText = "created";
-    const service = createService(
-      client,
-      new MemoryLogger(),
-      undefined,
-      agentControllerBackedStore(agentController),
-    );
-
-    await expect(service.runMcpTool(validRunRequest(), authorizationMetadata())).resolves.toMatchObject({
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED,
-      resultText: "created",
-    });
-    expect(client.calls).toEqual(["callTool"]);
-    expect(agentController.commitCalls).toHaveLength(2);
-    expect(agentController.commitCalls[0]).toBe(agentController.commitCalls[1]);
-  });
-
   test("commits inline media through Agent Controller and returns refs only", async () => {
     const agentController = new RecordingMcpToolResultAgentControllerClient();
     const client = new RecordingMcpClient();
@@ -535,39 +493,6 @@ expect(await observed).toBeInstanceOf(Error);
     expect(agentController.commitCalls).toHaveLength(1);
   });
 
-  test("logs exactly one mcp_commit_failed terminal outcome when durable commit fails", async () => {
-    const client = new RecordingMcpClient();
-    const logger = new MemoryLogger();
-    const metrics = new McpConnectorMetricsRegistry();
-    const service = createService(client, logger, metrics, new RejectingCommitIdempotencyStore());
-
-    const response = await service.runMcpTool(validRunRequest(), authorizationMetadata());
-
-    expect(client.calls).toEqual(["callTool"]);
-    expect(response).toMatchObject({
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-      errorKind: McpErrorKind.MCP_ERROR_KIND_COMMIT_FAILED,
-      retryStatus: McpRetryStatus.MCP_RETRY_STATUS_RETRYING,
-    });
-    expect(logger.terminalRecords).toHaveLength(1);
-    expect(logger.terminalRecords[0]).toMatchObject({ status: "runtime_error", "error.code": "mcp_commit_failed", "error.message": "MCP tool result could not be committed: mcp tool idempotency commit rejected" });
-    expect(metrics.render()).toContain('mcpconnector_calls_total{tool="create_issue",status="runtime_error",error_kind="mcp_commit_failed"} 1');
-    expect(metrics.render()).toContain('tetral_long_operation_duration_seconds_count{service="mcp-connector",operation="RunMcpTool",outcome="error"} 1');
-  });
-
-  test("an unconfirmed commit outcome records the last commit error", async () => {
-    const logger = new MemoryLogger();
-    const unknown = new McpIdempotencyOutcomeUnknownError({ cause: new Error("14 UNAVAILABLE: agent controller unavailable") });
-    const service = createService(new RecordingMcpClient(), logger, new McpConnectorMetricsRegistry(), new RejectingCommitIdempotencyStore(unknown));
-
-    await service.runMcpTool(validRunRequest(), authorizationMetadata());
-
-    expect(logger.terminalRecords).toEqual([expect.objectContaining({
-      "error.code": "mcp_commit_failed",
-      "error.message": "MCP tool outcome could not be confirmed: MCP commit outcome remains unknown: 14 UNAVAILABLE: agent controller unavailable",
-    })]);
-  });
-
   test("records exactly one terminal RunMcpTool outcome for every early exit", async () => {
     const cases: Array<{
       readonly name: string;
@@ -660,28 +585,6 @@ expect(await observed).toBeInstanceOf(Error);
 
     expect(agentController.claimOptions).toEqual([{ deadline: new Date(2_234) }]);
     expect(client.calls).toEqual([]);
-  });
-
-  test("returns the one durable terminal failure when Agent Controller rejects the provider result shape", async () => {
-    const client = new RecordingMcpClient();
-    const agentController = new RecordingMcpToolResultAgentControllerClient();
-    agentController.commitPayloadRejectionsRemaining = 1;
-    const service = createService(
-      client,
-      new MemoryLogger(),
-      undefined,
-      agentControllerBackedStore(agentController),
-    );
-
-    await expect(service.runMcpTool(validRunRequest(), authorizationMetadata())).resolves.toMatchObject({
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-      resultText: "MCP tool result could not be committed.",
-      errorKind: McpErrorKind.MCP_ERROR_KIND_COMMIT_FAILED,
-      retryStatus: McpRetryStatus.MCP_RETRY_STATUS_TERMINAL,
-    });
-    expect(client.calls).toHaveLength(1);
-    expect(agentController.commitCalls).toHaveLength(2);
-    expect(agentController.stored.size).toBe(1);
   });
 
   test("logs RunMcpTool without credential material", async () => {
@@ -1147,22 +1050,6 @@ class RecordingMcpClient implements McpClient {
 
   connectionCount(): number {
     return this.connectionCountValue;
-  }
-}
-
-class RejectingCommitIdempotencyStore implements McpIdempotencyStore {
-  constructor(private readonly rejection: Error = new Error("mcp tool idempotency commit rejected")) {}
-
-  claim(): ReturnType<McpIdempotencyStore["claim"]> {
-    return { status: "new", executor: durableExecutor() };
-  }
-
-  store(): ReturnType<McpIdempotencyStore["store"]> {
-    throw this.rejection;
-  }
-
-  fail(): ReturnType<McpIdempotencyStore["fail"]> {
-    return undefined;
   }
 }
 

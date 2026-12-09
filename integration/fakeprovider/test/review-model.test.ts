@@ -11,7 +11,7 @@ afterEach(async () => { await fake.close(); });
 
 const tools = ["edit", "exec_command", "view_image", "write_stdin"];
 const told = (more: Partial<Model> = {}): Model => ({
-  seed: 11, max_tool_rounds: 3, reviewer: { credential: reviewerKey },
+  seed: "11", max_tool_rounds: 3, reviewer: { credential: reviewerKey },
   sessions: [{ marker: "session-one", tools, reviewed: true }, { marker: "session-two", tools }, { marker: "session-three", tools, reviewed: true, denied: true }],
   ...more,
 });
@@ -165,7 +165,7 @@ test("a reviewed Session's replies ask for escalation in half of their plain com
       await provider.close();
     }
   };
-  const plain = { seed: 5, max_tool_rounds: 40, sessions: [{ marker: "session-one", tools }] };
+  const plain = { seed: "5", max_tool_rounds: 40, sessions: [{ marker: "session-one", tools }] };
   const reviewedToo = { ...plain, sessions: [{ marker: "session-one", tools }, { marker: "session-nine", tools, reviewed: true }, { marker: "session-six", tools, reviewed: true, edits_first: true }] };
   const before = await decided(plain, "session-one");
   expect((await decided(reviewedToo, "session-one")).decisions).toEqual(before.decisions);
@@ -200,7 +200,7 @@ test("a reviewed Session's replies ask for escalation in half of their plain com
 }, 120_000);
 
 test("a review of a Session told its own share is held that often, and one of another Session as often as the test told for all", async () => {
-  await tell({ seed: 11, max_tool_rounds: 3, reviewer: { credential: reviewerKey, held_percent: 0 },
+  await tell({ seed: "11", max_tool_rounds: 3, reviewer: { credential: reviewerKey, held_percent: 0 },
     sessions: [{ marker: "session-one", tools, reviewed: true }, { marker: "session-four", tools, reviewed: true, held_percent: 100 }] });
   const leaves: AbortController[] = [];
   const asking = (cmd: string): void => {
@@ -256,7 +256,7 @@ test("the lead of a reviewed Session writes to each child it has open in one rep
     const decided = state.arrivals.filter((arrival) => arrival.session === marker).map((arrival) => arrival.decision.replace(/, after .*$/, ""));
     return [decided.filter((decision) => decision === "send_message kid-a + send_message kid-b").length, decided.filter((decision) => decision === "exec_command escalated").length];
   };
-  await tell({ seed: 9, max_tool_rounds: 40, sessions: [{ marker: "session-one", tools, sub_agents: true, reviewed: true }, { marker: "session-two", tools, sub_agents: true }] });
+  await tell({ seed: "9", max_tool_rounds: 40, sessions: [{ marker: "session-one", tools, sub_agents: true, reviewed: true }, { marker: "session-two", tools, sub_agents: true }] });
   const [written, escalated] = await writesToBoth("session-one");
   const [plainlyWritten, plainlyEscalated] = await writesToBoth("session-two");
   expect([written > 25, written < 80, plainlyWritten < 4, escalated > 12, escalated < 60, plainlyEscalated < 4]).toEqual([true, true, true, true, true, true]);

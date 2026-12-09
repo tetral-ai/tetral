@@ -77,6 +77,7 @@ type driveSkillAnswer struct {
 }
 
 func TestDriveSkillArchiveRules(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	md := file("report/SKILL.md", reportSkillMD("Writes the weekly report."))
@@ -190,6 +191,7 @@ func TestDriveSkillArchiveRules(t *testing.T) {
 // A republish that drops a file and changes a mode is one commit: one
 // deletion and two writes, each version with its entry's executable bit.
 func TestDriveSkillRepublish(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	ctx := context.Background()
 	id := api.newDrive(`{}`)
@@ -234,6 +236,7 @@ func TestDriveSkillRepublish(t *testing.T) {
 // the two archives: each publish lists the folder inside its own commit, so
 // the later one deletes what the earlier one wrote and the archive lacks.
 func TestDriveSkillOverlappingPublishesLeaveOneArchive(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	ctx := context.Background()
 	id := api.newDrive(`{}`)
@@ -313,6 +316,7 @@ func waitForLockWaits(t *testing.T, admin *sql.DB, n int) {
 // The entries of a Skills folder: folders holding SKILL.md directly, in byte
 // order of name, each checked when read.
 func TestDriveSkillEntries(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	ctx := context.Background()
 	id := api.newDrive(`{}`)

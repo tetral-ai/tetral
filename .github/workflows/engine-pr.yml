@@ -1,0 +1,202 @@
+name: engine-pr
+
+on:
+  pull_request:
+    paths-ignore:
+      - "cli/**"
+      - "scripts/verify-cli.py"
+      - "scripts/install-bubblewrap.sh"
+      - ".github/workflows/cli-pr.yml"
+  push:
+    branches: [main]
+    paths-ignore:
+      - "cli/**"
+      - "scripts/verify-cli.py"
+      - "scripts/install-bubblewrap.sh"
+      - ".github/workflows/cli-pr.yml"
+
+concurrency:
+  group: engine-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  CARGO_TERM_COLOR: never
+
+jobs:
+  go-fast:
+    name: Go lint and tests without a database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: services/gateway/package.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/agent-runtime
+      - name: Install golangci-lint, Buf and the Rust generators of the static checks
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+          go install github.com/bufbuild/buf/cmd/buf@v1.70.0
+          ./scripts/install-rust-proto-plugins.sh
+      - run: make lint-go
+      - run: make test-go
+
+  runtime-fast:
+    name: Runtime lint and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/agent-runtime
+      - run: ./scripts/install-cargo-nextest.sh
+      - run: make lint-runtime
+      - run: make test-runtime
+
+  gateway-fast:
+    name: Gateway typecheck and tests without a database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: services/gateway/package.json
+      - run: make lint-gateway
+      - run: make test-gateway
+
+  build:
+    name: Build the Engine programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: services/gateway/package.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/agent-runtime
+      - run: make build
+      - run: tar -cf engine-bin.tar bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-bin
+          path: engine-bin.tar
+          retention-days: 3
+
+  go-db:
+    name: Go tests with a database
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TETRAL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      TETRAL_TEST_MINIO_ENDPOINT: http://127.0.0.1:9000
+      TETRAL_TEST_MINIO_ACCESS_KEY: tetralminio
+      TETRAL_TEST_MINIO_SECRET_KEY: tetralminio123
+      TETRAL_TEST_MINIO_REGION: us-east-1
+    services:
+      postgres:
+        image: ghcr.io/tetral-ai/mirror/postgres:18-alpine@sha256:a9179d97e3070f520dcf323675c7d34598066ff242ebd0105d9dfbee1b797d17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: services/gateway/package.json
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=tetralminio -e MINIO_ROOT_PASSWORD=tetralminio123 \
+            ghcr.io/tetral-ai/mirror/minio:RELEASE.2025-09-07T16-13-09Z server /data
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:9000/minio/health/ready && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:9000/minio/health/ready
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-bin
+      - run: tar -xf engine-bin.tar
+      - run: make test-db
+        env:
+          TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin
+
+  gateway-db:
+    name: Gateway tests with a database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TETRAL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+    services:
+      postgres:
+        image: ghcr.io/tetral-ai/mirror/postgres:18-alpine@sha256:a9179d97e3070f520dcf323675c7d34598066ff242ebd0105d9dfbee1b797d17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: services/gateway/package.json
+      - run: make test-gateway-db
+
+  integration:
+    name: Whole-system tests and the API gate
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      TETRAL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+    services:
+      postgres:
+        image: ghcr.io/tetral-ai/mirror/postgres:18-alpine@sha256:a9179d97e3070f520dcf323675c7d34598066ff242ebd0105d9dfbee1b797d17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: integration/fakeprovider/package.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-bin
+      - run: tar -xf engine-bin.tar
+      - run: make integration-test
+        env:
+          TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin

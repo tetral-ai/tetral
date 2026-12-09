@@ -9,6 +9,7 @@ import (
 )
 
 func TestAgentMultiagentBlocksAreCheckedAtTheirPinnedVersions(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	block := func(subagents map[string]any, more ...map[string]any) map[string]any {
 		value := map[string]any{"type": "multiagent_20261001"}

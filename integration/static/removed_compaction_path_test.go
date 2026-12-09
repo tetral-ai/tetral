@@ -70,7 +70,7 @@ func TestTheRemovedCompactionPathLeavesNoNameInTheSourceAndItsFieldsStayReserved
 		rel := finalArchitectureRel(t, root, path)
 		if entry.IsDir() {
 			switch entry.Name() {
-			case ".git", ".claude", ".wrangler", "bin", "dist", "gen", "node_modules", "target", "vendor":
+			case ".git", ".claude", "bin", "dist", "gen", "node_modules", "target", "vendor":
 				return filepath.SkipDir
 			}
 			if rel == "services/agent-runtime/crates/protocol/src" {

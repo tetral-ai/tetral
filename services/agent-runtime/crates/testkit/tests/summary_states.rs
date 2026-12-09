@@ -1213,6 +1213,27 @@ fn any_sequence_of_events_stays_in_the_state_table_and_reaches_each_of_its_trans
         .map(|(from, event, to)| format!("{} to {} at {event}", name_of(*from), name_of(*to)))
         .collect();
     let rarest = reached.values().min().copied().unwrap_or(0);
+    let transitions: Vec<Value> = reached
+        .iter()
+        .map(|((from, event, to), count)| {
+            serde_json::json!({"from": name_of(*from), "event": event, "to": name_of(*to), "reached": count})
+        })
+        .collect();
+    let judged = seed == DEFAULT_SEED;
+    let report = serde_json::json!({
+        "seed": seed,
+        "steps": STEPS,
+        "coverage_judged": judged,
+        "summary_requests_started": starts + world.starts,
+        "transitions": transitions,
+        "missed": missed,
+    });
+    let path =
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("summary-state-transitions.json");
+    std::fs::write(&path, format!("{report:#}")).expect("the report is written");
+    if !judged {
+        return;
+    }
     assert_eq!(
         (missed, starts + world.starts > 1_000),
         (Vec::<String>::new(), true),

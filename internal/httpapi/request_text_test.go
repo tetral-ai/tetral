@@ -9,6 +9,7 @@ import (
 )
 
 func TestRejectUnstorableJSONText(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		body   string
@@ -39,6 +40,7 @@ func TestRejectUnstorableJSONText(t *testing.T) {
 }
 
 func TestReadJSONBodyAnswersAnUnreadableBodyAsInvalid(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest("POST", "/v1/instances", iotest.ErrReader(errors.New("unexpected EOF in chunked body")))
 	_, err := ReadJSONBody(httptest.NewRecorder(), request)
 	var validation *ValidationError

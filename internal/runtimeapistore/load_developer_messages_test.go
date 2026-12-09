@@ -37,7 +37,10 @@ func newDeveloperMessageLoads(t *testing.T, sessionID, mainThread, childThread s
 	ctx := context.Background()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
-	ctx, _ = runtimefixture.RegisterController(ctx, t, client)
+	ctx, controller := runtimefixture.RegisterController(ctx, t, client)
+	authority := runtimecontrol.AuthorityFrom(ctx)
+	authority.Freshness = controller.Limit(benchProcessFreshness)
+	ctx = runtimecontrol.ContextWithAuthority(ctx, authority)
 	sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, mainThread)
 	sessionfixture.SeedRuntimeAPIChildThread(t, admin, "default", sessionID, mainThread, childThread)
 	process := runtimefixture.AcceptingProcess(ctx, t, client, runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: "process-1"}, 1)
@@ -171,6 +174,7 @@ func TestALoadGivesTheNewestDeveloperMessagesOfTheSessionWholeWithinTheByteBudge
 }
 
 func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnContentsToLaterPages(t *testing.T) {
+	t.Parallel()
 	const mainThread, childThread = "sthr_first_answer_main", "sthr_first_answer_child"
 	l := newDeveloperMessageLoads(t, "sesn_first_answer", mainThread, childThread)
 	bodies := map[string]string{
@@ -180,8 +184,7 @@ func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnCon
 	l.seed(mainThread, "rin_committed", "messages", "committed", bodies["rin_committed"])
 	l.seed(mainThread, "rin_accepted", "messages", "accepted", bodies["rin_accepted"])
 	both := developerMessagesLoaded{Rows: []string{"rin_committed", "rin_accepted"}}
-	whole := loadAnswerLimitBytes
-	t.Cleanup(func() { loadAnswerLimitBytes = whole })
+	whole := l.store.loadAnswerLimitBytes
 
 	unpaged, err := l.load(mainThread, 16000)
 	if err != nil {
@@ -191,12 +194,12 @@ func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnCon
 		t.Fatalf("a load that fits gives %+v with the continuation %q; want both rows, and the accepted row's content among the thread's inputs too", got, unpaged.GetContinuation())
 	}
 
-	loadAnswerLimitBytes = proto.Size(unpaged) - 1
+	l.store.loadAnswerLimitBytes = proto.Size(unpaged) - 1
 	paged, err := l.load(mainThread, 16000)
 	if err != nil {
 		t.Fatalf("LoadContext one byte under the whole answer: %v", err)
 	}
-	if got := developerMessagesOf(t, bodies, paged); !reflect.DeepEqual(got, both) || paged.GetContinuation() == "" || paged.GetInputs()[0].ContentJson != nil || proto.Size(paged) > loadAnswerLimitBytes {
+	if got := developerMessagesOf(t, bodies, paged); !reflect.DeepEqual(got, both) || paged.GetContinuation() == "" || paged.GetInputs()[0].ContentJson != nil || proto.Size(paged) > l.store.loadAnswerLimitBytes {
 		t.Fatalf("an answer one byte too small gives %+v in %d bytes with the continuation %q; want both developer messages whole in the first answer and the thread's own input left to a later page", got, proto.Size(paged), paged.GetContinuation())
 	}
 	page, err := l.store.ReadInputContent(l.ctx, &agentcontrollerv1.ReadInputContentRequest{Scope: l.scope(mainThread), Continuation: paged.GetContinuation()})
@@ -204,12 +207,12 @@ func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnCon
 		t.Fatalf("the later page holds %d contents, %v; want the accepted row's content", len(page.GetPage().GetContents()), err)
 	}
 
-	loadAnswerLimitBytes = whole
+	l.store.loadAnswerLimitBytes = whole
 	child, err := l.load(childThread, 16000)
 	if err != nil {
 		t.Fatalf("LoadContext of the sub-agent thread: %v", err)
 	}
-	loadAnswerLimitBytes = proto.Size(child)
+	l.store.loadAnswerLimitBytes = proto.Size(child)
 	atTheLimit, err := l.load(childThread, 16000)
 	if err != nil {
 		t.Fatalf("LoadContext of the sub-agent thread at the limit of an answer: %v", err)
@@ -217,7 +220,7 @@ func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnCon
 	if got := developerMessagesOf(t, bodies, atTheLimit); !reflect.DeepEqual(got, both) || atTheLimit.GetContinuation() != "" || len(atTheLimit.GetInputs()) != 0 {
 		t.Fatalf("a sub-agent thread's load at the limit gives %+v with %d inputs and the continuation %q; want the main thread's rows whole, no input and no later page", got, len(atTheLimit.GetInputs()), atTheLimit.GetContinuation())
 	}
-	loadAnswerLimitBytes = proto.Size(child) - 1
+	l.store.loadAnswerLimitBytes = proto.Size(child) - 1
 	if answer, err := l.load(childThread, 16000); status.Code(err) != codes.ResourceExhausted || answer != nil {
 		t.Fatalf("an answer one byte smaller than the developer messages need was %v, %v; want the whole load refused and nothing cut", answer, err)
 	}
@@ -226,13 +229,11 @@ func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnCon
 func TestASubAgentThreadsLoadAtTheLargestAnswerCarriesTheMainThreadsMessagesWholeAndLeavesSomeOfItsOwnInputsToLaterPagesThatGiveEachOfThemWhole(t *testing.T) {
 	t.Parallel()
 	const mainThread, childThread = "sthr_largest_answer_main", "sthr_largest_answer_child"
-	const largestAnswer, ownInputs, ownBytes = 64 << 20, 5, 15 << 20
-	if loadAnswerLimitBytes != largestAnswer {
-		t.Fatalf("an answer of a load holds at most %d bytes; this test is written for %d", loadAnswerLimitBytes, largestAnswer)
-	}
+	const largestAnswer, ownInputs, ownBytes = 1 << 20, 5, 240 << 10
 	l := newDeveloperMessageLoads(t, "sesn_largest_answer", mainThread, childThread)
+	l.store.loadAnswerLimitBytes = largestAnswer
 	ofTheMainThread := map[string]string{
-		"rin_committed": messageOfBytes(t, "rin_committed", 1<<20),
+		"rin_committed": messageOfBytes(t, "rin_committed", 16<<10),
 		"rin_accepted":  messageOfBytes(t, "rin_accepted", 6000),
 	}
 	l.seed(mainThread, "rin_committed", "messages", "committed", ofTheMainThread["rin_committed"])

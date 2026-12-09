@@ -87,6 +87,6 @@ connection.
 - Only this package imports the AWS SDK and smithy-go
   (`TestBlobPackageImportsAreConfined`).
 
-`FakeBlobStore` keeps the same create-only `Put`, records each `Delete` in
-call order, takes hooks that fail or interleave `Put`, `HeadObject` and
-`Delete`, and is safe for concurrent use.
+`blobtest.FakeBlobStore`, for tests only, keeps the same create-only `Put`,
+records each `Delete` in call order, takes hooks that fail or interleave `Put`,
+`HeadObject` and `Delete`, and is safe for concurrent use.

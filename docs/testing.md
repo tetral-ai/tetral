@@ -13,9 +13,11 @@ verified by its own commands:
   [`cli/README.md`](../cli/README.md#build-and-test).
 
 A change under `cli/` runs the CLI's command only. A change under `protocol/`,
-the contract between the two, runs both. Any other change runs Engine's. The
-repository holds no CI workflow at present: every command here is run by hand,
-and a change's evidence is what its author ran.
+the contract between the two, runs both. Any other change runs Engine's.
+Before a push its author runs the check of [Before a push](#before-a-push),
+which coding agents reach as the `verify` skill, and on GitHub the three
+workflows of [CI](#ci) run the commands again; none of them calls a paid
+model.
 
 ## Test layers
 
@@ -37,10 +39,12 @@ process that the test kills for real.
 | Command | What it runs | What it needs |
 | --- | --- | --- |
 | `make build` | Builds the four Go programs, the Gateway's bundle, the Runtime's release program, the code-mode host (through its builder) and the script host's release program into `bin/`, and installs the fake provider's packages. | Go, Bun, `rustup`, Python 3 |
-| `make lint` | `go vet` and golangci-lint over the root module, then `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace and in the script host. | golangci-lint v2.11.4 |
-| `make test` | The tests that need no infrastructure, below. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3 |
+| `make lint` | `make lint-go` (`go vet` and golangci-lint over the root module), `make lint-runtime` (`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace and in the script host) and `make lint-gateway` (`bun run typecheck` in the Gateway). | golangci-lint v2.11.4 |
+| `make test` | The tests that need no infrastructure, below: `make test-go`, `make test-runtime` (after `code-mode-host` puts `bin/codex-code-mode-host` in place from its cache) and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3, and for `integration/static` Bun, npm, Buf v1.70.0 and `protoc-gen-prost` and `protoc-gen-tonic` (`./scripts/install-rust-proto-plugins.sh`) |
+| `make test-db` | `go test -race` over `./internal/... ./services/... ./cmd/...`, every Go test that needs a database and the object store tests. | `TETRAL_TEST_DATABASE_URL`, `TETRAL_TEST_MINIO_ENDPOINT`, Docker, Bun |
+| `make test-gateway-db` | The Gateway's three `*-postgresql.test.ts` files. | `TETRAL_TEST_DATABASE_URL` |
 | `make vulncheck` | `govulncheck` over the root module. | network access |
-| `make integration-test` | `go test -race ./integration`: the whole-system tests and the connection tests, below. | a PostgreSQL, the programs of `make build`, Docker |
+| `make integration-test` | The Gateway's and the fake provider's packages, then `go test -race ./integration`, the whole-system tests and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
 
 The Go version is the one `go.mod` names, the Bun version the one each Bun
 workspace's `packageManager` names, and each Rust toolchain the one its
@@ -54,10 +58,12 @@ It first has the builder put `bin/codex-code-mode-host` there from its cache
 (a cold cache builds it from the pinned Codex commit), then runs four things,
 one after the other, and stops at the first that fails:
 
-- `go test` over every package of the root module whose test program does
+- `go test`, after `bun install --frozen-lockfile` in `services/gateway`,
+  over every package of the root module whose test program does
   not depend on `internal/storage/storagetest`, the package that gives a test
   its database, but `integration/transporttest`, which needs Docker.
-  `integration/static` is one of them. The two tests left in those packages
+  `integration/static` is one of them: it reads the Gateway's TypeScript
+  parser with Bun and runs the three `buf generate` templates. The two tests left in those packages
   that need a service of their own, the MinIO tests of `internal/blob`, are
   left out by name.
 - `cargo nextest run --locked` in `services/agent-runtime`.
@@ -89,8 +95,13 @@ go test -race -count=1 ./internal/... ./services/... ./cmd/...
 
 Without the variable a test that asks for a database fails, and a few tests
 of `internal/httpapi` and `services/entry/eventstream` skip. The two MinIO
-tests of `internal/blob` need `TETRAL_TEST_MINIO_ENDPOINT` naming a MinIO:
-without it one fails and the other skips.
+tests of `internal/blob` and three tests of `internal/imagestore` need
+`TETRAL_TEST_MINIO_ENDPOINT` naming a MinIO, and `TETRAL_TEST_MINIO_ACCESS_KEY`,
+`TETRAL_TEST_MINIO_SECRET_KEY` and `TETRAL_TEST_MINIO_REGION` its account and
+region, which the tests of `internal/blob` alone take as `tetralminio`,
+`tetralminio123` and `us-east-1` when they are unset. Without the endpoint
+they fail, but for one of `internal/blob`, which skips. `make test-db` runs
+all of them.
 
 ### Whole-system tests
 
@@ -264,6 +275,69 @@ tests' session, unless the host has restarted since or the session's ID now
 names a process started later, and the processes without a terminal whose
 working directory is below the run's directories, so never a shell. A run that cannot clear something lists it in
 `left` and fails. The tests create no container, volume or Docker network.
+
+## Before a push
+
+The author of a change runs this check before pushing it, and coding agents
+reach it as the `verify` skill (`.claude/skills/verify`,
+`.agents/skills/verify`). It has three steps.
+
+**1. The cheapest checks of what changed.**
+
+| What changed | What runs |
+| --- | --- |
+| a Go package | `go vet` and `golangci-lint run` over it, and `go test -race -count=1` of it, with `TETRAL_TEST_DATABASE_URL` set when its tests need a database |
+| `services/agent-runtime/`, `internal/rs-observability/` | `make lint-runtime`, and `cargo nextest run --locked -p <crate>` of each changed crate |
+| `services/gateway/` | `make lint-gateway`, `bun test` of each changed package, and `make test-gateway-db` when a store changed |
+| `cli/`, `protocol/` | `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>` with the profiles of [the CLI's tests](#the-clis-tests) |
+
+**2. The four processes, once.** Any change of Engine's processes builds them
+and runs a whole-system test: the tests of the changed path when it has any,
+and in every case the shortest one, about 3 s:
+
+```sh
+make build
+TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -count=1 -v ./integration \
+  -run '^TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle$'
+```
+
+The test starts `tetral-server` in a home and on ports of its own, on the
+PostgreSQL of `TETRAL_TEST_DATABASE_URL` and the fake provider, sends a
+message through the public address and reads the answer and the rows; when
+it ends, it ends the processes and removes their directory. `pgrep -l
+'^tetral-'` then lists no process the run started.
+
+**3. The record.** The `Tests` heading of the pull request names each command
+that ran, with its counts and its time, or `none` and the reason.
+
+## CI
+
+Three workflows of `.github/workflows/` run the commands above on GitHub.
+None calls a paid model, and none runs a failed step again.
+
+- `engine-pr` runs on each pull request that changes anything outside
+  `cli/`, and on `main`. Three jobs check the three stacks side by side
+  without infrastructure: `make lint-go` and `make test-go`, with Bun, Buf
+  and the Rust generators the static rules run, `make lint-runtime` and `make test-runtime`, `make lint-gateway` and `make
+  test-gateway`. One job runs `make build` and hands `bin/` to three more,
+  each on a PostgreSQL 18 of its own: `make test-db` with a MinIO and Docker,
+  `make test-gateway-db`, and `make integration-test`, the whole-system tests
+  on the storms' own seeds with the gate of the API file over a record that
+  starts empty.
+- `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
+  CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
+  macOS, each with an evidence directory that the run keeps.
+- `nightly-chaos` runs each night, and by hand with one seed of one's choice:
+  the storms of `integration/` and the five state machines of the Runtime's
+  testkit on a seed drawn for the night, which the run's summary names with
+  the cells each state machine reached, and whose reports the run keeps. The
+  night's seed is held to every rule; what a run must reach is judged on the
+  own seeds that each pull request runs; the
+  transport probe, the protected connections, `integration/transporttest`
+  and the MinIO tests of `internal/blob`; and `make vulncheck`.
+
+`TestEngineCargoCommandsRunWithTheLockedLockfile` reads the workflows but
+`cli-pr` for a `cargo` command without `--locked`.
 
 ## Diagnosis
 

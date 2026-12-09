@@ -7,6 +7,7 @@ import (
 )
 
 func TestResourceIDPrefixesAreRejectedSafelyAcrossDispatchPathsWithoutDatabase(t *testing.T) {
+	t.Parallel()
 	client := newTestClient(nil)
 	for _, prefix := range []string{
 		"workspace_",
@@ -29,6 +30,7 @@ func TestResourceIDPrefixesAreRejectedSafelyAcrossDispatchPathsWithoutDatabase(t
 }
 
 func TestEmbeddedResourceIDShapesAreRejectedSafelyAcrossDispatchPathsWithoutDatabase(t *testing.T) {
+	t.Parallel()
 	client := newTestClient(nil)
 	for _, operation := range []string{
 		"agent.audit_agent_0123456789abcdef",

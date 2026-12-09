@@ -2,7 +2,6 @@ package tetralapi
 
 import (
 	"context"
-	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
@@ -38,7 +37,6 @@ const (
 
 type RouterConfig struct {
 	RuntimeClient *dbconnect.Client
-	RawDatabase   *sql.DB
 	VaultKey      string
 	DataDir       string
 	Logger        *slog.Logger
@@ -59,9 +57,6 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 	}
 	if cfg.RuntimeClient == nil {
 		return nil, fmt.Errorf("runtime client is required")
-	}
-	if cfg.RawDatabase == nil {
-		return nil, fmt.Errorf("raw database is required")
 	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = "/var/tetral"
@@ -154,7 +149,7 @@ func BuildRouter(ctx context.Context, cfg RouterConfig) (http.Handler, error) {
 	}
 	router.stop = stopChanges
 	routerOpts = append(routerOpts, httpapi.WithDriveHandler(driveHandler))
-	router.Handler = httpapi.NewRouter(httpapi.NewSessionHandler(sessionService), "", routerOpts...)
+	router.Handler = httpapi.NewRouter(httpapi.NewSessionHandler(sessionService), routerOpts...)
 	return router, nil
 }
 
@@ -190,16 +185,6 @@ type ownedRouter struct {
 func (r *ownedRouter) Close() error {
 	r.closeOnce.Do(r.stop)
 	return nil
-}
-
-func asStartupConfigError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if _, ok := workload.AsConfigError(err); ok {
-		return err
-	}
-	return workload.NewConfigError(err.Error())
 }
 
 func validatePublicAPIConfig(vaultKey string) error {

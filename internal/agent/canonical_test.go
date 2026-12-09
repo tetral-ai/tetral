@@ -9,6 +9,7 @@ import (
 )
 
 func TestCanonicalizeProducesDeterministicBytesForEqualConfigs(t *testing.T) {
+	t.Parallel()
 	a := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}
 	b := AgentConfig{
 		Name:       "x",
@@ -34,6 +35,7 @@ func TestCanonicalizeProducesDeterministicBytesForEqualConfigs(t *testing.T) {
 }
 
 func TestCanonicalizeHashIsLowercaseHexSHA256(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	bytes, hash, err := Canonicalize(cfg)
 	if err != nil {
@@ -46,6 +48,7 @@ func TestCanonicalizeHashIsLowercaseHexSHA256(t *testing.T) {
 }
 
 func TestCanonicalizeOutputIsValidJSONAndRoundTripsContent(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{
 		Name:     "x",
 		Model:    "anthropic/claude-opus-5-5",
@@ -65,6 +68,7 @@ func TestCanonicalizeOutputIsValidJSONAndRoundTripsContent(t *testing.T) {
 }
 
 func TestCanonicalizeNullsAndEmptyContainers(t *testing.T) {
+	t.Parallel()
 	bytes, _, err := Canonicalize(AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)

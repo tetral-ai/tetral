@@ -52,15 +52,22 @@ func (m *connectedMachine) views(instruction toolInstruction, image []byte, driv
 }
 
 type followedEvents struct {
-	c  *engineChain
-	mu sync.Mutex
-	of map[string][]map[string]any
+	c      *engineChain
+	closed chan struct{}
+	mu     sync.Mutex
+	of     map[string][]map[string]any
+	order  []map[string]any
 }
 
 func (c *engineChain) follow(key, session string) *followedEvents {
 	c.t.Helper()
+	return c.followStream(key, "/v1/sessions/"+session+"/events/stream?beta=true")
+}
+
+func (c *engineChain) followStream(key, target string) *followedEvents {
+	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+"/v1/sessions/"+session+"/events/stream?beta=true", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+target, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -70,15 +77,19 @@ func (c *engineChain) follow(key, session string) *followedEvents {
 		c.t.Fatal(err)
 	}
 	if response.StatusCode != http.StatusOK {
-		c.t.Fatalf("open the Session's event stream: %d", response.StatusCode)
+		c.t.Fatalf("open the stream %s: %d", target, response.StatusCode)
 	}
-	followed := &followedEvents{c: c, of: map[string][]map[string]any{}}
-	read := make(chan struct{})
+	followed := &followedEvents{c: c, closed: make(chan struct{}), of: map[string][]map[string]any{}}
 	go func() {
-		defer close(read)
+		defer close(followed.closed)
 		lines := bufio.NewScanner(response.Body)
 		lines.Buffer(make([]byte, 1<<20), 16<<20)
+		var kind string
 		for lines.Scan() {
+			if name, ok := strings.CutPrefix(lines.Text(), "event:"); ok {
+				kind = strings.TrimSpace(name)
+				continue
+			}
 			line, ok := strings.CutPrefix(lines.Text(), "data:")
 			if !ok {
 				continue
@@ -87,18 +98,34 @@ func (c *engineChain) follow(key, session string) *followedEvents {
 			if json.Unmarshal([]byte(strings.TrimSpace(line)), &event) != nil {
 				continue
 			}
-			kind, _ := event["type"].(string)
+			if kind == "" {
+				kind, _ = event["type"].(string)
+			}
 			followed.mu.Lock()
 			followed.of[kind] = append(followed.of[kind], event)
+			followed.order = append(followed.order, event)
 			followed.mu.Unlock()
+			kind = ""
 		}
 	}()
 	c.t.Cleanup(func() {
 		cancel()
 		_ = response.Body.Close()
-		<-read
+		<-followed.closed
 	})
 	return followed
+}
+
+func (f *followedEvents) inOrder() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]any(nil), f.order...)
+}
+
+func (f *followedEvents) seen(kind string) []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]any(nil), f.of[kind]...)
 }
 
 func (f *followedEvents) await(kind string, count int) []map[string]any {

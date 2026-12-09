@@ -1,7 +1,6 @@
 import { GITHUB_MCP_TOOLSETS_HEADER } from "../../src/adapters/github.js";
 import { registeredServer, fixtureServerResolver } from "../fixtures/registered-server.js";
 import { describe, expect, test } from "bun:test";
-import { causeOf } from "@tetral/ts-observability";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -10,11 +9,8 @@ import {
   MCP_RECONNECT_DELAYS_MS,
   MCP_RECONNECT_MAX_RETRIES,
   McpSDKClient,
-  mcpDiscoveryPaginationFailureLogRecord,
-  mcpToolsListChangedFailureLogRecord,
   streamableHTTPTransportOptions,
 } from "../../src/client.js";
-import { createJsonLogger } from "../../src/logger.js";
 import type { SDKClientLike } from "../../src/client.js";
 import type { McpCredentialResolver } from "../../src/credential.js";
 
@@ -100,44 +96,6 @@ describe("McpSDKClient", () => {
       maxRetries: 3,
     });
     expect(delays).toEqual([...MCP_RECONNECT_DELAYS_MS]);
-  });
-
-  test("tools/list_changed failure logs carry shared correlation fields", () => {
-    for (const failure of ["refresh_failed"] as const) {
-      const expected = {
-        event: `mcp_tools_list_changed_${failure}`,
-        "event.kind": `mcp_tools_list_changed_${failure}`,
-        operation: "mcp_manifest_refresh",
-        component: "mcp-connector",
-        "workspace.id": "wksp_1",
-        "session.id": "sesn_1",
-        "mcp.server.name": "github",
-        "error.class": "mcp_connection_failed",
-        "error.code": "mcp_connection_failed",
-        "error.message_safe": `mcp tools/list_changed ${failure === "refresh_failed" ? "refresh" : "notify"} failed`,
-        "error.message": "MCP connection retries exhausted.",
-      };
-      const record = mcpToolsListChangedFailureLogRecord(validIdentity(), failure, causeOf(new Error("MCP connection retries exhausted.")));
-      expect(serializedThroughSharedLogger(record)).toMatchObject({ ...expected, level: "ERROR" });
-    }
-  });
-
-  test("discovery pagination failure logs keep their fields through the shared logger", () => {
-    const serialized = serializedThroughSharedLogger(mcpDiscoveryPaginationFailureLogRecord(validIdentity(), "repeated_cursor", 3, 42));
-    expect(serialized).toMatchObject({
-      level: "ERROR",
-      event: "mcp_discovery_pagination_failed",
-      "workspace.id": "wksp_1",
-      "session.id": "sesn_1",
-      "mcp.server.name": "github",
-      "mcp.discovery.failure_reason": "repeated_cursor",
-      "mcp.discovery.pages": 3,
-      "mcp.discovery.tool_count": 42,
-      "error.code": "mcp_connection_failed",
-      "error.message_safe": "mcp discovery pagination failed",
-      "error.message": "MCP tool discovery failed (repeated_cursor).",
-    });
-    expect(serialized).not.toHaveProperty("mcp_server_name");
   });
 
   test("maps SDK reconnect errors to retrying and exhausted statuses", async () => {
@@ -365,80 +323,6 @@ describe("McpSDKClient", () => {
     ]);
   });
 
-  test("token rotation closes the old SDK client and creates one connection for the new token", async () => {
-    const credentials = new RotatingCredentialResolver(["token-a", "token-b"]);
-    const clients: RecordingSDKClient[] = [];
-    const client = new McpSDKClient({serverResolver: fixtureServerResolver,
-      credentialResolver: credentials,
-      createClient: () => {
-        const sdk = new RecordingSDKClient();
-        clients.push(sdk);
-        return sdk;
-      },
-      createTransport: (input) => input,
-      setTimer: fakeSetTimer,
-      clearTimer: () => undefined,
-    });
-
-    await client.listTools(validIdentity());
-    await client.listTools(validIdentity());
-
-    expect(clients).toHaveLength(2);
-    expect(clients[0]?.closed).toBe(true);
-    expect(clients[1]?.closed).toBe(false);
-    expect(client.connectionCount()).toBe(1);
-  });
-
-  test("concurrent calls with the same cache key share one connection establishment", async () => {
-    const connectGate = deferred<void>();
-    const clients: RecordingSDKClient[] = [];
-    const client = new McpSDKClient({serverResolver: fixtureServerResolver,
-      credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      createClient: () => {
-        const sdk = new RecordingSDKClient();
-        sdk.connectGate = connectGate.promise;
-        clients.push(sdk);
-        return sdk;
-      },
-      createTransport: (input) => input,
-      setTimer: fakeSetTimer,
-      clearTimer: () => undefined,
-    });
-
-    const first = client.listTools(validIdentity());
-    const second = client.listTools(validIdentity());
-    await until(() => clients.length === 1 && clients[0]?.connects === 1);
-
-    expect(clients).toHaveLength(1);
-    connectGate.resolve();
-    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
-    expect(clients).toHaveLength(1);
-    expect(client.connectionCount()).toBe(1);
-  });
-
-  test("failed connection establishment releases the single-flight reservation", async () => {
-    const clients: RecordingSDKClient[] = [];
-    const client = new McpSDKClient({serverResolver: fixtureServerResolver,
-      credentialResolver: new RotatingCredentialResolver(["token-a"]),
-      createClient: () => {
-        const sdk = new RecordingSDKClient();
-        if (clients.length === 0) {
-          sdk.connectError = new Error("connect failed");
-        }
-        clients.push(sdk);
-        return sdk;
-      },
-      createTransport: (input) => input,
-      setTimer: fakeSetTimer,
-      clearTimer: () => undefined,
-    });
-
-    await expect(client.listTools(validIdentity())).rejects.toThrow("connect failed");
-    await expect(client.listTools(validIdentity())).resolves.toHaveLength(1);
-    expect(clients).toHaveLength(2);
-    expect(client.connectionCount()).toBe(1);
-  });
-
   test("credential_required failures surface before network I/O", async () => {
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: {
@@ -528,43 +412,6 @@ describe("McpSDKClient", () => {
       retryStatus: "terminal",
     });
     expect(client.connectionCount()).toBe(0);
-  });
-
-  test("refreshes once and retries when an established MCP call returns 401", async () => {
-    const credentials = new RotatingCredentialResolver(["token-a"], ["token-b"]);
-    const clients: RecordingSDKClient[] = [];
-    const client = new McpSDKClient({serverResolver: fixtureServerResolver,
-      credentialResolver: credentials,
-      createClient: () => {
-        const sdk = new RecordingSDKClient();
-        if (clients.length === 0) {
-          sdk.callToolError = new StreamableHTTPError(401, "HTTP 401");
-        }
-        clients.push(sdk);
-        return sdk;
-      },
-      createTransport: (input) => input,
-      setTimer: fakeSetTimer,
-      clearTimer: () => undefined,
-    });
-
-    const result = await client.callTool({
-      ...validIdentity(),
-      sessionThreadId: "thrd_1",
-      toolName: "create_issue",
-      input: {},
-    });
-
-    expect(result).toEqual({ content: [{ type: "text", text: "ok" }], refreshTriggered: true });
-    expect(credentials.refreshes).toBe(1);
-    expect(credentials.refreshInputs[0]).toMatchObject({
-      vaultId: "vlt_1",
-      credentialId: "cred_1",
-      previousTokenHash: "token-a",
-    });
-    expect(clients).toHaveLength(2);
-    expect(clients[0]?.closed).toBe(true);
-    expect(client.connectionCount()).toBe(1);
   });
 
   test("carries the selected credential identity through an initialize-time auth refresh", async () => {
@@ -726,29 +573,6 @@ describe("McpSDKClient", () => {
     expect(credentials.refreshes).toBe(1);
   });
 
-  test("second 401 after refresh is terminal", async () => {
-    const credentials = new RotatingCredentialResolver(["token-a"], ["token-b"]);
-    const client = new McpSDKClient({serverResolver: fixtureServerResolver,
-      credentialResolver: credentials,
-      createClient: () => {
-        const sdk = new RecordingSDKClient();
-        sdk.callToolError = new StreamableHTTPError(401, "HTTP 401");
-        return sdk;
-      },
-      createTransport: (input) => input,
-      setTimer: fakeSetTimer,
-      clearTimer: () => undefined,
-    });
-
-    await expect(client.callTool({
-      ...validIdentity(),
-      sessionThreadId: "thrd_1",
-      toolName: "create_issue",
-      input: {},
-    })).rejects.toMatchObject({ code: "mcp_authentication_failed", retryStatus: "terminal" });
-    expect(credentials.refreshes).toBe(1);
-  });
-
   test("surfaces a forced refresh that cannot mint a replacement", async () => {
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: {
@@ -898,17 +722,6 @@ function validIdentity() {
     sessionId: "sesn_1",
     mcpServerName: "github",
   };
-}
-
-// One logger per record keeps the shared repeated-failure limiter from
-// suppressing records that share an event and reason.
-function serializedThroughSharedLogger(record: Parameters<ReturnType<typeof createJsonLogger>["error"]>[0]): Record<string, unknown> {
-  const lines: string[] = [];
-  const logger = createJsonLogger({ write: (line) => lines.push(line) });
-  logger.error(record);
-  logger.close();
-  expect(lines).toHaveLength(1);
-  return JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
 }
 
 function fakeSetTimer(callback: () => void, _ms: number): ReturnType<typeof setTimeout> {

@@ -39,6 +39,7 @@ func TestOpenDSNFromEnvDoesNotFallbackToTestVariable(t *testing.T) {
 }
 
 func TestOpenProtectedConfigKeepsTheErrorOfEachRefusal(t *testing.T) {
+	t.Parallel()
 	root := transporttest.Must(transporttest.NewAuthority("dbconnect-config"))
 	caPath := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(caPath, root.PEM, 0o600); err != nil {

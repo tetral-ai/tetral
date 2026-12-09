@@ -81,6 +81,7 @@ func sensitiveDSNCases(host string) []string {
 }
 
 func TestOpenPlainDSNEmptyAndMalformedAreDiagnostics(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name string
@@ -107,6 +108,7 @@ func TestOpenPlainDSNEmptyAndMalformedAreDiagnostics(t *testing.T) {
 }
 
 func TestOpenPlainDSNRedactsUnreachableDSN(t *testing.T) {
+	t.Parallel()
 	for _, dsn := range sensitiveDSNCases("127.0.0.1:1") {
 		t.Run("redacted", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -128,6 +130,7 @@ func TestOpenPlainDSNRedactsUnreachableDSN(t *testing.T) {
 }
 
 func TestOpenPlainDSNContextCancellationAndTimeoutDiagnostics(t *testing.T) {
+	t.Parallel()
 	dsn := requirePostgreSQLTestDSN(t)
 
 	canceled, cancelCanceled := context.WithCancel(context.Background())
@@ -148,6 +151,7 @@ func TestOpenPlainDSNContextCancellationAndTimeoutDiagnostics(t *testing.T) {
 }
 
 func TestOpenPlainDSNSuccess(t *testing.T) {
+	t.Parallel()
 	dsn := requirePostgreSQLTestDSN(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -177,6 +181,7 @@ func TestOpenPlainDSNSuccess(t *testing.T) {
 }
 
 func TestConfigurePlainDSNPreservesSecureSSLMode(t *testing.T) {
+	t.Parallel()
 	for _, sslmode := range []string{"require", "verify-full"} {
 		t.Run(sslmode, func(t *testing.T) {
 			cfg, err := configurePlainDSN("postgres://tetral@example.invalid/tetral?sslmode=" + sslmode)
@@ -191,6 +196,7 @@ func TestConfigurePlainDSNPreservesSecureSSLMode(t *testing.T) {
 }
 
 func TestDiagnosticErrorRedactsAndUnwraps(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("secret cause remains internal")
 	diagnostic := &DiagnosticError{
 		Provider:   ProviderPlainDSN,
@@ -211,6 +217,7 @@ func TestDiagnosticErrorRedactsAndUnwraps(t *testing.T) {
 }
 
 func TestDiagnosticErrorTextExcludesDescriptorAcrossPhases(t *testing.T) {
+	t.Parallel()
 	descriptor := Descriptor{Host: "private-pg.example.internal", Database: "customer_control_plane"}
 	for _, phase := range []Phase{
 		PhaseParseConfig,
@@ -238,6 +245,7 @@ func TestDiagnosticErrorTextExcludesDescriptorAcrossPhases(t *testing.T) {
 }
 
 func TestStartupHelpersMapStorageErrorsToDiagnostics(t *testing.T) {
+	t.Parallel()
 	var migrationErr *storage.SchemaMigrationError
 	emptyAdmin := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	emptyClient := newTestClient(emptyAdmin)
@@ -272,6 +280,7 @@ func TestStartupHelpersMapStorageErrorsToDiagnostics(t *testing.T) {
 }
 
 func TestClientExecQueryQueryRowAndRowsLifecycle(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 	ctx := context.Background()
@@ -320,6 +329,7 @@ func TestClientExecQueryQueryRowAndRowsLifecycle(t *testing.T) {
 }
 
 func TestRowsScanAndIterationErrorsArePreserved(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 
@@ -362,6 +372,7 @@ func TestRowsScanAndIterationErrorsArePreserved(t *testing.T) {
 }
 
 func TestWithTxCommitsAndRollsBack(t *testing.T) {
+	t.Parallel()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := newTestClient(admin)
 	ctx := context.Background()
@@ -392,6 +403,7 @@ func TestWithTxCommitsAndRollsBack(t *testing.T) {
 }
 
 func TestWithTxQueryUsesTransactionRowsLifecycle(t *testing.T) {
+	t.Parallel()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := newTestClient(admin)
 	ctx := context.Background()
@@ -431,6 +443,7 @@ func TestWithTxQueryUsesTransactionRowsLifecycle(t *testing.T) {
 }
 
 func TestClientCloseIsIdempotentAndPreventsLaterDispatch(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 	if err := client.Ping(context.Background()); err != nil {
@@ -454,6 +467,7 @@ func TestClientCloseIsIdempotentAndPreventsLaterDispatch(t *testing.T) {
 }
 
 func TestBusinessErrorsRemainVisible(t *testing.T) {
+	t.Parallel()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := newTestClient(admin)
 	ctx := context.Background()
@@ -476,6 +490,7 @@ func TestBusinessErrorsRemainVisible(t *testing.T) {
 }
 
 func TestRuntimeOperationalErrorsClassifyConservatively(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 
@@ -503,6 +518,7 @@ func TestRuntimeOperationalErrorsClassifyConservatively(t *testing.T) {
 }
 
 func TestInvalidOperationLabelsAreRejectedSafelyAcrossDispatchPaths(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 	for _, operation := range []string{"", "SELECT * FROM secrets", "select id from agent.sessions", "agent.create.workspace_123", "Agent.Create", "agent/create"} {
@@ -548,6 +564,7 @@ func assertInvalidOperationDiagnostic(t *testing.T, err error, operation string)
 }
 
 func TestWithWorkspaceTxScopesRollsBackAndDoesNotLeak(t *testing.T) {
+	t.Parallel()
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := newTestClient(runtimeDB)
 	ctx := context.Background()
@@ -608,6 +625,7 @@ func TestWithWorkspaceTxScopesRollsBackAndDoesNotLeak(t *testing.T) {
 }
 
 func TestWithWorkspaceReadOnlyTxScopesAndRejectsWrites(t *testing.T) {
+	t.Parallel()
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := newTestClient(runtimeDB)
 	ctx := context.Background()
@@ -656,6 +674,7 @@ func TestWithWorkspaceReadOnlyTxScopesAndRejectsWrites(t *testing.T) {
 }
 
 func TestWithWorkspaceReadOnlyRepeatableReadTxUsesFrozenReadOnlySnapshot(t *testing.T) {
+	t.Parallel()
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := newTestClient(runtimeDB)
 	ctx := context.Background()
@@ -690,6 +709,7 @@ func TestWithWorkspaceReadOnlyRepeatableReadTxUsesFrozenReadOnlySnapshot(t *test
 }
 
 func TestWithWorkspaceTxAndCleanupSemantics(t *testing.T) {
+	t.Parallel()
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := newTestClient(runtimeDB)
 	ctx := context.Background()
@@ -756,6 +776,7 @@ func TestWithWorkspaceTxAndCleanupSemantics(t *testing.T) {
 // A transaction ends through database/sql: when it commits or rolls back, its
 // connection is back in the pool.
 func TestTransactionsGiveTheirConnectionBackWhenTheyEnd(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("rollback sentinel")
 	withTx := func(ctx context.Context, client *Client, fn func(*Tx) error) error {
 		return client.WithTx(ctx, "dbconnect.release", nil, fn)

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesNotHost(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	kimi := env.createAgent(t, "moonshotai/kimi-k3.1-pro")
 	glm := env.createAgent(t, "zai/glm-5.3")

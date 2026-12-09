@@ -87,10 +87,6 @@ impl Traceparent {
         self.span_id.to_string()
     }
 
-    pub fn sampled(&self) -> bool {
-        self.sampled
-    }
-
     pub(crate) fn of(span: &SpanContext) -> Option<Traceparent> {
         span.is_valid().then(|| Traceparent {
             trace_id: span.trace_id(),

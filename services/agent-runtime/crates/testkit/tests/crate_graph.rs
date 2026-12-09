@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use tetral_runtime_core::ports::model_port::BLOCKS_OF_A_REPLY;
+
 const OBSERVABILITY: &str = "tetral-observability";
 const PROTOCOL: &str = "tetral-runtime-protocol";
 const GRPC: &str = "tetral-runtime-grpc";
@@ -434,4 +436,28 @@ fn no_package_of_the_workspace_declares_a_feature_in_its_metadata() {
         .filter_map(|package| package["name"].as_str().map(str::to_owned))
         .collect();
     assert_eq!(featured, Vec::<String>::new());
+}
+
+#[test]
+fn a_reply_may_hold_as_many_blocks_as_the_gateway_lets_one_request_name() {
+    let policy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../gateway/packages/provider-gateway/src/providers/resource-policy.ts");
+    let text = std::fs::read_to_string(&policy)
+        .unwrap_or_else(|error| panic!("{}: {error}", policy.display()));
+    let stated: Vec<usize> = text
+        .split("maxIdentities:")
+        .skip(1)
+        .map(|rest| {
+            let digits: String = rest
+                .trim_start()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().unwrap_or_else(|error| {
+                panic!("the Gateway states the identities of a request as a number: {error}")
+            })
+        })
+        .collect();
+
+    assert_eq!(stated, [BLOCKS_OF_A_REPLY]);
 }

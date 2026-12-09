@@ -12,6 +12,7 @@ import (
 // notice of the same drive, queued after the second instruction, merges into
 // it: one drive.changed at the earlier place with the higher seq.
 func TestPassWritesADriveNoticeBetweenTheInstructionsAroundIt(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	_, stream := f.openOnline()
 	issueSeq := func(messageID string) int64 {

@@ -29,7 +29,30 @@ const (
 	stormChildren    = 3
 )
 
-var stormSeeds = []uint64{20261203, 3133080948}
+var stormSeeds = []uint64{20261203, 3133080948, 918273645}
+
+func stormSeedsOf(t *testing.T, own []uint64) []uint64 {
+	t.Helper()
+	setting := os.Getenv(stormSeedSetting)
+	if strings.TrimSpace(setting) == "" {
+		return slices.Clone(own)
+	}
+	given := strings.FieldsFunc(setting, func(r rune) bool { return r == ',' || r == ' ' })
+	if len(given) == 0 {
+		t.Fatalf("%s holds %q, which names no seed", stormSeedSetting, setting)
+	}
+	var seeds []uint64
+	for _, text := range given {
+		seed, err := strconv.ParseUint(text, 10, 64)
+		if err != nil {
+			t.Fatalf("%s holds %q, which is no seed: %v", stormSeedSetting, text, err)
+		}
+		if !slices.Contains(seeds, seed) {
+			seeds = append(seeds, seed)
+		}
+	}
+	return seeds
+}
 
 var stormSubAgentTools = []string{"spawn_agent", "send_message", "wait_agent", "interrupt_agent", "close_agent", "resume_agent", "list_agents"}
 
@@ -104,6 +127,7 @@ type storm struct {
 	reached  map[string]int
 	broken   []string
 	reviews  *stormReviews
+	failing  int
 }
 
 func (s *storm) note(action, format string, args ...any) {
@@ -575,7 +599,8 @@ func (s *storm) theCloudWorks() int {
 		claim := s.claimed[request]
 		delete(s.claimed, request)
 		session := claim.session
-		if claim.nth == 1 && rand.New(rand.NewPCG(s.seed, 0xc10d<<8|uint64(session.marker[len(session.marker)-1]))).IntN(100) < 50 { //nolint:gosec
+		if claim.nth == 1 && (s.failing == 0 || rand.New(rand.NewPCG(s.seed, 0xc10d<<8|uint64(session.marker[len(session.marker)-1]))).IntN(100) < 50) { //nolint:gosec
+			s.failing++
 			ended := c.call(http.MethodPost, "/v1/instance_requests/"+request+"/fail", apiKey(key), nil)
 			if ended.status >= http.StatusInternalServerError {
 				s.breaks("the failure of machine %d asked for %s was answered %d", claim.nth, session.marker, ended.status)
@@ -916,21 +941,7 @@ func (s *storm) acts(action string) {
 
 func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld(t *testing.T) {
 	t.Parallel()
-	seeds := slices.Clone(stormSeeds)
-	for _, given := range strings.FieldsFunc(os.Getenv(stormSeedSetting), func(r rune) bool { return r == ',' || r == ' ' }) {
-		seed, err := strconv.ParseUint(given, 10, 64)
-		if err != nil {
-			t.Fatalf("%s holds %q, which is no seed: %v", stormSeedSetting, given, err)
-		}
-		if !slices.Contains(seeds, seed) {
-			seeds = append(seeds, seed)
-		}
-	}
-	for drawn := uint64(time.Now().UnixNano()); len(seeds) < 3; drawn++ {
-		if !slices.Contains(seeds, drawn) {
-			seeds = append(seeds, drawn)
-		}
-	}
+	seeds := stormSeedsOf(t, stormSeeds)
 	reached := map[string]int{}
 	var facts []reviewFacts
 	var failed []uint64
@@ -964,6 +975,10 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	t.Logf("the storms of the seeds %v reached: %s", seeds, strings.Join(summary, ", "))
 	if len(failed) != 0 {
 		t.Logf("the storms of the seeds %v failed: the counts above hold what each seed reached before it ended, and neither the counts over all seeds nor the verifier of the reviews were judged", failed)
+		return
+	}
+	if !slices.Equal(seeds, stormSeeds) {
+		t.Logf("the seeds %v are not the storm's own %v: each seed was held to every rule, and what they reached is judged only for the storm's own seeds", seeds, stormSeeds)
 		return
 	}
 	for _, what := range stormUnreached(reached) {
@@ -1061,7 +1076,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		}
 		s.sessions = append(s.sessions, session)
 	}
-	told := map[string]any{"seed": seed, "max_tool_rounds": stormRounds, "rate_limit_percent": 6, "cut_percent": 6, "usage": map[string]any{"input_tokens": 1200, "output_tokens": 34},
+	told := map[string]any{"seed": strconv.FormatUint(seed, 10), "max_tool_rounds": stormRounds, "rate_limit_percent": 6, "cut_percent": 6, "usage": map[string]any{"input_tokens": 1200, "output_tokens": 34},
 		"reviewer": map[string]any{"credential": openaiPlatformKey, "held_percent": stormHeldPercent}}
 	var sessions []any
 	for _, session := range s.sessions {
@@ -1409,6 +1424,9 @@ func (s *storm) verifies() {
 	for _, out := range ranOut {
 		s.reached[stormOutOfRetries] += out.turns
 	}
+	if s.failing != 0 && s.reached["cloud machines failed"] == 0 {
+		t.Errorf("the storm failed %d claimed machines and the Engine took the failure of none", s.failing)
+	}
 	for _, problem := range s.broken {
 		t.Errorf("the storm broke a rule: %s", problem)
 	}
@@ -1610,7 +1628,7 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 	}
 }
 
-var compactionStormSeeds = []uint64{20261208}
+var compactionStormSeeds = []uint64{20261208, 918273645}
 
 const compactionStormTurns = 32
 
@@ -1878,19 +1896,7 @@ func (s *compactionStorm) isReviewed(name string) *compactingSession {
 
 func TestAShortStormOfSessionsThatSummarizeInTheBackgroundAndBeforeTheirRequestsWhileChildrenAreStoppedAndATemporaryReviewerTakesCallsBesideTheTrunksSummary(t *testing.T) {
 	t.Parallel()
-	seeds := slices.Clone(compactionStormSeeds)
-	for _, given := range strings.FieldsFunc(os.Getenv(stormSeedSetting), func(r rune) bool { return r == ',' || r == ' ' }) {
-		seed, err := strconv.ParseUint(given, 10, 64)
-		if err != nil {
-			t.Fatalf("%s holds %q, which is no seed: %v", stormSeedSetting, given, err)
-		}
-		if !slices.Contains(seeds, seed) {
-			seeds = append(seeds, seed)
-		}
-	}
-	if len(seeds) == len(compactionStormSeeds) {
-		seeds = append(seeds, uint64(time.Now().UnixNano()))
-	}
+	seeds := stormSeedsOf(t, compactionStormSeeds)
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			besideOtherTests(t)

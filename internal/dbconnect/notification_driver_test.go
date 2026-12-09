@@ -10,6 +10,7 @@ import (
 )
 
 func TestListenRejectsUnsupportedDriverBeforeReadiness(t *testing.T) {
+	t.Parallel()
 	connector := &notificationUnsupportedDriver{}
 	db := sql.OpenDB(connector)
 	defer func() { _ = db.Close() }()

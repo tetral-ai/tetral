@@ -10,7 +10,7 @@ use tetral_runtime_core::ports::reviewer_port::{
 };
 use tetral_runtime_core::ports::turn_port::{WriteAnswer, WriteResult};
 use tetral_runtime_core::review::answer::{
-    Decision, Outcome, ReviewFailure, RiskLevel, UserAuthorization, denial_text,
+    Decision, Outcome, ReviewFailure, RiskLevel, UserAuthorization,
 };
 use tetral_runtime_core::review::conversation::{Conversation, Leaves};
 use tetral_runtime_core::scope::ThreadScope;
@@ -104,10 +104,6 @@ pub fn deny(rationale: &str) -> Verdict {
     })
 }
 
-pub fn denial_message(tool: &str, rationale: &str) -> String {
-    denial_text(tool, rationale)
-}
-
 pub fn staged(
     input: &ReviewInput,
     verdict: Verdict,
@@ -150,19 +146,11 @@ impl FakeReviewer {
             .expect("the fake reviewer's records stay open while the test holds it")
     }
 
-    pub fn try_next_record(&mut self) -> Option<HeldRecord> {
-        self.records.try_recv().ok()
-    }
-
     pub async fn next_cleaned(&mut self) -> Cleaned {
         self.cleanups
             .recv()
             .await
             .expect("the fake reviewer's cleanups stay open while the test holds it")
-    }
-
-    pub fn try_next_cleaned(&mut self) -> Option<Cleaned> {
-        self.cleanups.try_recv().ok()
     }
 }
 

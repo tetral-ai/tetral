@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"testing"
 
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -252,4 +253,88 @@ func (h *heldThread) servedToADeveloper() []string {
 		served = append(served, "the thread's stream")
 	}
 	return served
+}
+
+type heldByAThread struct {
+	Requests string
+	Calls    string
+	Machine  string
+	Sent     string
+	Inputs   string
+	Retries  string
+	Recovery bool
+	Events   int
+}
+
+func (h *heldThread) holds() heldByAThread {
+	h.t.Helper()
+	var held heldByAThread
+	if err := h.admin.QueryRowContext(h.ctx, `SELECT
+		COALESCE((SELECT string_agg(request_kind || ':' || state || ':' || COALESCE(error_kind, ''), ' ' ORDER BY start_sequence) FROM session_model_requests WHERE session_id = $1 AND session_thread_id = $2), ''),
+		COALESCE((SELECT string_agg(status || ':' || COALESCE(decision, '') || ':' || (result_event_id IS NOT NULL), ' ' ORDER BY tool_use_event_id) FROM session_tool_calls WHERE session_id = $1 AND session_thread_id = $2), ''),
+		COALESCE((SELECT string_agg(execution_state || ':' || (consumed_by_terminal_event_id IS NOT NULL), ' ' ORDER BY tool_use_event_id) FROM session_runtime_tool_results WHERE session_id = $1 AND session_thread_id = $2), ''),
+		COALESCE((SELECT string_agg(type, ' ' ORDER BY created_at, message_id) FROM session_tool_dispatches WHERE session_id = $1 AND session_thread_id = $2), ''),
+		COALESCE((SELECT string_agg(input_kind || ':' || status, ' ' ORDER BY accept_order) FROM session_runtime_inbox WHERE session_id = $1 AND session_thread_id = $2), ''),
+		(SELECT concat_ws(':', status, provider_attempts, compaction_attempts, CASE WHEN retry_at IS NULL THEN 'no retry' ELSE 'retry' END) FROM session_threads WHERE session_id = $1 AND id = $2),
+		(SELECT recovery_id IS NOT NULL FROM session_threads WHERE session_id = $1 AND id = $2),
+		(SELECT count(*) FROM session_events WHERE session_id = $1 AND session_thread_id = $2)`,
+		h.session, h.thread).Scan(&held.Requests, &held.Calls, &held.Machine, &held.Sent, &held.Inputs, &held.Retries, &held.Recovery, &held.Events); err != nil {
+		h.t.Fatal(err)
+	}
+	return held
+}
+
+type leftOnAReviewerThread struct {
+	name     string
+	place    func(review *heldReview) placedCall
+	requests string
+	calls    string
+	machine  string
+	sent     string
+	inputs   string
+	result   string
+	cancels  int
+}
+
+func (state leftOnAReviewerThread) settled() heldByAThread {
+	return heldByAThread{Requests: state.requests, Calls: state.calls, Machine: state.machine, Sent: state.sent, Inputs: state.inputs, Retries: "idle:0:0:no retry"}
+}
+
+func whatAReviewLeavesOnItsThread(t *testing.T) []leftOnAReviewerThread {
+	t.Helper()
+	const ended, opening = "approval_reviewer:completed:", "approval_review:committed"
+	states := []leftOnAReviewerThread{
+		{name: "has a request that is open", requests: "approval_reviewer:failed:runtime_lost", inputs: opening, place: func(review *heldReview) placedCall {
+			review.opens().asks()
+			return placedCall{}
+		}},
+		{name: "has a summary request that is open", requests: "compaction_summary:failed:runtime_lost", inputs: opening, place: func(review *heldReview) placedCall {
+			review.opens().asksForASummary("sync")
+			return placedCall{}
+		}},
+		{name: "has an input that is not committed", inputs: "approval_review:cancelled", place: func(review *heldReview) placedCall { return placedCall{} }},
+		{name: "has a call that was declared on its open request", requests: "approval_reviewer:failed:runtime_lost", calls: "cancelled:allow:true", inputs: opening, result: noEffect,
+			place: func(review *heldReview) placedCall {
+				review.opens().asks()
+				return placedCall{use: review.declare(readOnlyCommand("toolu_read", "git status"))}
+			}},
+	}
+	for _, cut := range reviewerCuts {
+		state := leftOnAReviewerThread{name: "has a call that " + cut.name, requests: ended, calls: map[string]string{"cancelled allow": "cancelled:allow:true", "resolved allow": "resolved:allow:true"}[cut.call],
+			inputs: opening, result: cut.result, cancels: cut.cancels}
+		state.place = func(review *heldReview) placedCall { return cut.place(review.opens()) }
+		switch cut.name {
+		case "was declared and not admitted":
+		case "was admitted and waits for its computer's preparation":
+			state.machine, state.sent = "consumed:true", "tool.execute"
+		case "had its instruction sent":
+			state.machine, state.sent = "consumed:true", "tool.execute tool.cancel"
+		case "reported its end and its result was not read":
+			state.machine, state.sent = "consumed:true", "tool.execute"
+		default:
+			t.Fatalf("the cut %q has no expectation", cut.name)
+		}
+		states = append(states, state)
+	}
+	return states
 }

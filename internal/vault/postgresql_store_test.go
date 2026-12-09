@@ -81,6 +81,7 @@ func seedVaultSession(t *testing.T, admin *sql.DB, ws workspace.ID, sessionID st
 }
 
 func TestPostgreSQLVaultStoreCreateGetDelete(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -152,6 +153,7 @@ func TestPostgreSQLVaultStoreCreateGetDelete(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreCreateEnforcesDomainLimits(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -212,6 +214,7 @@ func TestPostgreSQLVaultStoreCreateEnforcesDomainLimits(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreCreateNormalizesNilMetadata(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -242,6 +245,7 @@ func TestPostgreSQLVaultStoreCreateNormalizesNilMetadata(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreUpdateRejectsArchived(t *testing.T) {
+	t.Parallel()
 	runtime, _, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -283,6 +287,7 @@ func TestPostgreSQLVaultStoreUpdateRejectsArchived(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreArchiveCascadesCredentialsAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -336,6 +341,7 @@ func TestPostgreSQLVaultStoreArchiveCascadesCredentialsAndIsIdempotent(t *testin
 }
 
 func TestPostgreSQLCredentialCreateWaitsForConcurrentVaultArchive(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
 	ctx := context.Background()
@@ -420,6 +426,7 @@ func waitForLockWaiters(t *testing.T, admin *sql.DB, lockerPID int, want int) {
 }
 
 func TestPostgreSQLVaultStoreListPaginationAndArchiveFilter(t *testing.T) {
+	t.Parallel()
 	runtime, _, _ := newPGVaultEnv(t)
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	ctx := context.Background()
@@ -461,6 +468,7 @@ func TestPostgreSQLVaultStoreListPaginationAndArchiveFilter(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreListRejectsCrossWorkspacePage(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -483,6 +491,7 @@ func TestPostgreSQLVaultStoreListRejectsCrossWorkspacePage(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreListPaginationAndArchiveFilter(t *testing.T) {
+	t.Parallel()
 	runtime, _, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -544,6 +553,7 @@ func TestPostgreSQLCredentialStoreListPaginationAndArchiveFilter(t *testing.T) {
 }
 
 func TestPostgreSQLVaultStoreCrossWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	runtime, admin, _ := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	store := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -566,6 +576,7 @@ func TestPostgreSQLVaultStoreCrossWorkspaceIsolation(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -625,6 +636,7 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreAuthVariantsPublicRedactionAndSecrets(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -696,6 +708,7 @@ func TestPostgreSQLCredentialStoreAuthVariantsPublicRedactionAndSecrets(t *testi
 }
 
 func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -913,6 +926,7 @@ func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *t
 }
 
 func TestPostgreSQLCredentialStoreUpdateRotateSecretsAndRejectImmutableAuth(t *testing.T) {
+	t.Parallel()
 	runtime, _, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1446,6 +1460,7 @@ func captureVaultStoreLogs(t *testing.T, level slog.Level, run func() error) (st
 }
 
 func TestPostgreSQLCredentialStoreArchiveDeleteAndPurgedDecrypt(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1524,6 +1539,7 @@ func TestPostgreSQLCredentialStoreArchiveDeleteAndPurgedDecrypt(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreDeleteIsRefusedWhileASessionBindsTheCredential(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	credentials := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1586,6 +1602,7 @@ func TestPostgreSQLCredentialStoreDeleteIsRefusedWhileASessionBindsTheCredential
 }
 
 func TestPostgreSQLCredentialStoreRevokedSecretsFailClosed(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1645,6 +1662,7 @@ func TestPostgreSQLCredentialStoreRevokedSecretsFailClosed(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreMCPUniquenessAndCap(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -1736,6 +1754,7 @@ func TestPostgreSQLCredentialStoreMCPUniquenessAndCap(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreMCPCreateCapIsSerializedByParentVaultLock(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1835,6 +1854,7 @@ func TestPostgreSQLCredentialStoreMCPCreateCapIsSerializedByParentVaultLock(t *t
 }
 
 func TestPostgreSQLCredentialStoreRejectsUnsupportedAuthTypes(t *testing.T) {
+	t.Parallel()
 	runtime, _, encryptor := newPGVaultEnv(t)
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
 	creds := vault.NewPostgreSQLCredentialStore(dbconnect.NewClientForTesting(runtime), encryptor)
@@ -1863,6 +1883,7 @@ func TestPostgreSQLCredentialStoreRejectsUnsupportedAuthTypes(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreCrossWorkspacePageRejected(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -1906,6 +1927,7 @@ func TestPostgreSQLCredentialStoreCrossWorkspacePageRejected(t *testing.T) {
 }
 
 func TestPostgreSQLCredentialStoreCrossWorkspaceDecryptIsNotFound(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))
@@ -1933,6 +1955,7 @@ func TestPostgreSQLCredentialStoreCrossWorkspaceDecryptIsNotFound(t *testing.T) 
 }
 
 func TestPostgreSQLCredentialStoreCrossWorkspaceDeleteIsNotFound(t *testing.T) {
+	t.Parallel()
 	runtime, admin, encryptor := newPGVaultEnv(t)
 	seedVaultWorkspace(t, admin, "workspace_b", "B")
 	vaults := vault.NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtime))

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -27,7 +27,7 @@ type fixture struct {
 	admin *sql.DB
 	api   *drive.Service
 	hub   *drive.Service
-	blobs *blob.FakeBlobStore
+	blobs *blobtest.FakeBlobStore
 	ws    workspace.ID
 }
 
@@ -35,7 +35,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
-	blobs := blob.NewFakeBlobStore()
+	blobs := blobtest.NewFakeBlobStore()
 	api, err := drive.NewService(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)), blobs, t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 const sessionIntegrationPageTokenSecret = "session-integration-secret-12345"
 
 func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	env.clock = time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	first := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"first"}`)
@@ -116,6 +117,7 @@ func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
 }
 
 func TestSessionIntegrationRejectsSessionPageTokenReplayWhenHTTPFiltersChange(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	base := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	env.clock = base
