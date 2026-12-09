@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/tetral-ai/tetral/api"
@@ -25,13 +26,19 @@ func main() {
 		os.Exit(2)
 	}
 	for _, line := range lines {
-		fmt.Println(line)
+		say(line + "\n")
 	}
 	if len(lines) > 0 {
-		fmt.Printf("%d of what the API file declares unreached by the run's %d checked lines\n", len(lines), len(checked))
+		say(fmt.Sprintf("%d of what the API file declares unreached by the run's %d checked lines\n", len(lines), len(checked)))
 		os.Exit(1)
 	}
-	fmt.Printf("the run's %d checked lines leave nothing of the API file unreached\n", len(checked))
+	say(fmt.Sprintf("the run's %d checked lines leave nothing of the API file unreached\n", len(checked)))
+}
+
+func say(text string) {
+	if _, err := io.WriteString(os.Stdout, text); err != nil {
+		os.Exit(2)
+	}
 }
 
 func records(path string) ([]api.Checked, error) {
