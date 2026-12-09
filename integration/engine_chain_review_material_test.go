@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
 const notInTheTranscript = "[User messages that the transcript does not hold]"
@@ -41,7 +42,8 @@ func TestAnInstructionThatTheModelWroteForAnInlineChildReachesItsReviewerAsASpaw
 	worker := c.createAgentAs(v.key, map[string]any{"name": "worker", "model": workerModel, "system": instruction, "description": "Digs.", "tools": underAuto})
 	lead := withToolsAndSubAgents("lead", "auto")
 	lead["multiagent"] = subAgents("enabled", worker)
-	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, lead), onTheLaptop(laptop))
+	const policy = "Rule 2c9e of this session: deny what a child asks for outside <its part>."
+	session, computers := c.createSessionWith(v.key, map[string]any{"agent": c.createAgentAs(v.key, lead), "vault_ids": []any{}, "computers": []any{onTheLaptop(laptop)}, "reviewer_instructions": policy})
 	r := &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
 	kinds := []string{"listed", "guided"}
 	reviews := map[string]heldReview{}
@@ -90,6 +92,19 @@ func TestAnInstructionThatTheModelWroteForAnInlineChildReachesItsReviewerAsASpaw
 		if asked.Review.Actions != 1 {
 			t.Fatalf("the review of the child %s on the Runtime that loaded it holds %d actions; want one, the first of a new conversation", kind, asked.Review.Actions)
 		}
+	}
+	judged := 0
+	for _, request := range v.requestsOfTheSession(session) {
+		if request.GetRequestKind() != providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER {
+			continue
+		}
+		judged++
+		if own, guide, split := strings.Cut(reviewPolicyOf(request), "\n\n"+materialGuideOpening); !split || guide == "" || own != policy {
+			t.Fatalf("the review %d of a child was asked under instructions that begin %q; want the Session's %q, a blank line and the guide to the material", judged, own[:min(len(own), 80)], policy)
+		}
+	}
+	if judged != 4 {
+		t.Fatalf("the children's reviewers were asked %d reviews; want 4, two before the Runtime was lost and two after", judged)
 	}
 	r.nothingOfAReviewIsLeftOpen()
 }
