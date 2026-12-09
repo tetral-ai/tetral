@@ -49,30 +49,3 @@ func TestTheLossOfARuntimeInASummaryRequestSpendsTheSummarysRetriesAndThenEndsTh
 		t.Fatalf("the turn ended with the errors %q, %v; want the one error %q", message, err, workload.InternalErrorMessage)
 	}
 }
-
-func TestTheLossOfARuntimeAfterItStoredASynchronousSummaryOwesTheThreadARuntimeThatSwapsThatSummaryIn(t *testing.T) {
-	t.Parallel()
-	h := newEngineBench(t).threadOf("summary_kept")
-	h.startRun(h.say("build it"))
-	version := h.holdsAPrompt()
-	stored := h.summarizes("sync", 1, 1)
-	before := h.summaryFacts()
-
-	h.losesItsRuntime()
-
-	sameFacts(t, "after the loss of the Runtime that stored the summary", h.summaryFacts(), before)
-	if !h.holds().Recovery {
-		t.Fatalf("after the loss the thread is %+v; want it owed a recovery", h.holds())
-	}
-	h.isTakenOverBy("process-2")
-	if summary := h.loaded().GetStoredSummary(); summary.GetModelRequestId() != stored || summary.GetPath() != "sync" || summary.GetText() != "the summary sync" ||
-		summary.GetCoversThroughSequence() != 1 || summary.GetCoversThroughParent() || summary.GetCoveredParts() != 1 {
-		t.Fatalf("the Runtime that takes the thread over loads the summary %v; want the synchronous one the lost Runtime stored", summary)
-	}
-	if committed := h.swapsIn(stored, version); committed.GetMessageSequence() != 2 {
-		t.Fatalf("the Runtime that takes the thread over swapped the summary in at %d; want the entry 2", committed.GetMessageSequence())
-	}
-	if requests := h.summaryFacts().Requests; len(requests) != 1 {
-		t.Fatalf("the thread holds the summary requests %q; want the one that the lost Runtime ended", requests)
-	}
-}

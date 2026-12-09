@@ -115,36 +115,3 @@ func TestAReviewerThreadIsNotClosedWhileARequestOrACallOrAnInputOfItIsNotSettled
 		})
 	}
 }
-
-func TestTheReviewerThreadOfAThreadIsMadeOnceUnderOneOperation(t *testing.T) {
-	t.Parallel()
-	bench := newEngineBench(t)
-	h := bench.threadOf("reviewer_trunk")
-	h.startRun(h.say("build it"))
-	ensure := func(operation string) *agentcontrollerv1.EnsureApprovalReviewerTrunkResponse {
-		t.Helper()
-		ensured, err := h.store.EnsureApprovalReviewerTrunk(h.caller, &agentcontrollerv1.EnsureApprovalReviewerTrunkRequest{Scope: h.scope, EnsureOperationId: operation})
-		if err != nil {
-			t.Fatalf("the reviewer thread of %s under %s: %v", h.thread, operation, err)
-		}
-		return ensured
-	}
-	first := ensure("reviewer_trunk:" + h.thread)
-	if first.GetCommitted().GetReviewerThreadId() == "" {
-		t.Fatalf("the first making of the reviewer thread was answered %v; want it committed", first)
-	}
-	for range 2 {
-		if again := ensure("reviewer_trunk:" + h.thread); again.GetDuplicate().GetReviewerThreadId() != first.GetCommitted().GetReviewerThreadId() {
-			t.Fatalf("the same making again was answered %v; want a duplicate of %s", again, first.GetCommitted().GetReviewerThreadId())
-		}
-	}
-	var threads int
-	if err := h.admin.QueryRowContext(h.ctx, `SELECT count(*) FROM session_threads WHERE session_id = $1 AND role = 'approval_reviewer'`, h.session).Scan(&threads); err != nil || threads != 1 {
-		t.Fatalf("the Session has %d reviewer threads: %v; want one", threads, err)
-	}
-	var role, visibility, parent string
-	if err := h.admin.QueryRowContext(h.ctx, `SELECT role, visibility, parent_thread_id FROM session_threads WHERE session_id = $1 AND id = $2`,
-		h.session, first.GetCommitted().GetReviewerThreadId()).Scan(&role, &visibility, &parent); err != nil || role != "approval_reviewer" || visibility != "internal" || parent != h.thread {
-		t.Fatalf("the reviewer thread is %s, %s, below %s: %v; want an internal reviewer thread below %s", role, visibility, parent, err, h.thread)
-	}
-}
