@@ -104,3 +104,26 @@ func TestAKeyListedInItsWorkspaceAndATokenExchangedForTheChosenWorkspaceAreRefus
 		t.Fatalf("the token for the first workspace lists %v after the second grant was disabled; want %s", ids, firstAgent)
 	}
 }
+
+func TestTheSixtyFirstTokenExchangeInAMinuteIsRefusedAsARateLimitWhateverTheExchangesBeforeItAnswered(t *testing.T) {
+	besideOtherTests(t)
+	c := newEngineChain(t)
+	c.init()
+	c.createWorkspace("first")
+	c.start()
+	exchange := func() publicAnswer {
+		return c.call(http.MethodPost, "/v1/oauth/token", nil, map[string]any{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+			"assertion": "header.payload.signature", "federation_rule_id": "rule-nobody-has", "organization_id": "org-nobody-has", "workspace_id": c.workspaceID("first")})
+	}
+	var answered []string
+	for range 60 {
+		answered = append(answered, refusal(t, exchange()))
+	}
+	if want := slices.Repeat([]string{"401 authentication_error"}, 60); !slices.Equal(answered, want) {
+		t.Fatalf("the minute's first sixty exchanges, each naming a rule nobody has, were answered %v; want each refused as unauthenticated", answered)
+	}
+	limited := exchange()
+	if got := refusal(t, limited); got != "429 rate_limit_error" || limited.header.Get("Retry-After") != "60" {
+		t.Fatalf("the sixty-first exchange in the minute is answered %s with Retry-After %q; want 429 rate_limit_error with Retry-After 60", got, limited.header.Get("Retry-After"))
+	}
+}
