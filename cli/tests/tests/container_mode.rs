@@ -376,10 +376,14 @@ fn every_policy_that_restricts_anything_is_refused_in_container_mode() {
     ];
     for (task, narrow) in &narrow {
         tasks.execute(task, json!({"cmd": "touch ran"}), narrow.clone());
-        let rejected = tasks.report(task, "rejected");
+        wait_until(&format!("the first report of {task}"), || {
+            !tasks.reports(task).is_empty()
+        });
+        let first = tasks.reports(task).remove(0);
         assert_eq!(
-            rejected["error"]["code"], "unsupported_policy",
-            "{task} was not refused: {rejected}"
+            (&first["phase"], &first["error"]["code"]),
+            (&json!("rejected"), &json!("unsupported_policy")),
+            "{task} was not refused: {first}"
         );
     }
     assert!(!tasks.project.join("ran").exists());
