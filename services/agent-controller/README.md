@@ -239,13 +239,16 @@ with Agent Controller limited to one Session with calls out and a Runtime
 that has room for four: an interrupt is sent while the Session's
 configuration call is out, whoever waits for the place; and a Session with
 more to send gives its place to the Session that waited before its later
-message is sent.
+message is sent. That a thread's next input is sent while another thread's
+call is out is proven by
+`TestAThreadsNextInputIsSentWhileAnotherThreadsCallIsOutAndEachIsTakenOnce`:
+the main thread's next message is taken and answered while a worker's mail
+is held on its way to the Runtime, and the mail is sent once when let go.
 
 | Decision | What the Runtime must do first | The check that proves it |
 | --- | --- | --- |
 | a message overtaken by an interrupt after it was read is not sent ahead of it | nothing more; the test is not written | post a message, then an interrupt of its thread before the message's decision: the interrupt arrives first |
 | a recovery is not sent while the Session's configuration call is out | nothing more; the test is not written | lose the Runtime of a Session whose configuration call is out: the recovery is sent after the configuration's answer |
-| a thread's next input is sent while another thread's call is out | nothing more; the test is not written | two threads of one Session each get their next message while the other's call is out |
 | a recovery, an input or an interrupt whose tries are used up is not ended while a configuration change is owed before it, or after its row was handed back | fail a delivery ten times | use up a recovery's tries during a configuration call: the Session is not terminated |
 | an earlier controller's late answer or ending changes nothing of a later controller's call | hold a call open across a controller's restart | start a second controller while the first one's call is out: the row keeps the later call's identity |
 | mail's decision names its call and can be decided again | nothing more; the test is not written | the mail row of the table above |
