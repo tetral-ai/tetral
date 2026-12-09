@@ -130,8 +130,9 @@ computer of a `sandboxed` instance, and refused on a computer of a
 `permissive` instance, which enforces none. A failure answers `400
 invalid_request_error`, `404 not_found_error` (an unknown instance), `409
 instance_not_attachable_error` (an ephemeral or deregistered instance) or
-`409 computer_already_attached_error` (an instance named twice or already
-attached to the Session). The computer object's `kind` is `ephemeral` or
+`409 computer_already_attached_error` (an instance named twice, already
+attached to the Session, or removed from it with its computer's closure still
+`closing` or `unknown`). The computer object's `kind` is `ephemeral` or
 `persistent` and its `isolation` `permissive` on an ephemeral computer or,
 on a persistent one, its instance's `isolation` at the addition. A computer
 of a permissive instance has no `networking`: the public object holds `null`

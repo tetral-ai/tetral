@@ -10,5 +10,6 @@ request. The package does not import `httpapi`; it returns typed errors that
   attacker which case occurred. Logs record the outcome only. Key material is
   in neither the response nor a log.
 - `CreateWorkspaceWithKey` makes a workspace and its first API key in one
-  transaction; `tetral-server workspace create` is its only caller, since no
-  public route creates a workspace and creating a key needs a key.
+  transaction; `tetral-server workspace create` is its only caller. The
+  operator's `POST /v1/workspaces` makes a workspace with no key, and the
+  operator then issues that workspace's keys through `POST /v1/api_keys`.
