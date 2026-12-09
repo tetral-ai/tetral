@@ -87,8 +87,9 @@ otherwise), and holds the process no longer.
 
 The supervisor forwards a `CloseSession` it has received once and keeps the
 host's answer. A caller that leaves before the answer (it cancels, or its
-deadline passes) gets `CANCELLED`, and the session still ends when the host
-confirms the close. A close the host has not confirmed ends nothing.
+deadline passes) does not stop the close, and the session still ends when the
+host confirms it; the status that caller sees is up to its client. A close the
+host has not confirmed ends nothing.
 
 ### Stop
 
