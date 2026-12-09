@@ -26,6 +26,7 @@ GO_OBJECT_STORE_TESTS = ^(TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey|TestT
 test: test-go test-runtime test-gateway
 
 test-go:
+	cd services/gateway && bun install --frozen-lockfile
 	go test -count=1 -skip '$(GO_OBJECT_STORE_TESTS)' $$($(GO_UNIT_PACKAGES))
 
 test-runtime:
@@ -61,6 +62,8 @@ run-agent-controller:
 	go run ./services/agent-controller/cmd/tetral-agent-controller
 
 integration-test:
+	cd services/gateway && bun install --frozen-lockfile
+	cd integration/fakeprovider && bun install --frozen-lockfile
 	@record="$$(mktemp)" && trap 'rm -f "$$record"' EXIT && \
 		TETRAL_API_COVERAGE_FILE="$$record" go test -race -count=1 -timeout 40m ./integration && \
 		go run ./api/unreached "$$record"

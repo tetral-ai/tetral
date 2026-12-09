@@ -36,7 +36,17 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: services/gateway/package.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/agent-runtime
+      - name: Install golangci-lint, Buf and the Rust generators of the static checks
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+          go install github.com/bufbuild/buf/cmd/buf@v1.70.0
+          ./scripts/install-rust-proto-plugins.sh
       - run: make lint-go
       - run: make test-go
 
@@ -187,7 +197,6 @@ jobs:
         with:
           name: engine-bin
       - run: tar -xf engine-bin.tar
-      - run: cd integration/fakeprovider && bun install --frozen-lockfile
       - run: make integration-test
         env:
           TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: Seeds for the storms and the Runtime's state machines, whole numbers set apart by commas; empty draws a new one
+        description: One seed for the storms and the Runtime's state machines, a whole number of at most 19 digits; empty draws a new one
         required: false
         default: ""
 
@@ -33,6 +33,10 @@ jobs:
           GIVEN: ${{ inputs.seed }}
         run: |
           value="${GIVEN:-$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')}"
+          if ! [[ "$value" =~ ^[0-9]{1,19}$ ]]; then
+            echo "the seed must be one whole number of at most 19 digits, and it is '$value'" >&2
+            exit 1
+          fi
           echo "value=$value" >> "$GITHUB_OUTPUT"
           echo "TETRAL_CHAOS_SEED=$value" >> "$GITHUB_STEP_SUMMARY"
 

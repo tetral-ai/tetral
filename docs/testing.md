@@ -40,11 +40,11 @@ process that the test kills for real.
 | --- | --- | --- |
 | `make build` | Builds the four Go programs, the Gateway's bundle and the Runtime's release program into `bin/`, and installs the fake provider's packages. | Go, Bun, `rustup` |
 | `make lint` | `make lint-go` (`go vet` and golangci-lint over the root module), `make lint-runtime` (`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace) and `make lint-gateway` (`bun run typecheck` in the Gateway). | golangci-lint v2.11.4 |
-| `make test` | The tests that need no infrastructure, below: `make test-go`, `make test-runtime` and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`) |
+| `make test` | The tests that need no infrastructure, below: `make test-go`, `make test-runtime` and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), and for `integration/static` Bun, npm, Buf v1.70.0 and `protoc-gen-prost` and `protoc-gen-tonic` (`./scripts/install-rust-proto-plugins.sh`) |
 | `make test-db` | `go test -race` over `./internal/... ./services/... ./cmd/...`, every Go test that needs a database and the object store tests. | `TETRAL_TEST_DATABASE_URL`, `TETRAL_TEST_MINIO_ENDPOINT`, Docker, Bun |
 | `make test-gateway-db` | The Gateway's three `*-postgresql.test.ts` files. | `TETRAL_TEST_DATABASE_URL` |
 | `make vulncheck` | `govulncheck` over the root module. | network access |
-| `make integration-test` | `go test -race ./integration`, the whole-system tests and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker |
+| `make integration-test` | The Gateway's and the fake provider's packages, then `go test -race ./integration`, the whole-system tests and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
 
 The Go version is the one `go.mod` names, the Bun version the one each Bun
 workspace's `packageManager` names, and each Rust toolchain the one its
@@ -56,10 +56,12 @@ workspace's `rust-toolchain.toml` names, which `rustup` installs at the first
 `make test` starts no Docker container and reads no database or object store.
 It runs three things, one after the other, and stops at the first that fails:
 
-- `go test` over every package of the root module whose test program does
+- `go test`, after `bun install --frozen-lockfile` in `services/gateway`,
+  over every package of the root module whose test program does
   not depend on `internal/storage/storagetest`, the package that gives a test
   its database, but `integration/transporttest`, which needs Docker.
-  `integration/static` is one of them. The two tests left in those packages
+  `integration/static` is one of them: it reads the Gateway's TypeScript
+  parser with Bun and runs the three `buf generate` templates. The two tests left in those packages
   that need a service of their own, the MinIO tests of `internal/blob`, are
   left out by name.
 - `cargo nextest run --locked` in `services/agent-runtime`.
@@ -309,8 +311,8 @@ None calls a paid model, and none runs a failed step again.
 
 - `engine-pr` runs on each pull request that changes anything outside
   `cli/`, and on `main`. Three jobs check the three stacks side by side
-  without infrastructure: `make lint-go` and `make test-go`, `make
-  lint-runtime` and `make test-runtime`, `make lint-gateway` and `make
+  without infrastructure: `make lint-go` and `make test-go`, with Bun, Buf
+  and the Rust generators the static rules run, `make lint-runtime` and `make test-runtime`, `make lint-gateway` and `make
   test-gateway`. One job runs `make build` and hands `bin/` to three more,
   each on a PostgreSQL 18 of its own: `make test-db` with a MinIO and Docker,
   `make test-gateway-db`, and `make integration-test`, the whole-system tests
@@ -319,7 +321,7 @@ None calls a paid model, and none runs a failed step again.
 - `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
   CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps.
-- `nightly-chaos` runs each night, and by hand with seeds of one's choice:
+- `nightly-chaos` runs each night, and by hand with one seed of one's choice:
   the storms of `integration/` and the five state machines of the Runtime's
   testkit on a seed drawn for the night, which the run's summary names; the
   transport probe, the protected connections, `integration/transporttest`
