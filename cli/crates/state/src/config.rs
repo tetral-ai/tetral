@@ -1,9 +1,7 @@
-//! `config.toml`: the app the root belongs to, Engine's URL, the instance, and
-//! the local options.
-
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::files::{self, IoFailure};
 use crate::paths::{self, StateRoot};
@@ -11,37 +9,151 @@ use crate::paths::{self, StateRoot};
 /// The largest `config.toml` read; a larger one does not follow the format.
 pub const CONFIG_MAX_BYTES: usize = 65_536;
 
-/// The configuration. A member missing or of another type and a `driver` that
-/// is not an absolute path break the format. An unknown member is ignored, so
-/// that a root which a newer `tetral` wrote stays readable and replaceable.
+pub const MCP_SERVER_NAME_MAX_BYTES: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
-    pub app: String,
     pub server_url: String,
     pub instance_id: String,
     pub drives_enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub computer_use: Option<ComputerUse>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_servers: BTreeMap<McpServerName, McpServer>,
 }
 
-/// The `[computer_use]` table, present once it was first written.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ComputerUse {
-    pub enabled: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "absolute"
-    )]
-    pub driver: Option<PathBuf>,
-}
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct McpServerName(String);
 
-fn absolute<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
-    let path = PathBuf::from(String::deserialize(deserializer)?);
-    if !path.is_absolute() {
-        return Err(serde::de::Error::custom("driver is not an absolute path"));
+impl McpServerName {
+    pub fn new(name: &str) -> Option<McpServerName> {
+        (!name.is_empty()
+            && name.len() <= MCP_SERVER_NAME_MAX_BYTES
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
+        .then(|| McpServerName(name.to_owned()))
     }
-    Ok(Some(path))
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for McpServerName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<McpServerName, &'static str> {
+        McpServerName::new(&name).ok_or("a server name is 1 to 64 letters, digits, _ or -")
+    }
+}
+
+impl From<McpServerName> for String {
+    fn from(name: McpServerName) -> String {
+        name.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "McpServerTable", into = "McpServerTable")]
+pub enum McpServer {
+    Stdio { command: PathBuf, args: Vec<String> },
+    Http { url: String },
+}
+
+#[derive(Serialize, Deserialize)]
+struct McpServerTable {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+}
+
+impl McpServer {
+    pub fn stdio(command: &str, args: Vec<String>) -> Option<McpServer> {
+        Path::new(command).is_absolute().then(|| McpServer::Stdio {
+            command: PathBuf::from(command),
+            args,
+        })
+    }
+
+    pub fn http(url: &str) -> Option<McpServer> {
+        loopback_http(url).then(|| McpServer::Http {
+            url: url.to_owned(),
+        })
+    }
+}
+
+impl TryFrom<McpServerTable> for McpServer {
+    type Error = &'static str;
+
+    fn try_from(table: McpServerTable) -> Result<McpServer, &'static str> {
+        match table {
+            McpServerTable {
+                command: Some(command),
+                args,
+                url: None,
+            } => McpServer::stdio(&command, args).ok_or("command is not an absolute path"),
+            McpServerTable {
+                command: None,
+                args,
+                url: Some(url),
+            } if args.is_empty() => {
+                McpServer::http(&url).ok_or("url is not an http URL on the loopback interface")
+            }
+            _ => Err("a server has either command, with optional args, or url"),
+        }
+    }
+}
+
+impl From<McpServer> for McpServerTable {
+    fn from(server: McpServer) -> McpServerTable {
+        match server {
+            McpServer::Stdio { command, args } => McpServerTable {
+                command: Some(command.to_string_lossy().into_owned()),
+                args,
+                url: None,
+            },
+            McpServer::Http { url } => McpServerTable {
+                command: None,
+                args: Vec::new(),
+                url: Some(url),
+            },
+        }
+    }
+}
+
+fn loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let (authority, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !host.ends_with(':') => (host, Some(port)),
+        _ => (authority, None),
+    };
+    ["localhost", "127.0.0.1", "[::1]"].contains(&host)
+        && port.is_none_or(|port| {
+            !port.is_empty()
+                && port.len() <= 5
+                && port.bytes().all(|byte| byte.is_ascii_digit())
+                && port.parse::<u16>().is_ok()
+        })
+        && !path.contains('#')
+        && path.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+impl Config {
+    pub fn mcp_programs(&self) -> Vec<PathBuf> {
+        self.mcp_servers
+            .values()
+            .filter_map(|server| match server {
+                McpServer::Stdio { command, .. } => Some(command.clone()),
+                McpServer::Http { .. } => None,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -82,28 +194,13 @@ pub struct EncodedConfig(String);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EncodeError {
-    #[error(
-        "the bootstrap and existing local settings produce a configuration larger than 65,536 bytes"
-    )]
+    #[error("the configuration would be larger than 65,536 bytes")]
     TooLarge,
     #[error("the configuration cannot be encoded as TOML")]
     Format,
 }
 
 impl Config {
-    /// Records Computer Use: `enabled` with `driver` when enabled; a disable
-    /// keeps the recorded driver.
-    pub fn set_computer_use(&mut self, enabled: bool, driver: Option<PathBuf>) {
-        let recorded = self
-            .computer_use
-            .take()
-            .and_then(|computer_use| computer_use.driver);
-        self.computer_use = Some(ComputerUse {
-            enabled,
-            driver: if enabled { driver } else { recorded },
-        });
-    }
-
     pub fn encode(&self) -> Result<EncodedConfig, EncodeError> {
         let text = toml::to_string(self).map_err(|_| EncodeError::Format)?;
         if text.len() > CONFIG_MAX_BYTES {
@@ -120,27 +217,17 @@ impl EncodedConfig {
     }
 }
 
-/// Whether the app field alone can fit in a readable configuration. TOML
-/// escaping counts toward the byte limit; no separate character limit applies.
-pub fn app_fits(app: &str) -> bool {
-    toml::to_string(&std::collections::BTreeMap::from([("app", app)]))
-        .is_ok_and(|text| text.len() <= CONFIG_MAX_BYTES)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn encoded_configuration_and_app_limits_count_toml_escaping() {
-        assert!(app_fits("app"));
-        assert!(!app_fits(&"\u{7f}".repeat(12_000)));
+    fn encoded_configuration_limit_counts_toml_escaping() {
         let mut config = Config {
-            app: "app".into(),
             server_url: "https://example.com".into(),
             instance_id: "i".into(),
             drives_enabled: true,
-            computer_use: None,
+            mcp_servers: BTreeMap::new(),
         };
         let encoded = config.encode().unwrap();
         assert_eq!(
@@ -166,5 +253,60 @@ mod tests {
         );
         config.instance_id.push('a');
         assert!(matches!(config.encode(), Err(EncodeError::TooLarge)));
+    }
+
+    #[test]
+    fn a_server_table_holds_a_command_or_a_loopback_url() {
+        let read = |table: &str| {
+            parse(
+                Path::new("config.toml"),
+                format!(
+                    "server_url = \"https://example.com\"\ninstance_id = \"i\"\n\
+                     drives_enabled = false\n[mcp_servers.one]\n{table}\n"
+                )
+                .as_bytes(),
+                CONFIG_MAX_BYTES,
+            )
+            .map(|config| config.mcp_servers.into_values().next().unwrap())
+        };
+        assert_eq!(
+            read("command = \"/bin/server\"\nargs = [\"a\", \"b\"]").unwrap(),
+            McpServer::Stdio {
+                command: "/bin/server".into(),
+                args: vec!["a".into(), "b".into()]
+            }
+        );
+        for url in [
+            "http://127.0.0.1:8931/mcp",
+            "http://localhost/",
+            "http://[::1]:1/mcp?x=1",
+            "http://127.0.0.1",
+        ] {
+            assert_eq!(
+                read(&format!("url = \"{url}\"")).unwrap(),
+                McpServer::Http { url: url.into() },
+                "{url}"
+            );
+        }
+        for table in [
+            "command = \"server\"",
+            "url = \"https://127.0.0.1/mcp\"",
+            "url = \"http://example.com/mcp\"",
+            "url = \"http://10.0.0.1/mcp\"",
+            "url = \"http://user@127.0.0.1/mcp\"",
+            "url = \"http://127.0.0.1:65536/mcp\"",
+            "url = \"http://127.0.0.1:/mcp\"",
+            "url = \"http://127.0.0.1/mcp#x\"",
+            "url = \"http://127.0.0.1/m cp\"",
+            "command = \"/bin/server\"\nurl = \"http://127.0.0.1/mcp\"",
+            "url = \"http://127.0.0.1/mcp\"\nargs = [\"a\"]",
+            "args = [\"a\"]",
+        ] {
+            assert!(read(table).is_err(), "{table}");
+        }
+        assert!(McpServerName::new(&"a".repeat(64)).is_some());
+        for name in ["", "a.b", "a b", "ä", &"a".repeat(65)] {
+            assert!(McpServerName::new(name).is_none(), "{name:?}");
+        }
     }
 }

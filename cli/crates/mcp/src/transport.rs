@@ -1,31 +1,6 @@
-//! The rmcp stdio transport over a server process's pipes: one JSON-RPC
-//! message per line each way.
-//!
-//! - Every request the CLI writes leaves without `params._meta`: rmcp puts a
-//!   progress token there, and the CLI offers none, since it ignores
-//!   `notifications/progress`. The manager tags a request it sends by a
-//!   number under [`TAG_KEY`] in that `_meta`, which the transport reads and
-//!   removes.
-//! - The answer to a tagged request reaches the manager as its raw JSON
-//!   `result` or `error` ([`TransportEvent::Answer`]), never re-encoded
-//!   through a typed form; rmcp gets an empty result in its place. The raw
-//!   answer to `initialize` goes to the connection, and rmcp gets it too.
-//! - `notifications/tools/list_changed` reaches the manager from here
-//!   ([`TransportEvent::ListChanged`]), not through rmcp, so the manager
-//!   learns of it in line order with the answers: a change sent before a
-//!   listing's answer counts as one during the listing.
-//! - The manager writes a call's `tools/call` and its `notifications/cancelled`
-//!   itself, without rmcp ([`Writer`]), under a string ID of its own that
-//!   none of rmcp's numeric IDs equals. The call's answer reaches the
-//!   manager only, and so does the moment its request was written
-//!   ([`TransportEvent::Written`]).
-//! - A stdout message over its limit closes the transport without reading
-//!   the rest ([`Closed::MessageTooLarge`]); so does the end of stdout.
-//!   A line that is not JSON, or not a JSON-RPC message rmcp decodes, is
-//!   skipped.
-
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rmcp::service::{RoleClient, RxJsonRpcMessage, TxJsonRpcMessage};
 use rmcp::transport::Transport;
@@ -33,6 +8,8 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
+
+use crate::http;
 
 /// The `_meta` member under which the manager tags a request.
 pub(crate) const TAG_KEY: &str = "tetral-cli/request";
@@ -46,31 +23,57 @@ pub(crate) enum RawAnswer {
     Error(Value),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Closed {
     EndOfOutput,
     MessageTooLarge,
+    Failed(String),
 }
 
 #[derive(Debug)]
 pub(crate) enum TransportEvent {
     /// The answer to the tagged request.
-    Answer { tag: u64, answer: RawAnswer },
-    /// The request the manager wrote under `tag` is written and flushed.
-    Written { tag: u64 },
+    Answer {
+        tag: u64,
+        answer: RawAnswer,
+    },
+    Written {
+        tag: u64,
+    },
     /// The server sent `notifications/tools/list_changed`.
     ListChanged,
 }
 
 pub(crate) type Events = Arc<dyn Fn(TransportEvent) + Send + Sync>;
 
-/// What the connection keeps of its transport: the raw answer to
-/// `initialize`, how the transport closed, and the writer of the manager's
-/// own messages.
+pub(crate) enum Link {
+    Stdio {
+        stdin: ChildStdin,
+        stdout: ChildStdout,
+    },
+    Http(http::Endpoint),
+}
+
+pub(crate) enum Inbound {
+    Message(Vec<u8>),
+    Closed(Closed),
+}
+
 pub(crate) struct Ends {
     pub initialize: oneshot::Receiver<RawAnswer>,
     pub closed: oneshot::Receiver<Closed>,
     pub writer: Writer,
+    pub link: LinkStop,
+}
+
+pub(crate) struct LinkStop(Option<http::Stopper>);
+
+impl LinkStop {
+    pub async fn stop(self, grace: Duration) {
+        if let Some(stopper) = self.0 {
+            stopper.stop(grace).await;
+        }
+    }
 }
 
 enum Purpose {
@@ -88,11 +91,11 @@ struct Registration {
     purpose: Purpose,
 }
 
-struct Outgoing {
-    line: Vec<u8>,
-    done: Option<oneshot::Sender<std::io::Result<()>>>,
+pub(crate) struct Outgoing {
+    pub line: Vec<u8>,
+    pub done: Option<oneshot::Sender<std::io::Result<()>>>,
     /// The tag of the manager's request the line holds.
-    written: Option<u64>,
+    pub written: Option<u64>,
 }
 
 /// Writes the manager's own messages on a connection, in order with rmcp's.
@@ -140,44 +143,54 @@ impl Writer {
     }
 }
 
-pub(crate) struct StdioTransport {
+pub(crate) struct McpTransport {
     writer: Option<mpsc::UnboundedSender<Outgoing>>,
     registrations: mpsc::UnboundedSender<Registration>,
     incoming: mpsc::UnboundedReceiver<RxJsonRpcMessage<RoleClient>>,
 }
 
-/// The transport over `stdin` and `stdout`, reading messages of at most
-/// `limit` bytes.
-pub(crate) fn new(
-    stdin: ChildStdin,
-    stdout: ChildStdout,
-    limit: usize,
-    events: Events,
-) -> (StdioTransport, Ends) {
+pub(crate) fn new(link: Link, limit: usize, events: Events) -> (McpTransport, Ends) {
     let (writer, outgoing) = mpsc::unbounded_channel();
     let (registrations, registered) = mpsc::unbounded_channel();
     let (incoming_sender, incoming) = mpsc::unbounded_channel();
+    let (inbound_sender, inbound) = mpsc::unbounded_channel();
     let (initialize_sender, initialize) = oneshot::channel();
     let (closed_sender, closed) = oneshot::channel();
     let own = Writer {
         lines: writer.clone(),
         registrations: registrations.clone(),
     };
-    tokio::spawn(write(stdin, outgoing, events.clone()));
+    let stopper = match link {
+        Link::Stdio { stdin, stdout } => {
+            tokio::spawn(write(stdin, outgoing, events.clone()));
+            tokio::spawn(read_lines(
+                BufReader::with_capacity(65_536, stdout),
+                limit,
+                inbound_sender,
+            ));
+            None
+        }
+        Link::Http(endpoint) => Some(http::spawn(
+            endpoint,
+            outgoing,
+            inbound_sender,
+            events.clone(),
+            limit,
+        )),
+    };
     tokio::spawn(read(
         Reader {
-            stdout: BufReader::with_capacity(65_536, stdout),
-            limit,
             registered,
             requests: HashMap::new(),
             incoming: incoming_sender,
             events,
             initialize: Some(initialize_sender),
         },
+        inbound,
         closed_sender,
     ));
     (
-        StdioTransport {
+        McpTransport {
             writer: Some(writer),
             registrations,
             incoming,
@@ -186,11 +199,12 @@ pub(crate) fn new(
             initialize,
             closed,
             writer: own,
+            link: LinkStop(stopper),
         },
     )
 }
 
-impl Transport<RoleClient> for StdioTransport {
+impl Transport<RoleClient> for McpTransport {
     type Error = std::io::Error;
 
     fn send(
@@ -228,10 +242,10 @@ impl Transport<RoleClient> for StdioTransport {
     }
 }
 
-fn closed() -> std::io::Error {
+pub(crate) fn closed() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::BrokenPipe,
-        "the server's stdin is closed",
+        "the connection to the server is closed",
     )
 }
 
@@ -292,13 +306,31 @@ async fn write(
 }
 
 struct Reader {
-    stdout: BufReader<ChildStdout>,
-    limit: usize,
     registered: mpsc::UnboundedReceiver<Registration>,
     requests: HashMap<String, Purpose>,
     incoming: mpsc::UnboundedSender<RxJsonRpcMessage<RoleClient>>,
     events: Events,
     initialize: Option<oneshot::Sender<RawAnswer>>,
+}
+
+async fn read(
+    mut reader: Reader,
+    mut inbound: mpsc::UnboundedReceiver<Inbound>,
+    closed: oneshot::Sender<Closed>,
+) {
+    let how = loop {
+        match inbound.recv().await {
+            Some(Inbound::Message(message)) => {
+                while let Ok(Registration { id, purpose }) = reader.registered.try_recv() {
+                    reader.requests.insert(id, purpose);
+                }
+                reader.take(&message);
+            }
+            Some(Inbound::Closed(how)) => break how,
+            None => break Closed::EndOfOutput,
+        }
+    };
+    let _ = closed.send(how);
 }
 
 enum Line {
@@ -307,28 +339,23 @@ enum Line {
     TooLarge,
 }
 
-async fn read(mut reader: Reader, closed: oneshot::Sender<Closed>) {
+async fn read_lines(
+    mut stdout: BufReader<ChildStdout>,
+    limit: usize,
+    inbound: mpsc::UnboundedSender<Inbound>,
+) {
     let mut line = Vec::new();
     loop {
-        match read_line(&mut reader.stdout, &mut line, reader.limit).await {
+        let how = match read_line(&mut stdout, &mut line, limit).await {
             Line::Message => {
-                // A request is registered before it is written, so before
-                // any answer to it can be read.
-                while let Ok(Registration { id, purpose }) = reader.registered.try_recv() {
-                    reader.requests.insert(id, purpose);
-                }
-                reader.take(&line);
-                line.clear();
+                let _ = inbound.send(Inbound::Message(std::mem::take(&mut line)));
+                continue;
             }
-            Line::End => {
-                let _ = closed.send(Closed::EndOfOutput);
-                return;
-            }
-            Line::TooLarge => {
-                let _ = closed.send(Closed::MessageTooLarge);
-                return;
-            }
-        }
+            Line::End => Closed::EndOfOutput,
+            Line::TooLarge => Closed::MessageTooLarge,
+        };
+        let _ = inbound.send(Inbound::Closed(how));
+        return;
     }
 }
 

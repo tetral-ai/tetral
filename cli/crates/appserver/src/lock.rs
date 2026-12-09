@@ -1,7 +1,3 @@
-//! The state-root lock: `run/app-server.lock`, held with `flock`, through
-//! which one process at a time owns the root. `configure` and `server run`
-//! take it without waiting, so the one that finds it held fails at once.
-
 use std::fs::File;
 
 use rustix::fs::FlockOperation;

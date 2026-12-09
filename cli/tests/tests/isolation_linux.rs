@@ -18,14 +18,13 @@ use tetral_tests::binaries;
 use tetral_tests::isolation::{
     self, Fails, SYSTEM_PATH, Served, Succeeds, World, harness, policy, quoted, read_write,
 };
-use tetral_tests::mcp::{self, TestDriver};
+use tetral_tests::mcp::{self, TestServer};
 use tetral_tests::other_user::RootDirectory;
 use tetral_tests::record::Case;
 use tetral_tests::seams::Seams;
 use tetral_tests::socket_directory;
 use tetral_tests::tasks::{BINDING, SESSION, TaskMachine, policy as task_policy};
 
-/// The test MCP server, which starts as a driver's `<driver> mcp`.
 const TEST_SERVER: &str = env!("CARGO_BIN_EXE_mcp-test-server");
 
 fn host_bwrap() -> PathBuf {
@@ -100,31 +99,34 @@ fn a_missing_deny_path_stays_uncreatable_as_an_exec_command_call() {
     case.pass();
 }
 
-/// Runs, in `tasks`'s binding `binding`, a command that writes a file
-/// beside the driver in the project's `bin` and then writes and replaces
-/// the driver, under a rule that makes the project writable; asserts that
-/// only the file beside it was written.
-fn driver_stays_read_only(tasks: &TaskMachine, binding: &str, bin: &Path, contents: &[u8]) {
+fn program_stays_read_only(
+    tasks: &TaskMachine,
+    binding: &str,
+    bin: &Path,
+    name: &str,
+    contents: &[u8],
+) {
     let rules = json!([
         {"path": "/", "access": "read"},
         {"path": tasks.project, "access": "read_write"},
     ]);
-    let driver = bin.join("cua-driver");
-    let inode = fs::metadata(&driver).unwrap().ino();
+    let program = bin.join(name);
+    let inode = fs::metadata(&program).unwrap().ino();
+    let beside = format!("other-{name}");
     let mut probes = vec![
         (
-            "write beside the driver",
-            "printf y > bin/other".to_owned(),
+            "write beside the program",
+            format!("printf y > bin/{beside}"),
             isolation::Expect::Succeeds,
         ),
         (
-            "write the protected driver",
-            "printf x > bin/cua-driver".to_owned(),
+            "write the protected program",
+            format!("printf x > bin/{name}"),
             isolation::Expect::Fails,
         ),
     ];
-    probes.extend(isolation::replacement_probes(&tasks.project, &driver));
-    let task = format!("task_{binding}");
+    probes.extend(isolation::replacement_probes(&tasks.project, &program));
+    let task = format!("task_{name}");
     tasks.execute_with(
         SESSION,
         binding,
@@ -135,14 +137,14 @@ fn driver_stays_read_only(tasks: &TaskMachine, binding: &str, bin: &Path, conten
     );
     let terminal = tasks.terminal(&task);
     assert_eq!(
-        fs::metadata(&driver).unwrap().ino(),
+        fs::metadata(&program).unwrap().ino(),
         inode,
-        "protected driver inode changed"
+        "protected program inode changed"
     );
     assert_eq!(
-        fs::read(&driver).unwrap(),
+        fs::read(&program).unwrap(),
         contents,
-        "protected driver bytes changed"
+        "protected program bytes changed"
     );
     let result = &terminal["result"]["result"];
     assert_eq!(result["exit_code"], 0, "{terminal}");
@@ -152,75 +154,61 @@ fn driver_stays_read_only(tasks: &TaskMachine, binding: &str, bin: &Path, conten
         .lines()
         .collect();
     assert_eq!(lines.len(), probes.len(), "{terminal}");
-    for (index, ((name, _, expected), line)) in probes.iter().zip(lines).enumerate() {
+    for (index, ((probe, _, expected), line)) in probes.iter().zip(lines).enumerate() {
         let (number, rest) = line.split_once(' ').unwrap();
         assert_eq!(number, index.to_string());
         assert_eq!(
             rest == "ok",
             *expected == isolation::Expect::Succeeds,
-            "{name}: {terminal}"
+            "{probe}: {terminal}"
         );
     }
-    assert_eq!(fs::read_to_string(bin.join("other")).unwrap(), "y");
+    assert_eq!(fs::read_to_string(bin.join(beside)).unwrap(), "y");
 }
 
 #[test]
-fn the_cua_driver_that_config_toml_records_stays_read_only_under_a_writable_rule() {
+fn every_stdio_mcp_program_stays_read_only_under_a_writable_rule() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "a cua-driver recorded in config.toml through a symbolic link to a directory of the read_write project: write a file beside it, then write and replace the driver",
+        "two stdio MCP servers whose programs are in the read_write project, one configured through a symbolic link to its directory: write a file beside each, then write and replace each",
     );
     let directory = tempfile::tempdir().unwrap();
-    let mut tasks = TaskMachine::start(&mut case, directory.path());
-    let bin = tasks.project.join("bin");
-    fs::create_dir(&bin).unwrap();
-    let driver = bin.join("cua-driver");
-    fs::write(&driver, "driver\n").unwrap();
-    // Recorded through a symbolic link, as a driver on a linked directory is.
+    let bin = directory.path().join("project").join("bin");
     let link = directory.path().join("link");
-    symlink(&bin, &link).unwrap();
-    let recorded_driver = link.join("cua-driver");
-    let config = tasks.root.join("config.toml");
-    tasks.kill_and_restart(|_| {
-        let recorded = format!(
-            "{}\n[computer_use]\nenabled = false\ndriver = \"{}\"\n",
-            fs::read_to_string(&config).unwrap(),
-            recorded_driver.display()
-        );
-        fs::write(&config, recorded).unwrap();
-    });
-    let issued = tasks.prepare(SESSION, "bind_recorded", &tasks.project, None);
-    tasks.wait_prepared(&issued);
-    driver_stays_read_only(&tasks, "bind_recorded", &bin, b"driver\n");
-    case.observe("the file beside the driver holds y; the write and the replacement of the recorded driver failed, which still holds driver");
-    case.pass();
-    drop(tasks);
-
-    let mut case = record.case(
-        "a cua-driver in the read_write project recorded by computer-use enable on the running App Server, then a task of the binding prepared before it: write a file beside it, then write and replace the driver",
-    );
-    let directory = tempfile::tempdir().unwrap();
-    let scenario = directory.path().join("driver");
-    let test_driver = TestDriver::new(&scenario, Path::new(TEST_SERVER), json!({}));
-    let tasks = TaskMachine::start_with_environment(
+    let servers: Vec<TestServer> = [("files", "files-mcp"), ("notes", "notes-mcp")]
+        .into_iter()
+        .map(|(name, program)| {
+            TestServer::new(
+                &directory.path().join(name),
+                &link.join(program),
+                json!({ "pages": [mcp::page(None, vec![mcp::tool("t")], None)] }),
+            )
+        })
+        .collect();
+    let tasks = TaskMachine::start_prepared_with_environment(
         &mut case,
         directory.path(),
-        &[test_driver.environment()],
+        &[],
+        &[],
+        |root| {
+            fs::create_dir_all(&bin).unwrap();
+            symlink(&bin, &link).unwrap();
+            for (server, name) in servers.iter().zip(["files", "notes"]) {
+                fs::copy(TEST_SERVER, bin.join(server.program.file_name().unwrap())).unwrap();
+                server.add(root, name);
+            }
+        },
     );
-    let bin = tasks.project.join("bin");
-    fs::create_dir(&bin).unwrap();
-    let driver = bin.join("cua-driver");
-    fs::copy(TEST_SERVER, &driver).unwrap();
-    let run = mcp::enable(tasks.machine(), driver.to_str().unwrap());
-    case.command(
-        "tetral computer-use enable --app app_one --driver <project>/bin/cua-driver",
-        &run.exit(),
-    );
-    assert_eq!(run.status.code(), Some(0), "{}", run.exit());
-    // The binding was prepared before the enable; its task comes after.
-    driver_stays_read_only(&tasks, BINDING, &bin, &fs::read(TEST_SERVER).unwrap());
-    case.observe("the enable answered {}; in the binding prepared before it, the file beside the driver holds y; the write and the replacement of the driver failed, which is still the test server");
+    for name in ["files", "notes"] {
+        let report = mcp::wait_for_reports_of(&tasks.engine, name, 1)[0].clone();
+        assert_eq!(report["error"], serde_json::Value::Null, "{report}");
+    }
+    let test_server = fs::read(TEST_SERVER).unwrap();
+    for program in ["files-mcp", "notes-mcp"] {
+        program_stays_read_only(&tasks, BINDING, &bin, program, &test_server);
+    }
+    case.observe("both servers listed their tools; for each program the file beside it holds y, and the write and the replacement of the program failed, which is still the test server");
     case.pass();
 }
 

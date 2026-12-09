@@ -1,22 +1,12 @@
-//! The capabilities that every ready of this App Server advertises,
-//! computed once at start: Session preparation always, drives mounting
-//! when the mount probe at start succeeded (the FUSE mount on Linux; on
-//! macOS a recorded `drives_enabled` and a listening NFS server),
-//! `tool_execution` with the tools
-//! whose startup checks pass (`execution::capability`) and `local_mcp`
-//! always, whether or not a local server runs, since the tool-list reports
-//! alone decide which local tools this computer offers. A build with the
-//! feature `test-seams` advertises as `tool_execution` the fragment that
-//! `TETRAL_TEST_TOOL_EXECUTION` holds, when it is set, so that
-//! cross-process tests can choose the fragment.
-
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use drive::mount::Mounting;
 use execution::capability::StartupChecks;
 use protocol::connection::{Capabilities, DriveCapability};
-use protocol::field::{ConstInt, True};
+use protocol::field::{ConstInt, Text, True, Unique};
 use protocol::tool::LocalMcpCapability;
+use state::config::{McpServer, McpServerName};
 
 use crate::startup::StartError;
 
@@ -27,7 +17,11 @@ pub const TEST_TOOL_EXECUTION_VARIABLE: &str = "TETRAL_TEST_TOOL_EXECUTION";
 
 /// The capabilities, or a start error when a `test-seams` build is given a
 /// value that is not a `tool_execution` fragment.
-pub fn assemble(tetral: &Path, mounting: &Mounting) -> Result<Capabilities, StartError> {
+pub fn assemble(
+    tetral: &Path,
+    mounting: &Mounting,
+    servers: &BTreeMap<McpServerName, McpServer>,
+) -> Result<Capabilities, StartError> {
     let tool_execution = match test_tool_execution()? {
         Some(fragment) => fragment,
         None => execution::capability::fragment(startup_checks(tetral)),
@@ -38,13 +32,17 @@ pub fn assemble(tetral: &Path, mounting: &Mounting) -> Result<Capabilities, Star
             mount: mounting.can_mount(),
         },
         tool_execution: Some(tool_execution),
-        local_mcp: Some(LOCAL_MCP),
+        local_mcp: Some(LocalMcpCapability {
+            schema_version: ConstInt,
+            servers: Some(Unique(
+                servers
+                    .keys()
+                    .map(|name| Text::new(name.as_str()).expect("a server's name is not empty"))
+                    .collect(),
+            )),
+        }),
     })
 }
-
-const LOCAL_MCP: LocalMcpCapability = LocalMcpCapability {
-    schema_version: ConstInt,
-};
 
 /// The startup checks of tool execution: the running `tetral`, which every
 /// tool's restricted child runs, and a shell for `exec_command`.
@@ -103,6 +101,7 @@ mod tests {
         let capabilities = assemble(
             Path::new("/nonexistent/tetral"),
             &Mounting::Unavailable("no FUSE".into()),
+            &BTreeMap::new(),
         )
         .unwrap();
         let encoded = serde_json::to_value(&capabilities).unwrap();
@@ -113,7 +112,7 @@ mod tests {
         );
         assert_eq!(
             encoded["local_mcp"],
-            serde_json::json!({"schema_version": 1})
+            serde_json::json!({"schema_version": 1, "servers": []})
         );
         // A ready carrying it passes the protocol's checks.
         let fixtures: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(

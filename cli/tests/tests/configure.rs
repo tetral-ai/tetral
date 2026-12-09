@@ -1,13 +1,3 @@
-//! `tetral configure` and `tetral --version` as separate processes: the
-//! argument, input and root checks, the private modes of what configure
-//! creates, every failure code it writes, a failed command changing nothing in
-//! the root, configure over what another run left in the root, and no key
-//! reaching its output or its argument list. Against the reference control
-//! server: the credential a `server run` authenticates with after an
-//! interrupted configure, configure beside an online App Server, a broken
-//! configuration that never reaches Engine, and no key in the output, log
-//! file or argument list of a `server run` that connects.
-
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -22,8 +12,6 @@ use tetral_tests::run::{self, Run, Tetral};
 use tetral_tests::seams::Seams;
 use tetral_tests::snapshot::snapshot;
 use tetral_tests::socket_directory;
-
-const APP: &str = "app_one";
 
 fn bootstrap(key: &str) -> Value {
     json!({
@@ -40,7 +28,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 }
 
 fn configure(root: &Path, stdin: impl Into<Vec<u8>>) -> Tetral {
-    Tetral::new(["configure", "--app", APP, "--from-stdin"])
+    Tetral::new(["configure", "--from-stdin"])
         .home(root)
         .stdin(stdin)
 }
@@ -50,7 +38,7 @@ fn configured_root(case: &mut Case, directory: &Path) -> PathBuf {
     let root = directory.join("root");
     let run = configure(&root, bytes(&bootstrap("tetral_ck_first"))).run();
     case.command(
-        "tetral configure --app app_one --from-stdin (first bootstrap)",
+        "tetral configure --from-stdin (first bootstrap)",
         &run.exit(),
     );
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
@@ -103,9 +91,7 @@ fn unsupported_root_encoding_is_refused_before_configuration_writes() {
     assert_eq!(configured.error_code(), "unsafe_control_path");
     assert_eq!(configured.message(), "the state root path is not UTF-8");
     assert!(!target.join("missing").exists());
-    let status = Tetral::new(["server", "status", "--app", APP])
-        .home(&target)
-        .run();
+    let status = Tetral::new(["status"]).home(&target).run();
     assert_eq!(status.error_code(), "unsafe_control_path");
     assert_eq!(status.message(), configured.message());
     assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
@@ -124,21 +110,15 @@ fn refused_arguments_input_and_root_paths_fail_and_change_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let root = configured_root(&mut case, directory.path());
     let valid = bytes(&bootstrap("tetral_ck_second"));
-    let rows: [(&str, Tetral); 4] = [
+    let rows: [(&str, Tetral); 3] = [
         (
-            "configure with no TETRAL_HOME",
-            Tetral::new(["configure", "--app", APP, "--from-stdin"]).stdin(valid.clone()),
+            "configure with neither TETRAL_HOME nor HOME",
+            Tetral::new(["configure", "--from-stdin"]).stdin(valid.clone()),
         ),
         (
             "configure with TETRAL_HOME=root, a relative path",
-            Tetral::new(["configure", "--app", APP, "--from-stdin"])
-                .env("TETRAL_HOME", "root")
-                .stdin(valid.clone()),
-        ),
-        (
-            "configure with no --app",
             Tetral::new(["configure", "--from-stdin"])
-                .home(&root)
+                .env("TETRAL_HOME", "root")
                 .stdin(valid.clone()),
         ),
         (
@@ -218,8 +198,7 @@ fn refused_arguments_input_and_root_paths_fail_and_change_nothing() {
     rows.push(("a second JSON value".into(), trailing_value));
     assert_eq!(rows[1].1.len(), 65_537);
     for (input, stdin) in rows {
-        let command =
-            format!("tetral configure --app app_one --from-stdin < bootstrap with {input}");
+        let command = format!("tetral configure --from-stdin < bootstrap with {input}");
         fails_and_changes_nothing(
             &mut case,
             &root,
@@ -228,21 +207,6 @@ fn refused_arguments_input_and_root_paths_fail_and_change_nothing() {
             "invalid_bootstrap",
         );
     }
-    case.pass();
-
-    let mut case = record.case("a root recorded for another app is refused with app_mismatch");
-    let directory = tempfile::tempdir().unwrap();
-    let root = configured_root(&mut case, directory.path());
-    let other_app = Tetral::new(["configure", "--app", "app_two", "--from-stdin"])
-        .home(&root)
-        .stdin(valid.clone());
-    fails_and_changes_nothing(
-        &mut case,
-        &root,
-        "tetral configure --app app_two --from-stdin",
-        other_app,
-        "app_mismatch",
-    );
     case.pass();
 
     let mut case =
@@ -456,7 +420,7 @@ fn version_needs_no_root_and_touches_nothing() {
     }
 
     let mut case = record.case("--help and --version with another argument are invalid_arguments");
-    for arguments in [vec!["--help"], vec!["--version", "--app", "x"]] {
+    for arguments in [vec!["--help"], vec!["--version", "--from-stdin"]] {
         let run = Tetral::new(&arguments).home(&missing).run();
         case.command(&format!("tetral {}", arguments.join(" ")), &run.exit());
         assert_eq!(run.error_code(), "invalid_arguments", "{arguments:?}");
@@ -509,7 +473,7 @@ fn configure_installs_a_bootstrap_of_the_size_limit_with_private_modes() {
     assert_eq!(stdin.len(), 65_536);
     let run = configure(&root, stdin).run();
     case.command(
-        "tetral configure --app app_one --from-stdin < a 65,536-byte bootstrap",
+        "tetral configure --from-stdin < a 65,536-byte bootstrap",
         &run.exit(),
     );
     assert_eq!(run.status.code(), Some(0));
@@ -537,7 +501,7 @@ fn configure_installs_a_bootstrap_of_the_size_limit_with_private_modes() {
     let config = fs::read_to_string(root.join("config.toml")).unwrap();
     assert_eq!(
         config,
-        "app = \"app_one\"\nserver_url = \"https://engine.example.com\"\ninstance_id = \"inst_one\"\ndrives_enabled = false\n"
+        "server_url = \"https://engine.example.com\"\ninstance_id = \"inst_one\"\ndrives_enabled = false\n"
     );
     case.observe("stdout is {} and a newline; the root, credentials/ and run/ have mode 0700, config.toml, credentials/credentials.json and run/app-server.lock 0600; credentials/credentials.json holds the bootstrap without the unknown member");
     case.pass();
@@ -680,7 +644,7 @@ fn configure_installs_over_a_root_that_another_run_left() {
         break_root(&root);
         let run = configure(&root, bytes(&replacement)).run();
         case.command(
-            "tetral configure --app app_one --from-stdin < another bootstrap",
+            "tetral configure --from-stdin < another bootstrap",
             &run.exit(),
         );
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
@@ -712,14 +676,14 @@ fn configure_installs_over_a_root_that_another_run_left() {
     fs::write(
         root.join("config.toml"),
         format!(
-            "{}\n[computer_use]\nenabled = true\ndriver = \"/opt/driver\"\n",
+            "{}\n[mcp_servers.files]\ncommand = \"/opt/files-mcp\"\nargs = [\"--stdio\"]\n",
             config.replace("drives_enabled = false", "drives_enabled = true")
         ),
     )
     .unwrap();
     let run = configure(&root, bytes(&replacement)).run();
     case.command(
-        "tetral configure --app app_one --from-stdin < another bootstrap",
+        "tetral configure --from-stdin < another bootstrap",
         &run.exit(),
     );
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
@@ -727,11 +691,11 @@ fn configure_installs_over_a_root_that_another_run_left() {
     let config = fs::read_to_string(root.join("config.toml")).unwrap();
     assert!(config.contains("drives_enabled = true"), "{config}");
     assert!(
-        config.contains("[computer_use]\nenabled = true\ndriver = \"/opt/driver\""),
+        config.contains("[mcp_servers.files]\ncommand = \"/opt/files-mcp\"\nargs = [\"--stdio\"]"),
         "{config}"
     );
     assert!(config.contains("instance_id = \"inst_two\""), "{config}");
-    case.observe("config.toml holds the new instance_id with drives_enabled = true and the [computer_use] table kept");
+    case.observe("config.toml holds the new instance_id with drives_enabled = true and the [mcp_servers.files] table kept");
     case.pass();
 }
 
@@ -755,7 +719,7 @@ fn no_key_reaches_the_output_or_the_argument_list() {
     assert!(!arguments.contains(&canary), "{arguments}");
     seams.release("configure.locked");
     let run = run::finish(child);
-    case.command("TETRAL_LOG_LEVEL=debug tetral configure --app app_one --from-stdin < bootstrap with a canary key, held at configure.locked", &run.exit());
+    case.command("TETRAL_LOG_LEVEL=debug tetral configure --from-stdin < bootstrap with a canary key, held at configure.locked", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), json!({}));
     for (stream, bytes) in [("stdout", &run.stdout), ("stderr", &run.stderr)] {
@@ -821,9 +785,7 @@ fn engine_bootstrap(
 }
 
 fn server_run(root: &Path, seams: &Seams) -> Tetral {
-    Tetral::new(["server", "run", "--app", APP])
-        .home(root)
-        .seams(seams)
+    Tetral::new(["run"]).home(root).seams(seams)
 }
 
 /// Waits until the App Server's connection is in `state` and gives the
@@ -860,10 +822,7 @@ fn server_run_after_an_interrupted_configure_authenticates_with_one_whole_creden
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("root");
         let run = configure(&root, bytes(&old)).run();
-        case.command(
-            "tetral configure --app app_one --from-stdin (old bootstrap)",
-            &run.exit(),
-        );
+        case.command("tetral configure --from-stdin (old bootstrap)", &run.exit());
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
         assert_eq!(run.object(), json!({}));
         let seams = Seams::serve(directory.path(), Duration::from_secs(1));
@@ -873,9 +832,7 @@ fn server_run_after_an_interrupted_configure_authenticates_with_one_whole_creden
         child.kill().unwrap();
         let _ = child.wait();
         case.command(
-            &format!(
-                "tetral configure --app app_one --from-stdin (new bootstrap), killed at {barrier}"
-            ),
+            &format!("tetral configure --from-stdin (new bootstrap), killed at {barrier}"),
             "killed",
         );
         let before = engine.requests("events").len();
@@ -883,14 +840,14 @@ fn server_run_after_an_interrupted_configure_authenticates_with_one_whole_creden
         match authenticates {
             None => {
                 let run = server_run(&root, &seams).run();
-                case.command("tetral server run --app app_one", &run.exit());
+                case.command("tetral run", &run.exit());
                 assert_eq!(run.error_code(), "invalid_configuration");
                 assert_eq!(request_count(&engine), requests_before);
                 case.observe("server run exited with invalid_configuration before the reference server recorded any request");
             }
             Some((instance, credential)) => {
                 let app_server = AppServer::start(server_run(&root, &seams), &root);
-                case.command("tetral server run --app app_one", "running");
+                case.command("tetral run", "running");
                 wait_for_state(&app_server, "online");
                 let events = engine.requests("events");
                 assert_eq!(events.len(), before + 1);
@@ -920,10 +877,10 @@ fn configure_beside_an_online_app_server_changes_nothing_and_its_credential_is_u
     let root = directory.path().join("root");
     let bootstrap = engine_bootstrap(&engine, "inst_one", "ccred_one", "tetral_ck_one");
     let run = configure(&root, bytes(&bootstrap)).run();
-    case.command("tetral configure --app app_one --from-stdin", &run.exit());
+    case.command("tetral configure --from-stdin", &run.exit());
     let seams = Seams::serve(directory.path(), Duration::from_secs(1));
     let app_server = AppServer::start(server_run(&root, &seams), &root);
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     let online = wait_for_state(&app_server, "online");
     let events = engine.requests("events").len();
 
@@ -932,7 +889,7 @@ fn configure_beside_an_online_app_server_changes_nothing_and_its_credential_is_u
     replacement["connection_key"] = json!("tetral_ck_other");
     let run = configure(&root, bytes(&replacement)).run();
     case.command(
-        "tetral configure --app app_one --from-stdin (another credential)",
+        "tetral configure --from-stdin (another credential)",
         &run.exit(),
     );
     assert_eq!(run.error_code(), "server_running");
@@ -953,14 +910,14 @@ fn configure_beside_an_online_app_server_changes_nothing_and_its_credential_is_u
     app_server.kill();
     let run = configure(&root, bytes(&replacement)).run();
     case.command(
-        "tetral configure --app app_one --from-stdin (another credential)",
+        "tetral configure --from-stdin (another credential)",
         &run.exit(),
     );
     assert_eq!(run.object(), json!({}), "{}", run.exit());
     // The killed App Server's connection ends at its lease.
     engine.advance(Duration::from_secs(46));
     let app_server = AppServer::start(server_run(&root, &seams), &root);
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     let status = wait_for_state(&app_server, "online");
     assert_eq!(status["credential_id"], "ccred_other", "{status}");
     let requests = engine.requests("events");
@@ -1036,12 +993,12 @@ fn a_broken_configuration_never_reaches_engine() {
             &format!("tetral_ck_{suffix}"),
         );
         let run = configure(&root, bytes(&bootstrap)).run();
-        case.command("tetral configure --app app_one --from-stdin", &run.exit());
+        case.command("tetral configure --from-stdin", &run.exit());
         break_root(&root);
         let before = request_count(&engine);
         let seams = Seams::serve(directory.path(), Duration::from_secs(1));
         let run = server_run(&root, &seams).run();
-        case.command("tetral server run --app app_one", &run.exit());
+        case.command("tetral run", &run.exit());
         assert_eq!(run.error_code(), "invalid_configuration");
         assert_eq!(request_count(&engine), before);
         case.observe("invalid_configuration; the reference server recorded no request");
@@ -1050,14 +1007,11 @@ fn a_broken_configuration_never_reaches_engine() {
             continue;
         }
         let run = configure(&root, bytes(&bootstrap)).run();
-        case.command(
-            "tetral configure --app app_one --from-stdin (again)",
-            &run.exit(),
-        );
+        case.command("tetral configure --from-stdin (again)", &run.exit());
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
         assert_eq!(run.object(), json!({}));
         let app_server = AppServer::start(server_run(&root, &seams), &root);
-        case.command("tetral server run --app app_one", "running");
+        case.command("tetral run", "running");
         wait_for_state(&app_server, "online");
         case.observe("after configure replaced the configuration, server run reached online");
         case.pass();
@@ -1079,7 +1033,7 @@ fn no_key_reaches_the_output_log_or_arguments_of_a_server_run_that_connects() {
     )
     .run();
     case.command(
-        "tetral configure --app app_one --from-stdin < bootstrap with a canary key",
+        "tetral configure --from-stdin < bootstrap with a canary key",
         &run.exit(),
     );
     let seams = Seams::serve(directory.path(), Duration::from_secs(1));
@@ -1087,23 +1041,18 @@ fn no_key_reaches_the_output_log_or_arguments_of_a_server_run_that_connects() {
         server_run(&root, &seams).env("TETRAL_LOG_LEVEL", "debug"),
         &root,
     );
-    case.command(
-        "TETRAL_LOG_LEVEL=debug tetral server run --app app_one",
-        "running",
-    );
+    case.command("TETRAL_LOG_LEVEL=debug tetral run", "running");
     let status = wait_for_state(&app_server, "blocked");
     assert_eq!(status["last_error"]["code"], "credential_revoked");
     assert!(!status.to_string().contains(&canary));
     let arguments = argument_list(app_server.pid());
     assert!(!arguments.is_empty());
     assert!(!arguments.contains(&canary), "{arguments}");
-    let stop = Tetral::new(["server", "stop", "--app", APP])
-        .home(&root)
-        .run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    let stop = Tetral::new(["stop"]).home(&root).run();
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     let log = fs::read(root.join("logs/tetral.log")).unwrap();
     for (place, bytes) in [

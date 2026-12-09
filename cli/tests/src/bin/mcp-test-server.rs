@@ -1,67 +1,34 @@
-//! A scriptable stdio MCP server for the cross-process tests, run as a
-//! driver's `<driver> mcp`. It reads its scenario, one JSON object, from the
-//! file that `MCP_TEST_SCENARIO` names; the directory of that file holds
-//! `processes`, each process's ID on a line in start order, and for each
-//! process `<pid>.jsonl`, the record of what it started with, every message
-//! it received with its arrival time and the ID of each `tools/call` it
-//! answered once the answer is written, and `<pid>.sock`, its control
-//! socket.
-//!
-//! Run as `<driver> --version` instead, it follows the scenario's
-//! `version`, and without one prints nothing and exits 1.
-//!
-//! Scenario members, each optional:
-//! - `version`: `"never"` to write the process's ID to `version-pid` beside
-//!   the scenario and exit only once its parent process has ended; or an
-//!   object whose `line`, when given, is printed as one line before the
-//!   process exits with `exit`, 0 when not given.
-//! - `initialize`: `"never"` to leave `initialize` unanswered; or an object
-//!   with `result` or `error`, answered as given; or with `protocol_version`
-//!   and `server_info` for the default result, which is `protocolVersion`
-//!   `2025-06-18`, the `tools` capability with `listChanged` and
-//!   `serverInfo` `{name: "mcp-test-server", version: "1.0.0"}`.
-//! - `pages`: the answers to `tools/list`, each `{cursor, result | error,
-//!   hold}`: the page whose `cursor` equals the request's (`null` for none)
-//!   answers it with its `result` or `error`, once the barrier `hold`, when
-//!   named, is released. A cursor no page names gets the error `-32602`.
-//!
-//! - `calls`: by tool name, how a `tools/call` of that tool is answered:
-//!   `{result}` or `{error}` answered as given, once the barrier `hold`,
-//!   when named, is released; `{never: true}` never answered; `{exit:
-//!   <code>}` exits at once. With `effect: true`, the call first creates
-//!   the file `effect-<pid>-<n>`, `n` counting this process's calls, beside
-//!   the scenario. In a `result` or `error`, a string `"$png:<w>x<h>:<n>"` stands for
-//!   the base64 of a PNG header of `w` by `h` pixels padded to `n` bytes,
-//!   `"$bytes:<n>"` for the base64 of `n` zero bytes and `"$text:<n>"` for
-//!   `n` letters `x`. A tool `calls` does not name gets the error `-32602`.
-//!
-//! `ping` gets `{}`; any other request gets the error `-32601`.
-//!
-//! Each control request is one connection carrying one JSON object and
-//! answered `ok` once done: `{"send": <message>}` writes the message as one
-//! line; `{"line_bytes": n}` writes a `notifications/message` line of
-//! exactly `n` bytes before its line ending; `{"pages": [...]}` replaces
-//! the pages; `{"release": "<barrier>"}` releases a barrier; `{"exit":
-//! <code>}` exits at once with that code.
-
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+const SESSION: &str = "mcp-test-session";
+
 struct Server {
     scenario: Value,
-    /// Where a call's effect file goes.
     effects: PathBuf,
-    out: Mutex<std::io::Stdout>,
+    out: Output,
     record: Mutex<File>,
     state: Mutex<State>,
     released: Condvar,
+}
+
+enum Output {
+    Stdio(Mutex<std::io::Stdout>),
+    Http(Http),
+}
+
+struct Http {
+    pending: Mutex<HashMap<String, mpsc::Sender<Value>>>,
+    streams: Mutex<Vec<TcpStream>>,
 }
 
 struct State {
@@ -71,51 +38,32 @@ struct State {
 }
 
 fn main() {
+    let descriptors = open_descriptors();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments != ["mcp"] && arguments != ["--version"] {
-        std::process::exit(2);
-    }
-    let scenario_path = PathBuf::from(
-        std::env::var_os("MCP_TEST_SCENARIO").expect("MCP_TEST_SCENARIO names the scenario"),
-    );
+    let (http, scenario_path) = match arguments.as_slice() {
+        [path] => (false, PathBuf::from(path)),
+        [flag, path] if flag == "--http" => (true, PathBuf::from(path)),
+        _ => std::process::exit(2),
+    };
     let scenario: Value =
         serde_json::from_slice(&std::fs::read(&scenario_path).expect("the scenario file"))
             .expect("the scenario is JSON");
-    if arguments == ["--version"] {
-        let version = &scenario["version"];
-        if version == "never" {
-            let directory = scenario_path
-                .parent()
-                .expect("the scenario has a directory");
-            let written = directory.join("version-pid.new");
-            std::fs::write(&written, std::process::id().to_string()).expect("the version-pid file");
-            std::fs::rename(&written, directory.join("version-pid")).expect("the version-pid file");
-            // Ending with the parent leaves no process behind a failed test,
-            // whose harness kills only the App Server.
-            let parent = std::os::unix::process::parent_id();
-            while std::os::unix::process::parent_id() == parent {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            std::process::exit(1);
-        }
-        if let Some(line) = version["line"].as_str() {
-            println!("{line}");
-        }
-        let code = match version {
-            Value::Null => 1,
-            version => version["exit"].as_i64().unwrap_or(0),
-        };
-        std::process::exit(i32::try_from(code).expect("an exit status"));
-    }
     let directory = scenario_path
         .parent()
         .expect("the scenario has a directory")
         .to_owned();
     let pid = std::process::id();
-    let effects = directory.clone();
     let record = File::create(directory.join(format!("{pid}.jsonl"))).expect("the record");
+    let out = if http {
+        Output::Http(Http {
+            pending: Mutex::new(HashMap::new()),
+            streams: Mutex::new(Vec::new()),
+        })
+    } else {
+        Output::Stdio(Mutex::new(std::io::stdout()))
+    };
     let server = Arc::new(Server {
-        out: Mutex::new(std::io::stdout()),
+        out,
         record: Mutex::new(record),
         state: Mutex::new(State {
             pages: scenario["pages"].as_array().cloned().unwrap_or_default(),
@@ -124,30 +72,47 @@ fn main() {
         }),
         released: Condvar::new(),
         scenario,
-        effects,
+        effects: directory.clone(),
     });
+    let tetral_variables: Vec<String> = std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| name.starts_with("TETRAL_"))
+        .collect();
     server.note(json!({
         "started": {
             "pid": pid,
             "cwd": std::env::current_dir().ok(),
-            "tetral_home": std::env::var_os("TETRAL_HOME").is_some(),
+            "tetral_variables": tetral_variables,
+            "descriptors": descriptors,
         }
     }));
     let control =
         UnixListener::bind(directory.join(format!("{pid}.sock"))).expect("the control socket");
-    // Listed once its record and control socket exist.
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(directory.join("processes"))
-        .and_then(|mut processes| processes.write_all(format!("{pid}\n").as_bytes()))
-        .expect("the process list");
     let controlled = server.clone();
     std::thread::spawn(move || {
         for connection in control.incoming().flatten() {
             controlled.control(connection);
         }
     });
+    if http {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let port = listener.local_addr().expect("the bound address").port();
+        list(&directory, pid);
+        let written = directory.join(format!("port-{pid}.new"));
+        std::fs::write(&written, port.to_string()).expect("the port file");
+        std::fs::rename(&written, directory.join("port")).expect("the port file");
+        let served = server.clone();
+        std::thread::spawn(move || {
+            for connection in listener.incoming().flatten() {
+                let server = served.clone();
+                std::thread::spawn(move || server.serve(connection));
+            }
+        });
+        let mut end = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut end);
+        std::process::exit(0);
+    }
+    list(&directory, pid);
     for line in std::io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         let message: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
@@ -156,11 +121,81 @@ fn main() {
     }
 }
 
+fn list(directory: &Path, pid: u32) {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join("processes"))
+        .and_then(|mut processes| processes.write_all(format!("{pid}\n").as_bytes()))
+        .expect("the process list");
+}
+
+fn open_descriptors() -> Vec<i32> {
+    let listing = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    let candidates: Vec<i32> = std::fs::read_dir(listing)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut open: Vec<i32> = candidates
+        .into_iter()
+        .filter(|descriptor| *descriptor > 2)
+        .filter(|descriptor| {
+            let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(*descriptor) };
+            rustix::io::fcntl_getfd(borrowed).is_ok()
+        })
+        .collect();
+    open.sort_unstable();
+    open
+}
+
 fn unix_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_millis())
         .unwrap_or(0)
+}
+
+struct Request {
+    method: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn read_request(stream: &TcpStream) -> Option<Request> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    let method = line.split(' ').next()?.to_owned();
+    let mut headers = HashMap::new();
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).ok()?;
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        let (name, value) = header.split_once(':')?;
+        headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+    }
+    let length: usize = headers
+        .get("content-length")
+        .and_then(|length| length.parse().ok())
+        .unwrap_or(0);
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    Some(Request {
+        method,
+        headers,
+        body,
+    })
 }
 
 impl Server {
@@ -175,13 +210,127 @@ impl Server {
     fn write(&self, message: &Value) {
         let mut line = serde_json::to_vec(message).unwrap();
         line.push(b'\n');
-        self.write_line(&line);
+        match &self.out {
+            Output::Stdio(_) => self.write_line(&line),
+            Output::Http(http) => {
+                let waiting = message
+                    .get("id")
+                    .filter(|_| message.get("method").is_none())
+                    .and_then(|id| http.pending.lock().unwrap().remove(&id.to_string()));
+                match waiting {
+                    Some(answer) => {
+                        let _ = answer.send(message.clone());
+                    }
+                    None => self.write_line(&line),
+                }
+            }
+        }
     }
 
     fn write_line(&self, line: &[u8]) {
-        let mut out = self.out.lock().unwrap();
-        // A closed stdout leaves the server to its stdin's end.
-        let _ = out.write_all(line).and_then(|()| out.flush());
+        match &self.out {
+            Output::Stdio(out) => {
+                let mut out = out.lock().unwrap();
+                let _ = out.write_all(line).and_then(|()| out.flush());
+            }
+            Output::Http(http) => {
+                let mut event = b"event: message\ndata: ".to_vec();
+                event.extend_from_slice(line.strip_suffix(b"\n").unwrap_or(line));
+                event.extend_from_slice(b"\n\n");
+                for mut stream in http.streams.lock().unwrap().iter() {
+                    let _ = stream.write_all(&event).and_then(|()| stream.flush());
+                }
+            }
+        }
+    }
+
+    fn serve(self: &Arc<Self>, mut stream: TcpStream) {
+        let Some(request) = read_request(&stream) else {
+            return;
+        };
+        let Output::Http(http) = &self.out else {
+            return;
+        };
+        match request.method.as_str() {
+            "POST" => {
+                let message: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+                self.note(json!({
+                    "at_ms": unix_ms(),
+                    "message": message,
+                    "session": request.headers.get("mcp-session-id"),
+                    "protocol_version": request.headers.get("mcp-protocol-version"),
+                }));
+                let id = message
+                    .get("id")
+                    .filter(|_| message.get("method").is_some());
+                let Some(id) = id.cloned() else {
+                    self.take(message);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    return;
+                };
+                let initialize = message["method"] == "initialize";
+                let (answer, answered) = mpsc::channel();
+                http.pending.lock().unwrap().insert(id.to_string(), answer);
+                self.take(message);
+                let Ok(answer) = answered.recv() else {
+                    return;
+                };
+                let body = serde_json::to_vec(&answer).unwrap();
+                let session = if initialize {
+                    format!("Mcp-Session-Id: {SESSION}\r\n")
+                } else {
+                    String::new()
+                };
+                let response = if self.scenario["stream"] == true {
+                    let mut response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{session}Connection: close\r\n\r\nevent: message\ndata: "
+                    )
+                    .into_bytes();
+                    response.extend_from_slice(&body);
+                    response.extend_from_slice(b"\n\n");
+                    response
+                } else {
+                    let mut response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{session}Connection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    response.extend_from_slice(&body);
+                    response
+                };
+                let _ = stream.write_all(&response);
+            }
+            "GET" => {
+                self.note(json!({
+                    "at_ms": unix_ms(),
+                    "stream": request.headers.get("mcp-session-id"),
+                }));
+                if stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                    )
+                    .is_ok()
+                {
+                    http.streams.lock().unwrap().push(stream);
+                }
+            }
+            "DELETE" => {
+                self.note(json!({
+                    "at_ms": unix_ms(),
+                    "deleted": request.headers.get("mcp-session-id"),
+                }));
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+            _ => {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        }
     }
 
     fn answer(&self, id: &Value, outcome: Result<Value, Value>) {
@@ -242,7 +391,6 @@ impl Server {
             );
         };
         let server = self.clone();
-        // A held page waits on its own thread, so the server keeps reading.
         std::thread::spawn(move || {
             if let Some(barrier) = page["hold"].as_str() {
                 server.wait(barrier);
@@ -280,7 +428,6 @@ impl Server {
             return;
         }
         let server = self.clone();
-        // A held answer waits on its own thread, so the server keeps reading.
         std::thread::spawn(move || {
             if let Some(barrier) = behaviour["hold"].as_str() {
                 server.wait(barrier);
@@ -330,7 +477,6 @@ impl Server {
     }
 }
 
-/// `value` with each placeholder string replaced by what it stands for.
 fn expand(value: &Value) -> Value {
     use base64::Engine;
     let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -366,8 +512,6 @@ fn expand(value: &Value) -> Value {
     }
 }
 
-/// A PNG signature and `IHDR` chunk of `width` by `height` pixels, padded
-/// with zeros to `size` bytes.
 fn png(width: u32, height: u32, size: usize) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
     bytes.extend_from_slice(&width.to_be_bytes());
@@ -382,8 +526,6 @@ fn png(width: u32, height: u32, size: usize) -> Vec<u8> {
     bytes
 }
 
-/// A `notifications/message` line of exactly `bytes` bytes, and its line
-/// ending.
 fn message_line(bytes: usize) -> Vec<u8> {
     let empty = br#"{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":""}}"#;
     let padding = bytes

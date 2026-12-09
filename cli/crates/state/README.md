@@ -11,7 +11,8 @@ seams.
 - It depends on no other workspace crate, holds no connection or Session logic
   and records nothing.
 - The CLI reaches the root's control files through `TETRAL_HOME` as given,
-  without a trailing `/` or a `.` component (`StateRoot`). A path it builds
+  or `.tetral` in `HOME` when `TETRAL_HOME` is unset, without a trailing `/`
+  or a `.` component (`StateRoot`). A path it builds
   for others, the control socket's among them, starts from the root's
   canonical path, resolved when it is built.
 - Commands using the root require both the given and resolved root paths to
@@ -43,8 +44,7 @@ seams.
 - An unknown member of `config.toml` is ignored (`config::Config`). Configure
   encodes the complete merged configuration and checks its 65,536-byte limit
   before replacing either file. The same encoded bytes are then written.
-  An app field that cannot fit by itself is `invalid_arguments`; an oversized
-  merged configuration is `invalid_bootstrap`.
+  An oversized merged configuration is `invalid_bootstrap`.
 - Atomic replacement keeps old content only when failure precedes rename.
   Parent-directory open or sync failure after rename leaves new content
   visible with unconfirmed durability. Credentials and configuration are
@@ -63,14 +63,14 @@ seams.
 
 | Path under the root | Kind | Mode |
 |---|---|---|
-| `config.toml` | The app the root belongs to, Engine's URL, the instance and the local options (`config::Config`) | `0600` |
+| `config.toml` | Engine's URL, the instance and the local options, the local MCP servers among them as `[mcp_servers.<name>]` with `command` and `args` or `url` (`config::Config`) | `0600` |
 | `credentials/` | Stable private credential and replacement directory | `0700` |
 | `credentials/credentials.json` | The bootstrap object, connection key included; its format is that of `protocol::bootstrap` | `0600` |
 | `run/` | Directory | `0700` |
 | `run/app-server.lock` | The lock that the one process owning the root holds; never unlinked or replaced | `0600` |
 
 The root itself has mode `0700`, and the check accepts no permission bit for
-group or others on any of these paths. `server run` also creates `logs/` for
+group or others on any of these paths. `tetral run` also creates `logs/` for
 its log files (`paths::LOGS`, written by `observe::LogFile`), which the root
 checks do not cover, nor `sessions/<session_id>/`, a Session's files
 (`paths::session_directory`), which holds its tasks' directories. The App

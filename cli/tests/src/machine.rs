@@ -31,7 +31,6 @@ use crate::reference::ReferenceServer;
 use crate::run::Tetral;
 use crate::seams::Seams;
 
-pub const APP: &str = "app_one";
 pub const INSTANCE: &str = "inst_one";
 pub const CREDENTIAL: &str = "ccred_one";
 pub const KEY: &str = "tetral_ck_connection_one";
@@ -148,7 +147,7 @@ impl Machine {
         bootstrap: &Value,
         arguments: &[&str],
     ) -> Machine {
-        let mut command_line = vec!["server", "run", "--app", APP];
+        let mut command_line = vec!["run"];
         command_line.extend_from_slice(arguments);
         let mut server_run =
             Tetral::new(command_line).current_dir(&crate::workspace_dir().join("tests"));
@@ -168,7 +167,7 @@ impl Machine {
         tetral: &Path,
         path: &str,
     ) -> Machine {
-        let server_run = Tetral::at(tetral, ["server", "run", "--app", APP])
+        let server_run = Tetral::at(tetral, ["run"])
             .current_dir(&crate::workspace_dir().join("tests"))
             .env(TOOL_EXECUTION_VARIABLE, tool_execution_fragment())
             .env("PATH", path);
@@ -200,7 +199,7 @@ impl Machine {
     ) -> Machine {
         let mut command_line = arguments.to_vec();
         command_line.push(binaries::tetral().into());
-        command_line.extend(["server", "run", "--app", APP].map(OsString::from));
+        command_line.push(OsString::from("run"));
         Machine::start_as(
             case,
             directory,
@@ -217,8 +216,7 @@ impl Machine {
         working_directory: &Path,
         environment: &[(&str, String)],
     ) -> Machine {
-        let mut server_run =
-            Tetral::new(["server", "run", "--app", APP]).current_dir(working_directory);
+        let mut server_run = Tetral::new(["run"]).current_dir(working_directory);
         for (name, value) in environment {
             server_run = server_run.env(name, value);
         }
@@ -247,16 +245,16 @@ impl Machine {
     ) -> Machine {
         std::fs::create_dir_all(directory).unwrap();
         let root = directory.join("root");
-        let run = Tetral::new(["configure", "--app", APP, "--from-stdin"])
+        let run = Tetral::new(["configure", "--from-stdin"])
             .home(&root)
             .stdin(serde_json::to_vec(bootstrap).unwrap())
             .run();
-        case.command("tetral configure --app app_one --from-stdin", &run.exit());
+        case.command("tetral configure --from-stdin", &run.exit());
         assert_eq!(run.object(), json!({}));
         prepare(&root);
         let seams = Seams::serve(directory, CLI_START);
         let app_server = AppServer::start(server_run.home(&root).seams(&seams), &root);
-        case.command("tetral server run --app app_one", "running");
+        case.command("tetral run", "running");
         Machine {
             app_server,
             seams,
@@ -265,16 +263,14 @@ impl Machine {
     }
 
     pub fn run(root: &Path, seams: &Seams) -> AppServer {
-        let server_run = Tetral::new(["server", "run", "--app", APP])
-            .home(root)
-            .seams(seams);
+        let server_run = Tetral::new(["run"]).home(root).seams(seams);
         AppServer::start(server_run, root)
     }
 
     /// [`Machine::run`] with the environment of
     /// [`Machine::start_with_tools`].
     pub fn run_with_tools(root: &Path, seams: &Seams) -> AppServer {
-        let mut server_run = Tetral::new(["server", "run", "--app", APP])
+        let mut server_run = Tetral::new(["run"])
             .home(root)
             .seams(seams)
             .current_dir(&crate::workspace_dir().join("tests"));

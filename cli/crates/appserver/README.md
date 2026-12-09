@@ -24,8 +24,7 @@ ones it uses belong here too.
   `cli/README.md`. The lifecycle task owns the server state; local API
   handlers and the signal task only send it messages. A status is read from
   the lifecycle task, the Connection owner, which owns the connection's
-  fields, the MCP manager, which publishes `cua_driver`, the records an
-  earlier App Server left, and the fields that do not change while the App
+  fields, the records an earlier App Server left, and the fields that do not change while the App
   Server runs (`local_api::Sources`). A blocked
   connection's error takes precedence over `cleanup_pending`; otherwise
   unconfirmed old processes take precedence over connection errors. Display
@@ -41,9 +40,11 @@ ones it uses belong here too.
   tools whose startup checks pass: all three while the resolved `tetral`
   is an executable regular file, and `exec_command` only while
   `/bin/bash` or `/bin/sh` is executable; with none, it lists no tool and
-  only the control `cancel`. Every ready carries `local_mcp`, whether or not
-  a local server runs, since the tool-list reports alone say which local
-  tools this computer offers. A `test-seams` build advertises instead the
+  only the control `cancel`. Every ready carries `local_mcp` with `servers`,
+  the name of every server `config.toml` records, `[]` for none, whether or
+  not each runs: the names say which servers' tool lists Engine keeps, and
+  the tool-list reports alone which local tools this computer offers. A
+  `test-seams` build advertises instead the
   fragment in `TETRAL_TEST_TOOL_EXECUTION` when it is set; a value that does
   not decode as one beside `local_mcp` fails the start.
 - Startup runs its steps in order and a failure leaves every later step
@@ -64,16 +65,7 @@ ones it uses belong here too.
 - Only a held lock or an answering socket shows that an App Server runs; a
   lock file, a socket file or a process ID alone shows nothing (`lock`).
 - A local API handler reads only the state the owners report and never waits
-  for Engine or touches the filesystem, except `POST /v1/computer-use`,
-  which checks its body, answering `400` with `invalid_arguments` for one it
-  cannot take, and then waits for the MCP manager (`mcp`) to record the
-  change in `config.toml` and apply it; a `config.toml` that is missing or
-  does not parse gets `500` with `invalid_configuration`, and an
-  operating-system error on it `500` with `io_failed` naming the path, both
-  changing nothing; a setting request still waiting when shutdown starts, or received
-  after it starts, gets
-  `500 io_failed` with an explicit later-retry message and a warning that
-  configuration may already have changed;
+  for Engine or touches the filesystem;
   `GET /v1/sessions` lists what the Session binding owners and the
   Connection owner's staging hold, and `GET /v1/metrics` the local metrics
   in the text format 0.0.4 (`observe::render`), with
@@ -135,10 +127,10 @@ ones it uses belong here too.
   task its Task supervisor, the Content cache owner (`drive::cache`)
   with the connection's drive transfer client, and the MCP manager (`mcp`),
   which the Connection owner tells of each connection that comes online or
-  ends, which the Session binding owners hand each `mcp.call` and whose
-  recorded driver names their tasks' trusted programs, and which starts
-  Computer Use when `config.toml` records it enabled, before any instruction
-  is admitted, beside the connection and without delaying it; serves the App
+  ends, which the Session binding owners hand each `mcp.call`, and which
+  starts every server `config.toml` records before any instruction is
+  admitted, beside the connection and without delaying it; the program of
+  each stdio server is one of every task's trusted programs; serves the App
   Server until the shutdown sequence ends and gives `lifecycle::Ended`: the
   status as of then and the time left before the shutdown's deadline.
   `lifecycle::Times` holds the durations, including the idle final-upload
@@ -164,8 +156,8 @@ ones it uses belong here too.
   without an idle timer or while shutdown is in progress.
 - `local_api.rs`: the local API routes (`router`), the status fields that do
   not change while the App Server runs (`FixedStatus`), what the handlers
-  read and reach (`Sources`),
-  `current_status` and the body check of `POST /v1/computer-use`.
+  read and reach (`Sources`) and
+  `current_status`.
 - `shutdown.rs`: the shutdown sequence and its deadline.
 - `idle.rs`: the idle timer and the upload before the exit, which the
   lifecycle task runs (`IdleExit`), and its `ActivitySink` on `Lifecycle`.

@@ -1,11 +1,3 @@
-//! One MCP connection to a local server: its `<driver> mcp` process, the
-//! rmcp client over its stdio and how both end. The connection's task
-//! spawns the process, runs `initialize` within the start limit from the
-//! spawn on the seam clock, hands the manager the connection once it is open
-//! ([`Message::Opened`]) and ends with exactly one [`Message::Ended`]: a
-//! failed start, an exit, a stdout message over its limit, or a stop the
-//! manager asked for.
-//!
 //! The server's own messages on the connection are handled here: `ping`
 //! gets an empty result and every other request the JSON-RPC error
 //! `-32601`; `notifications/message` is recorded as its level and the size
@@ -13,7 +5,6 @@
 //! rmcp is ignored (`notifications/tools/list_changed` reaches the manager
 //! from the transport).
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use protocol::connection::McpServerInfo;
@@ -26,27 +17,24 @@ use rmcp::model::{
 use rmcp::service::{
     ClientInitializeError, NotificationContext, Peer, RequestContext, RoleClient, Service,
 };
+use state::config::McpServer;
+use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::Message;
 use crate::limits::Limits;
 use crate::process::{self, Process};
-use crate::transport::{self, Closed, Ends, Events, RawAnswer, Writer};
-use crate::{Message, driver_version};
+use crate::transport::{self, Closed, Ends, Events, Link, RawAnswer, Writer};
 
 /// What a new connection needs.
 pub(crate) struct Opening {
     /// The manager's name for the connection, which its messages carry.
     pub key: u64,
-    pub server: &'static str,
-    pub driver: PathBuf,
-    /// The process's working directory.
-    pub cwd: PathBuf,
+    pub server: String,
+    pub spec: McpServer,
     pub cli_version: String,
     pub limits: Limits,
     pub mailbox: mpsc::UnboundedSender<Message>,
-    /// Whether this is the server's start, which first reads the driver's
-    /// version and hands it to the manager ([`Message::DriverVersion`]).
-    pub read_version: bool,
 }
 
 /// An open connection, as the manager uses it.
@@ -61,20 +49,13 @@ pub(crate) struct Opened {
 pub(crate) enum StartFailure {
     Spawn(String),
     NoInitialize,
-    InitializeFailed {
-        code: i32,
-        message: String,
-    },
+    InitializeFailed { code: i32, message: String },
     InvalidResult(String),
-    /// The process ended or closed its output before its `initialize`
-    /// result.
     EndedEarly(String),
     MessageTooLarge,
 }
 
 impl StartFailure {
-    /// The failure's description, after `could not start <driver>: ` for a
-    /// failed spawn.
     pub fn describe(&self) -> String {
         match self {
             StartFailure::Spawn(error) => error.clone(),
@@ -93,11 +74,7 @@ impl StartFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
     StartFailed(StartFailure),
-    /// The process ended, or its stdout did, without a stop: the
-    /// description of an exit.
     Exited(String),
-    /// A stdout message over its limit closed the connection and its process
-    /// was stopped.
     MessageTooLarge,
     /// The manager stopped it.
     Stopped,
@@ -106,7 +83,7 @@ pub(crate) enum End {
 pub(crate) fn message_too_large() -> String {
     format!(
         "server output message over {} bytes",
-        crate::limits::MCP_STDOUT_MESSAGE_BYTES
+        crate::limits::MESSAGE_BYTES
     )
 }
 
@@ -129,26 +106,37 @@ pub(crate) fn open(opening: Opening) -> Stop {
 }
 
 async fn run(opening: Opening, mut stop: oneshot::Receiver<()>) {
-    if opening.read_version {
-        let version = tokio::select! {
-            version = driver_version::read(&opening.driver, &opening.cwd, opening.limits.version_read) => version,
-            _ = &mut stop => {
-                let _ = opening.mailbox.send(Message::Ended {
-                    key: opening.key,
-                    end: End::Stopped,
-                });
-                return;
+    let started_at = state::seams::now();
+    let end = match &opening.spec {
+        McpServer::Stdio { command, args } => {
+            match process::spawn(command, args, &opening.server) {
+                Err(error) => End::StartFailed(StartFailure::Spawn(format!(
+                    "could not start {}: {error}",
+                    command.display()
+                ))),
+                Ok(process) => {
+                    let group = process.group();
+                    let Process {
+                        mut child,
+                        stdin,
+                        stdout,
+                        ..
+                    } = process;
+                    let link = Link::Stdio { stdin, stdout };
+                    let end =
+                        connect(&opening, link, Some(&mut child), started_at, &mut stop).await;
+                    process::stop(&mut child, group, opening.limits.stop_grace).await;
+                    end
+                }
             }
-        };
-        let _ = opening.mailbox.send(Message::DriverVersion {
-            key: opening.key,
-            version,
-        });
-    }
-    let spawned_at = state::seams::now();
-    let end = match process::spawn(&opening.driver, &opening.cwd, opening.server) {
-        Err(error) => End::StartFailed(StartFailure::Spawn(error.to_string())),
-        Ok(process) => connect(&opening, process, spawned_at, &mut stop).await,
+        }
+        McpServer::Http { url } => match crate::http::Endpoint::new(url) {
+            Err(error) => End::StartFailed(StartFailure::Spawn(error)),
+            Ok(endpoint) => {
+                let link = Link::Http(endpoint);
+                connect(&opening, link, None, started_at, &mut stop).await
+            }
+        },
     };
     let _ = opening.mailbox.send(Message::Ended {
         key: opening.key,
@@ -158,39 +146,33 @@ async fn run(opening: Opening, mut stop: oneshot::Receiver<()>) {
 
 async fn connect(
     opening: &Opening,
-    process: Process,
-    spawned_at: std::time::Duration,
+    link: Link,
+    mut child: Option<&mut Child>,
+    started_at: std::time::Duration,
     stop: &mut oneshot::Receiver<()>,
 ) -> End {
-    let group = process.group();
-    let Process {
-        mut child,
-        stdin,
-        stdout,
-        ..
-    } = process;
     let grace = opening.limits.stop_grace;
     let key = opening.key;
     let mailbox = opening.mailbox.clone();
     let events: Events = Arc::new(move |event| {
         let _ = mailbox.send(Message::Transport { key, event });
     });
-    let (transport, ends) =
-        transport::new(stdin, stdout, opening.limits.stdout_message_bytes, events);
+    let (transport, ends) = transport::new(link, opening.limits.message_bytes, events);
     let Ends {
         mut initialize,
         mut closed,
         writer,
+        link,
     } = ends;
     let handler = Handler {
-        server: opening.server,
+        server: opening.server.clone(),
         info: client_info(&opening.cli_version),
     };
     let started = tokio::select! {
         started = rmcp::serve_client(handler, transport) => Some(started),
-        () = state::seams::sleep_until_counted(spawned_at + opening.limits.start, "mcp.start_checked") => None,
+        () = state::seams::sleep_until_counted(started_at + opening.limits.start, "mcp.start_checked") => None,
         _ = &mut *stop => {
-            process::stop(&mut child, group, grace).await;
+            link.stop(grace).await;
             return End::Stopped;
         }
     };
@@ -204,14 +186,14 @@ async fn connect(
                         error,
                         initialize.try_recv().ok(),
                         &mut closed,
-                        &mut child,
+                        child.as_deref_mut(),
                         grace,
                     )
                     .await
                 }
                 Some(Ok(_)) => unreachable!("an open connection is handled above"),
             };
-            process::stop(&mut child, group, grace).await;
+            link.stop(grace).await;
             return End::StartFailed(failure);
         }
     };
@@ -228,27 +210,35 @@ async fn connect(
         },
     });
     let end = tokio::select! {
-        status = child.wait() => {
-            let how = match status {
-                Ok(status) => format!("server process exited: {}", process::describe(status)),
-                Err(_) => "server process exited".to_owned(),
-            };
-            End::Exited(how)
-        }
+        how = exited(child.as_deref_mut()) => End::Exited(how),
         how = &mut closed => match how {
             Ok(Closed::MessageTooLarge) => End::MessageTooLarge,
-            Ok(Closed::EndOfOutput) | Err(_) => End::Exited(closed_output(&mut child, grace).await),
+            Ok(Closed::Failed(how)) => End::Exited(how),
+            Ok(Closed::EndOfOutput) | Err(_) => End::Exited(closed_output(child, grace).await),
         },
         _ = &mut *stop => End::Stopped,
     };
-    process::stop(&mut child, group, grace).await;
+    link.stop(grace).await;
     drop(running);
     end
 }
 
+async fn exited(child: Option<&mut Child>) -> String {
+    let Some(child) = child else {
+        return std::future::pending().await;
+    };
+    match child.wait().await {
+        Ok(status) => format!("server process exited: {}", process::describe(status)),
+        Err(_) => "server process exited".to_owned(),
+    }
+}
+
 /// How a process ended once its output did: its exit status when it exits
 /// within `grace`, otherwise that it closed its output.
-async fn closed_output(child: &mut tokio::process::Child, grace: std::time::Duration) -> String {
+async fn closed_output(child: Option<&mut Child>, grace: std::time::Duration) -> String {
+    let Some(child) = child else {
+        return "the server closed the connection".to_owned();
+    };
     let deadline = state::seams::now() + grace;
     tokio::select! {
         status = child.wait() => match status {
@@ -263,7 +253,7 @@ async fn start_failure(
     error: ClientInitializeError,
     answer: Option<RawAnswer>,
     closed: &mut oneshot::Receiver<Closed>,
-    child: &mut tokio::process::Child,
+    child: Option<&mut Child>,
     grace: std::time::Duration,
 ) -> StartFailure {
     match error {
@@ -287,6 +277,7 @@ async fn start_failure(
         | ClientInitializeError::ExpectedInitResponse(None)
         | ClientInitializeError::TransportError { .. } => match closed.await {
             Ok(Closed::MessageTooLarge) => StartFailure::MessageTooLarge,
+            Ok(Closed::Failed(how)) => StartFailure::EndedEarly(how),
             _ => StartFailure::EndedEarly(closed_output(child, grace).await),
         },
         other => StartFailure::InvalidResult(other.to_string()),
@@ -318,7 +309,7 @@ fn server_info(result: &ServerPeerInfo) -> McpServerInfo {
 /// The client side of a connection: answers the server's requests and takes
 /// its notifications.
 struct Handler {
-    server: &'static str,
+    server: String,
     info: ClientConfig,
 }
 
@@ -357,7 +348,7 @@ impl Service<RoleClient> for Handler {
             {
                 observe::info!(
                     "mcp.server_message",
-                    mcp.server = observe::Id(self.server),
+                    mcp.server = observe::Id(&self.server),
                     mcp.log_level = level,
                     mcp.data_bytes = bytes
                 );

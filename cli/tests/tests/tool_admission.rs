@@ -1,22 +1,3 @@
-//! The reading and admission of tool instructions by `tetral server run`,
-//! whose ready advertises `tool_execution`, against the reference control
-//! server as separate processes over real HTTP and SSE: one event of up to
-//! 4,259,840 bytes is read, and the byte budgets of each type are applied to
-//! it, 65,536 bytes for every type without a larger one. With a prepared
-//! Session running `exec_command` tasks: an instruction delivered again or
-//! its payload issued again, a `task_id` issued again with other content,
-//! tasks staged behind a withheld `prepared` ACK and the controls they held
-//! when their start fails or is rejected, a cancel and a close while a task's availability
-//! check is held, the replay ledger's
-//! entries of tasks, kept until a resume or freed by each ACK, also of an
-//! instruction that joined a task, and, with
-//! only the ledger's reserve free, new tasks refused while a running task's
-//! controls, its binding's close and its report are recorded; and a resume
-//! on which the server sends a full ledger again at once. The seam
-//! counters these tests read are those `tetral_tests::machine` and
-//! `tetral_tests::tasks` name, and `connection.final_acked`, counted after
-//! the Connection owner applies an instruction's final ACK to its ledger.
-
 use std::fs;
 use std::path::Path;
 

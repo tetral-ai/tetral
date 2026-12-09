@@ -282,19 +282,16 @@ pub async fn run(
         None => Arc::new(NoActivity),
     };
     let mcp = mcp::spawn(mcp::ManagerConfig {
-        root: state_root.clone(),
+        servers: configuration.config.mcp_servers.clone(),
         cli_version: fixed.cli_version.clone(),
         limits: mcp::limits::Limits::default(),
         activity: Arc::new(lifecycle.clone()),
     });
-    // Before any instruction is admitted, and beside the connection, which
-    // it does not delay.
-    mcp.start_recorded(configuration.config.computer_use.clone());
     let tools = ToolContext {
         capability: capabilities.tool_execution.clone(),
         socket_directory,
         tetral: tetral.clone(),
-        cua_driver: mcp.recorded_driver(),
+        mcp_programs: configuration.config.mcp_programs(),
         drive_server_port: mounting.nfs_port(),
     };
     let cache_root = canonical_root.clone();
@@ -391,7 +388,6 @@ pub async fn run(
         connection,
         leftovers,
         fixed,
-        mcp,
     };
     let router = local_api::router(sources.clone());
     // The lifecycle task holds the listener before any request is served, so
@@ -486,7 +482,7 @@ mod tests {
             ownership: startup::SocketOwnership::new(lock),
             connection,
             mcp: mcp::spawn(mcp::ManagerConfig {
-                root: root.clone(),
+                servers: Default::default(),
                 cli_version: "0.1.0".into(),
                 limits: Default::default(),
                 activity: Arc::new(NoActivity),

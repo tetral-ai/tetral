@@ -76,7 +76,7 @@ async fn run_request(request: &Value) -> Value {
         drive_server_port: request["drive_server_port"]
             .as_u64()
             .and_then(|port| u16::try_from(port).ok()),
-        trusted_programs: super::trusted_programs(&tetral, None, &cwd),
+        trusted_programs: super::trusted_programs(&tetral, &[], &cwd),
     };
     let mut argv = vec![
         tetral.display().to_string(),

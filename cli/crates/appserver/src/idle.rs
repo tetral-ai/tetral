@@ -1,18 +1,3 @@
-//! The idle exit of `server run --idle-exit <duration>`, which the
-//! lifecycle task runs. The idle start is the App Server's start, moved to
-//! the arrival of every tool and local MCP instruction the Connection owner
-//! reads and to the end of every `exec_command` command and local MCP call;
-//! the idle time counts only while no command, MCP call or preparation work
-//! runs. Preparation work ends only when its probes, mounts and Git have
-//! actually ended; result ACK waits add no busy interval. When it reaches
-//! the duration, the exit begins: every Session's drive sync uploads and
-//! commits its pending changes as a final upload in keep mode, ending 30
-//! seconds later, and then the shutdown starts. A tool instruction read
-//! before that upload ended, or newly started preparation, ends the exit:
-//! the upload is released, so its uploads and commits go on as ordinary
-//! ones, and the idle start moves to the instruction. The lifecycle task
-//! handles these messages in arrival order, which separates the two cases.
-
 use std::collections::BTreeSet;
 use std::time::Duration;
 

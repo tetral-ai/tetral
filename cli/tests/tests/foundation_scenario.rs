@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tetral_tests::machine::{
-    APP, CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
+    CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
     one_credential_engine, seconds, wait_for_received, wait_for_requests,
 };
 use tetral_tests::run::Tetral;
@@ -181,14 +181,12 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     assert_eq!(state_of(&machine, "sess_a"), "prepared");
     let disconnects = engine.requests("disconnect").len();
     let stopping = Instant::now();
-    let stop = Tetral::new(["server", "stop", "--app", APP])
-        .home(&machine.root)
-        .run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    let stop = Tetral::new(["stop"]).home(&machine.root).run();
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     let (run, _) = machine.app_server.exited();
     let took = stopping.elapsed();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert_eq!(engine.requests("disconnect").len(), disconnects + 1);
@@ -204,7 +202,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
         seams: machine.seams,
         root: machine.root,
     };
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     again.wait_for("online");
     let events = engine.requests("events");
     assert_eq!(events.len(), attempts + 1, "{events:?}");
@@ -219,7 +217,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
     let (run, _) = again.app_server.exited();
     let took = signalled.elapsed();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(took < Duration::from_secs(5), "{took:?}");
     let sent = engine.requests("disconnect");

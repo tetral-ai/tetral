@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tetral_tests::app_server::{request, wait_until};
-use tetral_tests::machine::{APP, CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine};
+use tetral_tests::machine::{CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine};
 use tetral_tests::run::Tetral;
 
 fn variable(name: &str) -> String {
@@ -516,16 +516,12 @@ fn the_archive_holds_its_files_matches_its_digest_and_serves() {
 
     let engine = one_credential_engine();
     let root = base.join("root");
-    let mut configure = tetral(
-        &program,
-        &root,
-        &["configure", "--app", APP, "--from-stdin"],
-    )
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
+    let mut configure = tetral(&program, &root, &["configure", "--from-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     configure
         .stdin
         .take()
@@ -539,7 +535,7 @@ fn the_archive_holds_its_files_matches_its_digest_and_serves() {
         state::paths::socket_path(&state::paths::StateRoot::new(root.as_os_str()).unwrap())
             .unwrap()
             .expect("the configured root exists");
-    let mut server = Tetral::at(&program, ["server", "run", "--app", APP])
+    let mut server = Tetral::at(&program, ["run"])
         .home(&root)
         .env("PATH", "")
         .spawn();

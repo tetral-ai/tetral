@@ -1,9 +1,3 @@
-//! A local server's process, `<driver> mcp`: spawned without a sandbox in a
-//! new process group, in the working directory it serves, with the App
-//! Server's environment less `TETRAL_HOME`. Its stdin and stdout are the MCP
-//! stdio transport; its stderr is read as it arrives and each chunk is
-//! recorded as its size, never its content.
-
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
@@ -21,22 +15,33 @@ pub(crate) struct Process {
     group: Pid,
 }
 
-/// Spawns `<driver> mcp` in `cwd`, recording its stderr under `server`.
-pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io::Result<Process> {
-    let mut child = Command::new(driver)
-        .arg("mcp")
-        .current_dir(cwd)
-        .env_remove(state::paths::ROOT_VARIABLE)
+pub(crate) fn spawn(program: &Path, args: &[String], server: &str) -> std::io::Result<Process> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir("/")
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"TETRAL_") {
+            command.env_remove(name);
+        }
+    }
+    unsafe {
+        command.pre_exec(|| {
+            close_on_exec_from(3);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn()?;
     let pid = child.id().expect("a child just spawned has its process ID");
     let group = Pid::from_raw(pid as i32).expect("a process ID is positive");
     let stdin = child.stdin.take().expect("stdin is piped");
     let stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");
+    let server = server.to_owned();
     tokio::spawn(async move {
         let mut chunk = vec![0; 8_192];
         while let Ok(read) = stderr.read(&mut chunk).await {
@@ -45,7 +50,7 @@ pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io:
             }
             observe::info!(
                 "mcp.server_stderr",
-                mcp.server = observe::Id(server),
+                mcp.server = observe::Id(&server),
                 mcp.stderr_bytes = read
             );
         }
@@ -56,6 +61,35 @@ pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io:
         stdout,
         group,
     })
+}
+
+fn close_on_exec_from(first: libc::c_int) {
+    #[cfg(target_os = "linux")]
+    {
+        let marked = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                first as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            )
+        } == 0;
+        if marked {
+            return;
+        }
+    }
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    let last = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0 {
+        limit.rlim_cur.min(1 << 20) as libc::c_int
+    } else {
+        1 << 16
+    };
+    for descriptor in first..last {
+        unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
 }
 
 impl Process {

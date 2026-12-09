@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 
 /// The environment variable that names the state root.
 pub const ROOT_VARIABLE: &str = "TETRAL_HOME";
+pub const DEFAULT_ROOT: &str = ".tetral";
 
-/// The configuration: the app, Engine's URL, the instance and local options.
 pub const CONFIG: &str = "config.toml";
 /// The credential: the bootstrap object, connection key included.
 pub const CREDENTIALS: &str = "credentials/credentials.json";
@@ -23,18 +23,24 @@ pub const RUN: &str = "run";
 /// The lock that the one process owning the root holds with `flock`; it is
 /// never unlinked or replaced, so every process locks the same file.
 pub const LOCK: &str = "run/app-server.lock";
-/// The directory of `server run`'s log files.
 pub const LOGS: &str = "logs";
 /// The directory that holds one directory of files per Session.
 pub const SESSIONS: &str = "sessions";
 
-/// The state root as `TETRAL_HOME` names it. The CLI reaches the root's
-/// control files through this form; the paths it builds for others start from
-/// the canonical form (`canonical`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateRoot(PathBuf);
 
 impl StateRoot {
+    pub fn from_environment() -> Result<StateRoot, &'static str> {
+        if let Some(root) = std::env::var_os(ROOT_VARIABLE) {
+            return StateRoot::new(&root).ok_or("TETRAL_HOME must name an absolute path");
+        }
+        let home = std::env::var_os("HOME")
+            .and_then(|home| StateRoot::new(&home))
+            .ok_or("HOME must name an absolute path when TETRAL_HOME is unset")?;
+        Ok(StateRoot(home.0.join(DEFAULT_ROOT)))
+    }
+
     /// The root that `value` names, or `None` unless it is an absolute path.
     /// It is rebuilt from its components, which drops a trailing `/` and
     /// every `.`: a check of a path that ends in either resolves a symbolic

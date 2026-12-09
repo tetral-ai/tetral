@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use crate::app_server::{wait_until, wait_until_within};
 use crate::machine::{
-    APP, CLI_START, CREDENTIAL, INSTANCE, KEY, Machine, answer_fault, bootstrap, credential,
-    engine, send, task_parent, tool_environment, wait_for_received, wait_for_requests,
+    CLI_START, CREDENTIAL, INSTANCE, KEY, Machine, answer_fault, bootstrap, credential, engine,
+    send, task_parent, tool_environment, wait_for_received, wait_for_requests,
 };
 use crate::record::Case;
 use crate::reference::ReferenceServer;
@@ -102,7 +102,7 @@ impl TaskMachine {
         prepare: impl FnOnce(&Path),
     ) -> TaskMachine {
         let engine = task_engine();
-        let mut command_line = vec!["server", "run", "--app", APP];
+        let mut command_line = vec!["run"];
         command_line.extend_from_slice(arguments);
         let mut server_run =
             Tetral::new(command_line).current_dir(&crate::workspace_dir().join("tests"));
@@ -166,7 +166,7 @@ impl TaskMachine {
     ) -> TaskMachine {
         let engine = task_engine();
         seed(&engine);
-        let mut command_line = vec!["server", "run", "--app", APP];
+        let mut command_line = vec!["run"];
         command_line.extend_from_slice(arguments);
         let mut server_run =
             Tetral::new(command_line).current_dir(&crate::workspace_dir().join("tests"));
@@ -180,9 +180,7 @@ impl TaskMachine {
             server_run,
             |root| {
                 if cfg!(target_os = "macos") {
-                    let run = Tetral::new(["drives", "enable", "--app", APP])
-                        .home(root)
-                        .run();
+                    let run = Tetral::new(["drives", "enable"]).home(root).run();
                     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
                 }
             },
@@ -438,7 +436,7 @@ impl TaskMachine {
             SESSION,
             BINDING,
             task_id,
-            json!({"server": "cua", "tool": tool, "arguments": arguments}),
+            json!({"server": crate::mcp::SERVER, "tool": tool, "arguments": arguments}),
         )
     }
 

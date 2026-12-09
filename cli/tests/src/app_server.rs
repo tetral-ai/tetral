@@ -1,7 +1,3 @@
-//! A `tetral server run` under test, and its local API reached as any client
-//! reaches it: raw HTTP/1.1 over the socket, whose path is derived here
-//! independently of the code under test.
-
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};

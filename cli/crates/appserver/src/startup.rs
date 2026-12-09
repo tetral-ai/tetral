@@ -1,12 +1,3 @@
-//! The start of `server run` after the command's own checks, in this order:
-//! the state-root lock, the removal of interrupted replacements, the
-//! configuration read under the lock, the entries of `T`
-//! deleted, the records an earlier App Server left in `execution/` read, the
-//! socket directory `S`, and the socket. A failure at any step leaves the
-//! steps before it and touches nothing after it; without the lock, nothing
-//! in `S` is touched, since the lock is what proves that no other App
-//! Server serves the root's socket.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -170,7 +161,8 @@ pub fn serve(root: &StateRoot, lock: RootLock) -> Result<Started, StartError> {
     let canonical_root =
         std::fs::canonicalize(root.path()).map_err(|error| IoFailure::new(root.path(), error))?;
     let mounting = drive::mount::probe(&canonical_root, configuration.config.drives_enabled);
-    let capabilities = capabilities::assemble(&tetral, &mounting)?;
+    let capabilities =
+        capabilities::assemble(&tetral, &mounting, &configuration.config.mcp_servers)?;
     observe::STARTUP.config_loaded(state::seams::now());
     private::check_canonical_root_utf8(&canonical_root)?;
     execution::store::clear_task_parent(&execution::store::task_parent(&canonical_root));

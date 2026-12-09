@@ -250,7 +250,7 @@ impl Env {
                     capability: None,
                     socket_directory: canonical.join("sockets"),
                     tetral,
-                    cua_driver: watch::channel(None).1,
+                    mcp_programs: Vec::new(),
                     drive_server_port: None,
                 }),
                 leftovers: Leftovers::none(),

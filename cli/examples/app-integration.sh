@@ -5,11 +5,6 @@
 # in the registration and for the user's answer to enabling drives.
 #
 #   sh app-integration.sh register | start | wait-online | status | stop
-#
-# It reads TETRAL_HOME, TETRAL_APP, TETRAL_BIN, TETRAL_BASE_URL,
-# TETRAL_API_KEY and TETRAL_ENABLE_DRIVES (section 14 of the guide) and
-# needs curl and jq. Each step's JSON object goes to stdout, one per line; a
-# failure also writes "app-integration.sh: <code>" to stderr and exits 1.
 set -u
 
 # No program this script runs inherits the API key.
@@ -45,9 +40,6 @@ require() {
             /*) ;;
             *) fail_own invalid_arguments "TETRAL_HOME must be an absolute path" ;;
             esac
-            ;;
-        TETRAL_APP)
-            [ -n "${TETRAL_APP-}" ] || fail_own invalid_arguments "TETRAL_APP must be set"
             ;;
         TETRAL_BIN)
             case ${TETRAL_BIN-} in
@@ -113,7 +105,7 @@ tetral_result() {
 # `tetral drives enable`, passing on a SIGINT or SIGTERM meanwhile.
 drives_enable() {
     output=$(mktemp) || exit 1
-    "$TETRAL_BIN" drives enable --app "$TETRAL_APP" >"$output" &
+    "$TETRAL_BIN" drives enable >"$output" &
     child=$!
     trap 'kill -INT "$child" 2>/dev/null' INT
     trap 'kill -TERM "$child" 2>/dev/null' TERM
@@ -130,7 +122,7 @@ drives_enable() {
 }
 
 register() {
-    require TETRAL_HOME TETRAL_APP TETRAL_BIN TETRAL_BASE_URL TETRAL_API_KEY TETRAL_ENABLE_DRIVES
+    require TETRAL_HOME TETRAL_BIN TETRAL_BASE_URL TETRAL_API_KEY TETRAL_ENABLE_DRIVES
     if [ -e "$TETRAL_HOME/config.toml" ]; then
         fail_own already_configured "$TETRAL_HOME/config.toml exists"
     fi
@@ -156,7 +148,7 @@ register() {
         credential_id: .credential.id,
         connection_key: .credential.connection_key,
         expires_at: .credential.expires_at
-    }' | "$TETRAL_BIN" configure --app "$TETRAL_APP" --from-stdin)
+    }' | "$TETRAL_BIN" configure --from-stdin)
     tetral_result $? "$result"
     if macos && [ "${TETRAL_ENABLE_DRIVES-}" = 1 ]; then
         drives_enable
@@ -164,8 +156,8 @@ register() {
 }
 
 start() {
-    require TETRAL_HOME TETRAL_APP TETRAL_BIN
-    exec "$TETRAL_BIN" server run --app "$TETRAL_APP"
+    require TETRAL_HOME TETRAL_BIN
+    exec "$TETRAL_BIN" run
 }
 
 wait_online() {

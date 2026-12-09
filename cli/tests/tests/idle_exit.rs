@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tetral_tests::app_server::wait_until;
 use tetral_tests::drives::{DRIVE, DriveMachine, READ_WRITE};
 use tetral_tests::machine::{
-    APP, CLI_START, CREDENTIAL, INSTANCE, KEY, Machine, bootstrap, one_credential_engine, seconds,
+    CLI_START, CREDENTIAL, INSTANCE, KEY, Machine, bootstrap, one_credential_engine, seconds,
 };
 use tetral_tests::run::Tetral;
 use tetral_tests::socket_directory;
@@ -39,10 +39,7 @@ fn exits(case: &mut tetral_tests::record::Case, mut tasks: TaskMachine) {
     let root = tasks.machine().root.clone();
     tasks.machine().seams.release(UPLOADING);
     let (run, took) = tasks.exited();
-    case.command(
-        "tetral server run --app app_one --idle-exit 1m",
-        &run.exit(),
-    );
+    case.command("tetral run --idle-exit 1m", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(run.object().get("server_state").is_some(), "{}", run.exit());
     assert!(took < seconds(5.0), "{took:?}");
@@ -199,13 +196,10 @@ fn an_idle_exit_that_is_not_a_positive_count_of_s_m_or_h_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let mut case = record.case("server run --idle-exit 0m, 15, 1d and -1s");
     for duration in ["0m", "15", "1d", "-1s"] {
-        let run = Tetral::new(["server", "run", "--app", APP, "--idle-exit", duration])
+        let run = Tetral::new(["run", "--idle-exit", duration])
             .home(&directory.path().join("root"))
             .run();
-        case.command(
-            &format!("tetral server run --app app_one --idle-exit {duration}"),
-            &run.exit(),
-        );
+        case.command(&format!("tetral run --idle-exit {duration}"), &run.exit());
         let error: Value = run.object()["error"].clone();
         assert_eq!(
             error["code"],
@@ -262,7 +256,7 @@ fn cancel_duplicate_and_mcp_calls_each_restart_the_idle_interval() {
         let mut case = record.case(match call {
             "cancel" => "a cancel of an unknown task at 50 seconds",
             "duplicate" => "a duplicate completed call at 50 seconds",
-            _ => "an mcp.call at 50 seconds, rejected while no cua runs",
+            _ => "an mcp.call at 50 seconds, rejected while no server is configured",
         });
         let tasks = idle_machine(&mut case, directory.path());
         let input = json!({"cmd":"true"});
