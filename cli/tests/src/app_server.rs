@@ -120,6 +120,7 @@ pub const START_DESCRIPTOR_LIMIT: u64 = 256;
 pub struct AppServer {
     child: Option<RunningChild>,
     pub socket: PathBuf,
+    local_api: bool,
     #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
     root: PathBuf,
 }
@@ -166,12 +167,41 @@ impl AppServer {
     /// `GET /v1/status`.
     pub fn start(tetral: Tetral, root: &Path) -> AppServer {
         let socket = socket_path_in(root, tetral.socket_context());
+        let probe = socket.clone();
+        AppServer::launch(
+            tetral,
+            root,
+            Some(socket),
+            "the App Server's status",
+            move || {
+                request(&probe, "GET", "/v1/status").is_some_and(|response| response.status == 200)
+            },
+        )
+    }
+
+    pub fn start_without_local_api(
+        tetral: Tetral,
+        root: &Path,
+        what: &str,
+        ready: impl FnMut() -> bool,
+    ) -> AppServer {
+        AppServer::launch(tetral, root, None, what, ready)
+    }
+
+    fn launch(
+        tetral: Tetral,
+        root: &Path,
+        socket: Option<PathBuf>,
+        what: &str,
+        mut ready: impl FnMut() -> bool,
+    ) -> AppServer {
         let mut server = AppServer {
             child: Some(tetral.soft_descriptor_limit(START_DESCRIPTOR_LIMIT).spawn()),
-            socket,
+            local_api: socket.is_some(),
+            socket: socket.unwrap_or_default(),
             root: root.to_path_buf(),
         };
-        wait_until("the App Server's status", || {
+        wait_until(what, || {
             if let Ok(Some(_)) = server.child.as_mut().unwrap().try_wait() {
                 let run = run::finish(server.child.take().unwrap());
                 panic!(
@@ -181,10 +211,13 @@ impl AppServer {
                     String::from_utf8_lossy(&run.stderr)
                 );
             }
-            request(&server.socket, "GET", "/v1/status")
-                .is_some_and(|response| response.status == 200)
+            ready()
         });
         server
+    }
+
+    pub fn serves_local_api(&self) -> bool {
+        self.local_api
     }
 
     pub fn status(&self) -> Value {

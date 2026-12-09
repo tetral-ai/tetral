@@ -872,11 +872,19 @@ fn a_server_runs_in_the_root_directory_and_one_overlong_line_ends_it() {
     );
     wait_for_reports(&setup.engine, 1);
     let pid = setup.driver.processes()[0];
+    let descriptors = if cfg!(target_os = "linux") {
+        json!([0, 1, 2])
+    } else {
+        Value::Null
+    };
     assert_eq!(
         setup.driver.started(pid),
-        json!({ "pid": pid, "cwd": "/", "tetral_home": false })
+        json!({ "pid": pid, "cwd": "/", "tetral_variables": [], "descriptors": descriptors })
     );
-    case.observe("the server connection's process runs in / without TETRAL_HOME");
+    case.observe(format!(
+        "the server connection's process runs in / with no TETRAL_ variable, although the App Server had TETRAL_HOME and TETRAL_TEST_SEAMS, and without descriptor {} that the App Server inherited",
+        tetral_tests::run::INHERITED_DESCRIPTOR
+    ));
 
     setup
         .driver

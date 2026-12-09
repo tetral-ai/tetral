@@ -564,6 +564,28 @@ the isolated harness tests without starting the CLI.
   one of another boot, on Linux one whose namespace inode a later namespace
   took and one whose first process still runs, and, on macOS, ones whose
   leader ID or group a later process or another user's group took.
+- `tests/container_mode.rs` (Linux): `server run --container` with
+  memory-only credentials: the ready's `container_permissive`, a root
+  created without a credential file, no socket under `--no-local-api`,
+  `exec_command`, `edit` and `view_image`, a tool process that gets `EACCES`
+  on the App Server's memory, which allows any tracer through the test seam
+  `TETRAL_TEST_PTRACER_ANY` so that only its undumpable state refuses, and
+  reads a traceable process's, no `TETRAL_*` variable and no inherited
+  descriptor in a tool process, a renewal that writes no credential; the
+  refused starts; every narrow policy refused with `unsupported_policy`; a
+  start without `bwrap` that refuses with `sandbox_unavailable` only without
+  the switch; a task's children and grandchildren in its group ended at
+  cancel, at the end of a wait and at the next start after a SIGKILL; a
+  drive read and written through `TETRAL_DRIVES`, whose rejection report
+  names the writing task found by its process group; and no mount and no
+  `TETRAL_DRIVES` when `fusermount3` finds no FUSE device. The harness
+  starts such an App Server with `ContainerRun` of `tetral_tests::tasks`.
+- `tests/container_tool_user.rs` (Linux, Docker): `server run --container
+  --tool-user 65534:65534` as root in an `ubuntu:24.04` container
+  ([testing](../../docs/testing.md)): a task that runs as that user, gets
+  `Permission denied` on `credentials.json`, sees no `TETRAL_DRIVES` and
+  writes to its `TMPDIR`, beside a container whose memory-only App Server
+  mounts its FUSE probe and one without `/dev/fuse` that offers no mount.
 - `tests/local_service.rs`: `server run`, `server status` and `server stop`
   and the local API: status while Engine is unreachable, the wrong routes,
   shutdown on request, on each signal and with a handler blocked, one owner

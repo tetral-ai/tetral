@@ -94,6 +94,7 @@ pub struct Tetral {
     sockets: SocketContext,
     stderr_backpressure: bool,
     output_limit: usize,
+    inherited: Vec<OwnedFd>,
     /// What the timeline calls the process: its program and the words of
     /// its command line before the first option.
     kind: String,
@@ -143,6 +144,7 @@ impl Tetral {
             sockets,
             stderr_backpressure: false,
             output_limit: OUTPUT_LIMIT,
+            inherited: Vec::new(),
             kind,
         }
     }
@@ -186,6 +188,23 @@ impl Tetral {
     /// readers that wait for EOF before rejecting oversized input.
     pub fn keep_stdin_open(mut self) -> Self {
         self.stdin_open = true;
+        self
+    }
+
+    pub fn inherit_descriptor(mut self, number: std::os::fd::RawFd) -> Tetral {
+        let null = std::fs::File::open("/dev/null").expect("/dev/null opens");
+        let source = std::os::fd::AsRawFd::as_raw_fd(&null);
+        self.inherited.push(OwnedFd::from(null));
+        let placed = move || {
+            let mut target = unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(number) };
+            let duplicated = rustix::io::dup2(
+                unsafe { std::os::fd::BorrowedFd::borrow_raw(source) },
+                &mut target,
+            );
+            std::mem::forget(target);
+            duplicated.map_err(io::Error::from)
+        };
+        unsafe { self.command.pre_exec(placed) };
         self
     }
 
@@ -285,6 +304,8 @@ impl Tetral {
 /// Maximum retained diagnostics per stream. Excess bytes are still drained;
 /// ordinary acceptance runs fail explicitly rather than inspect partial logs.
 const OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
+
+pub const INHERITED_DESCRIPTOR: std::os::fd::RawFd = 40;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const READER_WAIT_LIMIT: Duration = Duration::from_secs(1);
 

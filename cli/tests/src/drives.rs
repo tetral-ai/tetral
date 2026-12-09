@@ -253,6 +253,26 @@ impl DriveMachine {
         }
     }
 
+    pub fn start_container(
+        case: &mut Case,
+        container: crate::tasks::ContainerRun,
+        drives: &[(&str, &str)],
+        seed: impl FnOnce(&ReferenceServer),
+    ) -> DriveMachine {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let socket_directory = crate::socket_directory::isolated();
+        let unmount = Unmount::under(directory.path());
+        let tasks = TaskMachine::start_container(case, directory.path(), container, drives, seed);
+        DriveMachine {
+            tasks,
+            _unmount: unmount,
+            directory,
+            _socket_directory: socket_directory,
+            commands: AtomicU64::new(0),
+            _memory: None,
+        }
+    }
+
     fn start_in(
         directory: tempfile::TempDir,
         case: &mut Case,
@@ -300,11 +320,8 @@ impl DriveMachine {
 
     fn issue(&self, input: Value) -> String {
         let task = format!("task_{}", self.commands.fetch_add(1, Ordering::SeqCst) + 1);
-        self.tasks.execute(
-            &task,
-            input,
-            crate::tasks::policy(&self.tasks.project, "disabled"),
-        );
+        self.tasks
+            .execute(&task, input, self.tasks.default_policy());
         task
     }
 
@@ -342,7 +359,7 @@ impl TaskMachine {
             binding,
             task_id,
             json!({ "cmd": cmd, "wait_ms": 0 }),
-            crate::tasks::policy(&self.project, "disabled"),
+            self.default_policy(),
             None,
         );
         self.terminal(task_id)

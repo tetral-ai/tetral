@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::app_server::AppServer;
 use crate::app_server::{wait_until, wait_until_within};
 use crate::machine::{
-    APP, CLI_START, CREDENTIAL, INSTANCE, KEY, Machine, answer_fault, bootstrap, credential,
-    engine, send, task_parent, tool_environment, wait_for_received, wait_for_requests,
+    APP, CLI_START, CREDENTIAL, INSTANCE, KEY, Machine, SYSTEM_PATH, answer_fault, bootstrap,
+    credential, engine, send, task_parent, tool_environment, wait_for_received, wait_for_requests,
 };
 use crate::record::Case;
 use crate::reference::ReferenceServer;
@@ -62,6 +63,69 @@ pub struct TaskMachine {
     pub project: PathBuf,
     controls: AtomicU64,
     lead_ms: AtomicI64,
+    container: Option<ContainerRun>,
+}
+
+#[derive(Clone)]
+pub struct ContainerRun {
+    pub arguments: Vec<String>,
+    pub environment: Vec<(String, String)>,
+    pub bootstrap: Vec<u8>,
+}
+
+impl ContainerRun {
+    pub fn new(arguments: &[&str], environment: &[(&str, String)]) -> ContainerRun {
+        ContainerRun {
+            arguments: arguments
+                .iter()
+                .map(|argument| (*argument).to_owned())
+                .collect(),
+            environment: environment
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                .collect(),
+            bootstrap: Vec::new(),
+        }
+    }
+
+    pub fn serves_local_api(&self) -> bool {
+        !self
+            .arguments
+            .iter()
+            .any(|argument| argument == "--no-local-api")
+    }
+
+    pub fn start(&self, root: &Path, seams: &Seams, engine: &ReferenceServer) -> AppServer {
+        let mut command_line = vec![
+            "server",
+            "run",
+            "--app",
+            APP,
+            "--container",
+            "--credentials-from-stdin",
+        ];
+        command_line.extend(self.arguments.iter().map(String::as_str));
+        let mut server_run = Tetral::new(command_line)
+            .current_dir(&crate::workspace_dir().join("tests"))
+            .env("PATH", SYSTEM_PATH)
+            .stdin(self.bootstrap.clone())
+            .inherit_descriptor(crate::run::INHERITED_DESCRIPTOR)
+            .home(root)
+            .seams(seams);
+        for (name, value) in &self.environment {
+            server_run = server_run.env(name, value);
+        }
+        if self.serves_local_api() {
+            use std::os::unix::fs::DirBuilderExt;
+            let _ = std::fs::DirBuilder::new().mode(0o700).create(root);
+            AppServer::start(server_run, root)
+        } else {
+            let before = engine.received("ready").len();
+            AppServer::start_without_local_api(server_run, root, "a new ready", || {
+                engine.received("ready").len() > before
+            })
+        }
+    }
 }
 
 impl TaskMachine {
@@ -156,6 +220,52 @@ impl TaskMachine {
         }
     }
 
+    pub fn start_container(
+        case: &mut Case,
+        directory: &Path,
+        container: ContainerRun,
+        drives: &[(&str, &str)],
+        seed: impl FnOnce(&ReferenceServer),
+    ) -> TaskMachine {
+        let engine = task_engine();
+        seed(&engine);
+        let container = ContainerRun {
+            bootstrap: serde_json::to_vec(&bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY))
+                .unwrap(),
+            ..container
+        };
+        std::fs::create_dir_all(directory).unwrap();
+        let root = directory.join("root");
+        let seams = Seams::serve(directory, CLI_START);
+        let app_server = container.start(&root, &seams, &engine);
+        case.command(
+            &format!(
+                "tetral server run --app app_one --container --credentials-from-stdin {}",
+                container.arguments.join(" ")
+            ),
+            "running",
+        );
+        let machine = Machine {
+            app_server,
+            seams,
+            root,
+        };
+        let mut tasks = TaskMachine::prepared_with(engine, machine, directory, drives, &[]);
+        tasks.container = Some(container);
+        tasks
+    }
+
+    pub fn container(&self) -> Option<&ContainerRun> {
+        self.container.as_ref()
+    }
+
+    pub fn default_policy(&self) -> Value {
+        match self.container {
+            Some(_) => open_policy(),
+            None => policy(&self.project, "disabled"),
+        }
+    }
+
     pub fn start_with_drives(
         case: &mut Case,
         directory: &Path,
@@ -201,7 +311,9 @@ impl TaskMachine {
         drives: &[(&str, &str)],
         exclude: &[(&str, &[&str])],
     ) -> TaskMachine {
-        machine.wait_for("online");
+        if machine.app_server.serves_local_api() {
+            machine.wait_for("online");
+        }
         let project = directory.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let tasks = TaskMachine {
@@ -211,6 +323,7 @@ impl TaskMachine {
             project: project.canonicalize().unwrap(),
             controls: AtomicU64::new(0),
             lead_ms: AtomicI64::new(0),
+            container: None,
         };
         let issued = tasks.prepare_with(SESSION, BINDING, &tasks.project, drives, exclude);
         tasks.wait_prepared(&issued);
@@ -254,13 +367,18 @@ impl TaskMachine {
 
     fn restart(&mut self, seams: Seams, root: PathBuf) {
         self.engine.advance(PAST_LEASE);
-        let app_server = Machine::run_with_tools(&root, &seams);
+        let app_server = match &self.container {
+            Some(container) => container.start(&root, &seams, &self.engine),
+            None => Machine::run_with_tools(&root, &seams),
+        };
         let machine = Machine {
             app_server,
             seams,
             root,
         };
-        machine.wait_for("online");
+        if machine.app_server.serves_local_api() {
+            machine.wait_for("online");
+        }
         self.machine = Some(machine);
         self.connection_began();
     }
@@ -810,6 +928,14 @@ pub fn policy(project: &Path, network: &str) -> Value {
             {"path": project, "access": "read_write"},
         ]},
         "network": {"mode": network},
+    })
+}
+
+pub fn open_policy() -> Value {
+    json!({
+        "schema_version": 1,
+        "filesystem": {"rules": [{"path": "/", "access": "read_write"}]},
+        "network": {"mode": "direct"},
     })
 }
 

@@ -274,7 +274,13 @@ clears every run that has ended, and names what it cleared in
 tests' session, unless the host has restarted since or the session's ID now
 names a process started later, and the processes without a terminal whose
 working directory is below the run's directories, so never a shell. A run that cannot clear something lists it in
-`left` and fails. The tests create no container, volume or Docker network.
+`left` and fails. The tests create no volume or Docker network, and one container at a time
+only in `tests/container_tool_user.rs`: an `ubuntu:24.04` container named
+`tetral-tests-<label>-<pid>-<time>`, started with `--rm` and removed with
+`docker rm --force` when its test ends, so that an App Server that runs as
+root can drop its tasks to another user, which a user namespace allows only
+with `newuidmap`. It needs Docker. A run killed with SIGKILL can leave that
+container running; `docker rm --force` of its name ends it.
 
 ## Before a push
 
