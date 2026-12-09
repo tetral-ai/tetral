@@ -265,11 +265,20 @@ fn a_container_start_without_a_shape_that_keeps_the_credential_from_tools_is_ref
             .env("PATH", SYSTEM_PATH)
             .stdin(stdin)
             .spawn();
-        wait_until("the refusal of server run", || {
-            child.try_wait().unwrap().is_some()
+        let readies = engine.received("ready").len();
+        wait_until("the end or the ready of server run", || {
+            child.try_wait().unwrap().is_some() || engine.received("ready").len() > readies
         });
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+            let run = finish(child);
+            return (run.status.code(), "started and sent its ready".to_owned());
+        }
         let run = finish(child);
-        (run.status.code(), run.error_code())
+        match run.status.code() {
+            Some(1) => (Some(1), run.error_code()),
+            code => (code, String::new()),
+        }
     };
 
     let mut case = record.case("server run --container on a root whose credential is on disk");
