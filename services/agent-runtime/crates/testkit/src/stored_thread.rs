@@ -237,14 +237,6 @@ impl StoredThread {
         self
     }
 
-    pub fn holding_parts(mut self, input: &str, parts: &[serde_json::Value]) -> Self {
-        self.parts.insert(
-            input.to_owned(),
-            parts.iter().map(serde_json::Value::to_string).collect(),
-        );
-        self
-    }
-
     pub fn of_a_child(
         mut self,
         task_name: &str,
@@ -403,14 +395,6 @@ impl StoredThread {
         self.stand(input, "accepted");
     }
 
-    pub fn start_delivery(&mut self, input: &str) {
-        self.stand(input, "delivering");
-    }
-
-    pub fn await_delivery(&mut self, input: &str) {
-        self.stand(input, "queued");
-    }
-
     fn stand(&mut self, input: &str, status: &'static str) {
         if let Some(row) = self.rows.get_mut(input) {
             row.status = status;
@@ -458,19 +442,6 @@ impl StoredThread {
 
     pub fn entries(&self) -> &[agent_controller::LoadedEntry] {
         &self.entries
-    }
-
-    pub fn change_the_entry(&mut self, sequence: i64) {
-        let Some(entry) = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.sequence == sequence)
-        else {
-            panic!("the thread holds no entry at the sequence {sequence}");
-        };
-        entry
-            .parts_json
-            .push(json!({"type": "text", "text": "changed"}).to_string());
     }
 
     pub fn open_request(&self) -> Option<&str> {
@@ -527,13 +498,6 @@ impl StoredThread {
 
     pub fn has_settled(&self, input: &str) -> bool {
         self.settled.contains(input)
-    }
-
-    pub fn cancelled_by(&self, interrupt: &str) -> Vec<String> {
-        self.receipts
-            .get(interrupt)
-            .map(|receipt| receipt.cancelled_runtime_input_ids.clone())
-            .unwrap_or_default()
     }
 
     pub fn runs_started(&self) -> usize {

@@ -207,7 +207,7 @@ thought and each tool call of a request one identity and fails the request
 as `provider_stream_limit_exceeded` when it would name more than 4096
 (`maxIdentities`, `services/gateway/packages/provider-gateway/src/providers/resource-policy.ts`).
 `BLOCKS_OF_A_REPLY` (`ports/model_port.rs`) is that number, and
-`crates/testkit/tests/reply_streams.rs` holds the two equal. The reader's
+`crates/testkit/tests/crate_graph.rs` holds the two equal. The reader's
 queue has room for that many blocks and for the stream's end, so the end or
 the failure of every stream the Gateway may send is read while a write, a
 settlement or a review holds back the storing. A stream with one block or

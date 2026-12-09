@@ -114,14 +114,6 @@ pub fn review_settings() -> ReviewSettings {
 pub type Reviewer<B, G> =
     ApprovalReviewer<AgentControllerAdapter<B>, GatewayModel<B, G>, PolicyFile>;
 
-pub fn reviewer_under<B: AgentControllerCalls, G: ProviderStreams>(
-    calls: B,
-    gateway: G,
-    settings: ReviewSettings,
-) -> Reviewer<B, G> {
-    reviewer_reading(calls, gateway, settings, PolicyFile::built_in())
-}
-
 pub fn reviewer_reading<B: AgentControllerCalls, G: ProviderStreams>(
     calls: B,
     gateway: G,

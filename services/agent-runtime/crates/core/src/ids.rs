@@ -5,9 +5,6 @@ pub struct EventId(pub String);
 pub struct WriteId(pub String);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DeliveryId(pub String);
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RuntimeProcessId(pub String);
 
 #[derive(Clone, PartialEq, Eq)]
@@ -18,9 +15,6 @@ pub struct RegistrationReceipt(pub String);
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct BearerToken(pub String);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MessageSequence(pub i64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContextSequence(pub i64);
@@ -150,9 +144,6 @@ pub struct ReviewToken(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ReviewId(pub String);
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WallTime(pub String);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(pub String);
