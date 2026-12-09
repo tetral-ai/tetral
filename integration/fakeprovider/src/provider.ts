@@ -6,7 +6,7 @@ import { decideReview } from "./review-model.ts";
 import { matchesReview, readReview, type Review, type ReviewMatch, type ReviewRead } from "./review.ts";
 import { threadOf } from "./thread.ts";
 
-export type Route = "anthropic-messages" | "openai-responses" | "openai-chat";
+export type Route = "anthropic-messages" | "openai-responses" | "openai-chat" | "openai-oauth-token";
 
 export type ReplyEvent =
   | { readonly type: "text"; readonly text: string }
@@ -16,7 +16,8 @@ export type ReplyEvent =
 export type Answer =
   | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number }; readonly pause_after_tool_calls?: number; readonly usage?: Usage }
   | { readonly kind: "error"; readonly status: number; readonly message: string; readonly headers?: Readonly<Record<string, string>> }
-  | { readonly kind: "redirect"; readonly status: number; readonly location: string };
+  | { readonly kind: "redirect"; readonly status: number; readonly location: string }
+  | { readonly kind: "json"; readonly status: number; readonly body: unknown };
 
 export interface Usage {
   readonly input_tokens: number;
@@ -204,6 +205,10 @@ export async function startFakeProvider(options: { readonly port: number; readon
       finish();
       return new Response(null, { status: answer.status, headers: { location: answer.location } });
     }
+    if (answer.kind === "json") {
+      finish();
+      return Response.json(answer.body, { status: answer.status });
+    }
     let answered: Response;
     try {
       answered = await reply(request, body, answer, upstream.signal);
@@ -376,6 +381,7 @@ function routeOf(pathname: string): Route | "" {
   if (pathname.endsWith("/chat/completions")) return "openai-chat";
   if (pathname.endsWith("/responses")) return "openai-responses";
   if (pathname.endsWith("/messages")) return "anthropic-messages";
+  if (pathname.endsWith("/oauth/token")) return "openai-oauth-token";
   return "";
 }
 

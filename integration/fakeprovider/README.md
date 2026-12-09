@@ -8,7 +8,7 @@ It has two parts.
 
 | Part | What it is |
 | --- | --- |
-| `src/` | the fake provider: an HTTP server on loopback that answers the Anthropic Messages, OpenAI Responses and OpenAI Chat Completions routes as a test scripted them |
+| `src/` | the fake provider: an HTTP server on loopback that answers the Anthropic Messages, OpenAI Responses and OpenAI Chat Completions routes, and the OpenAI sign-in's token route (`openai-oauth-token`, a path ending in `/oauth/token`), as a test scripted them |
 | `gateway/` | the Gateway's test bundle: the production assembly with one change, which sends each provider request to the fake provider's address |
 
 The replies' wire frames are made by [`emulate`](https://www.npmjs.com/package/emulate)
@@ -110,7 +110,8 @@ An answer is one of:
   (`input_tokens`, `output_tokens`) the stream states that usage, on the
   Messages route only;
 - `error`: a status, a message and headers, in the route's own error envelope;
-- `redirect`: a status and a `Location`.
+- `redirect`: a status and a `Location`;
+- `json`: a status and a `body`, sent as JSON; the answer of the token route.
 
 The fake provider is strict. A request that matches no expectation is
 answered 599 and recorded as a violation, and every later wait fails at once.

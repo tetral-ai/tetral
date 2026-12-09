@@ -59,6 +59,7 @@ type providerAnswer struct {
 	Message             string               `json:"message,omitempty"`
 	Headers             map[string]string    `json:"headers,omitempty"`
 	Location            string               `json:"location,omitempty"`
+	Body                any                  `json:"body,omitempty"`
 	Usage               *providerUsage       `json:"usage,omitempty"`
 }
 
