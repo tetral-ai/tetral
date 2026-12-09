@@ -1465,8 +1465,7 @@ const OTHER_CELLS: [(&str, &[&str]); 10] = [
         ],
     ),
 ];
-const RARELY_REACHED: [&str; 2] = ["may run / computer replaced", REACHED_BY_THE_SECOND_SEED];
-const REACHED_BY_THE_SECOND_SEED: &str = "addressed to / a computer that left before it was judged";
+const RARELY_REACHED: [&str; 1] = ["may run / computer replaced"];
 
 fn reachable_cells() -> BTreeSet<String> {
     let of_threads = CALL_STATES
@@ -1542,17 +1541,16 @@ fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_
         }
     }
     let cells = Cells(summed(of_seeds));
-    let mut reachable = reachable_cells();
-    if seeds == DEFAULT_SEEDS {
-        reachable.insert(REACHED_BY_THE_SECOND_SEED.to_owned());
-    }
+    let reachable = reachable_cells();
     let missed: Vec<&String> = reachable
         .iter()
         .filter(|cell| !cells.0.contains_key(*cell))
         .collect();
+    let judged = seeds == DEFAULT_SEEDS && groups >= DEFAULT_GROUPS && only.is_none();
     let report = json!({
         "seeds": seeds,
         "groups": groups,
+        "coverage_judged": judged,
         "reachable_cells": reachable.len(),
         "reachable_cells_reached": reachable.len() - missed.len(),
         "reachable_cells_missed": missed,
@@ -1560,7 +1558,7 @@ fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_
     });
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("tool-call-mix-cells.json");
     std::fs::write(&path, format!("{report:#}")).expect("the report is written");
-    if groups >= DEFAULT_GROUPS && only.is_none() {
+    if judged {
         assert_eq!(
             missed,
             Vec::<&String>::new(),

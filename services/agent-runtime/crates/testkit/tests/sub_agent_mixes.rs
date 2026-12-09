@@ -2343,9 +2343,11 @@ fn any_mix_of_calls_about_children_closes_reopenings_mail_interrupts_and_lost_an
         .iter()
         .filter(|cell| !cells.0.contains_key(*cell))
         .collect();
+    let judged = seed == DEFAULT_SEED && groups >= DEFAULT_GROUPS && only.is_none();
     let report = json!({
         "seed": seed,
         "groups": groups,
+        "coverage_judged": judged,
         "cells_that_must_be_reached": wanted.len(),
         "cells_reached": wanted.len() - missed.len(),
         "cells_missed": missed,
@@ -2358,7 +2360,7 @@ fn any_mix_of_calls_about_children_closes_reopenings_mail_interrupts_and_lost_an
     });
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("sub-agent-mix-cells.json");
     std::fs::write(&path, format!("{report:#}")).expect("the report is written");
-    if groups >= DEFAULT_GROUPS && only.is_none() {
+    if judged {
         assert_eq!(
             missed,
             Vec::<&String>::new(),

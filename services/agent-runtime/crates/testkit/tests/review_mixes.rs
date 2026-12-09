@@ -2913,9 +2913,11 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
         .keys()
         .filter(|cell| !reachable.contains(*cell))
         .collect();
+    let judged = seed == DEFAULT_SEED && groups >= DEFAULT_GROUPS && only.is_none();
     let report = json!({
         "seed": seed,
         "groups": groups,
+        "coverage_judged": judged,
         "reachable_cells": reachable.len(),
         "reachable_cells_reached": reachable.len() - missed.len(),
         "reachable_cells_missed": missed,
@@ -2930,7 +2932,7 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
         Vec::<&String>::new(),
         "with {SEED_VARIABLE}={seed}, every cell the groups reach is one the lists name as reachable"
     );
-    if groups >= DEFAULT_GROUPS && only.is_none() {
+    if judged {
         assert_eq!(
             missed,
             Vec::<&String>::new(),

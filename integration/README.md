@@ -350,8 +350,8 @@ still has what it reached counted and logged with the seeds of the run; the
 counts over all seeds and the verifier of the reviews are then not judged.
 A turn that ran out of retries is logged with all its thread shows, and a
 Session left at such a turn is sent one more message before the storm rests.
-The results the storm must reach are counted over all seeds of the run, and
-one that no seed reached fails the run: a call sent to a machine, a reply of the model with
+On the storm's own three seeds the results it must reach are counted over
+the three, and one that none reached fails the run: a call sent to a machine, a reply of the model with
 calls and one that finishes a turn, an answer taken, an interrupt, a Runtime
 killed and one stopped, a refused request, a Session read from what is
 stored, a cloud machine claimed, one made ready and one failed, a call sent
@@ -359,7 +359,14 @@ to a cloud machine, a call of each of the seven tools of sub-agents, an answer
 taken for a call of a sub-agent, a message sent right after an interrupt and
 two interrupts in a row. These count the Sessions' own traffic only: a
 reviewer's request at the model and a reviewer's command at a machine are in
-none of them.
+none of them. A run on other seeds holds each seed to every rule and logs what
+it reached, but judges neither these counts nor the verifier of the reviews:
+whether one seed reaches each of them is decided by the model and by the
+timing of its run, and the storm's own seeds prove each of them on every pull
+request. The first machine a run claims for a cloud Session always fails, and
+the other cloud Session's first machine fails by its seed, so a seed whose
+model sends a command to a cloud computer fails at least one machine; a seed
+that failed a machine whose failure the Engine did not take fails.
 
 Fifteen more are of reviews, and each is counted only where the stored rows,
 the Runtime's request to the Gateway, the request at the provider and what the

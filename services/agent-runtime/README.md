@@ -333,8 +333,8 @@ configuration change removed while its review waited, and the cells to reach
 are counted over both, that call's cell among them. Each run writes the
 states it reached to `target/tmp/tool-call-mix-cells.json`.
 
-Three more seeded tests on a paused clock take the same seed and fail when a
-state they must reach was reached by no mix:
+Three more seeded tests on a paused clock take the same seed and, on their
+own seed, fail when a state they must reach was reached by no mix:
 
 | Test | What it mixes | Its variables | Its report |
 | --- | --- | --- | --- |
@@ -361,12 +361,20 @@ reached, each one it can never reach with the reason, and the seed.
 
 `crates/testkit/tests/summary_states.rs` takes a thread's summary through
 400,000 seeded events and fails when one leaves the table
-`crates/testkit/testdata/compaction.states.json` or a transition of the table
-is reached by none. It writes the seed and how often each transition was
+`crates/testkit/testdata/compaction.states.json` or, on its own seed, a
+transition of the table is reached by none. It writes the seed and how often each transition was
 reached to `target/tmp/summary-state-transitions.json`.
 
 Each of these five tests runs its own seeds, the same in every run, when
-`TETRAL_CHAOS_SEED` is not set, and only the seed it holds when it is.
+`TETRAL_CHAOS_SEED` is not set, and only the seed it holds when it is. Every
+run holds each group to every rule. Only a run of all the groups on the
+test's own seeds judges what was reached: whether one seed reaches a state is
+a matter of its dice, and the own seeds, which each pull request runs, prove
+every state. Each report says whether it was judged (`coverage_judged`). The
+reply mix gives its first six groups the replies of as many blocks as a
+request may hold, of those that then end the thread and of one block more,
+each behind a held store and behind an awaited review, so every run of six
+groups or more makes all six.
 
 ### Sub-agent host
 

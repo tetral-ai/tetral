@@ -127,6 +127,7 @@ type storm struct {
 	reached  map[string]int
 	broken   []string
 	reviews  *stormReviews
+	failing  int
 }
 
 func (s *storm) note(action, format string, args ...any) {
@@ -598,7 +599,8 @@ func (s *storm) theCloudWorks() int {
 		claim := s.claimed[request]
 		delete(s.claimed, request)
 		session := claim.session
-		if claim.nth == 1 && rand.New(rand.NewPCG(s.seed, 0xc10d<<8|uint64(session.marker[len(session.marker)-1]))).IntN(100) < 50 { //nolint:gosec
+		if claim.nth == 1 && (s.failing == 0 || rand.New(rand.NewPCG(s.seed, 0xc10d<<8|uint64(session.marker[len(session.marker)-1]))).IntN(100) < 50) { //nolint:gosec
+			s.failing++
 			ended := c.call(http.MethodPost, "/v1/instance_requests/"+request+"/fail", apiKey(key), nil)
 			if ended.status >= http.StatusInternalServerError {
 				s.breaks("the failure of machine %d asked for %s was answered %d", claim.nth, session.marker, ended.status)
@@ -973,6 +975,10 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	t.Logf("the storms of the seeds %v reached: %s", seeds, strings.Join(summary, ", "))
 	if len(failed) != 0 {
 		t.Logf("the storms of the seeds %v failed: the counts above hold what each seed reached before it ended, and neither the counts over all seeds nor the verifier of the reviews were judged", failed)
+		return
+	}
+	if !slices.Equal(seeds, stormSeeds) {
+		t.Logf("the seeds %v are not the storm's own %v: each seed was held to every rule, and what they reached is judged only for the storm's own seeds", seeds, stormSeeds)
 		return
 	}
 	for _, what := range stormUnreached(reached) {
@@ -1417,6 +1423,9 @@ func (s *storm) verifies() {
 	}
 	for _, out := range ranOut {
 		s.reached[stormOutOfRetries] += out.turns
+	}
+	if s.failing != 0 && s.reached["cloud machines failed"] == 0 {
+		t.Errorf("the storm failed %d claimed machines and the Engine took the failure of none", s.failing)
 	}
 	for _, problem := range s.broken {
 		t.Errorf("the storm broke a rule: %s", problem)
