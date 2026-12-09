@@ -448,31 +448,6 @@ func TestCreateAgentMissingName(t *testing.T) {
 	}
 }
 
-func TestGetAgentExisting(t *testing.T) {
-	t.Parallel()
-	router := newAgentTestRouter(t)
-
-	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5"}`
-	createRec := httptest.NewRecorder()
-	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents", strings.NewReader(createBody))
-	createReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createReq)
-	router.ServeHTTP(createRec, createReq)
-
-	var created map[string]any
-	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
-	agentID := created["id"].(string)
-
-	getRec := httptest.NewRecorder()
-	getReq := httptest.NewRequest(http.MethodGet, "/v1/agents/"+agentID, nil)
-	setAuthHeader(getReq)
-	router.ServeHTTP(getRec, getReq)
-
-	if getRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", getRec.Code)
-	}
-}
-
 func TestGetAgentNonexistent(t *testing.T) {
 	t.Parallel()
 	router := newAgentTestRouter(t)

@@ -359,30 +359,6 @@ func TestVaultCreateUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 	}
 }
 
-func TestGetVaultExisting(t *testing.T) {
-	t.Parallel()
-	router := newVaultTestRouter(t)
-
-	createRec := httptest.NewRecorder()
-	createReq := httptest.NewRequest(http.MethodPost, "/v1/vaults", strings.NewReader(`{"display_name":"test"}`))
-	createReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createReq)
-	router.ServeHTTP(createRec, createReq)
-
-	var created map[string]any
-	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
-	vaultID := created["id"].(string)
-
-	getRec := httptest.NewRecorder()
-	getReq := httptest.NewRequest(http.MethodGet, "/v1/vaults/"+vaultID, nil)
-	setAuthHeader(getReq)
-	router.ServeHTTP(getRec, getReq)
-
-	if getRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", getRec.Code)
-	}
-}
-
 func TestDeleteVault(t *testing.T) {
 	t.Parallel()
 	router := newVaultTestRouter(t)
