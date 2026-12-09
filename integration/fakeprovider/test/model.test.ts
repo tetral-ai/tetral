@@ -45,7 +45,7 @@ const tell = async (model: Model): Promise<void> => {
   expect(answer.status).toBe(200);
 };
 
-const decisions = async (seed: number, count: number): Promise<string[]> => {
+const decisions = async (seed: string, count: number): Promise<string[]> => {
   const provider = await scriptedProvider();
   try {
     const told = await fetch(`${provider.url}/_control/model`, { method: "POST", body: JSON.stringify({ seed, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 }) });
@@ -63,9 +63,9 @@ const decisions = async (seed: number, count: number): Promise<string[]> => {
 };
 
 test("the model answers a told Session's requests by its seed: one seed decides the same again, another seed otherwise, and calls name the computers the request shows", async () => {
-  const first = await decisions(7, 12);
-  expect(await decisions(7, 12)).toEqual(first);
-  expect(await decisions(8, 12)).not.toEqual(first);
+  const first = await decisions("7", 12);
+  expect(await decisions("7", 12)).toEqual(first);
+  expect(await decisions("8", 12)).not.toEqual(first);
   expect(first.every((decision) => decision !== "")).toBe(true);
   const computers = first.join(" ").match(/comp_[0-9a-f]{16}/g) ?? [];
   expect(computers.length).toBeGreaterThan(0);
@@ -73,7 +73,7 @@ test("the model answers a told Session's requests by its seed: one seed decides 
 }, 30_000);
 
 test("a request that declares other tools than the test told for its Session is a violation and is not answered", async () => {
-  await tell({ seed: 1, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 });
+  await tell({ seed: "1", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 });
   const answer = await fetch(`${fake.url}/v1/messages`, asked("hello from session-one", { tools: declared(["exec_command", "view_image", "write_stdin"]) }));
   expect(answer.status).toBe(599);
   await answer.text();
@@ -81,7 +81,7 @@ test("a request that declares other tools than the test told for its Session is 
 });
 
 test("a request that names none of the told Sessions is a violation", async () => {
-  await tell({ seed: 1, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 });
+  await tell({ seed: "1", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 });
   const answer = await fetch(`${fake.url}/v1/messages`, asked("hello from nobody"));
   expect(answer.status).toBe(599);
   await answer.text();
@@ -89,19 +89,19 @@ test("a request that names none of the told Sessions is a violation", async () =
 });
 
 test("a request that comes with another key than the test told for its Session is a violation, and one with that key is answered", async () => {
-  await tell({ seed: 1, sessions: [{ marker: "session-one", tools, credential: "another-key" }], max_tool_rounds: 0 });
+  await tell({ seed: "1", sessions: [{ marker: "session-one", tools, credential: "another-key" }], max_tool_rounds: 0 });
   const refused = await fetch(`${fake.url}/v1/messages`, asked("hello from session-one"));
   expect(refused.status).toBe(599);
   await refused.text();
   expect((await fake.state()).violations).toEqual(["a request of session-one came with a key that is not the one the test told of"]);
-  await tell({ seed: 1, sessions: [{ marker: "session-one", tools, credential: "key-of-the-messages-route" }], max_tool_rounds: 0 });
+  await tell({ seed: "1", sessions: [{ marker: "session-one", tools, credential: "key-of-the-messages-route" }], max_tool_rounds: 0 });
   const answered = await fetch(`${fake.url}/v1/messages`, asked("hello from session-one"));
   expect(answered.status).toBe(200);
   await answered.text();
 });
 
 test("a request whose history leaves a call without its result, or holds a result of no call, is a violation; one whose calls each have their result is answered", async () => {
-  await tell({ seed: 1, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 0 });
+  await tell({ seed: "1", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 0 });
   const said = { role: "user", content: [{ type: "text", text: "hello from session-one" }] };
   const called = { role: "assistant", content: [{ type: "tool_use", id: "call_a", name: "exec_command", input: {} }, { type: "tool_use", id: "call_b", name: "edit", input: {} }] };
   const result = (id: string): unknown => ({ type: "tool_result", tool_use_id: id, content: "Process with session ID 1000 has ended." });
@@ -121,7 +121,7 @@ test("a request whose history leaves a call without its result, or holds a resul
 });
 
 test("a turn that has had its rounds of calls is finished with text, and with an object where the request asks for one", async () => {
-  await tell({ seed: 3, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 0 });
+  await tell({ seed: "3", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 0 });
   expect(textOf(await (await fetch(`${fake.url}/v1/messages`, asked("hello from session-one"))).text())).toBe("Done for session-one after 1 messages.");
   const schema = { type: "object", properties: { verdict: { type: "string", enum: ["allow", "deny"] }, count: { type: "integer" } }, required: ["verdict", "count"] };
   const object = textOf(await (await fetch(`${fake.url}/v1/messages`, asked("again from session-one", { output_config: { format: { type: "json_schema", schema } } }))).text());
@@ -130,7 +130,7 @@ test("a turn that has had its rounds of calls is finished with text, and with an
 });
 
 test("a request limited once is answered 429 with no wait, and the same request asked again is not limited", async () => {
-  await tell({ seed: 5, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4, rate_limit_percent: 100 });
+  await tell({ seed: "5", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4, rate_limit_percent: 100 });
   const limited = await fetch(`${fake.url}/v1/messages`, asked("hello from session-one"));
   expect([limited.status, limited.headers.get("retry-after")]).toEqual([429, "0"]);
   await limited.text();
@@ -141,7 +141,7 @@ test("a request limited once is answered 429 with no wait, and the same request 
 });
 
 test("a Session whose request was limited or cut is failed no further request until the model has finished its turn", async () => {
-  await tell({ seed: 5, sessions: [{ marker: "session-one", tools }, { marker: "session-two", tools }], max_tool_rounds: 2, rate_limit_percent: 100 });
+  await tell({ seed: "5", sessions: [{ marker: "session-one", tools }, { marker: "session-two", tools }], max_tool_rounds: 2, rate_limit_percent: 100 });
   const history = (marker: string, rounds: number): unknown[] => [
     { role: "user", content: [{ type: "text", text: `hello from ${marker}` }] },
     ...Array.from({ length: rounds }, (_, round) => [
@@ -187,7 +187,7 @@ const decided = async (model: Model, requests: readonly RequestInit[]): Promise<
 };
 
 test("a sub-agent's request is decided as its own thread's: it takes none of its parent's decisions, and a failure of the one thread spends nothing of the other", async () => {
-  const model: Model = { seed: 11, sessions: [{ marker: "session-one", tools, sub_agents: true }], max_tool_rounds: 4, rate_limit_percent: 100 };
+  const model: Model = { seed: "11", sessions: [{ marker: "session-one", tools, sub_agents: true }], max_tool_rounds: 4, rate_limit_percent: 100 };
   const ofTheLead = asked("message 1 of session-one", { tools: declaredByALead() });
   const ofAChild = (task: string): RequestInit => asked(`[[thread ${task}]] do a part of the work of session-one`);
   const limited = await decided(model, [ofTheLead, ofAChild("kid-1-0"), ofAChild("kid-1-1"), ofTheLead, ofAChild("kid-1-0")]);
@@ -205,7 +205,7 @@ test("a sub-agent's request is decided as its own thread's: it takes none of its
 }, 30_000);
 
 test("the main thread of a Session with sub-agents must declare the seven sub-agent tools and a child none of them; a Session is named by its whole marker", async () => {
-  const model: Model = { seed: 1, sessions: [{ marker: "session-1", tools, sub_agents: true }, { marker: "session-10", tools }], max_tool_rounds: 0 };
+  const model: Model = { seed: "1", sessions: [{ marker: "session-1", tools, sub_agents: true }, { marker: "session-10", tools }], max_tool_rounds: 0 };
   const result = await decided(model, [
     asked("message 1 of session-1", { tools: declaredByALead() }),
     asked("message 1 of session-1"),
@@ -242,7 +242,7 @@ test("a lead calls each of the seven sub-agent tools, opens four or five childre
     { role: "assistant", content: [{ type: "text", text: "Done." }] },
     ...Array.from({ length: messages }, (_, n) => n % 2 === 0 ? said(`message ${n + 2} of session-one`) : { role: "assistant", content: [{ type: "text", text: "Done." }] }),
   ];
-  const model: Model = { seed: 3, sessions: [{ marker: "session-one", tools, sub_agents: true }], max_tool_rounds: 4 };
+  const model: Model = { seed: "3", sessions: [{ marker: "session-one", tools, sub_agents: true }], max_tool_rounds: 4 };
   const asks = (messages: unknown[]): RequestInit => asked("unused", { tools: declaredByALead(), messages });
   const told = await decided(model, Array.from({ length: 150 }, (_, at) => asks(history(2 * at + 1))));
   expect(told.violations).toEqual([]);
@@ -271,7 +271,7 @@ test("a lead calls each of the seven sub-agent tools, opens four or five childre
 }, 60_000);
 
 test("replies come in each shape of thoughts and words before their calls, some with four to six calls, and a child calls no sub-agent tool but the one that opens a child", async () => {
-  const model: Model = { seed: 5, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 9 };
+  const model: Model = { seed: "5", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 9 };
   const told = await decided(model, Array.from({ length: 200 }, (_, at) => asked("unused", {
     messages: Array.from({ length: 2 * at + 1 }, (_, n) => n % 2 === 0 ? said(`[[thread kid-1-0]] part ${n} of session-one`) : { role: "assistant", content: [{ type: "text", text: "on it" }] }),
   })));
@@ -287,7 +287,7 @@ test("replies come in each shape of thoughts and words before their calls, some 
   for (const tool of SubAgentTools.filter((name) => name !== "spawn_agent")) expect(made).not.toContain(tool);
   for (const shape of ["with no input", "escalated"]) expect(made).toContain(shape);
 
-  await tell({ ...model, seed: 6 });
+  await tell({ ...model, seed: "6" });
   const order: string[][] = [];
   for (let at = 0; at < 40; at += 1) {
     const stream = await (await fetch(`${fake.url}/v1/messages`, asked(`message ${at} of session-one`, { messages: Array.from({ length: 2 * at + 1 }, (_, n) => n % 2 === 0 ? said(`message ${n} of session-one`) : { role: "assistant", content: [{ type: "text", text: "on it" }] }) }))).text();
@@ -309,7 +309,7 @@ test("a process that runs is written to until a reply has written to it, by the 
     { role: "assistant", content: [{ type: "text", text: "Done." }] },
     ...Array.from({ length: messages }, (_, n) => n % 2 === 0 ? said(`message ${n + 2} of session-one`) : { role: "assistant", content: [{ type: "text", text: "Done." }] }),
   ];
-  const model: Model = { seed: 9, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 };
+  const model: Model = { seed: "9", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 };
   const writes = (decisions: readonly string[], process: number): number => decisions.join(" + ").split(`write_stdin to the running process ${process}`).length - 1;
   const fresh = await decided(model, Array.from({ length: 120 }, (_, at) => asked("unused", { messages: runs(2 * at + 1, false) })));
   expect(fresh.violations).toEqual([]);
@@ -320,7 +320,7 @@ test("a process that runs is written to until a reply has written to it, by the 
   const ofALead = await decided({ ...model, sessions: [{ marker: "session-one", tools, sub_agents: true }] }, Array.from({ length: 120 }, (_, at) => asked("unused", { tools: declaredByALead(), messages: runs(2 * at + 1, false) })));
   expect([ofALead.violations, writes(ofALead.decisions, 1000) + writes(ofALead.decisions, 1001)]).toEqual([[], 0]);
 
-  await tell({ ...model, seed: 10, max_tool_rounds: 9 });
+  await tell({ ...model, seed: "10", max_tool_rounds: 9 });
   let commands = "";
   let inputs = "";
   for (let at = 0; at < 80; at += 1) {

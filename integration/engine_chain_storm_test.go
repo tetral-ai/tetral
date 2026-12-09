@@ -1070,7 +1070,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		}
 		s.sessions = append(s.sessions, session)
 	}
-	told := map[string]any{"seed": seed, "max_tool_rounds": stormRounds, "rate_limit_percent": 6, "cut_percent": 6, "usage": map[string]any{"input_tokens": 1200, "output_tokens": 34},
+	told := map[string]any{"seed": strconv.FormatUint(seed, 10), "max_tool_rounds": stormRounds, "rate_limit_percent": 6, "cut_percent": 6, "usage": map[string]any{"input_tokens": 1200, "output_tokens": 34},
 		"reviewer": map[string]any{"credential": openaiPlatformKey, "held_percent": stormHeldPercent}}
 	var sessions []any
 	for _, session := range s.sessions {

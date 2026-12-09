@@ -295,7 +295,11 @@ export async function startFakeProvider(options: { readonly port: number; readon
       return Response.json({ ...all, arrivals: all.arrivals.map(({ body: _, headers: __, ...arrival }) => arrival) });
     }
     if (request.method === "POST" && path.length === 1 && path[0] === "model") {
-      model = await request.json() as Model;
+      const given = await request.json() as Model;
+      if (typeof given.seed !== "string" || !/^[0-9]+$/.test(given.seed)) {
+        return Response.json({ error: "the model's seed is a whole number written as a string of decimal digits" }, { status: 400 });
+      }
+      model = given;
       remembered = nothingRemembered();
       return Response.json({});
     }

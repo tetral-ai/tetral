@@ -158,7 +158,7 @@ A test that sends many Sessions through many turns does not script each
 request. It tells the fake provider a model once:
 
 ```json
-{"seed": 7, "max_tool_rounds": 3, "rate_limit_percent": 6, "cut_percent": 6,
+{"seed": "7", "max_tool_rounds": 3, "rate_limit_percent": 6, "cut_percent": 6,
  "usage": {"input_tokens": 1200, "output_tokens": 34},
  "sessions": [{"marker": "storm-session-1", "tools": ["edit", "exec_command"],
                "credential": "the-session's-key", "sub_agents": true}]}
@@ -188,6 +188,10 @@ by the model. The model reads the request itself:
 - a turn that has had `max_tool_rounds` replies with calls since its last
   message is finished with a text, or with an object made from the schema
   where the request asks for one.
+
+The seed is a whole number written as a string of decimal digits, so a seed
+of any size reaches the model whole; a model whose seed is anything else is
+refused with a 400.
 
 What the model decides depends on the seed, the Session's marker, the thread,
 the number of messages in the request, how often that request came before and

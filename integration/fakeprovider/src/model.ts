@@ -2,7 +2,7 @@ import type { Answer, ReplyEvent } from "./provider.ts";
 import { MainThread, threadMark, threadOf } from "./thread.ts";
 
 export interface Model {
-  readonly seed: number;
+  readonly seed: string;
   readonly sessions: readonly ModelSession[];
   readonly max_tool_rounds: number;
   readonly rate_limit_percent?: number;
