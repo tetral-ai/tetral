@@ -195,7 +195,9 @@ drive.
 `internal/httpapi/drive_handler.go` serves the developer drive API on
 `internal/drive`; `beta` is accepted and never required. The writer of every
 version a route creates or redacts is the request's credential: `api_actor`
-for an API key, `user_actor` or `service_account_actor` for a direct token.
+for an API key, `user_actor` or `service_account_actor` for a direct token,
+and `service_account_actor` with `service_account_id` `operator` for the
+operator key.
 
 - Lists take `limit` (default 20, above 100 treated as 100) and `page`, and
   return `{data, next_page}`: drives by creation, files by UTF-8 byte order of
@@ -339,6 +341,17 @@ execute workflow runs.
 Public thread APIs operate on threads with `visibility = public`; internal
 approval-reviewer threads are never returned. Thread status is one of `running`,
 `idle`, `rescheduling`, `terminated`.
+
+A thread's `current_context_tokens`, alike in its list item, its detail and
+its archive answer, is read from `session_model_requests` when the thread is
+read (`runtimecontrol.CurrentContextTokensTx`): the uncached input, cache read,
+cache write and output tokens of the thread's most recent `completed` model
+request, an ordinary request or an approval review, whose context reaches its
+latest compaction: the request a Runtime that loads the thread receives as its
+latest completed one (`runtimecontrol.LatestEndedModelRequestTx`). It is
+`null` before such a request and after a compaction until the next one
+completes; a tool result, and a request that fails or is interrupted, leave it
+as it was.
 
 | Archive target | Result |
 | --- | --- |

@@ -145,6 +145,7 @@ type ThreadResponse struct {
 	Agent          ThreadAgentResponse `json:"agent"`
 	Status         Status              `json:"status"`
 	Usage          ThreadUsage         `json:"usage"`
+	ContextTokens  *int64              `json:"current_context_tokens"`
 	Stats          *ThreadStats        `json:"stats"`
 	ArchivedAt     *time.Time          `json:"archived_at"`
 	CreatedAt      time.Time           `json:"created_at"`

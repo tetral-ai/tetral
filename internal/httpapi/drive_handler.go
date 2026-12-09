@@ -91,6 +91,8 @@ func drivePrincipal(r *http.Request) (workspace.ID, drive.Writer, error) {
 	switch {
 	case principal.Credential.Kind == auth.CredentialAPIKey:
 		return ws, drive.Writer{Kind: drive.WriterAPIKey, ID: principal.APIKeyID}, nil
+	case principal.Credential.Kind == auth.CredentialOperatorKey:
+		return ws, drive.Writer{Kind: drive.WriterServiceAccount, ID: principal.Credential.ID}, nil
 	case principal.Identity.Kind == auth.IdentityHuman:
 		return ws, drive.Writer{Kind: drive.WriterUser, ID: principal.Identity.ID}, nil
 	default:

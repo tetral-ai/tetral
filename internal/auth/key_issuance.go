@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 func sameOperations(a, b []Operation) bool {
@@ -49,6 +50,12 @@ func (s *APIKeyStore) CreateForPrincipal(ctx context.Context, p Principal, name 
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if p.Authority.Kind == AuthorityOperator {
+		if err = setAuthWorkspace(ctx, tx, p.Workspace.ID); err != nil {
+			return nil, err
+		}
+		return issueIndependentKey(ctx, tx, p.Workspace.ID, trimmed)
+	}
 	if p.Authority.Kind == AuthorityIdentityGrant {
 		kind, err := lockCurrentAuthority(ctx, tx, p.Authority)
 		if err != nil {
@@ -97,7 +104,7 @@ func (s *APIKeyStore) CreateForPrincipal(ctx context.Context, p Principal, name 
 		return nil, err
 	}
 	if p.Authority.Kind == AuthorityIndependentKey {
-		_, err = tx.ExecContext(ctx, `INSERT INTO api_keys(id,workspace_id,name,key_prefix,key_digest,key_kind,authority_kind,created_at) VALUES($1,$2,$3,$4,$5,'standard','independent_key',$6)`, keyID, string(p.Workspace.ID), trimmed, KeyPrefixFor(raw), DigestAPIKey(raw), now)
+		err = insertIndependentKey(ctx, tx, keyID, p.Workspace.ID, trimmed, raw, now)
 	} else {
 		// The child's effective operations are the intersection of the grant's
 		// current role operations and the issuer's immutable ceiling. Schema and
@@ -128,4 +135,28 @@ func (s *APIKeyStore) CreateForPrincipal(ctx context.Context, p Principal, name 
 		return nil, err
 	}
 	return &CreateAPIKeyResult{APIKey: raw, APIKeyMetadata: APIKeyMetadata{ID: keyID, Type: "api_key", WorkspaceID: string(p.Workspace.ID), Name: trimmed, KeyPrefix: KeyPrefixFor(raw), KeyKind: KindStandard, CreatedAt: now.UTC().Format(time.RFC3339)}}, nil
+}
+
+func issueIndependentKey(ctx context.Context, tx *sql.Tx, ws workspace.ID, name string) (*CreateAPIKeyResult, error) {
+	raw, err := GenerateAPIKey()
+	if err != nil {
+		return nil, err
+	}
+	keyID := id.New("ak_")
+	var now time.Time
+	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return nil, err
+	}
+	if err = insertIndependentKey(ctx, tx, keyID, ws, name, raw, now); err != nil {
+		return nil, mapPostgreSQLError(err)
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &CreateAPIKeyResult{APIKey: raw, APIKeyMetadata: APIKeyMetadata{ID: keyID, Type: "api_key", WorkspaceID: string(ws), Name: name, KeyPrefix: KeyPrefixFor(raw), KeyKind: KindStandard, CreatedAt: now.UTC().Format(time.RFC3339)}}, nil
+}
+
+func insertIndependentKey(ctx context.Context, tx *sql.Tx, keyID string, ws workspace.ID, name, raw string, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO api_keys(id,workspace_id,name,key_prefix,key_digest,key_kind,authority_kind,created_at) VALUES($1,$2,$3,$4,$5,'standard','independent_key',$6)`, keyID, string(ws), name, KeyPrefixFor(raw), DigestAPIKey(raw), now)
+	return err
 }

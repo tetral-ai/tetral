@@ -4,8 +4,8 @@
 
 Auth authenticates public API keys, exchanged access tokens and connection
 keys, and resolves current Engine workspace authority. It is one part of the
-public entry ([`services/entry`](../README.md)): it owns `POST /v1/oauth/token`
-and `/v1/api_keys`, and it builds the admission that every part of the entry
+public entry ([`services/entry`](../README.md)): it owns `POST /v1/oauth/token`,
+`/v1/api_keys` and `/v1/workspaces`, and it builds the admission that every part of the entry
 calls inside the process (`auth.AdmissionMiddleware`, `internal/auth`). No
 credential and no identity crosses a process boundary. Reusable verification,
 authority, policy and credential logic lives in `internal/auth`; this package
@@ -48,17 +48,26 @@ format, see [authentication](../../../docs/authentication.md).
 | `POST /v1/api_keys` | admitted caller; `{ "name": ... }`, at most one MiB of strict JSON | metadata and one-time raw `api_key` at `200` | invalid name/body `400`; oversized body `413`; denied action `403`; stale authority/issuer credential `401` |
 | `GET /v1/api_keys` | admitted caller; `limit` defaults to 20, cap 100; opaque `page` | metadata page at `200` | foreign/mismatched cursor `400`; denied action `403` |
 | `DELETE /v1/api_keys/{api_key_id}` | admitted caller and tenant-resolved durable key facts | empty `204` | absent/revoked/foreign row `404`; malformed ID `400`; denied action `403` |
+| `POST /v1/workspaces` | operator key alone; `{ "name": ... }` | the new workspace at `200`, with no API key | invalid name/body `400`; any other credential `403` |
+| `GET /v1/workspaces` | operator key alone; `limit` defaults to 20, cap 100; opaque `page` | workspace page in `(created_at, id)` order at `200` | foreign/mismatched cursor `400`; any other credential `403` |
+| `POST /v1/workspaces/{workspace_id}` | operator key alone; `{ "name": ... }` | the renamed workspace at `200` | invalid name/body `400`; unknown workspace `404`; any other credential `403` |
 
 API-key management admits the request, which installs the trusted
 principal/workspace context, and then invokes the registered-operation wrapper. Body and path fields never supply workspace
 authority. A supplied `anthropic-workspace-id` header must carry exactly one
 nonempty value equal to the principal's workspace; otherwise the wrapper
-returns `403 permission_error` and records one authorization denial. Delete resolves its key under the admitted workspace before disclosure
+returns `403 permission_error` and records one authorization denial. The
+operator key's workspace is the one that header names ([operator
+key](#operator-key)). Delete resolves its key under the admitted workspace before disclosure
 or mutation. A key `name` holds 1 to 256 Unicode code points after trimming and
 must not contain U+0000, because Engine stores it in PostgreSQL, which cannot
 store U+0000; the registered-operation wrapper likewise rejects a path or query
 that contains U+0000 or is not valid UTF-8. Both return `400
 invalid_request_error`. The entry's routing is [its own contract](../README.md).
+
+The workspace DTO is `{ id, type: "workspace", name, created_at }`. A
+workspace `name` follows the key `name` rule; a workspace created here gets an
+ID with the prefix `wrkspc_`.
 
 The API-key metadata DTO is `{ id, type: "api_key", workspace_id, name,
 key_prefix, key_kind: "standard", created_at, last_used_at?,
@@ -129,6 +138,32 @@ Admission uses one bounded transaction:
 material, expiry and revocation are checked under one transaction. A caller-set
 lookup flag cannot grant global access. No Bearer business request contacts the
 identity provider.
+
+### Operator key
+
+`TETRAL_OPERATOR_API_KEY` is the deployment's own key; without it every
+request that carries `X-Tetral-Operator-Key` is denied `401
+authentication_error` and the workspace routes admit no credential. A request
+carries the key in exactly one `X-Tetral-Operator-Key` header, with no
+`X-Api-Key` and no `Authorization`; anything else, and a key that differs, is
+denied `401 authentication_error`. The key is compared by the SHA-256 of its
+bytes in constant time and is never stored or logged; the header is removed
+after admission.
+
+- Under `/v1/workspaces` the principal has authority kind `operator`, scope
+  `{type: "operator"}`, no workspace and only the three workspace operations.
+  The workspace role does not hold them, so a tenant key or token is denied
+  `403 permission_error` there.
+- Elsewhere the request names its workspace in exactly one nonempty
+  `anthropic-workspace-id` header: a missing or repeated one answers `400
+  invalid_request_error`, one that names no workspace `404 not_found_error`.
+  The principal then holds every registered operation in that workspace, with
+  credential kind `operator_key` and credential ID `operator`.
+- A drive version the operator writes names the writer
+  `{type: "service_account_actor", service_account_id: "operator"}`.
+- `POST /v1/api_keys` by the operator issues a standard independent key of the
+  named workspace, the same kind a workspace's first key is; it lists, works
+  and is deleted as any other key of that workspace.
 
 ### API-key usage sampling
 
@@ -308,12 +343,14 @@ that complete during drain record no usage.
 | `TETRAL_AUTH_EXCHANGE_CONCURRENCY` | 32 | integer 1–32 |
 | `TETRAL_AUTH_EXCHANGE_REQUESTS_PER_MINUTE` | 60 | integer 1–6000, per actual process |
 | `TETRAL_AUTH_EXCHANGE_BODY_READ_TIMEOUT_MS` | 5000 | integer 100–5000 |
+| `TETRAL_OPERATOR_API_KEY` | unset: the operator key is off | at least 32 bytes, no leading or trailing white space |
 
 Exchange admission includes parsing and body draining within the configured
 read deadline. A rejected request terminates its body read and connection
 without consuming a full drain budget outside a slot. The limiter retains no
 assertions or caller identifiers. `TETRAL_ENTRY_PAGE_TOKEN_KEY` (32 bytes as
-64 hexadecimal characters) signs the `/v1/api_keys` list cursor.
+64 hexadecimal characters) signs the `/v1/api_keys` and `/v1/workspaces` list
+cursors.
 
 ## Seams
 

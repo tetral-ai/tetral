@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,14 +18,23 @@ import (
 type CredentialRequest struct {
 	Method, Path, APIKey, Authorization string
 	AuthorizationValues                 []string
+	OperatorKeyValues                   []string
+	WorkspaceValues                     []string
 }
-type RequestAuthenticator struct{ Resolver *AuthorityResolver }
+
+type RequestAuthenticator struct {
+	Resolver    *AuthorityResolver
+	OperatorKey string
+}
 
 func (a *RequestAuthenticator) AuthenticateRequest(ctx context.Context, r CredentialRequest) (Principal, error) {
 	if a == nil || a.Resolver == nil {
 		err := Unavailable(errors.New("no authority resolver is configured"))
 		RecordDecision(ctx, "admission", err, AuditEvent{})
 		return Principal{}, err
+	}
+	if len(r.OperatorKeyValues) > 0 {
+		return a.authenticateOperator(ctx, r)
 	}
 	if r.APIKey != "" {
 		p, err := a.Resolver.AuthenticateKey(ctx, r.APIKey)
@@ -45,6 +55,28 @@ func (a *RequestAuthenticator) AuthenticateRequest(ctx context.Context, r Creden
 	}
 	p, err := a.Resolver.AuthenticateBearer(ctx, token)
 	return p, authenticationDependencyError(err)
+}
+
+func (a *RequestAuthenticator) authenticateOperator(ctx context.Context, r CredentialRequest) (principal Principal, resultErr error) {
+	defer func() { RecordDecision(ctx, "admission", resultErr, AuditEvent{}) }()
+	if a.OperatorKey == "" || len(r.OperatorKeyValues) != 1 || r.APIKey != "" || r.Authorization != "" || len(r.AuthorizationValues) > 0 {
+		return Principal{}, authRejected()
+	}
+	given, configured := sha256.Sum256([]byte(r.OperatorKeyValues[0])), sha256.Sum256([]byte(a.OperatorKey))
+	if subtle.ConstantTimeCompare(given[:], configured[:]) != 1 {
+		return Principal{}, authRejected()
+	}
+	if r.Path == OperatorPath || strings.HasPrefix(r.Path, OperatorPath+"/") {
+		return OperatorPrincipal(), nil
+	}
+	if len(r.WorkspaceValues) != 1 || r.WorkspaceValues[0] == "" {
+		return Principal{}, &ValidationError{Message: "a request with the operator key names its workspace in one anthropic-workspace-id header"}
+	}
+	ws, err := a.Resolver.LoadWorkspace(ctx, workspace.ID(r.WorkspaceValues[0]))
+	if err != nil {
+		return Principal{}, authenticationDependencyError(err)
+	}
+	return OperatorWorkspacePrincipal(ws), nil
 }
 
 func HasConnectionKey(r CredentialRequest) bool {
@@ -302,6 +334,20 @@ func (s *AuthorityResolver) AuthenticateConnectionKey(ctx context.Context, raw s
 	return p, nil
 }
 
+func (s *AuthorityResolver) LoadWorkspace(ctx context.Context, id workspace.ID) (workspace.Workspace, error) {
+	if !boundedIdentity(string(id)) {
+		return workspace.Workspace{}, &NotFoundError{Message: "workspace not found"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var ws workspace.Workspace
+	err := s.db.QueryRowContext(ctx, `SELECT id,type,name,created_at FROM workspaces WHERE id=$1`, string(id)).Scan(&ws.ID, &ws.Type, &ws.Name, &ws.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workspace.Workspace{}, &NotFoundError{Message: "workspace not found"}
+	}
+	return ws, err
+}
+
 func (s *AuthorityResolver) LoadFederationRule(ctx context.Context, ruleID, organizationID string) (FederationRule, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -434,8 +480,9 @@ func authenticationDependencyError(err error) error {
 	}
 	var denied *AuthenticationError
 	var validation *ValidationError
+	var notFound *NotFoundError
 	var unavailable *UnavailableError
-	if errors.As(err, &denied) || errors.As(err, &validation) || errors.As(err, &unavailable) {
+	if errors.As(err, &denied) || errors.As(err, &validation) || errors.As(err, &notFound) || errors.As(err, &unavailable) {
 		return err
 	}
 	return Unavailable(err)

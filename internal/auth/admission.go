@@ -12,6 +12,11 @@ import (
 
 const AdmissionTimeout = 5 * time.Second
 
+const (
+	OperatorKeyHeader = "X-Tetral-Operator-Key" //nolint:gosec // G101: a header name, not credential material.
+	OperatorPath      = "/v1/workspaces"
+)
+
 type CredentialClass int
 
 const (
@@ -34,6 +39,7 @@ func AdmissionMiddleware(authenticator Admitter, class CredentialClass, errorWri
 			}
 			r.Header.Del("Authorization")
 			r.Header.Del("X-Api-Key")
+			r.Header.Del(OperatorKeyHeader)
 			ctx := r.Context()
 			if holder, ok := ctx.Value(admittedWorkspaceKey{}).(*atomic.Pointer[string]); ok {
 				workspaceID := string(principal.Workspace.ID)
@@ -55,6 +61,7 @@ func admit(r *http.Request, authenticator Admitter, class CredentialClass) (Prin
 	credentials := CredentialRequest{
 		Method: r.Method, Path: r.URL.Path, APIKey: r.Header.Get("X-Api-Key"),
 		Authorization: r.Header.Get("Authorization"), AuthorizationValues: r.Header.Values("Authorization"),
+		OperatorKeyValues: r.Header.Values(OperatorKeyHeader), WorkspaceValues: r.Header.Values("anthropic-workspace-id"),
 	}
 	var principal Principal
 	var err error
@@ -75,8 +82,15 @@ func admit(r *http.Request, authenticator Admitter, class CredentialClass) (Prin
 
 func publicAdmissionError(err error) error {
 	var invalid *AuthenticationError
-	if errors.As(err, &invalid) {
+	var validation *ValidationError
+	var notFound *NotFoundError
+	switch {
+	case errors.As(err, &invalid):
 		return &AuthenticationError{Message: "missing or invalid credential"}
+	case errors.As(err, &validation):
+		return &ValidationError{Message: validation.Message}
+	case errors.As(err, &notFound):
+		return &NotFoundError{Message: notFound.Message}
 	}
 	return errors.New("internal error")
 }

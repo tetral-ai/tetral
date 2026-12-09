@@ -7,7 +7,7 @@ of its own with its own README:
 | Part | Package | Serves |
 | --- | --- | --- |
 | API | `api` | agents, vaults, Sessions, events, drives |
-| Auth | `auth` | the token exchange, `/v1/api_keys`, and the admission of every request |
+| Auth | `auth` | the token exchange, `/v1/api_keys`, `/v1/workspaces`, and the admission of every request |
 | Event Stream | `eventstream` | the two stream routes |
 | Computer Hub | `computerhub` | machines' connections, instances and instance requests |
 
@@ -25,7 +25,7 @@ listener and one table of declared records
 | Path | Part |
 | --- | --- |
 | `/v1/sessions/{id}/events/stream`, `/v1/sessions/{id}/threads/{id}/stream` | Event Stream |
-| `/v1/api_keys` and below, `/v1/oauth/token` | Auth |
+| `/v1/api_keys`, `/v1/workspaces` and below, `/v1/oauth/token` | Auth |
 | `/v1/client`, `/v1/instance_requests`, `/v1/instances` and below | Computer Hub |
 | any other `/v1` path | API |
 

@@ -196,8 +196,7 @@ func (s *PostgreSQLSessionStore) ListThreads(ctx context.Context, ws workspace.I
 			return err
 		}
 		for _, thread := range data {
-			thread.Usage, err = postgresTx.loadThreadUsage(ctx, sessionID, thread.ID)
-			if err != nil {
+			if err = postgresTx.loadThreadTokens(ctx, sessionID, thread); err != nil {
 				return err
 			}
 		}
@@ -236,8 +235,7 @@ func (s *PostgreSQLSessionStore) GetThread(ctx context.Context, ws workspace.ID,
 		if err != nil {
 			return err
 		}
-		thread.Usage, err = postgresTx.loadThreadUsage(ctx, sessionID, threadID)
-		return err
+		return postgresTx.loadThreadTokens(ctx, sessionID, thread)
 	}); err != nil {
 		return nil, err
 	}
@@ -259,8 +257,7 @@ func (s *PostgreSQLSessionStore) ArchiveThread(ctx context.Context, ws workspace
 		if err != nil {
 			return err
 		}
-		thread.Usage, err = postgresTx.loadThreadUsage(ctx, sessionID, threadID)
-		return err
+		return postgresTx.loadThreadTokens(ctx, sessionID, thread)
 	}); err != nil {
 		return nil, err
 	}
@@ -1121,6 +1118,19 @@ func (t *postgresqlTransaction) GetThread(ctx context.Context, sessionID string,
 		string(t.workspaceID), sessionID, threadID,
 	)
 	return scanThreadRow(row, t.workspaceID)
+}
+
+func (t *postgresqlTransaction) loadThreadTokens(ctx context.Context, sessionID string, thread *Thread) error {
+	var err error
+	if thread.Usage, err = t.loadThreadUsage(ctx, sessionID, thread.ID); err != nil {
+		return err
+	}
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return err
+	}
+	thread.ContextTokens, err = runtimecontrol.CurrentContextTokensTx(ctx, rawTx, string(t.workspaceID), sessionID, thread.ID)
+	return err
 }
 
 func (t *postgresqlTransaction) loadThreadUsage(ctx context.Context, sessionID string, threadID string) (Usage, error) {

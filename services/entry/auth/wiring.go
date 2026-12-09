@@ -51,9 +51,10 @@ func Build(ctx context.Context, cfg Config, deps Dependencies) (*Application, er
 	}
 	usage := auth.NewAPIKeyUsageRecorder(deps.RawDatabase, deps.Logger)
 	resolver := auth.NewAuthorityResolver(deps.RawDatabase, usage)
-	admission := &auth.RequestAuthenticator{Resolver: resolver}
+	admission := &auth.RequestAuthenticator{Resolver: resolver, OperatorKey: cfg.OperatorAPIKey}
 	handler := NewRouter(RouterConfig{
 		Store:             auth.NewAPIKeyStore(deps.RawDatabase),
+		Workspaces:        auth.NewWorkspaceStore(deps.RawDatabase),
 		Resolver:          resolver,
 		Admission:         admission,
 		AssertionVerifier: verifier,

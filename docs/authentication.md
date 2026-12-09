@@ -114,7 +114,14 @@ Drive history records the actor that made each version a route creates or redact
 | Independent or identity-derived API key | `{"type":"api_actor","api_key_id":"<actual key ID>"}` |
 | Direct human bearer | `{"type":"user_actor","user_id":"<stable Engine identity ID>"}` |
 | Direct service bearer | `{"type":"service_account_actor","service_account_id":"<stable Engine identity ID>"}` |
+| Operator key | `{"type":"service_account_actor","service_account_id":"operator"}` |
 | Session runtime write | Existing `session_actor` attribution |
+
+The operator key (`TETRAL_OPERATOR_API_KEY`, sent as `X-Tetral-Operator-Key`)
+is the deployment's own credential: it alone manages `/v1/workspaces`, and on
+any other route it acts in the workspace that `anthropic-workspace-id` names,
+which the request must send. Its rules are in
+[Auth](../services/entry/auth/README.md#operator-key).
 
 Connection keys, which a CLI uses for its instance, are a separate credential
 class. A `/v1/client/*` route accepts only a connection key sent as

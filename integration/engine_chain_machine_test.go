@@ -27,6 +27,7 @@ type connectedMachine struct {
 	withheld  []enginetest.Event
 	tools     chan enginetest.Event
 	noticed   map[string][]int64
+	mounted   [][]string
 	renewals  []string
 }
 
@@ -128,6 +129,15 @@ func (m *connectedMachine) serves() {
 				if closing, closes := payload.(protocol.SessionClosePayload); closes {
 					m.mu.Lock()
 					m.closed = append(m.closed, closing.SessionID)
+					m.mu.Unlock()
+				}
+				if drives, mounts := payload.(protocol.SessionDrivesPayload); mounts {
+					var ids []string
+					for _, drive := range drives.Drives {
+						ids = append(ids, drive.DriveID+" "+drive.Access)
+					}
+					m.mu.Lock()
+					m.mounted = append(m.mounted, ids)
 					m.mu.Unlock()
 				}
 				if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
@@ -249,6 +259,12 @@ func (m *connectedMachine) noticesOf(drive string) []int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.noticed[drive])
+}
+
+func (m *connectedMachine) mountedDrives() [][]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.mounted)
 }
 
 func (m *connectedMachine) renewedWith() []string {

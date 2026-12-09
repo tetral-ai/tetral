@@ -731,9 +731,10 @@ func assembleThreadResponse(thread *Thread, threadAgent ThreadAgentResponse) (*T
 			CacheCreation:        thread.Usage.CacheCreation,
 			CacheReadInputTokens: thread.Usage.CacheReadInputTokens,
 		},
-		ArchivedAt: cloneTimePointer(thread.ArchivedAt),
-		CreatedAt:  thread.CreatedAt,
-		UpdatedAt:  thread.UpdatedAt,
+		ContextTokens: thread.ContextTokens,
+		ArchivedAt:    cloneTimePointer(thread.ArchivedAt),
+		CreatedAt:     thread.CreatedAt,
+		UpdatedAt:     thread.UpdatedAt,
 	}, nil
 }
 

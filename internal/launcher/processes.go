@@ -135,7 +135,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_RUNTIME_SCRIPT_HOST_ADDR":   p.addr(portScriptHostGRPC),
 		}})
 	}
-	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", env: map[string]string{
+	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", inherit: []string{"TETRAL_OPERATOR_API_KEY"}, env: map[string]string{
 		"TETRAL_ENTRY_HTTP_ADDR":         p.addr(portEntry),
 		"TETRAL_ENTRY_METRICS_ADDR":      p.addr(portEntryMetrics),
 		"TETRAL_ENTRY_PAGE_TOKEN_KEY":    s.PageTokenKey,

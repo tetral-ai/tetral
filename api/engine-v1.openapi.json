@@ -3,7 +3,7 @@
   "info": {
     "title": "Tetral Engine API",
     "version": "1",
-    "description": "The public API of Tetral Engine. Every operation but the token exchange takes an API key or a bearer token. Engine accepts and ignores the request headers `anthropic-version` and `anthropic-beta`."
+    "description": "The public API of Tetral Engine. Every operation but the token exchange takes an API key or a bearer token; the operations of `/v1/workspaces` take only the operator key, `X-Tetral-Operator-Key`, which every other operation also takes together with an `anthropic-workspace-id` naming the workspace it acts in. Engine accepts and ignores the request headers `anthropic-version` and `anthropic-beta`."
   },
   "security": [
     {
@@ -11,6 +11,9 @@
     },
     {
       "bearer": []
+    },
+    {
+      "operator_key": []
     }
   ],
   "x-event-streams": "A stream answer is text/event-stream. An event is one frame: a line \"event: <name>\" and a line \"data: <one JSON value>\", ended by an empty line. A response's x-events maps every event name its stream sends to the schema of that event's data. A line that starts with \":\" is a comment and carries no event.",
@@ -121,7 +124,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -196,6 +199,24 @@
                 "$ref": "#/components/headers/request-id"
               }
             }
+          },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
           },
           "500": {
             "description": "Internal error.",
@@ -301,6 +322,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "409": {
             "description": "Agent unique constraint violated.",
             "content": {
@@ -372,7 +411,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -421,7 +460,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -564,7 +603,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -755,7 +794,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -920,7 +959,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1063,7 +1102,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1139,6 +1178,24 @@
               "permission_error"
             ]
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "500": {
             "description": "Unclassified failure or panic.",
             "headers": {
@@ -1167,7 +1224,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1253,6 +1310,24 @@
               "permission_error"
             ]
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "413": {
             "description": "Body larger than 1 MiB (Auth uses invalid_request_error here, not request_too_large).",
             "headers": {
@@ -1311,7 +1386,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1437,7 +1512,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1524,6 +1599,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "413": {
             "description": "Body, file or a limit too large.",
             "content": {
@@ -1599,7 +1692,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1676,6 +1769,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -1715,7 +1826,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1792,6 +1903,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -1839,7 +1968,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -1979,7 +2108,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -2147,7 +2276,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -2341,7 +2470,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -2501,7 +2630,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -2645,7 +2774,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -2899,7 +3028,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -3057,7 +3186,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -3229,7 +3358,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -3396,7 +3525,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -3538,7 +3667,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -3729,7 +3858,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -3959,7 +4088,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -4109,7 +4238,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -4257,7 +4386,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -4400,7 +4529,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -4550,7 +4679,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -4696,7 +4825,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -4871,7 +5000,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -4947,6 +5076,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -4977,7 +5124,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -5064,6 +5211,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -5102,7 +5267,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -5282,7 +5447,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -5432,7 +5597,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -5585,7 +5750,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -5671,6 +5836,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "409": {
             "description": "Idempotency-Key used with a different request.",
             "content": {
@@ -5755,7 +5938,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -5830,6 +6013,24 @@
                 "$ref": "#/components/headers/request-id"
               }
             }
+          },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
           },
           "500": {
             "description": "Internal error.",
@@ -5931,6 +6132,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -5955,7 +6174,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -5980,7 +6199,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -6110,7 +6329,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -6246,7 +6465,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -6460,7 +6679,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -6600,7 +6819,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -6759,7 +6978,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -6835,6 +7054,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -6888,7 +7125,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -7291,7 +7528,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -7366,6 +7603,24 @@
                 "$ref": "#/components/headers/request-id"
               }
             }
+          },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
           },
           "500": {
             "description": "Internal error.",
@@ -7574,7 +7829,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -7611,7 +7866,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -7789,7 +8044,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -7931,7 +8186,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -8121,7 +8376,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -8315,7 +8570,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -8519,7 +8774,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -8672,7 +8927,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -8844,7 +9099,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -9045,7 +9300,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -9244,7 +9499,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -9482,7 +9737,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -9635,7 +9890,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -9843,7 +10098,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -10093,7 +10348,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -10245,7 +10500,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -10397,7 +10652,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -10669,7 +10924,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -10821,7 +11076,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -11067,7 +11322,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -11142,6 +11397,24 @@
                 "$ref": "#/components/headers/request-id"
               }
             }
+          },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
           },
           "500": {
             "description": "Internal error.",
@@ -11247,6 +11520,24 @@
               }
             }
           },
+          "404": {
+            "description": "With X-Tetral-Operator-Key, anthropic-workspace-id names no workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
           "413": {
             "description": "Request body over 1 MiB.",
             "content": {
@@ -11301,7 +11592,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -11340,7 +11631,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -11502,7 +11793,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -11646,7 +11937,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -11820,7 +12111,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -11995,7 +12286,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -12139,7 +12430,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -12340,7 +12631,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -12511,7 +12802,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -12664,7 +12955,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -12847,7 +13138,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -13002,7 +13293,7 @@
             "name": "anthropic-workspace-id",
             "in": "header",
             "required": false,
-            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error.",
+            "description": "When present it must be sent once and equal the principal's workspace, or the request fails 403 permission_error. With X-Tetral-Operator-Key it is required and names the workspace the request acts in: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error.",
             "schema": {
               "type": "string"
             }
@@ -13116,6 +13407,409 @@
           }
         },
         "x-closed-query": true
+      }
+    },
+    "/v1/workspaces": {
+      "get": {
+        "operationId": "workspaces.list",
+        "summary": "List every workspace, oldest first.",
+        "security": [
+          {
+            "operator_key": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size; absent, non-numeric or <= 0 means 20; above 100 means 100 (never refused).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Signed cursor from next_page; must have been issued for the same limit.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of workspaces.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid page cursor, or request path/query not valid UTF-8 or holding U+0000.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "invalid_request_error"
+            ]
+          },
+          "401": {
+            "description": "No valid operator key: none sent, none configured, another credential beside it, or a different one.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "authentication_error"
+            ]
+          },
+          "403": {
+            "description": "The request carries an API key or a bearer token instead of the operator key, or an anthropic-workspace-id.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "permission_error"
+            ]
+          },
+          "500": {
+            "description": "Unclassified failure or panic.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "api_error"
+            ]
+          }
+        }
+      },
+      "post": {
+        "operationId": "workspaces.create",
+        "summary": "Create a workspace; it holds no API key.",
+        "security": [
+          {
+            "operator_key": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The created workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workspace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body not one strict JSON object, invalid name, or unstorable request target.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "invalid_request_error"
+            ]
+          },
+          "401": {
+            "description": "No valid operator key: none sent, none configured, another credential beside it, or a different one.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "authentication_error"
+            ]
+          },
+          "403": {
+            "description": "The request carries an API key or a bearer token instead of the operator key, or an anthropic-workspace-id.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "permission_error"
+            ]
+          },
+          "413": {
+            "description": "Body larger than 1 MiB.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "invalid_request_error"
+            ]
+          },
+          "500": {
+            "description": "Unclassified failure or panic.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "api_error"
+            ]
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{workspace_id}": {
+      "post": {
+        "operationId": "workspaces.update",
+        "summary": "Change a workspace's name.",
+        "security": [
+          {
+            "operator_key": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "description": "Workspace ID.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The renamed workspace.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workspace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body not one strict JSON object, invalid name, or unstorable request target.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "invalid_request_error"
+            ]
+          },
+          "401": {
+            "description": "No valid operator key: none sent, none configured, another credential beside it, or a different one.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "authentication_error"
+            ]
+          },
+          "403": {
+            "description": "The request carries an API key or a bearer token instead of the operator key, or an anthropic-workspace-id.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "permission_error"
+            ]
+          },
+          "404": {
+            "description": "No workspace has this ID.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "not_found_error"
+            ]
+          },
+          "413": {
+            "description": "Body larger than 1 MiB.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "invalid_request_error"
+            ]
+          },
+          "500": {
+            "description": "Unclassified failure or panic.",
+            "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "api_error"
+            ]
+          }
+        }
       }
     }
   },
@@ -16321,7 +17015,8 @@
           "updated_at",
           "archived_at",
           "usage",
-          "stats"
+          "stats",
+          "current_context_tokens"
         ],
         "properties": {
           "type": {
@@ -16395,6 +17090,18 @@
           },
           "stats": {
             "type": "null"
+          },
+          "current_context_tokens": {
+            "description": "The measured total token use (uncached input, cache read, cache creation and output tokens, each once) of the thread's most recent completed model request since its latest compaction. Null before the first such request and after a compaction until the next one completes; a failed or interrupted request leaves it as it was.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -21333,6 +22040,74 @@
             }
           }
         ]
+      },
+      "Workspace": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Workspace ID: wrkspc_ and an opaque part for a workspace this API created; its first name for one `tetral-server workspace create` made."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "workspace"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 in UTC, whole seconds."
+          }
+        }
+      },
+      "WorkspaceList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "next_page"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Workspace"
+            }
+          },
+          "next_page": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WorkspaceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Strict decode: unknown, duplicate (case-folded) members, nesting deeper than 16 and trailing values are refused. name is trimmed before the length check.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "1 to 256 Unicode code points after trimming; no U+0000."
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -21346,6 +22121,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "An access token from `POST /v1/oauth/token`."
+      },
+      "operator_key": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Tetral-Operator-Key",
+        "description": "The operator key the server was started with (TETRAL_OPERATOR_API_KEY); with none configured every request carrying it is refused 401 authentication_error, and so is one carrying it beside X-Api-Key or Authorization. On a workspace operation it requires one nonempty anthropic-workspace-id: missing, 400 invalid_request_error; naming no workspace, 404 not_found_error. The request then acts in that workspace with every workspace operation, and a drive version it writes or redacts is attributed to {\"type\":\"service_account_actor\",\"service_account_id\":\"operator\"}."
       }
     }
   }

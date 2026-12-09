@@ -428,6 +428,11 @@ func (c *engineChain) callMarked(invalid bool, method, path string, header http.
 
 func (c *engineChain) callForm(path, key string, fields map[string]string, files map[string][]byte) publicAnswer {
 	c.t.Helper()
+	return c.callFormAs(path, apiKey(key), fields, files)
+}
+
+func (c *engineChain) callFormAs(path string, header http.Header, fields map[string]string, files map[string][]byte) publicAnswer {
+	c.t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
@@ -451,7 +456,7 @@ func (c *engineChain) callForm(path, key string, fields map[string]string, files
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	request.Header = apiKey(key)
+	request.Header = header.Clone()
 	request.Header.Set("Content-Type", form.FormDataContentType())
 	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
 	if err != nil {

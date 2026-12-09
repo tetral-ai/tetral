@@ -85,6 +85,9 @@ const (
 	OperationVaultsList                  Operation = "vaults.list"
 	OperationVaultsRead                  Operation = "vaults.read"
 	OperationVaultsUpdate                Operation = "vaults.update"
+	OperationWorkspacesCreate            Operation = "workspaces.create"
+	OperationWorkspacesList              Operation = "workspaces.list"
+	OperationWorkspacesUpdate            Operation = "workspaces.update"
 )
 
 const OperationClientConnect Operation = "client.connect"
@@ -170,6 +173,12 @@ var registeredOperations = []Operation{
 	OperationVaultsUpdate,
 }
 
+var operatorOperations = []Operation{
+	OperationWorkspacesCreate,
+	OperationWorkspacesList,
+	OperationWorkspacesUpdate,
+}
+
 type OperationRoute struct {
 	Method    string
 	Pattern   string
@@ -225,6 +234,7 @@ var operationRoutes = []OperationRoute{
 	{"GET", "/v1/vaults/{vault_id}", OperationVaultsRead},
 	{"GET", "/v1/vaults/{vault_id}/credentials", OperationCredentialsList},
 	{"GET", "/v1/vaults/{vault_id}/credentials/{credential_id}", OperationCredentialsRead},
+	{"GET", "/v1/workspaces", OperationWorkspacesList},
 	{"POST", "/v1/agents", OperationAgentsCreate},
 	{"POST", "/v1/agents/{agent_id}", OperationAgentsUpdate},
 	{"POST", "/v1/agents/{agent_id}/archive", OperationAgentsArchive},
@@ -255,6 +265,8 @@ var operationRoutes = []OperationRoute{
 	{"POST", "/v1/vaults/{vault_id}/credentials/{credential_id}", OperationCredentialsUpdate},
 	{"POST", "/v1/vaults/{vault_id}/credentials/{credential_id}/archive", OperationCredentialsArchive},
 	{"POST", "/v1/vaults/{vault_id}/credentials/{credential_id}/mcp_oauth_validate", OperationCredentialsValidateMcpOauth},
+	{"POST", "/v1/workspaces", OperationWorkspacesCreate},
+	{"POST", "/v1/workspaces/{workspace_id}", OperationWorkspacesUpdate},
 }
 
 func RegisteredOperations() []Operation { return slices.Clone(registeredOperations) }
@@ -262,6 +274,12 @@ func RegisteredOperations() []Operation { return slices.Clone(registeredOperatio
 func OperationRoutes() []OperationRoute { return slices.Clone(operationRoutes) }
 func IsRegisteredOperation(operation Operation) bool {
 	return slices.Contains(registeredOperations, operation)
+}
+
+func OperatorOperations() []Operation { return slices.Clone(operatorOperations) }
+
+func IsOperatorOperation(operation Operation) bool {
+	return slices.Contains(operatorOperations, operation)
 }
 func OperationForRoute(method, pattern string) (Operation, bool) {
 	for _, route := range operationRoutes {

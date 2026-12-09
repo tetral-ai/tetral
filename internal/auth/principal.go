@@ -49,11 +49,15 @@ const (
 	CredentialAPIKey            = "api_key"
 	CredentialAccessToken       = "access_token"
 	CredentialConnectionKey     = "connection_key"
+	CredentialOperatorKey       = "operator_key"
 	IdentityHuman               = "human"
 	IdentityService             = "service"
 	AuthorityIndependentKey     = "independent_key"
 	AuthorityIdentityGrant      = "identity_grant"
 	AuthorityInstanceConnection = "instance_connection"
+	AuthorityOperator           = "operator"
+	OperatorCredentialID        = "operator"
+	scopeOperator               = "operator"
 )
 
 func IndependentKeyPrincipal(ws workspace.Workspace, keyID string) Principal {
@@ -68,12 +72,52 @@ func ConnectionKeyPrincipal(ws workspace.Workspace, instanceID, credentialID str
 	}}
 }
 
+func OperatorPrincipal() Principal {
+	return Principal{Credential: Credential{ID: OperatorCredentialID, Kind: CredentialOperatorKey}, Authority: Authority{
+		Kind: AuthorityOperator, PolicyVersion: PolicyVersion, Operations: OperatorOperations(), Scope: ResourceReference{Type: scopeOperator},
+	}}
+}
+
+func OperatorWorkspacePrincipal(ws workspace.Workspace) Principal {
+	return Principal{Workspace: ws, Credential: Credential{ID: OperatorCredentialID, Kind: CredentialOperatorKey}, Authority: Authority{
+		Kind: AuthorityOperator, PolicyVersion: PolicyVersion, Operations: RegisteredOperations(), Scope: ResourceReference{WorkspaceID: ws.ID, Type: "workspace"},
+	}}
+}
+
+func (p Principal) validateOperator() error {
+	if p.Credential.ID != OperatorCredentialID || p.APIKeyID != "" || p.Identity != nil || p.Authority.Kind != AuthorityOperator || p.Authority.PolicyVersion != PolicyVersion || p.Authority.Scope.ID != "" ||
+		p.Authority.RuleID != "" || p.Authority.IdentityID != "" || p.Authority.GrantID != "" || p.Authority.RuleRevision != 0 || p.Authority.IdentityRevision != 0 || p.Authority.GrantRevision != 0 {
+		return &AuthenticationError{Message: "invalid internal principal"}
+	}
+	switch {
+	case p.Authority.Scope.Type == scopeOperator && p.Workspace == (workspace.Workspace{}) && p.Authority.Scope.WorkspaceID == "" && exactOperations(p.Authority.Operations, operatorOperations):
+		return nil
+	case p.Authority.Scope.Type == "workspace" && boundedIdentity(string(p.Workspace.ID)) && p.Authority.Scope.WorkspaceID == p.Workspace.ID && exactOperations(p.Authority.Operations, registeredOperations):
+		return nil
+	}
+	return &AuthenticationError{Message: "invalid internal principal"}
+}
+
+func exactOperations(got, want []Operation) bool {
+	seen := make(map[Operation]bool, len(got))
+	for _, op := range got {
+		if seen[op] || !slices.Contains(want, op) {
+			return false
+		}
+		seen[op] = true
+	}
+	return len(got) == len(want)
+}
+
 func boundedIdentity(value string) bool {
 	return value != "" && len(value) <= 128 && !strings.ContainsAny(value, "\x00\r\n")
 }
 
 func (p Principal) Validate() error {
 	invalid := func() error { return &AuthenticationError{Message: "invalid internal principal"} }
+	if p.Credential.Kind == CredentialOperatorKey {
+		return p.validateOperator()
+	}
 	if !boundedIdentity(string(p.Workspace.ID)) || !boundedIdentity(p.Credential.ID) || p.Authority.Scope.WorkspaceID != p.Workspace.ID || p.Authority.PolicyVersion != PolicyVersion {
 		return invalid()
 	}
@@ -133,6 +177,12 @@ func Authorize(p Principal, operation Operation, resource ResourceReference) err
 	}
 	if p.Credential.Kind == CredentialConnectionKey {
 		return &AuthenticationError{Message: "connection keys authenticate only client connection routes"}
+	}
+	if p.Authority.Scope.Type == scopeOperator {
+		if !IsOperatorOperation(operation) || !slices.Contains(p.Authority.Operations, operation) || resource != p.Authority.Scope {
+			return &PermissionError{}
+		}
+		return nil
 	}
 	if !IsRegisteredOperation(operation) || !slices.Contains(p.Authority.Operations, operation) || resource.WorkspaceID != p.Authority.Scope.WorkspaceID || !validResourceReference(resource) {
 		return &PermissionError{}

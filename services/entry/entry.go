@@ -57,7 +57,7 @@ func (h *Handler) route(path string) http.Handler {
 			return h.parts.EventStream
 		}
 	}
-	if underPrefix(path, "/v1/api_keys") || path == tokenExchangePath {
+	if underPrefix(path, "/v1/api_keys") || underPrefix(path, "/v1/workspaces") || path == tokenExchangePath {
 		return h.parts.Auth
 	}
 	for _, prefix := range computerHubPrefix {

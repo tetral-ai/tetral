@@ -31,7 +31,7 @@ func (h *PublicOperationHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := auth.AuthorizeWithAudit(ctx, principal, h.Operation, workspaceReference(principal.Workspace.ID)); err != nil {
+	if err := auth.AuthorizeWithAudit(ctx, principal, h.Operation, principal.Authority.Scope); err != nil {
 		writeError(w, r, err)
 		return
 	}
