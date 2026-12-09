@@ -355,7 +355,10 @@ as a run may is asked no further review; a review that failed, passed its deadli
 what the trunk kept as it was; a review that was ended or whose record alone
 was written counts nothing; no call of a thread is at a computer while its
 review is asked; a review is given the messages that a read of what is stored
-would list at that moment; at rest nothing is open; a thread that left memory starts
+would list at that moment; at rest nothing is open, and rest is judged only after the
+Runtime has heard the answer of each cleanup of a trunk's command (an answer given to
+an attempt the Runtime had already dropped is not heard, and the mix waits for the
+Runtime to ask again); a thread that left memory starts
 its next review with nothing kept. Its report lists each state and event it
 reached, each one it can never reach with the reason, and the seed.
 
