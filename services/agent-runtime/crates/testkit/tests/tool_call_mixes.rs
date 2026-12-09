@@ -30,7 +30,7 @@ use tool_turns::*;
 const SEED_VARIABLE: &str = "TETRAL_CHAOS_SEED";
 const GROUPS_VARIABLE: &str = "TETRAL_TOOL_MIX_GROUPS";
 const GROUP_VARIABLE: &str = "TETRAL_TOOL_MIX_GROUP";
-const DEFAULT_SEED: u64 = 20_261_203;
+const DEFAULT_SEEDS: [u64; 2] = [20_261_203, 2_751_651_037];
 const DEFAULT_GROUPS: u64 = 600;
 const TOOLS: [&str; 4] = ["exec_command", "write_stdin", "edit", "view_image"];
 const POLICIES: [&str; 3] = ["always_allow", "always_ask", "auto"];
@@ -1333,52 +1333,59 @@ fn number(variable: &str, default: u64) -> u64 {
 #[test]
 fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_each_call_one_result()
  {
-    let seed = number(SEED_VARIABLE, DEFAULT_SEED);
+    let seeds = match std::env::var(SEED_VARIABLE) {
+        Ok(_) => vec![number(SEED_VARIABLE, 0)],
+        Err(_) => DEFAULT_SEEDS.to_vec(),
+    };
     let groups = number(GROUPS_VARIABLE, DEFAULT_GROUPS);
     let only = std::env::var(GROUP_VARIABLE)
         .ok()
         .map(|_| number(GROUP_VARIABLE, 0));
-    let ran = each_group_on_a_worker(
-        groups,
-        only,
-        || Cells(BTreeMap::new()),
-        |worker, group, cells, steps| {
-            let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
-            run(TestClock::Paused, async {
-                let mut mix = Mix::start(worker.recorded, dice, cells, Arc::clone(steps));
-                let first = mix.turns.message("rin_first");
-                let _ = mix.answered(first).await;
-                for _ in 0..12 + mix.dice.below(30) {
-                    mix.step().await;
-                    if !mix.down && mix.dice.chance(4) {
-                        mix.note("restart".to_owned());
-                        mix.thread_event("restart");
-                        mix = mix.restarted();
+    let mut of_seeds = Vec::new();
+    for &seed in &seeds {
+        let ran = each_group_on_a_worker(
+            groups,
+            only,
+            || Cells(BTreeMap::new()),
+            |worker, group, cells, steps| {
+                let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
+                run(TestClock::Paused, async {
+                    let mut mix = Mix::start(worker.recorded, dice, cells, Arc::clone(steps));
+                    let first = mix.turns.message("rin_first");
+                    let _ = mix.answered(first).await;
+                    for _ in 0..12 + mix.dice.below(30) {
+                        mix.step().await;
+                        if !mix.down && mix.dice.chance(4) {
+                            mix.note("restart".to_owned());
+                            mix.thread_event("restart");
+                            mix = mix.restarted();
+                        }
                     }
-                }
-                mix.settles().await;
-                mix.rests_clean();
-            });
-        },
-    );
-    let cells = match ran {
-        Ok(of_workers) => Cells(summed(of_workers.into_iter().map(|cells| cells.0))),
-        Err(failed) => {
-            let shown = 90;
-            let steps = &failed.steps[failed.steps.len().saturating_sub(shown)..];
-            panic!(
-                "with {SEED_VARIABLE}={seed}, group {} fails: {}\nits steps: {steps:?}",
-                failed.group, failed.panic
-            );
+                    mix.settles().await;
+                    mix.rests_clean();
+                });
+            },
+        );
+        match ran {
+            Ok(of_workers) => of_seeds.extend(of_workers.into_iter().map(|cells| cells.0)),
+            Err(failed) => {
+                let shown = 90;
+                let steps = &failed.steps[failed.steps.len().saturating_sub(shown)..];
+                panic!(
+                    "with {SEED_VARIABLE}={seed}, group {} fails: {}\nits steps: {steps:?}",
+                    failed.group, failed.panic
+                );
+            }
         }
-    };
+    }
+    let cells = Cells(summed(of_seeds));
     let reachable = reachable_cells();
     let missed: Vec<&String> = reachable
         .iter()
         .filter(|cell| !cells.0.contains_key(*cell))
         .collect();
     let report = json!({
-        "seed": seed,
+        "seeds": seeds,
         "groups": groups,
         "reachable_cells": reachable.len(),
         "reachable_cells_reached": reachable.len() - missed.len(),
@@ -1391,7 +1398,7 @@ fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_
         assert_eq!(
             missed,
             Vec::<&String>::new(),
-            "with {SEED_VARIABLE}={seed}, {groups} groups reach every reachable cell"
+            "with the seeds {seeds:?}, {groups} groups of each reach every reachable cell"
         );
     }
 }

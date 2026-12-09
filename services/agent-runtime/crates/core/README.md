@@ -285,7 +285,10 @@ call of the reply that is not declared yet, and declares nothing after that
 call until the review has answered. The review starts when no call of the
 thread stands at the gate and every denied call has its result, so its
 history holds each of them; calls that need no review and follow a reviewed
-call are declared and started beside it. Each review takes a new token of
+call are declared and started beside it. A configuration change the thread
+takes while it waits may remove the call's computer: the call is then judged
+again, gets `Unknown computer_id <id>: it is not one of this session's
+computers.` and is not reviewed. Each review takes a new token of
 its thread. A call that starts while a review is awaited, as an `edit` the
 developer allows does, ends that review: its answer decides nothing whenever
 it comes, and the call is reviewed again, with a new token, after the

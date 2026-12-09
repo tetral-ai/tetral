@@ -321,7 +321,10 @@ Invariants a replacement must preserve:
 answers, ends, faults, interrupts, config changes and restarts against these
 invariants on a paused clock. `TETRAL_CHAOS_SEED` sets the seed,
 `TETRAL_TOOL_MIX_GROUPS` the number of mixes and `TETRAL_TOOL_MIX_GROUP`
-replays one; a failure prints all three. Each run writes the states it
+replays one; a failure prints all three. Without `TETRAL_CHAOS_SEED` it runs
+its two own seeds, the second of which once found a call whose computer a
+configuration change removed while its review waited, and the cells to reach
+are counted over both. Each run writes the states it
 reached to `target/tmp/tool-call-mix-cells.json`.
 
 Three more seeded tests on a paused clock take the same seed and fail when a
@@ -356,7 +359,7 @@ reached, each one it can never reach with the reason, and the seed.
 is reached by none. It writes the seed and how often each transition was
 reached to `target/tmp/summary-state-transitions.json`.
 
-Each of these five tests runs its own seed, the same in every run, when
+Each of these five tests runs its own seeds, the same in every run, when
 `TETRAL_CHAOS_SEED` is not set, and only the seed it holds when it is.
 
 ### Sub-agent host
