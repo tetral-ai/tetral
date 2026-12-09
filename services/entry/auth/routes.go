@@ -13,6 +13,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/workload"
+	"github.com/tetral-ai/tetral/internal/workspace"
 	"github.com/tetral-ai/tetral/services/entry/observability"
 )
 
@@ -24,6 +25,7 @@ type RouterConfig struct {
 	AssertionVerifier *auth.AssertionVerifier
 	exchangeLimiter   *exchangeLimiter
 	Store             *auth.APIKeyStore
+	Workspaces        *auth.WorkspaceStore
 	Admission         auth.Admitter
 	Cursors           *auth.CursorSigner
 	Logger            *slog.Logger
@@ -32,6 +34,21 @@ type RouterConfig struct {
 
 type apiKeyCreateRequest struct {
 	Name string `json:"name"`
+}
+
+type workspaceRequest struct {
+	Name string `json:"name"`
+}
+
+type workspaceListResponse struct {
+	Data     []workspace.Workspace `json:"data"`
+	NextPage *string               `json:"next_page"`
+}
+
+type workspaceCursor struct {
+	Operator string `json:"operator"`
+	AfterID  string `json:"after_id"`
+	Limit    int    `json:"limit"`
 }
 
 type apiKeyListResponse struct {
@@ -68,6 +85,9 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		r.Method(http.MethodGet, "/api_keys", httpapi.DeclarePublicOperation(http.MethodGet, "/v1/api_keys", cfg.listAPIKeys))
 		r.Method(http.MethodPost, "/api_keys", httpapi.DeclarePublicOperation(http.MethodPost, "/v1/api_keys", cfg.createAPIKey))
 		r.Method(http.MethodDelete, "/api_keys/{api_key_id}", httpapi.DeclarePublicOperation(http.MethodDelete, "/v1/api_keys/{api_key_id}", cfg.deleteAPIKey))
+		r.Method(http.MethodGet, "/workspaces", httpapi.DeclarePublicOperation(http.MethodGet, "/v1/workspaces", cfg.listWorkspaces))
+		r.Method(http.MethodPost, "/workspaces", httpapi.DeclarePublicOperation(http.MethodPost, "/v1/workspaces", cfg.createWorkspace))
+		r.Method(http.MethodPost, "/workspaces/{workspace_id}", httpapi.DeclarePublicOperation(http.MethodPost, "/v1/workspaces/{workspace_id}", cfg.updateWorkspace))
 	})
 	return r
 }
@@ -163,6 +183,62 @@ func (cfg RouterConfig) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (cfg RouterConfig) createWorkspace(w http.ResponseWriter, r *http.Request) {
+	var req workspaceRequest
+	if err := decodeStrictBody(w, r, &req); err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	created, err := cfg.Workspaces.Create(r.Context(), req.Name)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, r, http.StatusOK, created)
+}
+
+func (cfg RouterConfig) updateWorkspace(w http.ResponseWriter, r *http.Request) {
+	var req workspaceRequest
+	if err := decodeStrictBody(w, r, &req); err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	renamed, err := cfg.Workspaces.Rename(r.Context(), chi.URLParam(r, "workspace_id"), req.Name)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	writeAuthJSON(w, r, http.StatusOK, renamed)
+}
+
+func (cfg RouterConfig) listWorkspaces(w http.ResponseWriter, r *http.Request) {
+	limit := parseLimit(r.URL.Query().Get("limit"))
+	afterID := ""
+	if rawPage := r.URL.Query().Get("page"); rawPage != "" {
+		var cursor workspaceCursor
+		if err := cfg.Cursors.Verify(rawPage, &cursor); err != nil || cursor.Operator != auth.OperatorCredentialID || cursor.Limit != limit {
+			writeAuthError(w, r, &auth.ValidationError{Message: "invalid page cursor"})
+			return
+		}
+		afterID = cursor.AfterID
+	}
+	listed, hasMore, err := cfg.Workspaces.List(r.Context(), limit, afterID)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
+	var nextPage *string
+	if hasMore {
+		token, err := cfg.Cursors.Sign(workspaceCursor{Operator: auth.OperatorCredentialID, AfterID: string(listed[len(listed)-1].ID), Limit: limit})
+		if err != nil {
+			writeAuthError(w, r, err)
+			return
+		}
+		nextPage = &token
+	}
+	writeAuthJSON(w, r, http.StatusOK, workspaceListResponse{Data: listed, NextPage: nextPage})
 }
 
 func (cfg RouterConfig) principalFromRequest(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {

@@ -184,7 +184,9 @@ drive.
 `internal/httpapi/drive_handler.go` serves the developer drive API on
 `internal/drive`; `beta` is accepted and never required. The writer of every
 version a route creates or redacts is the request's credential: `api_actor`
-for an API key, `user_actor` or `service_account_actor` for a direct token.
+for an API key, `user_actor` or `service_account_actor` for a direct token,
+and `service_account_actor` with `service_account_id` `operator` for the
+operator key.
 
 - Lists take `limit` (default 20, above 100 treated as 100) and `page`, and
   return `{data, next_page}`: drives by creation, files by UTF-8 byte order of

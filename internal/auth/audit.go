@@ -21,7 +21,7 @@ func RecordDecision(ctx context.Context, stage string, err error, facts AuditEve
 	default:
 		return
 	}
-	if !IsRegisteredOperation(facts.Operation) {
+	if !IsRegisteredOperation(facts.Operation) && !IsOperatorOperation(facts.Operation) {
 		facts.Operation = ""
 	}
 	facts.Stage = stage
@@ -33,12 +33,13 @@ func RecordDecision(ctx context.Context, stage string, err error, facts AuditEve
 		var permission *PermissionError
 		var invalid *AuthenticationError
 		var validation *ValidationError
+		var notFound *NotFoundError
 		switch {
 		case errors.As(err, &unavailable):
 			facts.Result = "unavailable"
 		case errors.As(err, &permission):
 			facts.Result = "denied"
-		case errors.As(err, &invalid), errors.As(err, &validation):
+		case errors.As(err, &invalid), errors.As(err, &validation), errors.As(err, &notFound):
 			facts.Result = "invalid"
 		default:
 			facts.Result = "unavailable"

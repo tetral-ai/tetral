@@ -28,7 +28,7 @@ func TestAuthPublicOperationRouteCoverage(t *testing.T) {
 			return fmt.Errorf("unclassified Auth business route %s %s", method, path)
 		}
 		operation, ok := auth.OperationForRoute(method, path)
-		if !ok || operation != classified.Operation || classified.Method != method || classified.Pattern != path || !auth.IsRegisteredOperation(operation) {
+		if !ok || operation != classified.Operation || classified.Method != method || classified.Pattern != path || !auth.IsRegisteredOperation(operation) && !auth.IsOperatorOperation(operation) {
 			return fmt.Errorf("invalid Auth operation classification %s %s", method, path)
 		}
 		checked++

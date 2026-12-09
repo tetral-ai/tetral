@@ -16,6 +16,8 @@ const (
 	EnvExchangeRequestsPerMinute = "TETRAL_AUTH_EXCHANGE_REQUESTS_PER_MINUTE"
 	EnvExchangeBodyReadTimeoutMS = "TETRAL_AUTH_EXCHANGE_BODY_READ_TIMEOUT_MS"
 	EnvPageTokenKey              = "TETRAL_ENTRY_PAGE_TOKEN_KEY" //nolint:gosec
+	EnvOperatorAPIKey            = "TETRAL_OPERATOR_API_KEY"     //nolint:gosec // G101: a setting name, not credential material.
+	operatorAPIKeyMinBytes       = 32
 )
 
 type Env interface {
@@ -26,6 +28,7 @@ type Config struct {
 	JWKSCacheTTL   time.Duration
 	ExchangeLimits ExchangeLimits
 	PageTokenKey   []byte
+	OperatorAPIKey string
 }
 
 func ConfigFromEnv(env Env) (Config, error) {
@@ -35,6 +38,10 @@ func ConfigFromEnv(env Env) (Config, error) {
 	pageTokenKey, err := hex.DecodeString(strings.TrimSpace(env.Getenv(EnvPageTokenKey)))
 	if err != nil || len(pageTokenKey) != 32 {
 		return Config{}, workload.NewConfigError(EnvPageTokenKey + " must be 32 bytes as 64 hexadecimal characters")
+	}
+	operatorKey := env.Getenv(EnvOperatorAPIKey)
+	if operatorKey != "" && (len(operatorKey) < operatorAPIKeyMinBytes || strings.TrimSpace(operatorKey) != operatorKey) {
+		return Config{}, workload.NewConfigError(EnvOperatorAPIKey + " must hold at least 32 bytes and no leading or trailing white space")
 	}
 	cacheTTL := 600
 	limits := DefaultExchangeLimits()
@@ -60,5 +67,5 @@ func ConfigFromEnv(env Env) (Config, error) {
 	}
 	limits.BodyReadTimeout = time.Duration(readMS) * time.Millisecond
 
-	return Config{JWKSCacheTTL: time.Duration(cacheTTL) * time.Second, ExchangeLimits: limits, PageTokenKey: pageTokenKey}, nil
+	return Config{JWKSCacheTTL: time.Duration(cacheTTL) * time.Second, ExchangeLimits: limits, PageTokenKey: pageTokenKey, OperatorAPIKey: operatorKey}, nil
 }
