@@ -273,3 +273,44 @@ func TestAnInterruptWhileACommandWaitsForItsCloudMachineCancelsItAndTheMachineTh
 	c.awaitIdle(v.key, session, 2)
 	cloud.wasSentNoOtherTool()
 }
+
+func TestADeregisteredCloudMachineIsShownAsItsComputerReplacedOnTheSessionStreamAndTheNextCommandAsksForANewMachine(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
+	stream := c.follow(v.key, session)
+	build := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]})}}
+	run := func(id, message string, turns int) claimedMachine {
+		t.Helper()
+		v.provider.expect(providerExpectation{ID: id, Contains: message, Answer: build})
+		v.provider.expect(providerExpectation{ID: id + " built", Contains: "built", Answer: textReply("Built.")})
+		c.sendMessage(v.key, session, message)
+		machine := c.claim(v.key, c.awaitInstanceRequest(v.key).id, "worker-1")
+		cloud := c.connectMachineAs("cloud", machine.instance, machine.credential, machine.connectionKey)
+		cloud.ends(cloud.nextTool(30*time.Second), 0, "built\n", "")
+		v.provider.reached(id+" built", "finished", 30*time.Second)
+		c.awaitIdle(v.key, session, turns)
+		return machine
+	}
+
+	first := run("first", "build it", 1)
+	if deleted := c.call(http.MethodDelete, "/v1/instances/"+first.instance, apiKey(v.key), nil); deleted.status != http.StatusNoContent {
+		t.Fatalf("deregister the cloud machine = %d %s; want 204", deleted.status, deleted.body)
+	}
+	replaced := stream.await("session.computer_replaced", 1)
+	if got := []any{len(replaced), replaced[0]["computer_id"]}; !reflect.DeepEqual(got, []any{1, computers[0]}) {
+		t.Fatalf("the Session stream gave the replacements %v; want one, of the computer %s", replaced, computers[0])
+	}
+	second := run("second", "build it again", 2)
+	if second.instance == first.instance {
+		t.Fatalf("the command after the replacement ran on the instance %s; want a new one", second.instance)
+	}
+	if got, want := c.results(v.key, session), []string{"ok " + built, "ok " + built}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the results are %q; want %q", got, want)
+	}
+	if again := stream.seen("session.computer_replaced"); len(again) != 1 {
+		t.Fatalf("the Session stream gave %d replacements by the end; want the one", len(again))
+	}
+}
