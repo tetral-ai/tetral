@@ -350,6 +350,15 @@ would list at that moment; at rest nothing is open; a thread that left memory st
 its next review with nothing kept. Its report lists each state and event it
 reached, each one it can never reach with the reason, and the seed.
 
+`crates/testkit/tests/summary_states.rs` takes a thread's summary through
+400,000 seeded events and fails when one leaves the table
+`crates/testkit/testdata/compaction.states.json` or a transition of the table
+is reached by none. It writes the seed and how often each transition was
+reached to `target/tmp/summary-state-transitions.json`.
+
+Each of these five tests runs its own seed, the same in every run, when
+`TETRAL_CHAOS_SEED` is not set, and only the seed it holds when it is.
+
 ### Sub-agent host
 
 A sub-agent is a thread of the same Session with the role `subagent`: it
