@@ -67,12 +67,12 @@ func (r *reviewedCommands) theReviewerThreadShows(want ...string) {
 		}
 		events = append(events, event)
 	}
-	if got := timeless(transcript(events)); !reflect.DeepEqual(recordBeforeTheCleanupOfACutRequest(got), recordBeforeTheCleanupOfACutRequest(want)) {
+	if got := timeless(transcript(events)); !reflect.DeepEqual(recordBeforeItsReviewsCleanup(got), recordBeforeItsReviewsCleanup(want)) {
 		r.v.c.t.Fatalf("the reviewer's thread holds\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
-func recordBeforeTheCleanupOfACutRequest(lines []string) []string {
+func recordBeforeItsReviewsCleanup(lines []string) []string {
 	ordered := slices.Clone(lines)
 	for at, line := range ordered {
 		if !strings.HasPrefix(line, "approval_review.") {
@@ -85,7 +85,14 @@ func recordBeforeTheCleanupOfACutRequest(lines []string) []string {
 		if cleanup > 0 && ordered[cleanup-1] == "span.model_request_end is_error=true" {
 			copy(ordered[cleanup:at+1], ordered[cleanup-1:at])
 			ordered[cleanup-1] = line
+			continue
 		}
+		results := at
+		for results > 0 && strings.HasPrefix(ordered[results-1], "agent.tool_result ") {
+			results--
+		}
+		copy(ordered[results+1:at+1], ordered[results:at])
+		ordered[results] = line
 	}
 	return ordered
 }

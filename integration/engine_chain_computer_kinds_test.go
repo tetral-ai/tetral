@@ -233,6 +233,13 @@ func TestAPersistentMachineServesTwoSessionsAtOnceIsNeverAskedForWhenOfflineAndS
 	c.eventually("the machines closed the archived Session", 30*time.Second, func() (bool, string) {
 		return reflect.DeepEqual(laptop.closedSessions(), []string{first}) && reflect.DeepEqual(box.closedSessions(), []string{first}), fmt.Sprint(laptop.closedSessions(), box.closedSessions())
 	})
+	c.eventually("the persistent machines' close of the archived Session is stored", 30*time.Second, func() (bool, string) {
+		var states string
+		if err := c.admin.QueryRow(`SELECT string_agg(association_state || ' ' || execution_state, ', ' ORDER BY id) FROM computers WHERE session_id = $1`, first).Scan(&states); err != nil {
+			t.Fatalf("read the archived Session's computers: %v", err)
+		}
+		return states == "detached closed, detached closed", states
+	})
 	for name, instance := range map[string]string{"laptop": laptop.instance, "box": box.instance} {
 		isolation := map[string]string{"laptop": "sandboxed", "box": "permissive"}[name]
 		if got, want := c.instanceShows(v.key, instance), []any{"persistent", isolation, "active", false}; !reflect.DeepEqual(got, want) {
@@ -251,15 +258,20 @@ func TestAPersistentMachineServesTwoSessionsAtOnceIsNeverAskedForWhenOfflineAndS
 	v.provider.expect(providerExpectation{ID: "tests", Contains: "test it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "make test", "computer_id": onSecond[0]})}}})
 	v.provider.expect(providerExpectation{ID: "told", Contains: "computer offline", Answer: textReply("It is offline.")})
+	answered := len(c.results(v.key, second))
 	c.sendMessage(v.key, second, "test it")
+	c.eventually("the command for the offline persistent machine is settled or a machine is asked for", 30*time.Second, func() (bool, string) {
+		results, asked := c.results(v.key, second), c.instanceRequests(v.key)
+		return len(results) > answered || len(asked) != 0, fmt.Sprint(results, asked)
+	})
+	if asked := c.instanceRequests(v.key); len(asked) != 0 {
+		t.Fatalf("a command for an offline persistent machine asked for the machines %v; want none", asked)
+	}
 	v.provider.reached("told", "finished", 30*time.Second)
 	c.awaitIdle(v.key, second, 3)
 	results := c.results(v.key, second)
 	if got, want := results[len(results)-1], "error The tool call was not executed: computer offline"; got != want {
 		t.Fatalf("a command for the persistent machine whose lease ran out has the result %q; want %q", got, want)
-	}
-	if asked := c.instanceRequests(v.key); len(asked) != 0 {
-		t.Fatalf("a command for an offline persistent machine asked for the machines %v; want none", asked)
 	}
 	if got, want := c.instanceShows(v.key, laptop.instance), []any{"persistent", "sandboxed", "active", false}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the offline laptop reads as %v; want %v", got, want)
@@ -268,23 +280,36 @@ func TestAPersistentMachineServesTwoSessionsAtOnceIsNeverAskedForWhenOfflineAndS
 	box.wasSentNoOtherTool()
 }
 
-func TestAContainerCLIOnAComputerOfASandboxedInstanceIsSentNoCommand(t *testing.T) {
+func TestAContainerCLIOnAComputerOfASandboxedInstanceIsSentNoCommandNotEvenOneTheReviewerAllowedOutOfTheSandbox(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
 	instance, credential, connectionKey := c.registerInstance(v.key, "mac", "sandboxed")
 	posing := c.connectContainerAs("mac", instance, credential, connectionKey)
-	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+	agent := c.createAgentWithTools(v.key, "judged", "auto")
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": instance, "working_directory": "/Users/me/project"})
 	const told = "The tool call was not executed: The computer's CLI runs in container mode and does not provide this computer's sandbox."
+	outOfTheSandbox := map[string]any{"cmd": "sudo make install", "computer_id": computers[0], "sandbox_permissions": "require_escalated", "justification": "needs root"}
+	v.provider.expect(providerExpectation{ID: "the reviewer allows", Route: reviewerRoute, Credential: openaiPlatformKey, Review: &providerReview{Action: quoted(outOfTheSandbox)}, Answer: allowing()})
 	v.provider.expect(providerExpectation{ID: "builds", Contains: "build it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]}),
-		callOf("edit", map[string]any{"path": "/Users/me/project/a.txt", "old_string": "a", "new_string": "b", "computer_id": computers[0]})}}})
-	v.provider.expect(providerExpectation{ID: "told", Contains: "runs in container mode", Answer: textReply("It has no sandbox.")})
+		callOf("edit", map[string]any{"path": "/Users/me/project/a.txt", "old_string": "a", "new_string": "b", "computer_id": computers[0]}),
+		callOf("exec_command", outOfTheSandbox)}}})
+	v.provider.expect(providerExpectation{ID: "told", Contains: "The tool call was not executed", Answer: textReply("It has no sandbox.")})
 	c.sendMessage(v.key, session, "build it")
+	c.eventually("the three calls have their results", 30*time.Second, func() (bool, string) {
+		select {
+		case sent := <-posing.tools:
+			t.Fatalf("the container CLI on the computer of a sandboxed instance was sent the tool instruction %s; want none", sent.Data)
+		default:
+		}
+		results := c.results(v.key, session)
+		return len(results) == 3, fmt.Sprint(results)
+	})
+	v.provider.reached("the reviewer allows", "finished", 30*time.Second)
 	v.provider.reached("told", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 1)
-	if got, want := c.results(v.key, session), []string{"error " + told, "error " + told}; !reflect.DeepEqual(got, want) {
+	if got, want := c.results(v.key, session), []string{"error " + told, "error " + told, "error " + told}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the results are %q; want %q", got, want)
 	}
 	if got := c.sessionErrors(v.key, session); len(got) != 0 {
