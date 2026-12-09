@@ -1,4 +1,6 @@
-use std::sync::{Arc, OnceLock};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use codex_code_mode_protocol::grpc::RESULT_BUFFERED_FOR_NS_METADATA;
@@ -13,7 +15,8 @@ use codex_code_mode_protocol::grpc::{
 };
 use tetral_observability::{Traceparent, start_server_span};
 use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
+use tokio::time::Instant;
+use tokio_stream::Stream;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tonic::metadata::MetadataMap;
@@ -73,6 +76,7 @@ impl<T, O: Observer<T>> Observer<T> for Using<O> {
 struct SessionObserver {
     hold: Hold,
     stopped: CancellationToken,
+    ended: CancellationToken,
     reason: Arc<OnceLock<Reason>>,
 }
 
@@ -83,6 +87,7 @@ impl Observer<SessionEvent> for SessionObserver {
                 self.hold.opened(
                     &opened.session_id,
                     self.stopped.clone(),
+                    self.ended.clone(),
                     Arc::clone(&self.reason),
                 );
             }
@@ -169,66 +174,143 @@ fn upstream<T>(metadata: &MetadataMap, message: T) -> Request<T> {
     request
 }
 
+pub struct Relayed<T> {
+    items: mpsc::Receiver<T>,
+    end: Arc<Mutex<Option<Status>>>,
+}
+
+impl<T> Stream for Relayed<T> {
+    type Item = Result<T, Status>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.items.poll_recv(cx) {
+            Poll::Ready(Some(item)) => Poll::Ready(Some(Ok(item))),
+            Poll::Ready(None) => Poll::Ready(
+                self.end
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                    .map(Err),
+            ),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+struct Scope {
+    exited: CancellationToken,
+    ended: Option<CancellationToken>,
+}
+
+impl Scope {
+    fn of(instance: &Instance, ended: Option<&CancellationToken>) -> Scope {
+        Scope {
+            exited: instance.done().clone(),
+            ended: ended.cloned(),
+        }
+    }
+
+    async fn over(&self) {
+        match &self.ended {
+            Some(ended) => tokio::select! {
+                () = self.exited.cancelled() => {}
+                () = ended.cancelled() => {}
+            },
+            None => self.exited.cancelled().await,
+        }
+    }
+
+    fn end(&self) -> End {
+        if self.exited.is_cancelled() {
+            End::Failed
+        } else {
+            End::Stopped
+        }
+    }
+}
+
+enum Waited {
+    Dropped,
+    Stopped,
+    Late,
+}
+
 fn relay<T, O>(
     tasks: &TaskTracker,
     mut upstream: Streaming<T>,
     stop: CancellationToken,
+    scope: Scope,
     stopped: impl Fn() -> Status + Send + 'static,
     mut observer: O,
-) -> ReceiverStream<Result<T, Status>>
+) -> Relayed<T>
 where
     T: Send + 'static,
     O: Observer<T>,
 {
-    let (sender, receiver) = mpsc::channel(RELAY_BUFFER);
+    let (sender, items) = mpsc::channel(RELAY_BUFFER);
+    let end = Arc::new(Mutex::new(None));
+    let ending = Arc::clone(&end);
     tasks.spawn(
         async move {
-            let end = loop {
+            let finish = |status: Status| {
+                *ending.lock().unwrap_or_else(PoisonError::into_inner) = Some(status);
+            };
+            let mut late: Option<Instant> = None;
+            let outcome = loop {
                 let item = tokio::select! {
                     biased;
                     () = sender.closed() => break End::Dropped,
                     () = stop.cancelled() => {
-                        deliver(&sender, Err(stopped())).await;
+                        finish(stopped());
                         break End::Stopped;
                     }
                     item = upstream.message() => item,
                 };
-                match item {
-                    Ok(Some(message)) => {
-                        observer.item(&message);
-                        tokio::select! {
-                            biased;
-                            () = stop.cancelled() => {
-                                deliver(&sender, Err(stopped())).await;
-                                break End::Stopped;
-                            }
-                            sent = sender.send(Ok(message)) => {
-                                if sent.is_err() {
-                                    break End::Dropped;
-                                }
-                            }
-                        }
-                    }
+                let message = match item {
+                    Ok(Some(message)) => message,
                     Ok(None) => break End::Clean,
                     Err(status) => {
-                        deliver(&sender, Err(status)).await;
+                        finish(status);
                         break End::Failed;
+                    }
+                };
+                observer.item(&message);
+                let permit = loop {
+                    tokio::select! {
+                        biased;
+                        () = stop.cancelled() => break Err(Waited::Stopped),
+                        permit = sender.reserve() => break permit.map_err(|_| Waited::Dropped),
+                        () = scope.over(), if late.is_none() => {
+                            late = Some(Instant::now() + DELIVERY_LIMIT);
+                        }
+                        () = until(late) => break Err(Waited::Late),
+                    }
+                };
+                match permit {
+                    Ok(permit) => permit.send(message),
+                    Err(Waited::Dropped) => break End::Dropped,
+                    Err(Waited::Stopped) => {
+                        finish(stopped());
+                        break End::Stopped;
+                    }
+                    Err(Waited::Late) => {
+                        finish(stopped());
+                        break scope.end();
                     }
                 }
             };
             drop(upstream);
-            observer.end(end);
+            observer.end(outcome);
         }
         .in_current_span(),
     );
-    ReceiverStream::new(receiver)
+    Relayed { items, end }
 }
 
-async fn deliver<T>(sender: &mpsc::Sender<Result<T, Status>>, item: Result<T, Status>) {
-    tokio::select! {
-        _ = sender.send(item) => {}
-        () = sender.closed() => {}
-        () = tokio::time::sleep(DELIVERY_LIMIT) => {}
+async fn until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -298,9 +380,9 @@ impl CodeMode {
 
 #[tonic::async_trait]
 impl CodeModeHost for CodeMode {
-    type OpenSessionStream = ReceiverStream<Result<SessionEvent, Status>>;
-    type SubscribeToToolCallsStream = ReceiverStream<Result<ToolCall, Status>>;
-    type ExecuteStream = ReceiverStream<Result<ExecuteEvent, Status>>;
+    type OpenSessionStream = Relayed<SessionEvent>;
+    type SubscribeToToolCallsStream = Relayed<ToolCall>;
+    type ExecuteStream = Relayed<ExecuteEvent>;
 
     async fn open_session(
         &self,
@@ -320,6 +402,7 @@ impl CodeModeHost for CodeMode {
                 }
             };
             let stopped = hold.instance().stopped().child_token();
+            let ended = CancellationToken::new();
             let reason: Arc<OnceLock<Reason>> = Arc::new(OnceLock::new());
             let status = {
                 let instance = Arc::clone(hold.instance());
@@ -329,14 +412,17 @@ impl CodeModeHost for CodeMode {
                     None => instance.stop_status(),
                 }
             };
+            let scope = Scope::of(hold.instance(), Some(&ended));
             let stream = relay(
                 self.supervisor.tasks(),
                 events,
                 stopped.clone(),
+                scope,
                 status,
                 SessionObserver {
                     hold,
                     stopped,
+                    ended,
                     reason,
                 },
             );
@@ -354,11 +440,14 @@ impl CodeModeHost for CodeMode {
         let (metadata, _, message) = request.into_parts();
         let span = span("CloseSession", &metadata);
         async move {
-            let (mut route, _) = self.route(&metadata, &message.session_id)?;
+            let (mut route, session) = self.route(&metadata, &message.session_id)?;
             let response = route
                 .client
                 .close_session(upstream(&metadata, message))
                 .await?;
+            if let Some(session) = session {
+                session.ended().cancel();
+            }
             Ok(Response::new(response.into_inner()))
         }
         .instrument(span)
@@ -382,6 +471,7 @@ impl CodeModeHost for CodeMode {
                 self.supervisor.tasks(),
                 calls,
                 session_scope(&route.instance, session.as_ref()),
+                Scope::of(&route.instance, session.as_deref().map(Session::ended)),
                 scope_status(&route.instance, session.as_ref()),
                 Using {
                     observer: Quiet,
@@ -449,6 +539,7 @@ impl CodeModeHost for CodeMode {
                 self.supervisor.tasks(),
                 events,
                 session_scope(&route.instance, session.as_ref()),
+                Scope::of(&route.instance, session.as_deref().map(Session::ended)),
                 scope_status(&route.instance, session.as_ref()),
                 Using {
                     observer: ExecutionObserver {

@@ -76,12 +76,23 @@ idle clock, and a running script or a result not yet read by `Wait` keeps the
 session open whatever the idle time. `Wait` and `Terminate` carry the host's
 `codex-code-mode-result-buffered-for-ns`.
 
+A stream waits for a caller that does not read only while its session and its
+process live. Once its session has ended (the host accepted its
+`CloseSession`, or its `OpenSession` stream ended) or its process has exited,
+the stream gives its caller at most 5 s to take what is pending, then ends; at a
+stop (idle, peer timeout, drain limit) it ends at once. A stream that ends
+this way delivers what the caller had already been sent and then its status
+(`ABORTED` once the session ended or the process exited, the stop's status
+otherwise), and holds the process no longer.
+
 ### Stop
 
 On SIGTERM or SIGINT the supervisor writes `scripthost.drain_started`,
 answers `/ready` 503 and `Check` `NOT_SERVING`, and ends every new
-`OpenSession` `UNAVAILABLE`. Open sessions keep working; the supervisor exits
-when the last one has closed, or at the drain limit after it has ended them.
+`OpenSession` `UNAVAILABLE`. Open sessions keep working; the supervisor ends
+its drain when the last one has closed, or at the drain limit after it has
+ended them, then gives its connections at most 5 s to take their last
+statuses and exits.
 `tetral-server stop` gives it its drain limit and 30 s before SIGKILL.
 
 ## Isolation
@@ -114,7 +125,11 @@ memory. Elsewhere the supervisor refuses to start unless
   beyond them waits, unserialized, until one ends.
 - A script whose heap or external memory passes the session's
   `max_heap_size_bytes` ends with `Script exceeded the heap limit of N bytes.`;
-  the process and its other sessions go on.
+  the process and its other sessions go on. V8 lets the host see external
+  memory only when it starts a collection, so the script ends at the first
+  collection after it passed the limit: what it allocated before that point
+  (one allocation, or one collection step, at most 64 MiB above a 64 MiB
+  limit as measured) is freed with it.
 - The host clears `PR_SET_DUMPABLE` before anything else.
 
 ## Records and metrics
@@ -122,8 +137,13 @@ memory. Elsewhere the supervisor refuses to start unless
 Records are those of `observability.json`: `scripthost.host_started`,
 `scripthost.host_exited`, `scripthost.sessions_closed`,
 `scripthost.drain_started`, the shared start records and
-`workload.command_failed`. Repeated failures of one code within the shared
-limiter's window are summarized as `diagnostic.suppressed`. Metrics:
+`workload.command_failed`. The supervisor decides one `scripthost.host_exited`
+for each process that exits on its own while it holds a session, and none for
+a process it ended. Repeated failures of one code within the shared limiter's
+window (by default one record each 30 s) are summarized as
+`diagnostic.suppressed` with their count in `suppressed.count`: a second
+abnormal exit within the window is counted there, with the first exit's
+fields. Metrics:
 `scripthost_sessions_in_progress`, `scripthost_cells_in_progress`,
 `scripthost_heap_limit_terminations_total` and the shared start metrics.
 

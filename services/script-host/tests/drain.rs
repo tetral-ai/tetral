@@ -11,6 +11,8 @@ use tonic::Code;
 use tonic_health::pb::health_check_response::ServingStatus;
 
 const DRAIN_LIMIT: Duration = Duration::from_millis(1_500);
+const SHORT_DRAIN_LIMIT: Duration = Duration::from_millis(900);
+const SERVER_STOP_LIMIT: Duration = Duration::from_secs(5);
 
 async fn draining(supervisor: &Supervisor) {
     within("the supervisor's drain", async {
@@ -106,6 +108,49 @@ async fn the_drain_limit_ends_a_script_that_never_ends() {
     let closes = supervisor.records.events("scripthost.sessions_closed");
     assert_eq!(closes.len(), 1, "{closes:#?}");
     assert_eq!(closes[0]["reason"], "drain_limit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_drain_limit_ends_streams_whose_clients_stopped_reading_also_those_of_a_process_that_died()
+ {
+    let mut supervisor = Launch {
+        drain_ms: Some(SHORT_DRAIN_LIMIT.as_millis() as u64),
+        ..Launch::default()
+    }
+    .start()
+    .await;
+    let dead = supervisor.narrow_tenant("tenant-dead").await;
+    let mut lost = dead.session().await;
+    let dead_host = supervisor.only_child();
+    let _lost_flood = lost.stall_tool_calls().await;
+    let alive = supervisor.narrow_tenant("tenant-alive").await;
+    let mut open = alive.session().await;
+    let _open_flood = open.stall_tool_calls().await;
+
+    signal_process(dead_host, libc::SIGKILL);
+    assert!(lost.ended().await.is_some());
+    gone(dead_host).await;
+    let alive_host = supervisor.only_child();
+    let since = Instant::now();
+    supervisor.signal(libc::SIGTERM);
+    within("the end of the drain", async {
+        while supervisor.get("/ready").await.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let drained = since.elapsed();
+    assert!(
+        drained >= SHORT_DRAIN_LIMIT && drained <= SHORT_DRAIN_LIMIT + Duration::from_secs(1),
+        "the drain ended after {drained:?}"
+    );
+    assert_eq!(process_state(alive_host), None);
+    assert!(supervisor.exit().await.success());
+    let exited = since.elapsed();
+    assert!(
+        exited <= drained + SERVER_STOP_LIMIT + Duration::from_secs(1),
+        "the supervisor exited {exited:?} after SIGTERM, the drain ended after {drained:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

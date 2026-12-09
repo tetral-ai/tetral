@@ -210,11 +210,38 @@ impl Records {
     }
 }
 
-fn free_address() -> SocketAddr {
-    StdListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
+pub struct Port {
+    pub address: SocketAddr,
+    _lock: std::fs::File,
+}
+
+pub fn reserve_port() -> Port {
+    let folder = std::env::temp_dir().join("tetral-script-host-test-ports");
+    std::fs::create_dir_all(&folder).unwrap();
+    let span = u32::from(PORTS.end - PORTS.start);
+    let start = std::process::id()
+        .wrapping_mul(2_654_435_761)
+        .wrapping_add(IDS.fetch_add(1, Ordering::SeqCst) as u32);
+    for step in 0..span {
+        let port = PORTS.start + ((start.wrapping_add(step)) % span) as u16;
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(folder.join(port.to_string()))
+            .unwrap();
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        if StdListener::bind(address).is_ok() {
+            return Port {
+                address,
+                _lock: lock,
+            };
+        }
+    }
+    panic!("no free port in {PORTS:?}");
 }
 
 fn place(source: &Path, target: &Path) {
@@ -224,9 +251,10 @@ fn place(source: &Path, target: &Path) {
     }
 }
 
-const PORT_ATTEMPTS: usize = 5;
+const PORTS: std::ops::Range<u16> = 61_000..65_000;
+pub const NARROW_WINDOW: u32 = 1_024;
+pub const FLOOD_CALLS: usize = 40;
 
-#[derive(Clone)]
 pub struct Launch {
     pub host: PathBuf,
     pub idle_ms: Option<u64>,
@@ -257,8 +285,9 @@ impl Launch {
         std::fs::create_dir_all(&dir).unwrap();
         place(&supervisor_program(), &dir.join("tetral-script-host"));
         place(&self.host, &dir.join("codex-code-mode-host"));
-        let grpc = free_address();
-        let http = free_address();
+        let ports = [reserve_port(), reserve_port()];
+        let grpc = ports[0].address;
+        let http = ports[1].address;
         let keys = Keys::new(1);
         let mut command = Command::new(dir.join("tetral-script-host"));
         command
@@ -293,23 +322,14 @@ impl Launch {
             keys,
             records,
             dir,
+            _ports: ports,
         }
     }
 
     pub async fn start(self) -> Supervisor {
-        for _ in 0..PORT_ATTEMPTS {
-            let mut supervisor = self.spawn();
-            let Some(status) = supervisor.wait_ready().await else {
-                return supervisor;
-            };
-            if !supervisor.lost_its_port().await {
-                panic!(
-                    "the supervisor exited with {status} before it was ready: {:#?}",
-                    supervisor.records.lines()
-                );
-            }
-        }
-        panic!("the supervisor found no free port in {PORT_ATTEMPTS} attempts");
+        let mut supervisor = self.spawn();
+        supervisor.ready().await;
+        supervisor
     }
 }
 
@@ -320,6 +340,7 @@ pub struct Supervisor {
     pub keys: Keys,
     pub records: Records,
     dir: PathBuf,
+    _ports: [Port; 2],
 }
 
 pub struct Answer {
@@ -337,45 +358,25 @@ impl Supervisor {
     }
 
     pub async fn ready(&mut self) {
-        if let Some(status) = self.wait_ready().await {
-            panic!(
-                "the supervisor exited with {status} before it was ready: {:#?}",
-                self.records.lines()
-            );
-        }
-    }
-
-    async fn lost_its_port(&self) -> bool {
-        for _ in 0..50 {
-            let failures = self.records.events("workload.command_failed");
-            if let Some(failure) = failures.first() {
-                return failure["phase"] == "listener"
-                    && failure["error.message"]
-                        .as_str()
-                        .is_some_and(|message| message.contains("Address already in use"));
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        false
-    }
-
-    async fn wait_ready(&mut self) -> Option<std::process::ExitStatus> {
         within("the supervisor's readiness", async {
             loop {
                 if let Ok(Some(status)) = self.child.try_wait() {
-                    return Some(status);
+                    panic!(
+                        "the supervisor exited with {status} before it was ready: {:#?}",
+                        self.records.lines()
+                    );
                 }
                 if self
                     .get("/ready")
                     .await
                     .is_some_and(|answer| answer.status == 200)
                 {
-                    return None;
+                    return;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
-        .await
+        .await;
     }
 
     pub async fn get(&self, path: &str) -> Option<Answer> {
@@ -441,6 +442,19 @@ impl Supervisor {
         Tenant {
             id: id.to_owned(),
             client: self.client(self.credentials(id)).await,
+        }
+    }
+
+    pub async fn narrow_tenant(&self, id: &str) -> Tenant {
+        let channel = Endpoint::from_shared(format!("http://{}", self.grpc))
+            .unwrap()
+            .initial_stream_window_size(NARROW_WINDOW)
+            .connect()
+            .await
+            .expect("connect to the supervisor");
+        Tenant {
+            id: id.to_owned(),
+            client: client(channel, self.credentials(id)),
         }
     }
 
@@ -632,8 +646,12 @@ pub async fn open(client: &Client, limits: Option<proto::SessionCellExecutionLim
         .expect("subscribe to tool calls")
         .into_inner();
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let (reading, mut gate) = tokio::sync::watch::channel(true);
     let reader = tokio::spawn(async move {
         loop {
+            if gate.wait_for(|open| *open).await.is_err() {
+                break;
+            }
             let item = match events.message().await {
                 Ok(Some(event)) => SessionItem::Event(event),
                 Ok(None) => SessionItem::Ended(None),
@@ -649,6 +667,7 @@ pub async fn open(client: &Client, limits: Option<proto::SessionCellExecutionLim
         client,
         id: opened.session_id,
         events: receiver,
+        reading,
         reader: reader.abort_handle(),
         calls,
     }
@@ -658,6 +677,7 @@ pub struct Session {
     pub client: Client,
     pub id: String,
     pub events: tokio::sync::mpsc::UnboundedReceiver<SessionItem>,
+    reading: tokio::sync::watch::Sender<bool>,
     reader: tokio::task::AbortHandle,
     pub calls: Streaming<proto::ToolCall>,
 }
@@ -758,6 +778,20 @@ impl Session {
 
     pub async fn run(&self, source: &str) -> proto::ExecutionOutcome {
         self.execute(source).await.outcome().await
+    }
+
+    pub fn read_events(&self, on: bool) {
+        self.reading.send_replace(on);
+    }
+
+    pub async fn stall_tool_calls(&mut self) -> Execution {
+        let flood = self
+            .execute(&format!(
+                "await Promise.all(Array.from({{ length: {FLOOD_CALLS} }}, (_, i) => tools.echo({{ i, pad: \"x\".repeat(16384) }})));"
+            ))
+            .await;
+        self.next_call().await;
+        flood
     }
 
     pub async fn next_call(&mut self) -> proto::ToolCall {

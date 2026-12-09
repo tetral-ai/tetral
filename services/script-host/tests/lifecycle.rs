@@ -13,6 +13,8 @@ use tonic::Code;
 const SHORT: Duration = Duration::from_millis(1_500);
 const BEAT: Duration = Duration::from_millis(250);
 const SLACK: Duration = Duration::from_millis(1_000);
+const DELIVERY_LIMIT: Duration = Duration::from_secs(5);
+const QUICK_RUNS: usize = 100;
 
 fn short_ms() -> Option<u64> {
     Some(SHORT.as_millis() as u64)
@@ -241,15 +243,15 @@ async fn a_silent_engine_session_closes_at_the_peer_timeout_whatever_its_neighbo
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_killed_host_ends_only_its_sessions_with_one_record_and_the_next_open_gets_a_new_process()
-{
-    let supervisor = Supervisor::start().await;
+async fn each_abnormal_exit_is_recorded_once_a_normal_close_never_and_repeats_are_counted_by_the_limiter()
+ {
+    let mut supervisor = Supervisor::start().await;
     let victim = supervisor.tenant("tenant-victim").await;
     let mut first = victim.session().await;
     let mut second = victim.session().await;
     let victim_pid = supervisor.only_child();
     let bystander = supervisor.tenant("tenant-bystander").await;
-    let other = bystander.session().await;
+    let mut other = bystander.session().await;
     let _running = first.execute("await tools.wait({});").await;
 
     signal_process(victim_pid, libc::SIGKILL);
@@ -275,22 +277,102 @@ async fn a_killed_host_ends_only_its_sessions_with_one_record_and_the_next_open_
         texts(&other.run(r#"text("bystander")"#).await),
         ["bystander"]
     );
+    let bystander_pid = supervisor.only_child();
 
-    let before = supervisor.children();
-    assert_eq!(before.len(), 1);
     let mut again = victim.session().await;
     assert_eq!(texts(&again.run(r#"text("again")"#).await), ["again"]);
-    let replacement = supervisor
-        .children()
-        .into_iter()
-        .find(|pid| !before.contains(pid))
-        .expect("a new process serves the Engine Session");
+    let replacement = new_child(&supervisor, &[bystander_pid]);
     assert_ne!(replacement, victim_pid);
     again.close().await;
     assert!(again.ended().await.is_none());
     gone(replacement).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let mut rebuilt = victim.session().await;
+    let rebuilt_pid = new_child(&supervisor, &[bystander_pid]);
+    signal_process(rebuilt_pid, libc::SIGKILL);
+    assert!(rebuilt.ended().await.is_some());
+    gone(rebuilt_pid).await;
+    signal_process(bystander_pid, libc::SIGKILL);
+    assert!(other.ended().await.is_some());
+    gone(bystander_pid).await;
+    supervisor
+        .wait_metric("scripthost_sessions_in_progress", 0.0)
+        .await;
+
+    supervisor.signal(libc::SIGTERM);
+    assert!(supervisor.exit().await.success());
     assert_eq!(supervisor.records.events("scripthost.host_exited").len(), 1);
+    let repeats: Vec<_> = supervisor
+        .records
+        .events("diagnostic.suppressed")
+        .into_iter()
+        .filter(|record| record["event.original"] == "scripthost.host_exited")
+        .collect();
+    assert_eq!(repeats.len(), 1, "{repeats:#?}");
+    assert_eq!(repeats[0]["suppressed.count"], 2, "{repeats:#?}");
+}
+
+fn new_child(supervisor: &Supervisor, known: &[u32]) -> u32 {
+    let fresh: Vec<u32> = supervisor
+        .children()
+        .into_iter()
+        .filter(|pid| !known.contains(pid))
+        .collect();
+    assert_eq!(fresh.len(), 1, "{fresh:?}");
+    fresh[0]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streams_whose_client_stopped_reading_let_their_process_go_within_the_delivery_limit_of_their_session_end()
+ {
+    let supervisor = Supervisor::start().await;
+    let tenant = supervisor.narrow_tenant("tenant-stalled").await;
+    let mut session = tenant.session().await;
+    let host = supervisor.only_child();
+    let _flood = session.stall_tool_calls().await;
+    session.read_events(false);
+    for _ in 0..QUICK_RUNS {
+        assert_eq!(texts(&session.run("text(String(6 * 7))").await), ["42"]);
+    }
+
+    session.close().await;
+    let closed = Instant::now();
+    gone(host).await;
+    let held = closed.elapsed();
+    assert!(
+        held >= DELIVERY_LIMIT - SLACK && held <= DELIVERY_LIMIT + SLACK,
+        "the process ended {held:?} after the close"
+    );
+    supervisor
+        .wait_metric("scripthost_sessions_in_progress", 0.0)
+        .await;
+    supervisor
+        .wait_metric("scripthost_cells_in_progress", 0.0)
+        .await;
+
+    session.read_events(true);
+    let events_end = session
+        .ended()
+        .await
+        .expect("the session stream ends with a status");
+    assert_eq!(events_end.code(), Code::Aborted, "{events_end:?}");
+    let mut delivered = 1;
+    let calls_end = within("the end of the tool call stream", async {
+        loop {
+            match session.calls.message().await {
+                Ok(Some(_)) => delivered += 1,
+                Ok(None) => return None,
+                Err(status) => return Some(status),
+            }
+        }
+    })
+    .await
+    .expect("the tool call stream ends with a status");
+    assert_eq!(calls_end.code(), Code::Aborted, "{calls_end:?}");
+    assert!(
+        delivered < FLOOD_CALLS,
+        "{delivered} calls reached the client"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -342,19 +424,43 @@ async fn cells_settle_to_zero_after_fast_scripts_and_executes_cancelled_before_o
     .await;
     let tenant = supervisor.tenant("tenant-cells").await;
     let mut session = tenant.session().await;
+    let host = supervisor.only_child();
     for _ in 0..50 {
         assert_eq!(texts(&session.run(r#"text("quick")"#).await), ["quick"]);
     }
-    for pause in 0..20_u64 {
-        let request = session.request("await tools.never({});");
-        let mut client = session.client.clone();
-        let call = tokio::spawn(async move { client.execute(request).await });
-        tokio::time::sleep(Duration::from_micros(50 * pause)).await;
-        call.abort();
-    }
+
+    signal_process(host, libc::SIGSTOP);
+    within("the host's stop", async {
+        while process_state(host) != Some('T') {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    let request = session.request("await tools.never({});");
+    let mut client = session.client.clone();
+    let call = tokio::spawn(async move { client.execute(request).await });
+    supervisor
+        .wait_metric("scripthost_cells_in_progress", 1.0)
+        .await;
+    assert!(!call.is_finished(), "the frozen host answered the Execute");
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    let settled = tokio::time::timeout(
+        SLACK,
+        supervisor.wait_metric("scripthost_cells_in_progress", 0.0),
+    )
+    .await;
+    assert!(
+        settled.is_ok(),
+        "the cancelled Execute is still counted while the host has not admitted it"
+    );
+    assert_eq!(process_state(host), Some('T'));
+    signal_process(host, libc::SIGCONT);
+
     for _ in 0..5 {
         drop(session.execute("await tools.never({});").await);
     }
+    assert_eq!(texts(&session.run("text(String(6 * 7))").await), ["42"]);
     supervisor
         .wait_metric("scripthost_cells_in_progress", 0.0)
         .await;

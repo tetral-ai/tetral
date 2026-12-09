@@ -96,25 +96,56 @@ func newStopFixture(t *testing.T) *stopFixture {
 
 func freeScriptHostPorts(t *testing.T) int {
 	t.Helper()
-	for attempt := 0; attempt < 200; attempt++ {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		base := listener.Addr().(*net.TCPAddr).Port - portScriptHostGRPC
-		_ = listener.Close()
-		if base < 10000 || base+portSpan > 65535 {
+	folder := filepath.Join(os.TempDir(), "tetral-script-host-test-ports")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	low, high := 61000-portScriptHostGRPC, 65000-portScriptHostHTTP
+	span := high - low
+	start := os.Getpid() % span
+	for step := range span {
+		base := low + (start+step)%span
+		locks, ok := lockPorts(folder, base+portScriptHostGRPC, base+portScriptHostHTTP)
+		if !ok {
 			continue
 		}
-		other, err := net.Listen("tcp", loopback(base+portScriptHostHTTP))
-		if err != nil {
-			continue
-		}
-		_ = other.Close()
+		t.Cleanup(func() {
+			for _, lock := range locks {
+				_ = lock.Close()
+			}
+		})
 		return base
 	}
 	t.Fatal("no free pair of ports for the script host")
 	return 0
+}
+
+func lockPorts(folder string, ports ...int) ([]*os.File, bool) {
+	var locks []*os.File
+	release := func() {
+		for _, lock := range locks {
+			_ = lock.Close()
+		}
+	}
+	for _, port := range ports {
+		lock, err := os.OpenFile(filepath.Join(folder, strconv.Itoa(port)), os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			release()
+			return nil, false
+		}
+		locks = append(locks, lock)
+		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			release()
+			return nil, false
+		}
+		listener, err := net.Listen("tcp", loopback(port))
+		if err != nil {
+			release()
+			return nil, false
+		}
+		_ = listener.Close()
+	}
+	return locks, true
 }
 
 func (f *stopFixture) names() []string {

@@ -36,7 +36,15 @@ fn copy_tree(from: &Path, to: &Path, link: bool) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target, link);
         } else if link {
-            fs::hard_link(entry.path(), target).unwrap();
+            if let Err(error) = fs::hard_link(entry.path(), &target) {
+                assert_eq!(
+                    error.kind(),
+                    std::io::ErrorKind::CrossesDevices,
+                    "link {}: {error}",
+                    entry.path().display()
+                );
+                fs::copy(entry.path(), target).unwrap();
+            }
         } else {
             fs::copy(entry.path(), target).unwrap();
         }

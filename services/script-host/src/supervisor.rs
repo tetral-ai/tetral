@@ -66,6 +66,7 @@ pub struct Supervisor {
     draining: AtomicBool,
     opening: AtomicUsize,
     changed: Notify,
+    closing: CancellationToken,
     tasks: TaskTracker,
     meters: Meters,
 }
@@ -161,6 +162,7 @@ impl Supervisor {
             draining: AtomicBool::new(false),
             opening: AtomicUsize::new(0),
             changed: Notify::new(),
+            closing: CancellationToken::new(),
             tasks: TaskTracker::new(),
             meters,
         })
@@ -271,7 +273,7 @@ impl Supervisor {
                 lost: Vec::new(),
                 stop: Stop::Running,
             }),
-            stopped: CancellationToken::new(),
+            stopped: self.closing.child_token(),
             reason: OnceLock::new(),
             owner: Notify::new(),
             done: CancellationToken::new(),
@@ -369,6 +371,7 @@ impl Supervisor {
         for instance in instances {
             self.stop(&instance, reason);
         }
+        self.closing.cancel();
     }
 
     pub async fn drained(&self) {
@@ -541,6 +544,10 @@ impl Instance {
         &self.stopped
     }
 
+    pub fn done(&self) -> &CancellationToken {
+        &self.done
+    }
+
     pub fn stop_status(&self) -> Status {
         self.reason.get().map_or_else(
             || Status::aborted("the code-mode session ended"),
@@ -556,6 +563,10 @@ impl Session {
 
     pub fn stopped(&self) -> &CancellationToken {
         &self.stopped
+    }
+
+    pub fn ended(&self) -> &CancellationToken {
+        &self.ended
     }
 
     pub fn reason(&self) -> Option<Reason> {
@@ -609,6 +620,7 @@ impl Hold {
         &mut self,
         id: &str,
         stopped: CancellationToken,
+        ended: CancellationToken,
         reason: Arc<OnceLock<Reason>>,
     ) -> Arc<Session> {
         let session = Arc::new(Session {
@@ -616,7 +628,7 @@ impl Hold {
             idle: Clock::default(),
             cells: Mutex::new(Cells::default()),
             stopped,
-            ended: CancellationToken::new(),
+            ended,
             reason,
         });
         locked(&self.instance.state)
