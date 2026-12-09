@@ -73,7 +73,7 @@ func TestAControllerKilledWhileItDeliversAMessageIsReplacedByOneThatDeliversItAg
 			if err := syscall.Kill(replacement, syscall.SIGKILL); err != nil {
 				t.Fatalf("kill the replacement Agent Controller: %v", err)
 			}
-			c.eventually("the replacement Agent Controller ended", 10*time.Second, func() (bool, string) { return !processAlive(replacement), "running" })
+			c.eventually("the replacement Agent Controller ended", 10*time.Second, func() (bool, string) { return !anyThreadRuns(replacement), "running" })
 		}
 		c.eventually("the replacement delivered the message that "+row.name+" again and heard the Runtime's answer", 30*time.Second, func() (bool, string) {
 			got := answers()

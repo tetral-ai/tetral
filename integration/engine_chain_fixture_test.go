@@ -305,7 +305,7 @@ func (c *engineChain) kill(name string) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		c.t.Fatalf("kill %s: %v", name, err)
 	}
-	for deadline := time.Now().Add(10 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); anyThreadRuns(pid); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			c.t.Fatalf("%s did not end", name)
 		}
@@ -319,6 +319,21 @@ func processAlive(pid int) bool {
 	}
 	fields := strings.Fields(string(data))
 	return len(fields) > 2 && fields[2] != "Z"
+}
+
+func anyThreadRuns(pid int) bool {
+	threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", pid))
+	for _, thread := range threads {
+		data, err := os.ReadFile(thread) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		stat := string(data)
+		if after := strings.LastIndexByte(stat, ')'); after >= 0 && len(stat) > after+2 && stat[after+2] != 'Z' {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *engineChain) writeRuntime(id string, grpcOffset, httpOffset, capacity int) {

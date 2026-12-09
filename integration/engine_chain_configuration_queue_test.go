@@ -178,7 +178,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		if err := syscall.Kill(controller, syscall.SIGKILL); err != nil {
 			t.Fatal(err)
 		}
-		c.eventually("Agent Controller ended", 10*time.Second, func() (bool, string) { return !processAlive(controller), "" })
+		c.eventually("Agent Controller ended", 10*time.Second, func() (bool, string) { return !anyThreadRuns(controller), "" })
 		before := c.inbox(session)
 		for _, operation := range operations {
 			operation()

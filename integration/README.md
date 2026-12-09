@@ -551,7 +551,7 @@ rows.
 | wait for a state | `c.eventually("what is awaited", limit, func() (bool, string) {…})`; the string is what the failure prints |
 | read the rows | `c.admin`, a connection that sees every workspace (`c.admin.QueryRow(…)`); `c.inputs(session)`, `c.binding(session)`, `c.rowsOf(session)` |
 | read a process's records | `c.logRecords("agent-controller")`, one map for each JSON line of `logs/<name>.log` |
-| kill or find a process | `c.kill("runtime-1")`, `c.pid("entry")` |
+| kill or find a process | `c.kill("runtime-1")` returns once every thread of the process has ended, so its ports can be listened on again; `c.pid("entry")`. A process whose first thread has ended can still have others that hold its ports for a moment: wait on `anyThreadRuns(pid)` before a process is started on the ports of one the test killed |
 | more Runtimes, or none | `c.writeRuntime(id, grpcOffset, httpOffset, capacity)` before `start`; `c.removeRuntime("runtime-1")`; `c.startRuntime(…)` starts one by hand so that the test owns its process |
 | call `runtimeapi` as a Runtime would | `c.runtimeAPIAs("runtime-1")` with `c.scopeOf(session, binding)` |
 | run beside other tests | `besideOtherTests(t)` as the test's first line: the tests that hold it run side by side, at most two for each core of the host and no more than the database's connection limit carries at 25 connections a test, after the tests that do not; a test whose two writes are sent at the same time asserts no order between them |
