@@ -591,6 +591,8 @@ impl<'r, 'c> Mix<'r, 'c> {
             self.waiting = Some(model);
         }
         while let Some(review) = self.reviewer.try_next() {
+            let input: Value = serde_json::from_str(&review.input.input).unwrap_or_default();
+            self.never_reviewed.retain(|cancelled| *cancelled != input);
             self.reviews.push(review);
         }
         self.forget_dropped_reviews(false);
@@ -1202,7 +1204,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
             assert!(
                 !self.never_reviewed.contains(&input),
-                "the call {} is declared and its review was cancelled",
+                "the call {} is declared with the input {input} whose last review was cancelled",
                 call.call
             );
             let denied = call.permission == "deny" || call.decision.as_deref() == Some("deny");
