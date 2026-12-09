@@ -231,6 +231,7 @@ func TestAnEditOfOneChildStartsWhileAnEditOfAnotherChildRuns(t *testing.T) {
 	}
 	v.provider.reached("ends", "arrived", 60*time.Second)
 	c.awaitStoredChildren(session, "left idle, right idle")
+	c.awaitMailsTakenByTheMainThread(session, 2)
 	v.provider.release("ends")
 	v.provider.reached("notes", "finished", 60*time.Second)
 	c.awaitRest(v.key, session)
