@@ -72,7 +72,7 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	}
 	defer workload.ProcessCleanup(ctx, authApp.Close)
 	apiRouter, err := tetralapi.BuildRouter(ctx, tetralapi.RouterConfig{
-		RuntimeClient: opened.Client, RawDatabase: opened.RawDatabaseForExcludedStores, VaultKey: cfg.API.VaultKey, DataDir: cfg.API.DataDir,
+		RuntimeClient: opened.Client, VaultKey: cfg.API.VaultKey, DataDir: cfg.API.DataDir,
 		Logger: logger, Env: env, BlobStore: blobs, Admission: authApp.Admission, HTTPMetrics: httpMetrics, Metrics: serviceMetrics,
 	})
 	if err != nil {

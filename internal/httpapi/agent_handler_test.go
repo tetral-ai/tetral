@@ -45,17 +45,11 @@ func newAgentTestRouterWithStaticWorkspaceAuth(t *testing.T, db *sql.DB, pageTok
 	agentStore := agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(db))
 	agentService := agent.NewService(agentStore, agent.WithPageTokenSecret(pageTokenSecret))
 	agentHandler := httpapi.NewAgentHandler(agentService)
-	authenticator := auth.AuthenticatorFunc(func(_ context.Context, rawKey string) (auth.Principal, error) {
-		switch rawKey {
-		case testAPIKey:
-			return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_default"), nil
-		case "workspace-b-key":
-			return auth.IndependentKeyPrincipal(workspace.Workspace{ID: "workspace_b"}, "ak_b"), nil
-		default:
-			return auth.Principal{}, &auth.AuthenticationError{Message: "invalid api key"}
-		}
-	})
-	return withAgentToolsetFixture(newRouter(t, newTestHandler(t), httpapi.WithAuthenticator(authenticator), httpapi.WithAgentHandler(agentHandler)))
+	admission := keyAdmission{
+		testAPIKey:        auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_default"),
+		"workspace-b-key": auth.IndependentKeyPrincipal(workspace.Workspace{ID: "workspace_b"}, "ak_b"),
+	}
+	return withAgentToolsetFixture(newRouter(t, newTestHandler(t), httpapi.WithAdmission(admission), httpapi.WithAgentHandler(agentHandler)))
 }
 
 func withAgentToolsetFixture(next http.Handler) http.Handler {
@@ -920,74 +914,6 @@ func assertAgentResponseShape(t *testing.T, body []byte) {
 	}
 }
 
-func TestCreateAgentResponseShapeIsFlat(t *testing.T) {
-	router := newAgentTestRouter(t)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"shape","model":"anthropic/claude-opus-5-5"}`))
-	req.Header.Set("Content-Type", "application/json")
-	setAuthHeader(req)
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	assertAgentResponseShape(t, rec.Body.Bytes())
-}
-
-func TestGetAgentResponseShapeIsFlat(t *testing.T) {
-	router := newAgentTestRouter(t)
-	createRec := httptest.NewRecorder()
-	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"shape-get","model":"anthropic/claude-opus-5-5"}`))
-	createReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createReq)
-	router.ServeHTTP(createRec, createReq)
-	var created map[string]any
-	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
-	agentID := created["id"].(string)
-
-	getRec := httptest.NewRecorder()
-	getReq := httptest.NewRequest(http.MethodGet, "/v1/agents/"+agentID, nil)
-	setAuthHeader(getReq)
-	router.ServeHTTP(getRec, getReq)
-	if getRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", getRec.Code, getRec.Body.String())
-	}
-	assertAgentResponseShape(t, getRec.Body.Bytes())
-}
-
-func TestListAgentItemShapeIsFlat(t *testing.T) {
-	router := newAgentTestRouter(t)
-	for _, n := range []string{"a", "b"} {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/agents",
-			strings.NewReader(`{"name":"shape-list-`+n+`","model":"anthropic/claude-opus-5-5"}`))
-		req.Header.Set("Content-Type", "application/json")
-		setAuthHeader(req)
-		router.ServeHTTP(rec, req)
-	}
-
-	listRec := httptest.NewRecorder()
-	listReq := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
-	setAuthHeader(listReq)
-	router.ServeHTTP(listRec, listReq)
-	if listRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", listRec.Code, listRec.Body.String())
-	}
-	var listResp struct {
-		Data []json.RawMessage `json:"data"`
-	}
-	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
-	if len(listResp.Data) == 0 {
-		t.Fatal("list returned empty data")
-	}
-	for i, item := range listResp.Data {
-		t.Run("item "+string(rune('0'+i)), func(t *testing.T) {
-			assertAgentResponseShape(t, item)
-		})
-	}
-}
-
 func TestListAgentsUsesAnthropicEnvelopeAndExcludesArchivedByDefault(t *testing.T) {
 	router := newAgentTestRouter(t)
 	liveRec := postAgentRequest(t, router, "/v1/agents", `{"name":"list-live","model":"anthropic/claude-opus-5-5"}`)
@@ -1356,30 +1282,6 @@ func TestAgentVersionListLimitDefaultsAndClampsAtOneHundred(t *testing.T) {
 	if len(cappedPage.Data) != 100 || cappedPage.NextPage == nil {
 		t.Fatalf("capped version page data=%d next=%v; want 100 rows and token", len(cappedPage.Data), cappedPage.NextPage)
 	}
-}
-
-func TestUpdateAgentResponseShapeIsFlat(t *testing.T) {
-	router := newAgentTestRouter(t)
-	createRec := httptest.NewRecorder()
-	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
-		strings.NewReader(`{"name":"shape-upd","model":"anthropic/claude-opus-5-5","system":"v1"}`))
-	createReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(createReq)
-	router.ServeHTTP(createRec, createReq)
-	var created map[string]any
-	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
-	agentID := created["id"].(string)
-
-	updateRec := httptest.NewRecorder()
-	updateReq := httptest.NewRequest(http.MethodPost, "/v1/agents/"+agentID,
-		strings.NewReader(`{"version":1,"system":"v2"}`))
-	updateReq.Header.Set("Content-Type", "application/json")
-	setAuthHeader(updateReq)
-	router.ServeHTTP(updateRec, updateReq)
-	if updateRec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", updateRec.Code, updateRec.Body.String())
-	}
-	assertAgentResponseShape(t, updateRec.Body.Bytes())
 }
 
 func TestUpdateAgentPatchClearsOptionalScalarWithNull(t *testing.T) {

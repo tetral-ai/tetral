@@ -85,9 +85,6 @@ func (e AuditEvent) Failure() error {
 	if e.Err != nil {
 		return e.Err
 	}
-	if e.Stage == "" {
-		return errors.New("authentication " + e.Result)
-	}
 	return errors.New("auth " + e.Stage + " decision: " + e.Result)
 }
 
@@ -113,4 +110,27 @@ func AuthorizeWithAudit(ctx context.Context, p Principal, operation Operation, r
 		RecordDecision(ctx, "operation", err, facts)
 	}
 	return err
+}
+
+type AuditEvent struct {
+	Result           string
+	Stage            string
+	Operation        Operation
+	Code             string
+	IdentityKind     string
+	RuleRevision     int64
+	IdentityRevision int64
+	GrantRevision    int64
+
+	Err error
+}
+
+type AuditRecorder interface {
+	RecordAuthEvent(context.Context, AuditEvent)
+}
+
+func recordAuthEvent(ctx context.Context, recorder AuditRecorder, event AuditEvent) {
+	if recorder != nil {
+		recorder.RecordAuthEvent(ctx, event)
+	}
 }

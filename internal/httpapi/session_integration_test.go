@@ -18,6 +18,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/vault"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -25,6 +26,7 @@ const sessionIntegrationAgentID = "agent_http_session"
 
 type sessionIntegrationEnv struct {
 	service *session.Service
+	vaults  *vault.Service
 	router  http.Handler
 	admin   *sql.DB
 	clock   time.Time
@@ -52,27 +54,33 @@ func newSessionIntegrationEnvOn(t *testing.T, runtimeDB, adminDB *sql.DB) *sessi
 		runtimeClient,
 		session.WithPageTokenSecret([]byte("session-integration-secret-12345")),
 	)
-	service := session.NewService(sessionIntegrationAgents{},
-		sessionIntegrationVaults{},
+	testEnv.vaults = vault.NewService(vault.NewPostgreSQLVaultStore(runtimeClient), vault.NewPostgreSQLCredentialStore(runtimeClient, sessionRealDependenciesVaultEncryptor{}))
+	service := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(runtimeClient)),
+		testEnv.vaults,
 		sessionStore,
 		session.WithClock(func() time.Time { return testEnv.clock }),
 	)
-	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_integration"), nil //nolint:gosec
-	})
 	testEnv.service = service
-	testEnv.router = newRouter(t, httpapi.NewSessionHandler(service), httpapi.WithAuthenticator(authenticator))
+	testEnv.router = newRouter(t, httpapi.NewSessionHandler(service), admitTestKey(workspace.DefaultID, "ak_session_integration"))
 	return testEnv
 }
 
 func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
+	var vaultIDs []string
+	for _, name := range []string{"b", "a"} {
+		created, err := env.vaults.CreateVault(t.Context(), workspace.DefaultID, vault.CreateVaultRequest{DisplayName: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		vaultIDs = append(vaultIDs, created.ID)
+	}
 
 	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 			"agent":{"type":"agent","id":"agent_http_session","version":2},
 			"title":"integration session",
 			"metadata":{"team":"runtime"},
-			"vault_ids":["vlt_b","vlt_a"]
+			"vault_ids":["`+strings.Join(vaultIDs, `","`)+`"]
 		}`)
 	assertHTTPStatus(t, createRecorder, http.StatusOK)
 	var created sessionIntegrationSessionResponse
@@ -81,7 +89,7 @@ func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 	if created.Status != string(session.StatusIdle) || created.Agent.Version != 2 {
 		t.Fatalf("created session status/version = %s/%d", created.Status, created.Agent.Version)
 	}
-	if strings.Join(created.VaultIDs, ",") != "vlt_b,vlt_a" {
+	if strings.Join(created.VaultIDs, ",") != strings.Join(vaultIDs, ",") {
 		t.Fatalf("vault_ids = %#v; want caller order", created.VaultIDs)
 	}
 
@@ -447,44 +455,12 @@ func seedSessionIntegrationReferences(t *testing.T, db *sql.DB, workspaceID work
 			"agv_http_session_"+string(rune('0'+version)),
 			sessionIntegrationAgentID,
 			version,
-			`{"name":"HTTP Session Agent","model":"anthropic/claude-opus-5-5"}`,
+			`{"name":"HTTP Session Agent","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"}]}`,
 			"hash-http-session-"+string(rune('0'+version)),
 		); err != nil {
 			t.Fatalf("seed agent version %d: %v", version, err)
 		}
 	}
-}
-
-type sessionIntegrationAgents struct{}
-
-func (sessionIntegrationAgents) Get(context.Context, workspace.ID, string) (*agent.Agent, error) {
-	return newSessionIntegrationAgent(3), nil
-}
-
-func (sessionIntegrationAgents) GetVersion(_ context.Context, _ workspace.ID, _ string, version int) (*agent.Agent, error) {
-	return newSessionIntegrationAgent(version), nil
-}
-
-func newSessionIntegrationAgent(version int) *agent.Agent {
-	now := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	return &agent.Agent{
-		ID:      sessionIntegrationAgentID,
-		Type:    "agent",
-		Version: version,
-		AgentConfig: agent.AgentConfig{
-			Name:  "HTTP Session Agent",
-			Model: "anthropic/claude-opus-5-5",
-			Tools: agent.RawArray{json.RawMessage(`{"type":"tetral_agent_toolset"}`)},
-		},
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-}
-
-type sessionIntegrationVaults struct{}
-
-func (sessionIntegrationVaults) ValidateVaultReferences(context.Context, workspace.ID, []string) error {
-	return nil
 }
 
 func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
@@ -576,9 +552,7 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 	assertHTTPStatus(t, archivedUpdate, http.StatusConflict)
 	assertErrorType(t, archivedUpdate, "invalid_request_error")
 
-	foreign := newRouter(t, httpapi.NewSessionHandler(env.service), httpapi.WithAuthenticator(auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: "workspace_lookup_foreign"}, "ak_session_lookup_foreign"), nil //nolint:gosec
-	})))
+	foreign := newRouter(t, httpapi.NewSessionHandler(env.service), admitTestKey("workspace_lookup_foreign", "ak_session_lookup_foreign"))
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodPost, sessionPath, `{"title":"foreign"}`},
 		{http.MethodPost, archivePath, ""},

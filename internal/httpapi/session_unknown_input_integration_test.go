@@ -10,7 +10,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/session"
@@ -26,11 +25,8 @@ func TestSessionIntegrationRefusesNonTextBlocksWithoutRowChanges(t *testing.T) {
 	runtimeDB, adminDB := storagetest.NewPostgreSQLDBWithAdmin(t)
 	env := newSessionIntegrationEnvOn(t, runtimeDB, adminDB)
 	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtimeDB)))
-	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_unknown_input"), nil
-	})
 	env.router = newRouter(t, httpapi.NewSessionHandler(env.service),
-		httpapi.WithAuthenticator(authenticator),
+		admitTestKey(workspace.DefaultID, "ak_session_unknown_input"),
 		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(events)))
 
 	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"vault_ids":[]}`)

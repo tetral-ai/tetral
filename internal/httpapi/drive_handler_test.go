@@ -21,6 +21,7 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/httpapi"
@@ -65,7 +66,7 @@ func (a *driveAPI) streamed(method, path string, body io.Reader, contentType str
 
 func newDriveAPI(t *testing.T, budgetBytesPerMinute int64, options ...httpapi.DriveHandlerOption) *driveAPI {
 	t.Helper()
-	return newDriveAPIWithStore(t, budgetBytesPerMinute, blob.NewFakeBlobStore(), t.TempDir(), options...)
+	return newDriveAPIWithStore(t, budgetBytesPerMinute, blobtest.NewFakeBlobStore(), t.TempDir(), options...)
 }
 
 func newDriveAPIWithStore(t *testing.T, budgetBytesPerMinute int64, store blob.BlobStore, dataDir string, options ...httpapi.DriveHandlerOption) *driveAPI {

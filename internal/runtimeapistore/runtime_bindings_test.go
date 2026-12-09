@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
@@ -159,7 +159,7 @@ func TestLoadContextOfASessionChangedTwiceWhileUnboundCarriesTheLatestToolsAndDr
 	ctx, _ := runtimefixture.RegisterController(context.Background(), t, client)
 	const sessionID, threadID = "sesn_changed_unbound", "sthr_changed_unbound"
 	sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, threadID)
-	drives, err := drive.NewService(client, blob.NewFakeBlobStore(), t.TempDir())
+	drives, err := drive.NewService(client, blobtest.NewFakeBlobStore(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/incharge"
@@ -24,7 +24,7 @@ type driveFixture struct {
 	ctx    context.Context
 	admin  *sql.DB
 	api    *drive.Service
-	blobs  *blob.FakeBlobStore
+	blobs  *blobtest.FakeBlobStore
 	runner *dbconnect.Client
 }
 
@@ -32,7 +32,7 @@ func newDriveFixture(t *testing.T) *driveFixture {
 	t.Helper()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
-	blobs := blob.NewFakeBlobStore()
+	blobs := blobtest.NewFakeBlobStore()
 	api, err := drive.NewService(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), blobs, t.TempDir())
 	if err != nil {
 		t.Fatal(err)

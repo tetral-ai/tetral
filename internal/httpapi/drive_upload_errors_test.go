@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/drive"
 )
 
@@ -76,7 +77,7 @@ func TestDriveUploadServerFailuresRemainServerErrors(t *testing.T) {
 
 func TestDriveUploadSourceAndStageFailuresAreDistinct(t *testing.T) {
 	dir := t.TempDir()
-	api := newDriveAPIWithStore(t, drive.DefaultUploadBudgetBytesPerMinute, blob.NewFakeBlobStore(), dir)
+	api := newDriveAPIWithStore(t, drive.DefaultUploadBudgetBytesPerMinute, blobtest.NewFakeBlobStore(), dir)
 	id := api.newDrive(`{}`)
 	for _, part := range []struct{ endpoint, name string }{{"files", "file"}, {"skills", "archive"}} {
 		body := "--broken\r\nContent-Disposition: form-data; name=\"" + part.name + "\"; filename=\"upload\"\r\n\r\ntruncated"

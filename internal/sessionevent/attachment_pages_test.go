@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -49,7 +49,7 @@ func TestAMessageStoresEachPDFWithThePagesItsAdmissionCountedAndItsImageAndTextD
 	const session, thread = "sesn_attachment_pages", "sthr_attachment_pages"
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedRuntimeAPISession(t, admin, "default", session, thread)
-	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime), sessionevent.WithAttachmentBlobs(blob.NewFakeBlobStore())))
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime), sessionevent.WithAttachmentBlobs(blobtest.NewFakeBlobStore())))
 
 	var picture bytes.Buffer
 	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {

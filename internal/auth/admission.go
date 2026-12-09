@@ -100,3 +100,5 @@ func AdmittedWorkspaceIDFromContext(ctx context.Context) string {
 	}
 	return ""
 }
+
+type ErrorWriter func(w http.ResponseWriter, r *http.Request, err error)

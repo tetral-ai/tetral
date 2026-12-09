@@ -1,10 +1,12 @@
-package blob
+package blobtest
 
 import (
 	"bytes"
 	"context"
 	"io"
 	"sync"
+
+	"github.com/tetral-ai/tetral/internal/blob"
 )
 
 type FakeBlobStore struct {
@@ -32,12 +34,12 @@ func (f *FakeBlobStore) Put(ctx context.Context, key string, content io.Reader, 
 		return err
 	}
 	if size >= 0 && int64(len(body)) != size {
-		return &ConfigError{Message: "blob: declared size does not match body length"}
+		return &blob.ConfigError{Message: "blob: declared size does not match body length"}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, exists := f.objects[key]; exists {
-		return &DuplicateKeyError{Key: key}
+		return &blob.DuplicateKeyError{Key: key}
 	}
 	if f.putHook != nil {
 		if err := f.putHook(ctx, key); err != nil {
@@ -58,7 +60,7 @@ func (f *FakeBlobStore) Get(ctx context.Context, key string) (io.ReadCloser, err
 	defer f.mu.Unlock()
 	stored, ok := f.objects[key]
 	if !ok {
-		return nil, &NotFoundError{Key: key}
+		return nil, &blob.NotFoundError{Key: key}
 	}
 	clone := make([]byte, len(stored))
 	copy(clone, stored)
@@ -70,13 +72,13 @@ func (f *FakeBlobStore) GetRange(ctx context.Context, key string, offset, length
 		return nil, err
 	}
 	if offset < 0 || length <= 0 {
-		return nil, &ConfigError{Message: "blob: range must be positive"}
+		return nil, &blob.ConfigError{Message: "blob: range must be positive"}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	stored, ok := f.objects[key]
 	if !ok {
-		return nil, &NotFoundError{Key: key}
+		return nil, &blob.NotFoundError{Key: key}
 	}
 	if offset >= int64(len(stored)) {
 		return io.NopCloser(bytes.NewReader(nil)), nil
@@ -90,20 +92,20 @@ func (f *FakeBlobStore) GetRange(ctx context.Context, key string, offset, length
 	return io.NopCloser(bytes.NewReader(clone)), nil
 }
 
-func (f *FakeBlobStore) HeadObject(ctx context.Context, key string) (ObjectMetadata, error) {
+func (f *FakeBlobStore) HeadObject(ctx context.Context, key string) (blob.ObjectMetadata, error) {
 	if err := ctx.Err(); err != nil {
-		return ObjectMetadata{}, err
+		return blob.ObjectMetadata{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.headHook != nil {
 		if err := f.headHook(ctx, key); err != nil {
-			return ObjectMetadata{}, err
+			return blob.ObjectMetadata{}, err
 		}
 	}
 	stored, ok := f.objects[key]
 	if !ok {
-		return ObjectMetadata{}, &NotFoundError{Key: key}
+		return blob.ObjectMetadata{}, &blob.NotFoundError{Key: key}
 	}
 	return metadataForBytes(stored), nil
 }
@@ -121,7 +123,7 @@ func (f *FakeBlobStore) Delete(ctx context.Context, key string) error {
 		}
 	}
 	if _, ok := f.objects[key]; !ok {
-		return &NotFoundError{Key: key}
+		return &blob.NotFoundError{Key: key}
 	}
 	delete(f.objects, key)
 	return nil
@@ -145,8 +147,8 @@ func (f *FakeBlobStore) Bytes(key string) ([]byte, bool) {
 	return clone, true
 }
 
-func metadataForBytes(body []byte) ObjectMetadata {
-	return ObjectMetadata{SizeBytes: int64(len(body))}
+func metadataForBytes(body []byte) blob.ObjectMetadata {
+	return blob.ObjectMetadata{SizeBytes: int64(len(body))}
 }
 
 func (f *FakeBlobStore) Has(key string) bool {

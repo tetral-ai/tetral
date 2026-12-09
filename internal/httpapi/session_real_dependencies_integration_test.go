@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/agent"
-	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/httpapi"
@@ -81,10 +80,7 @@ func newSessionRealDependenciesIntegrationEnvWithEncryptor(t *testing.T, encrypt
 	archiveSessionRealDependenciesVault(t, vaultService, workspace.DefaultID, env.archivedVaultID)
 	env.otherWorkspaceVaultID = createSessionRealDependenciesVault(t, vaultService, otherWorkspaceID, "Other Workspace Vault")
 
-	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_real_dependencies"), nil //nolint:gosec // G101: synthetic test API key id
-	})
-	env.router = newRouter(t, httpapi.NewSessionHandler(sessionService), httpapi.WithAuthenticator(authenticator),
+	env.router = newRouter(t, httpapi.NewSessionHandler(sessionService), admitTestKey(workspace.DefaultID, "ak_session_real_dependencies"),
 		httpapi.WithVaultHandler(httpapi.NewVaultHandler(vaultService)), httpapi.WithAgentHandler(httpapi.NewAgentHandler(agentService)),
 		httpapi.WithSessionEventListHandler(eventstream.NewListHandler(eventstream.NewPostgreSQLReader(runtimeClient))))
 	return env

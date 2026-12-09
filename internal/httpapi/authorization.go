@@ -87,11 +87,10 @@ func authorizeWorkspace(ctx context.Context) (workspace.ID, error) {
 	return ws, nil
 }
 
-func registerPublicRoute(r chi.Router, method, pattern string, handler http.HandlerFunc, sessions *SessionHandler, opts *routerOptions, stub bool) {
-
+func registerPublicRoute(r chi.Router, method, pattern string, handler http.HandlerFunc, sessions *SessionHandler, opts *routerOptions) {
 	r.Method(method, pattern, DeclarePublicOperation(method, "/v1"+pattern, func(w http.ResponseWriter, req *http.Request) {
 		gate := func(ws workspace.ID) error {
-			if stub || req.Method == http.MethodGet {
+			if req.Method == http.MethodGet {
 				return AuthorizePublicRequest(req.Context(), workspaceReference(ws))
 			}
 			reference, err := resolvePublicResource(req, ws, sessions, opts)
@@ -101,12 +100,6 @@ func registerPublicRoute(r chi.Router, method, pattern string, handler http.Hand
 			return AuthorizePublicRequest(req.Context(), reference)
 		}
 		req = req.WithContext(context.WithValue(req.Context(), authorizationContextKey{}, gate))
-		if stub {
-			if _, err := authorizeWorkspace(req.Context()); err != nil {
-				writeError(w, req, err)
-				return
-			}
-		}
 		handler(w, req)
 	}))
 }

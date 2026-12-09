@@ -6,65 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
-
-// TestAsStartupConfigErrorConvertsForeignConfigErrors is the non-DB unit proof
-// (Criterion A.3) that the single shared helper re-expresses a foreign
-// config-validation error — blob.ConfigError — as a
-// workload.ConfigError carrying the underlying safe static message. The foreign
-// types are structurally unmatchable by workload.AsConfigError, so without the
-// helper they would be recorded as startup_error.
-func TestAsStartupConfigErrorConvertsForeignConfigErrors(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		foreign error
-		wantKey string
-	}{
-		{
-			name:    "blob config error",
-			foreign: &blob.ConfigError{Message: "blob: " + blob.EnvRegion + " is required"},
-			wantKey: blob.EnvRegion,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			converted := asStartupConfigError(test.foreign)
-			configErr, ok := workload.AsConfigError(converted)
-			if !ok {
-				t.Fatalf("asStartupConfigError(%T) yielded %T; want a workload.ConfigError", test.foreign, converted)
-			}
-			if configErr.Message != test.foreign.Error() {
-				t.Fatalf("converted message = %q; want the underlying safe message %q", configErr.Message, test.foreign.Error())
-			}
-			if !strings.Contains(configErr.Message, test.wantKey) {
-				t.Fatalf("converted message %q does not name %q", configErr.Message, test.wantKey)
-			}
-		})
-	}
-}
-
-// TestAsStartupConfigErrorPassesThroughExistingConfigError proves the helper
-// preserves an already-typed workload.ConfigError rather than double-wrapping it.
-func TestAsStartupConfigErrorPassesThroughExistingConfigError(t *testing.T) {
-	original := workload.NewConfigError("ENGINE_VAULT_KEY must be 64 hex characters")
-	converted := asStartupConfigError(original)
-	configErr, ok := workload.AsConfigError(converted)
-	if !ok {
-		t.Fatalf("asStartupConfigError dropped the ConfigError classification: %T", converted)
-	}
-	if configErr.Message != original.Message {
-		t.Fatalf("converted message = %q; want %q", configErr.Message, original.Message)
-	}
-}
-
-// TestAsStartupConfigErrorReturnsNilForNil keeps the helper safe to apply at a
-// validation return without changing the nil-success path.
-func TestAsStartupConfigErrorReturnsNilForNil(t *testing.T) {
-	if err := asStartupConfigError(nil); err != nil {
-		t.Fatalf("asStartupConfigError(nil) = %v; want nil", err)
-	}
-}
 
 // TestValidateVaultKeyRejectsNonHexKeyWithoutLeak (encryptor no-leak lock)
 // proves a 64-character-but-non-hex ENGINE_VAULT_KEY is rejected up front by

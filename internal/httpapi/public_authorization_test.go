@@ -24,8 +24,8 @@ import (
 
 func TestPublicOperationRouteCoverage(t *testing.T) {
 	routers := map[string]http.Handler{
-		"api stubs": httpapi.NewRouter(nil, ""),
-		"api configured": httpapi.NewRouter(httpapi.NewSessionHandler(nil), "",
+		"api without optional handlers": httpapi.NewRouter(nil),
+		"api configured": httpapi.NewRouter(httpapi.NewSessionHandler(nil),
 			httpapi.WithAgentHandler(httpapi.NewAgentHandler(nil)),
 			httpapi.WithVaultHandler(httpapi.NewVaultHandler(nil)),
 			httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(nil)),
@@ -74,7 +74,7 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 	admission := authtest.New()
 	facts := &sessionEventHTTPFacts{}
 	service := &recordingSessionEventHTTPService{}
-	router := httpapi.NewRouter(httpapi.NewSessionHandler(facts), "",
+	router := httpapi.NewRouter(httpapi.NewSessionHandler(facts),
 		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)),
 		httpapi.WithAdmission(admission))
 	full := identityAdmissionFixture(auth.IdentityHuman)
@@ -282,14 +282,11 @@ func (e sessionGateEvents) ListThreadEvents(_ context.Context, ws workspace.ID, 
 
 func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 	owner := &sessionGateOwner{}
-	authenticator := httpapi.WithAuthenticator(auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_gate"), nil
-	}))
+	authenticator := admitTestKey(workspace.DefaultID, "ak_session_gate")
 	events := sessionGateEvents{owner: owner}
-	router := httpapi.NewRouter(httpapi.NewSessionHandler(owner), "", authenticator,
+	router := httpapi.NewRouter(httpapi.NewSessionHandler(owner), authenticator,
 		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(events)),
 		httpapi.WithSessionEventListHandler(eventstream.NewListHandler(events)))
-	stubEvents := httpapi.NewRouter(httpapi.NewSessionHandler(owner), "", authenticator)
 	const (
 		sessionPath = "/v1/sessions/sesn_gate"
 		threadPath  = sessionPath + "/threads/thread_gate"
@@ -313,7 +310,6 @@ func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 		{"archive", http.MethodPost, sessionPath + "/archive", "", router, call("LookupSession", sessionOnly...), call("Archive", sessionOnly...), http.StatusOK},
 		{"delete", http.MethodDelete, sessionPath, "", router, call("LookupSessionDeletion", sessionOnly...), call("Delete", sessionOnly...), http.StatusOK},
 		{"append events", http.MethodPost, sessionPath + "/events", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`, router, call("LookupSession", sessionOnly...), call("AppendClientEvents", sessionOnly...), http.StatusOK},
-		{"append events stub", http.MethodPost, sessionPath + "/events", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`, stubEvents, "", "", http.StatusNotImplemented},
 		{"list events", http.MethodGet, sessionPath + "/events", "", router, "", call("ListSessionEvents", sessionOnly...), http.StatusOK},
 		{"list threads", http.MethodGet, sessionPath + "/threads", "", router, "", call("ListThreads", sessionOnly...), http.StatusOK},
 		{"retrieve thread", http.MethodGet, threadPath, "", router, "", call("GetThread", threadIDs...), http.StatusOK},

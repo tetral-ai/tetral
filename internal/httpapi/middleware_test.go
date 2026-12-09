@@ -18,21 +18,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 // newTestLogger captures the records the API service's writer writes.
 func newTestLogger(t *testing.T, buffer *bytes.Buffer) *slog.Logger {
 	return workloadtest.Logger(t, buffer, "entry", "../../services/entry/observability/observability.json")
-}
-
-func testAuthenticator(apiKey string) auth.Authenticator {
-	return auth.AuthenticatorFunc(func(_ context.Context, rawKey string) (auth.Principal, error) {
-		if rawKey != apiKey {
-			return auth.Principal{}, &auth.AuthenticationError{Message: "invalid api key"}
-		}
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID, Type: "workspace", Name: "Default"}, "ak_test"), nil
-	})
 }
 
 func TestRequestIDMiddlewareInjectsUniquePrefixedIDs(t *testing.T) {
@@ -300,97 +290,40 @@ func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
 	}
 }
 
-// Backend records keep the service's own req_ request.id and add the verified
-// principal's signed request_id as edge.request.id, so they join the Auth Check
-// record of the same edge request. A forged X-Request-Id header is never logged.
+func TestAdmissionRecordsFailuresWithoutSecretMaterial(t *testing.T) {
+	const secret = "tetral_sk_admissionsentinel000000000000000000000000000" //nolint:gosec // G101: synthetic key that must reach no record or answer.
+	for _, test := range []struct {
+		name, header, value, record, code string
+		admission                         auth.Admitter
+		status                            int
+	}{
+		{"malformed credential", "Authorization", "Basic " + secret, "auth.admission.invalid", "auth_admission_invalid", &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(nil, nil)}, http.StatusUnauthorized},
+		{"no resolver", "X-Api-Key", secret, "auth.admission.unavailable", "auth_store_unavailable", &auth.RequestAuthenticator{}, http.StatusInternalServerError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var buffer bytes.Buffer
+			router := NewRouter(nil, WithAdmission(test.admission), WithLogger(newTestLogger(t, &buffer)))
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodDelete, "/v1/sessions/"+secret, nil)
+			request.Header.Set(test.header, test.value)
+			router.ServeHTTP(recorder, request)
 
-func TestAuthMiddlewareLogsFailuresWithoutSecretMaterial(t *testing.T) {
-	rawToken := "tetral_sk_testrawtokenmaterial0000000000000000000000000" //nolint:gosec // G101: synthetic test key used to prove URL/header redaction.
-	var buffer bytes.Buffer
-	logger := newTestLogger(t, &buffer)
-	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	handler := RequestIDMiddleware(authMiddleware(testAuthenticator("secret-key-value"), logger)(inner))
-
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodDelete, "/v1/api_keys/"+rawToken, nil)
-	request.Header.Set("x-api-key", "attacker-guess-123")
-	handler.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d; want 401 body=%s", recorder.Code, recorder.Body.String())
-	}
-	line := buffer.String()
-	for _, forbidden := range []string{rawToken, "secret-key-value", "attacker-guess-123"} {
-		if strings.Contains(line, forbidden) || strings.Contains(recorder.Body.String(), forbidden) {
-			t.Fatalf("auth failure leaked %q; log=%s body=%s", forbidden, line, recorder.Body.String())
-		}
-	}
-	fields := decodeHTTPLogLine(t, line)
-	if fields["msg"] != "http.auth" || fields["auth.result"] != "failure" || fields["url.path"] != nil {
-		t.Fatalf("auth log fields = %#v", fields)
-	}
-	if fields["operation"] != "http.auth" ||
-		fields["event.kind"] != "auth_failure" ||
-		fields["component"] != "http-api" ||
-		fields["error.class"] != "authentication_error" ||
-		fields["error.code"] != "authentication_error" ||
-		fields["error.message_safe"] != "authentication failed" ||
-		fields["error.message"] != "invalid api key" {
-		t.Fatalf("auth failure log missing shared contract fields: %#v", fields)
-	}
-}
-
-func TestAuthMiddlewareSuppressesSuccessLogsByDefault(t *testing.T) {
-	var buffer bytes.Buffer
-	logger := newTestLogger(t, &buffer)
-	handler := RequestIDMiddleware(authMiddleware(testAuthenticator("secret-key-value"), logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})))
-
-	request := httptest.NewRequest(http.MethodGet, "/v1/sessions", nil)
-	request.Header.Set("x-api-key", "secret-key-value")
-	handler.ServeHTTP(httptest.NewRecorder(), request)
-
-	if buffer.String() != "" {
-		t.Fatalf("auth success logged by default: %s", buffer.String())
-	}
-}
-
-func TestAuthMiddlewareInternalAuthenticatorErrorReturnsSafeAPIErrorAndLog(t *testing.T) {
-	var buffer bytes.Buffer
-	logger := newTestLogger(t, &buffer)
-	authenticator := auth.AuthenticatorFunc(func(_ context.Context, _ string) (auth.Principal, error) {
-		return auth.Principal{}, errors.New("database timeout")
-	})
-	handler := RequestIDMiddleware(authMiddleware(authenticator, logger)(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		t.Fatal("handler must not be called when authenticator returns an internal error")
-	})))
-
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/sessions", nil)
-	request.Header.Set("x-api-key", "secret-key-value")
-	handler.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d; want 500 body=%s", recorder.Code, recorder.Body.String())
-	}
-	if strings.Contains(buffer.String(), "secret-key-value") || strings.Contains(recorder.Body.String(), "secret-key-value") || strings.Contains(recorder.Body.String(), "database timeout") {
-		t.Fatalf("auth error leaked the key or answered the backend's error; log=%s body=%s", buffer.String(), recorder.Body.String())
-	}
-	fields := decodeHTTPLogLine(t, buffer.String())
-	if fields["auth.result"] != "error" ||
-		fields["event.kind"] != "auth_error" ||
-		fields["component"] != "http-api" ||
-		fields["error.class"] != "auth_error" ||
-		fields["error.code"] != "authentication_backend_error" ||
-		fields["error.message_safe"] != "authentication backend error" ||
-		fields["error.message"] != "database timeout" {
-		t.Fatalf("auth error log fields = %#v", fields)
-	}
-	if _, ok := fields["error.type"]; ok {
-		t.Fatalf("auth error log still emitted legacy error.type: %#v", fields)
+			if recorder.Code != test.status {
+				t.Fatalf("status = %d; want %d body=%s", recorder.Code, test.status, recorder.Body.String())
+			}
+			if strings.Contains(buffer.String(), "admissionsentinel") || strings.Contains(recorder.Body.String(), "admissionsentinel") {
+				t.Fatalf("admission leaked the credential; log=%s body=%s", buffer.String(), recorder.Body.String())
+			}
+			for _, fields := range decodeHTTPLogLines(t, buffer.String()) {
+				if fields["msg"] == test.record {
+					if fields["auth.stage"] != "admission" || fields["error.code"] != test.code {
+						t.Fatalf("admission record = %#v; want stage admission and code %s", fields, test.code)
+					}
+					return
+				}
+			}
+			t.Fatalf("records = %s; want one %s", buffer.String(), test.record)
+		})
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/runtimeapistore"
@@ -29,7 +29,7 @@ func TestResolveAttachmentAnswersAPDFWithItsStoredPagesAndRefusesAPDFRowWhosePag
 	runtimefixture.AcceptingProcess(ctx, t, client, runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: "process-1"}, 3)
 	sessionfixture.SeedRuntimeAPISession(t, admin, "default", session, thread)
 	binding := runtimefixture.Bind(ctx, t, client, "default", session)
-	blobs := blob.NewFakeBlobStore()
+	blobs := blobtest.NewFakeBlobStore()
 	store := runtimeapistore.NewPostgreSQLStore(client)
 	store.AttachmentBlobStore = blobs
 

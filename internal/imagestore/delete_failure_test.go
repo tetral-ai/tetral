@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
+	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -48,7 +49,7 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 					var store blob.BlobStore
 					var retry atomic.Bool
 					var calls atomic.Int32
-					fake := &retryDeleteStore{BlobStore: blob.NewFakeBlobStore(), missing: missing, fail: true}
+					fake := &retryDeleteStore{BlobStore: blobtest.NewFakeBlobStore(), missing: missing, fail: true}
 					if mode == "returned error" {
 						store = fake
 					} else {

@@ -1,0 +1,351 @@
+package httpapi_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/agent"
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/httpapi"
+	sessionpkg "github.com/tetral-ai/tetral/internal/session"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+	"github.com/tetral-ai/tetral/internal/vault"
+	"github.com/tetral-ai/tetral/internal/workspace"
+)
+
+func newPublicRequestEnv(t *testing.T) *sessionIntegrationEnv {
+	t.Helper()
+	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
+		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
+	}
+	runtimeDB, adminDB := storagetest.NewPostgreSQLDBWithAdmin(t)
+	env := newSessionIntegrationEnvOn(t, runtimeDB, adminDB)
+	client := dbconnect.NewClientForTesting(runtimeDB)
+	env.router = newRouter(t, httpapi.NewSessionHandler(env.service), admitTestKey(workspace.DefaultID, "ak_public_requests"),
+		httpapi.WithAgentHandler(httpapi.NewAgentHandler(agent.NewService(agent.NewPostgreSQLAgentStore(client)))),
+		httpapi.WithVaultHandler(httpapi.NewVaultHandler(env.vaults)),
+		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(sessionevent.NewService(sessionevent.NewPostgreSQLStore(client)))))
+	return env
+}
+
+func TestPublicRequestsOutsideTheContractAreRefusedWithoutEffects(t *testing.T) {
+	t.Parallel()
+	env := newPublicRequestEnv(t)
+	session := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"kept","metadata":{"kept":"yes"}}`)
+	var threads struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads?beta=true", ""), &threads)
+	if len(threads.Data) != 1 {
+		t.Fatalf("threads = %+v; want the primary thread", threads)
+	}
+	archivedVault, err := env.vaults.CreateVault(t.Context(), workspace.DefaultID, vault.CreateVaultRequest{DisplayName: "archived"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.vaults.ArchiveVault(t.Context(), workspace.DefaultID, archivedVault.ID); err != nil {
+		t.Fatal(err)
+	}
+	s := "/v1/sessions/" + session.ID
+	thread := s + "/threads/" + threads.Data[0].ID
+	events := s + "/events?beta=true"
+	user := func(content string) string {
+		return `{"events":[{"type":"user.message","content":` + content + `}]}`
+	}
+	interrupts := make([]string, sessionevent.MaxEventsPerRequest+1)
+	for i := range interrupts {
+		interrupts[i] = `{"type":"user.interrupt"}`
+	}
+	manyPairs := make([]string, 17)
+	for i := range manyPairs {
+		manyPairs[i] = fmt.Sprintf(`"key%d":"v"`, i)
+	}
+	longKey := strings.Repeat("k", 65)
+	oversized := strings.Repeat("x", (1<<20)+1)
+	const invalid = "invalid_request_error"
+	rows := []struct {
+		name, method, path, body string
+		header                   []string
+		status                   int
+		kind, message            string
+	}{
+		{"create without beta", http.MethodPost, "/v1/sessions", `{}`, nil, 400, invalid, "beta must be true"},
+		{"list without beta", http.MethodGet, "/v1/sessions", "", nil, 400, invalid, ""},
+		{"retrieve without beta", http.MethodGet, s, "", nil, 400, invalid, "beta must be true"},
+		{"update without beta", http.MethodPost, s, `{}`, nil, 400, invalid, "beta must be true"},
+		{"archive without beta", http.MethodPost, s + "/archive", "", nil, 400, invalid, "beta must be true"},
+		{"delete without beta", http.MethodDelete, s, "", nil, 400, invalid, "beta must be true"},
+		{"thread list without beta", http.MethodGet, s + "/threads", "", nil, 400, invalid, ""},
+		{"thread retrieve without beta", http.MethodGet, thread, "", nil, 400, invalid, "beta must be true"},
+		{"thread archive without beta", http.MethodPost, thread + "/archive", "", nil, 400, invalid, "beta must be true"},
+		{"session beta false", http.MethodGet, s + "?beta=false", "", nil, 400, invalid, "beta must be true"},
+		{"session beta twice", http.MethodGet, s + "?beta=true&beta=true", "", nil, 400, invalid, ""},
+		{"session unknown query", http.MethodGet, s + "?beta=true&unknown=1", "", nil, 400, invalid, ""},
+		{"list after_id", http.MethodGet, "/v1/sessions?beta=true&after_id=sesn_old", "", nil, 400, invalid, ""},
+		{"list before_id", http.MethodGet, "/v1/sessions?beta=true&before_id=sesn_old", "", nil, 400, invalid, ""},
+		{"list statuses without brackets", http.MethodGet, "/v1/sessions?beta=true&statuses=idle", "", nil, 400, invalid, ""},
+		{"list unknown status", http.MethodGet, "/v1/sessions?beta=true&statuses%5B%5D=unknown", "", nil, 400, invalid, "statuses[] contains an invalid status"},
+		{"list cursor", http.MethodGet, "/v1/sessions?beta=true&cursor=sesn_old", "", nil, 400, invalid, ""},
+		{"list order", http.MethodGet, "/v1/sessions?beta=true&order=sideways", "", nil, 400, invalid, "order must be asc or desc"},
+		{"list include_archived", http.MethodGet, "/v1/sessions?beta=true&include_archived=1", "", nil, 400, invalid, "include_archived must be true or false"},
+		{"list agent_version alone", http.MethodGet, "/v1/sessions?beta=true&agent_version=1", "", nil, 400, invalid, "agent_version requires agent_id"},
+		{"list agent_version range", http.MethodGet, "/v1/sessions?beta=true&agent_id=agent_http_session&agent_version=2147483648", "", nil, 400, invalid, "agent_version must be an integer from 1 to 2147483647"},
+		{"list empty limit", http.MethodGet, "/v1/sessions?beta=true&limit=", "", nil, 400, invalid, ""},
+		{"list word limit", http.MethodGet, "/v1/sessions?beta=true&limit=abc", "", nil, 400, invalid, "limit must be a positive integer"},
+		{"list zero limit", http.MethodGet, "/v1/sessions?beta=true&limit=0", "", nil, 400, invalid, ""},
+		{"list broken escape", http.MethodGet, "/v1/sessions?beta=true&limit=%zz", "", nil, 400, invalid, "invalid query string"},
+		{"list semicolon", http.MethodGet, "/v1/sessions?beta=true&limit=1;page=abc", "", nil, 400, invalid, ""},
+		{"thread list zero limit", http.MethodGet, s + "/threads?beta=true&limit=0", "", nil, 400, invalid, ""},
+		{"thread list unknown query", http.MethodGet, s + "/threads?beta=true&unknown=1", "", nil, 400, invalid, ""},
+		{"thread retrieve of an unknown thread", http.MethodGet, s + "/threads/sthr_missing?beta=true", "", nil, 404, "not_found_error", ""},
+		{"create oversized", http.MethodPost, "/v1/sessions?beta=true", oversized, nil, 413, "request_too_large", ""},
+		{"create metadata null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"metadata":null}`, nil, 400, invalid, "metadata must be an object"},
+		{"create metadata value null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"metadata":{"k":null}}`, nil, 400, invalid, "metadata values must be strings"},
+		{"create metadata value number", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"metadata":{"k":1}}`, nil, 400, invalid, "metadata values must be strings"},
+		{"create metadata too many", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"metadata":{` + strings.Join(manyPairs, ",") + `}}`, nil, 400, invalid, "metadata has too many entries"},
+		{"create metadata key too long", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"metadata":{"` + longKey + `":"v"}}`, nil, 400, invalid, "metadata key is invalid"},
+		{"create metadata value too long", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"metadata":{"k":"` + strings.Repeat("v", 513) + `"}}`, nil, 400, invalid, "metadata value is invalid"},
+		{"create agent version null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"id":"agent_http_session","version":null},"vault_ids":[]}`, nil, 400, invalid, "agent.version must be an integer from 1 to 2147483647"},
+		{"create agent version string", http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"id":"agent_http_session","version":"2"},"vault_ids":[]}`, nil, 400, invalid, "agent.version must be an integer from 1 to 2147483647"},
+		{"create agent version beyond integer", http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"id":"agent_http_session","version":2147483648},"vault_ids":[]}`, nil, 400, invalid, "agent.version must be an integer from 1 to 2147483647"},
+		{"create agent type null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":null,"id":"agent_http_session"},"vault_ids":[]}`, nil, 400, invalid, ""},
+		{"create title with U+0000", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"title":"a\u0000b"}`, nil, 400, invalid, "request body must not contain U+0000"},
+		{"create vault_ids missing", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session"}`, nil, 400, invalid, "vault_ids is required"},
+		{"create vault_ids null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":null}`, nil, 400, invalid, ""},
+		{"create vault_ids string", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":"vlt_test"}`, nil, 400, invalid, "vault_ids must be an array"},
+		{"create vault id number", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[42]}`, nil, 400, invalid, "vault_ids must be an array of strings"},
+		{"create vault id null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[null]}`, nil, 400, invalid, "vault_ids must be an array of strings"},
+		{"create providers null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":null}`, nil, 400, invalid, "providers must be an object"},
+		{"create providers array", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":[]}`, nil, 400, invalid, "providers must be an object"},
+		{"create selector null", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":{"anthropic":null}}`, nil, 400, invalid, "providers.anthropic must be an object"},
+		{"create selector array", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":{"anthropic":[]}}`, nil, 400, invalid, "providers.anthropic must be an object"},
+		{"create selector empty", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":{"anthropic":{}}}`, nil, 400, invalid, "providers.anthropic"},
+		{"create selector without credential", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":{"anthropic":{"credential":"cred_provider"}}}`, nil, 400, invalid, "providers.anthropic.credential_id is required"},
+		{"create selector empty credential", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":{"anthropic":{"credential_id":""}}}`, nil, 400, invalid, "providers.anthropic.credential_id is required"},
+		{"create selector extra field", http.MethodPost, "/v1/sessions?beta=true", `{"agent":"agent_http_session","vault_ids":[],"providers":{"anthropic":{"credential_id":"cred_provider","extra":"x"}}}`, nil, 400, invalid, "providers.anthropic must contain only credential_id"},
+		{"update oversized", http.MethodPost, s + "?beta=true", oversized, nil, 413, "request_too_large", ""},
+		{"update status", http.MethodPost, s + "?beta=true", `{"status":"idle"}`, nil, 400, invalid, "field is immutable"},
+		{"update provider selector", http.MethodPost, s + "?beta=true", `{"providers":{"anthropic":{"credential_id":"cred_provider"}}}`, nil, 400, invalid, "field is immutable"},
+		{"update empty providers", http.MethodPost, s + "?beta=true", `{"providers":{}}`, nil, 400, invalid, "field is immutable"},
+		{"update top-level approval mode", http.MethodPost, s + "?beta=true", `{"approval_mode":"full_access"}`, nil, 400, invalid, ""},
+		{"update agent approval mode", http.MethodPost, s + "?beta=true", `{"agent":{"approval_mode":"full_access"}}`, nil, 400, invalid, "agent.approval_mode is immutable"},
+		{"update agent approval mode null", http.MethodPost, s + "?beta=true", `{"agent":{"approval_mode":null}}`, nil, 400, invalid, ""},
+		{"update agent null", http.MethodPost, s + "?beta=true", `{"agent":null}`, nil, 400, invalid, "agent must be an object"},
+		{"update agent array", http.MethodPost, s + "?beta=true", `{"agent":[]}`, nil, 400, invalid, "agent must be an object"},
+		{"update agent tools null", http.MethodPost, s + "?beta=true", `{"agent":{"tools":null}}`, nil, 400, invalid, "agent.tools must be an array"},
+		{"update agent tools object", http.MethodPost, s + "?beta=true", `{"agent":{"tools":{}}}`, nil, 400, invalid, "agent.tools must be an array"},
+		{"update agent servers null", http.MethodPost, s + "?beta=true", `{"agent":{"mcp_servers":null}}`, nil, 400, invalid, "agent.mcp_servers must be an array"},
+		{"update agent model", http.MethodPost, s + "?beta=true", `{"agent":{"model":"anthropic/claude-opus-5-5"}}`, nil, 400, invalid, "agent.model is immutable"},
+		{"update metadata array", http.MethodPost, s + "?beta=true", `{"metadata":[]}`, nil, 400, invalid, "metadata must be an object"},
+		{"update metadata key too long", http.MethodPost, s + "?beta=true", `{"metadata":{"` + longKey + `":"v"}}`, nil, 400, invalid, "metadata key is invalid"},
+		{"archive with a body", http.MethodPost, s + "/archive?beta=true", `{}`, nil, 400, invalid, "request body must be empty"},
+		{"archive oversized", http.MethodPost, s + "/archive?beta=true", oversized, nil, 413, "request_too_large", ""},
+		{"delete with a body", http.MethodDelete, s + "?beta=true", `{}`, nil, 400, invalid, "request body must be empty"},
+		{"thread archive with a body", http.MethodPost, thread + "/archive?beta=true", `{}`, nil, 400, invalid, "request body must be empty"},
+		{"thread archive of an unknown thread", http.MethodPost, s + "/threads/sthr_missing/archive?beta=true", "", nil, 404, "not_found_error", ""},
+		{"events malformed", http.MethodPost, events, `{"events":[`, nil, 400, invalid, ""},
+		{"events trailing value", http.MethodPost, events, `{"events":[{"type":"user.interrupt"}]} {}`, nil, 400, invalid, ""},
+		{"events not an object", http.MethodPost, events, `[]`, nil, 400, invalid, ""},
+		{"events unknown envelope field", http.MethodPost, events, `{"events":[{"type":"user.interrupt"}],"workspace_id":"default"}`, nil, 400, invalid, ""},
+		{"events missing", http.MethodPost, events, `{}`, nil, 400, invalid, ""},
+		{"events empty", http.MethodPost, events, `{"events":[]}`, nil, 400, invalid, ""},
+		{"events too many", http.MethodPost, events, `{"events":[` + strings.Join(interrupts, ",") + `]}`, nil, 400, invalid, ""},
+		{"event unknown field", http.MethodPost, events, `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}],"scheduler":{"dirty":true}}]}`, nil, 400, invalid, ""},
+		{"event without type", http.MethodPost, events, `{"events":[{"content":[{"type":"text","text":"hello"}]}]}`, nil, 400, invalid, ""},
+		{"event removed cancel type", http.MethodPost, events, `{"events":[{"type":"user.cancel"}]}`, nil, 400, invalid, ""},
+		{"event custom tool result", http.MethodPost, events, `{"events":[{"type":"user.custom_tool_result","custom_tool_use_id":"sevt_custom","content":[]}]}`, nil, 400, invalid, "custom tools are not supported in this stage"},
+		{"event tool result", http.MethodPost, events, `{"events":[{"type":"user.tool_result","tool_use_id":"sevt_tool","content":[]}]}`, nil, 400, invalid, ""},
+		{"event define outcome", http.MethodPost, events, `{"events":[{"type":"user.define_outcome","outcome":"done"}]}`, nil, 400, invalid, ""},
+		{"event system message", http.MethodPost, events, `{"events":[{"type":"system.message","content":[{"type":"text","text":"internal"}]}]}`, nil, 400, invalid, ""},
+		{"confirmation without tool use", http.MethodPost, events, `{"events":[{"type":"user.tool_confirmation","result":"allow"}]}`, nil, 400, invalid, ""},
+		{"confirmation unknown result", http.MethodPost, events, `{"events":[{"type":"user.tool_confirmation","tool_use_id":"sevt_tool","result":"maybe"}]}`, nil, 400, invalid, ""},
+		{"confirmation allow with deny message", http.MethodPost, events, `{"events":[{"type":"user.tool_confirmation","tool_use_id":"sevt_tool","result":"allow","deny_message":"no"}]}`, nil, 400, invalid, ""},
+		{"confirmation of no pending approval", http.MethodPost, events, `{"events":[{"type":"user.tool_confirmation","tool_use_id":"sevt_tool","result":"allow"}]}`, nil, 409, invalid, "pending approval not found"},
+		{"mock run", http.MethodPost, events, `{"type":"mock_run","input":{}}`, nil, 400, invalid, ""},
+		{"message without content", http.MethodPost, events, `{"events":[{"type":"user.message"}]}`, nil, 400, invalid, ""},
+		{"message empty content", http.MethodPost, events, user(`[]`), nil, 400, invalid, ""},
+		{"message content string", http.MethodPost, events, user(`"hello"`), nil, 400, invalid, ""},
+		{"message text missing", http.MethodPost, events, user(`[{"type":"text"}]`), nil, 400, invalid, ""},
+		{"message text number", http.MethodPost, events, user(`[{"type":"text","text":123}]`), nil, 400, invalid, ""},
+		{"message text with U+0000", http.MethodPost, events, user(`[{"type":"text","text":"a\u0000b"}]`), nil, 400, invalid, "request body must not contain U+0000"},
+		{"message block unknown field", http.MethodPost, events, user(`[{"type":"text","text":"hello","file_id":"file_abc"}]`), nil, 400, invalid, ""},
+		{"interrupt blank thread", http.MethodPost, events, `{"events":[{"type":"user.interrupt","session_thread_id":"  "}]}`, nil, 400, invalid, ""},
+		{"interrupt extra field", http.MethodPost, events, `{"events":[{"type":"user.interrupt","reason":"stop"}]}`, nil, 400, invalid, ""},
+		{"interrupt with content", http.MethodPost, events, `{"events":[{"type":"user.interrupt","content":[{"type":"text","text":"stop"}]}]}`, nil, 400, invalid, ""},
+		{"interrupt of an unknown thread", http.MethodPost, events, `{"events":[{"type":"user.interrupt","session_thread_id":"sthr_missing"}]}`, nil, 404, "not_found_error", "session thread not found"},
+		{"events raw bytes", http.MethodPost, events, strings.Repeat("x", 32), nil, 400, invalid, ""},
+		{"events multipart", http.MethodPost, events, "--boundary\r\ncontent\r\n", []string{"Content-Type", "multipart/form-data; boundary=boundary"}, 400, invalid, "session events endpoint accepts JSON only"},
+		{"events oversized", http.MethodPost, events, user(`[{"type":"text","text":"` + strings.Repeat("x", httpapi.SessionEventBodyByteCap) + `"}]`), nil, 413, "request_too_large", fmt.Sprintf("request body exceeds the limit of %d bytes", httpapi.SessionEventBodyByteCap)},
+		{"events blank idempotency key", http.MethodPost, events, `{"events":[{"type":"user.interrupt"}]}`, []string{"Idempotency-Key", " \t "}, 400, invalid, ""},
+		{"events long idempotency key", http.MethodPost, events, `{"events":[{"type":"user.interrupt"}]}`, []string{"Idempotency-Key", strings.Repeat("x", 256)}, 400, invalid, "Idempotency-Key header is too long"},
+		{"agent create without beta", http.MethodPost, "/v1/agents", `{"name":"refused","model":"anthropic/claude-opus-5-5"}`, nil, 400, invalid, "beta must be true"},
+		{"agent list without beta", http.MethodGet, "/v1/agents", "", nil, 400, invalid, ""},
+		{"agent retrieve without beta", http.MethodGet, "/v1/agents/agent_refused", "", nil, 400, invalid, ""},
+		{"agent update without beta", http.MethodPost, "/v1/agents/agent_refused", `{"version":1}`, nil, 400, invalid, "beta must be true"},
+		{"agent archive without beta", http.MethodPost, "/v1/agents/agent_refused/archive", "", nil, 400, invalid, "beta must be true"},
+		{"agent versions without beta", http.MethodGet, "/v1/agents/agent_refused/versions", "", nil, 400, invalid, ""},
+		{"agent beta false", http.MethodPost, "/v1/agents/agent_refused/archive?beta=false", "", nil, 400, invalid, "beta must be true"},
+		{"agent beta twice", http.MethodPost, "/v1/agents/agent_refused/archive?beta=true&beta=true", "", nil, 400, invalid, ""},
+		{"agent unknown query", http.MethodPost, "/v1/agents/agent_refused/archive?beta=true&unknown=1", "", nil, 400, invalid, ""},
+		{"agents another method", http.MethodDelete, "/v1/agents?beta=true", "", nil, 405, "", ""},
+		{"token exchange another method", http.MethodGet, "/v1/oauth/token", "", nil, 405, "", ""},
+		{"vault create without beta", http.MethodPost, "/v1/vaults", `{}`, nil, 400, invalid, "beta must be true"},
+		{"vault list without beta", http.MethodGet, "/v1/vaults", "", nil, 400, invalid, ""},
+		{"vault retrieve without beta", http.MethodGet, "/v1/vaults/vlt_refused", "", nil, 400, invalid, "beta must be true"},
+		{"vault update without beta", http.MethodPost, "/v1/vaults/vlt_refused", `{}`, nil, 400, invalid, "beta must be true"},
+		{"vault archive without beta", http.MethodPost, "/v1/vaults/vlt_refused/archive", "", nil, 400, invalid, "beta must be true"},
+		{"vault delete without beta", http.MethodDelete, "/v1/vaults/vlt_refused", "", nil, 400, invalid, "beta must be true"},
+		{"credential create without beta", http.MethodPost, "/v1/vaults/vlt_refused/credentials", `{}`, nil, 400, invalid, "beta must be true"},
+		{"credential list without beta", http.MethodGet, "/v1/vaults/vlt_refused/credentials", "", nil, 400, invalid, ""},
+		{"credential retrieve without beta", http.MethodGet, "/v1/vaults/vlt_refused/credentials/cred_refused", "", nil, 400, invalid, "beta must be true"},
+		{"credential update without beta", http.MethodPost, "/v1/vaults/vlt_refused/credentials/cred_refused", `{}`, nil, 400, invalid, "beta must be true"},
+		{"credential archive without beta", http.MethodPost, "/v1/vaults/vlt_refused/credentials/cred_refused/archive", "", nil, 400, invalid, "beta must be true"},
+		{"credential validation without beta", http.MethodPost, "/v1/vaults/vlt_refused/credentials/cred_refused/mcp_oauth_validate", "", nil, 400, invalid, "beta must be true"},
+		{"credential delete without beta", http.MethodDelete, "/v1/vaults/vlt_refused/credentials/cred_refused", "", nil, 400, invalid, "beta must be true"},
+		{"credential in an unknown vault", http.MethodPost, "/v1/vaults/vlt_missing/credentials?beta=true", `{"display_name":"refused","auth":{"type":"provider_api_key","provider_id":"anthropic","access_mode":"user_api_key","token":"refused-token"}}`, nil, 404, "not_found_error", ""},
+		{"credential in an archived vault", http.MethodPost, "/v1/vaults/" + archivedVault.ID + "/credentials?beta=true", `{"display_name":"refused","auth":{"type":"provider_api_key","provider_id":"anthropic","access_mode":"user_api_key","token":"refused-token"}}`, nil, 400, invalid, "vault is archived"},
+		{"vault beta false", http.MethodPost, "/v1/vaults?beta=false", `{}`, nil, 400, invalid, "beta must be true"},
+		{"vault beta twice", http.MethodPost, "/v1/vaults?beta=true&beta=true", `{}`, nil, 400, invalid, ""},
+		{"vault unknown query", http.MethodPost, "/v1/vaults?beta=true&unknown=1", `{}`, nil, 400, invalid, ""},
+	}
+	tables := []string{"sessions", "session_threads", "session_events", "session_event_idempotency_keys", "session_runtime_inbox", "session_provider_auth", "agents", "agent_versions", "vaults", "credentials"}
+	before := tableContents(t, env.admin, tables...)
+	router := env.outside().router
+	for _, row := range rows {
+		request := httptest.NewRequest(row.method, row.path, strings.NewReader(row.body))
+		request.Header.Set("x-api-key", testAPIKey)
+		if row.body != "" {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		for i := 0; i+1 < len(row.header); i += 2 {
+			request.Header.Set(row.header[i], row.header[i+1])
+		}
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		var answer struct {
+			Type  string `json:"type"`
+			Error struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"error"`
+			RequestID string `json:"request_id"`
+		}
+		_ = json.Unmarshal(recorder.Body.Bytes(), &answer)
+		body := recorder.Body.String()
+		if len(body) > 300 {
+			body = body[:300]
+		}
+		switch {
+		case recorder.Code != row.status:
+			t.Errorf("%s: status %d; want %d body=%s", row.name, recorder.Code, row.status, body)
+		case row.kind != "" && (answer.Type != "error" || answer.Error.Type != row.kind || answer.RequestID == ""):
+			t.Errorf("%s: answer %s; want an error of type %s with a request ID", row.name, body, row.kind)
+		case !strings.Contains(answer.Error.Message, row.message):
+			t.Errorf("%s: message %q; want %q", row.name, answer.Error.Message, row.message)
+		}
+	}
+	if after := tableContents(t, env.admin, tables...); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a refused request changed stored rows:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestPublicSessionUpdatesApplyOnlyWhatChanges(t *testing.T) {
+	t.Parallel()
+	env := newPublicRequestEnv(t)
+	session := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"first","metadata":{"keep":"a","drop":"b"}}`)
+	path := "/v1/sessions/" + session.ID + "?beta=true"
+	type answer struct {
+		Title    *string           `json:"title"`
+		Metadata map[string]string `json:"metadata"`
+		Agent    struct {
+			Tools      []json.RawMessage `json:"tools"`
+			MCPServers []json.RawMessage `json:"mcp_servers"`
+		} `json:"agent"`
+	}
+	update := func(body string) answer {
+		var updated answer
+		decodeSessionIntegrationJSON(t, env.request(http.MethodPost, path, body), &updated)
+		return updated
+	}
+
+	updated := update(`{"metadata":{"drop":null}}`)
+	if !reflect.DeepEqual(updated.Metadata, map[string]string{"keep": "a"}) {
+		t.Fatalf("metadata after a key set to null = %v; want only keep", updated.Metadata)
+	}
+
+	var listed struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions?beta=true&statuses%5B%5D=running&statuses%5B%5D=idle", ""), &listed)
+	if len(listed.Data) != 1 || listed.Data[0].ID != session.ID {
+		t.Fatalf("sessions listed by status = %+v; want the idle session", listed.Data)
+	}
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions?beta=true&statuses%5B%5D=running", ""), &listed)
+	if len(listed.Data) != 0 {
+		t.Fatalf("running sessions = %+v; want none", listed.Data)
+	}
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions?beta=true&deployment_id=dep_other", ""), &listed)
+	if len(listed.Data) != 0 {
+		t.Fatalf("sessions of another deployment = %+v; want none", listed.Data)
+	}
+
+	first := loadSessionIntegrationUpdatedAt(t, env.admin, workspace.DefaultID, session.ID)
+	env.clock = env.clock.Add(time.Minute)
+	assertHTTPStatus(t, env.request(http.MethodPost, path, `{"title":"first","metadata":{"keep":"a","gone":null}}`), http.StatusOK)
+	if again := loadSessionIntegrationUpdatedAt(t, env.admin, workspace.DefaultID, session.ID); !again.Equal(first) {
+		t.Fatalf("an update that changes nothing moved updated_at from %s to %s", first, again)
+	}
+
+	updated = update(`{"title":null,"metadata":null}`)
+	if updated.Title != nil || len(updated.Metadata) != 0 {
+		t.Fatalf("after explicit nulls title = %v metadata = %v; want both cleared", updated.Title, updated.Metadata)
+	}
+	if again := loadSessionIntegrationUpdatedAt(t, env.admin, workspace.DefaultID, session.ID); !again.After(first) {
+		t.Fatalf("an update that clears fields left updated_at at %s", again)
+	}
+
+	updated = update(`{"agent":{"tools":[{"type":"mcp_toolset","mcp_server_name":"github","configs":[{"name":"github_search","enabled":true}]}],"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}}`)
+	if len(updated.Agent.Tools) != 1 || len(updated.Agent.MCPServers) != 1 {
+		t.Fatalf("agent after a tools and servers patch = %+v; want one of each", updated.Agent)
+	}
+
+	setHTTPSessionRuntimeStatus(t, env.admin, workspace.DefaultID, session.ID, sessionpkg.StatusRunning)
+	refused := env.request(http.MethodPost, path, `{"title":"while running"}`)
+	if refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "session must be idle for mutation") {
+		t.Fatalf("update of a running session = %d %s; want 409 session must be idle for mutation", refused.Code, refused.Body.String())
+	}
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, path, ""), &updated)
+	if updated.Title != nil {
+		t.Fatalf("title after the refused update = %q; want none", *updated.Title)
+	}
+}
+
+func tableContents(t *testing.T, db *sql.DB, tables ...string) map[string]string {
+	t.Helper()
+	contents := map[string]string{}
+	for _, table := range tables {
+		var count int
+		var digest string
+		if err := db.QueryRowContext(context.Background(),
+			`SELECT count(*), coalesce(md5(string_agg(r::text, '|' ORDER BY r::text)), '') FROM `+table+` r`,
+		).Scan(&count, &digest); err != nil {
+			t.Fatalf("read %s: %v", table, err)
+		}
+		contents[table] = fmt.Sprintf("%d %s", count, digest)
+	}
+	return contents
+}
