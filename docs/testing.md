@@ -40,7 +40,7 @@ process that the test kills for real.
 | `make lint` | `go vet` and golangci-lint over the root module, then `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace. | golangci-lint v2.11.4 |
 | `make test` | The tests that need no infrastructure, below. | cargo-nextest (`./scripts/install-cargo-nextest.sh`) |
 | `make vulncheck` | `govulncheck` over the root module. | network access |
-| `make integration-test` | `go test -race ./integration`: the whole-system tests and the connection tests, below. | a PostgreSQL, the programs of `make build`, Docker |
+| `make integration-test` | `go test -race ./integration`, the whole-system tests and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker |
 
 The Go version is the one `go.mod` names, the Bun version the one each Bun
 workspace's `packageManager` names, and each Rust toolchain the one its

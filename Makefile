@@ -40,4 +40,6 @@ run-agent-controller:
 	go run ./services/agent-controller/cmd/tetral-agent-controller
 
 integration-test:
-	go test -race ./integration
+	@record="$$(mktemp)" && trap 'rm -f "$$record"' EXIT && \
+		TETRAL_API_COVERAGE_FILE="$$record" go test -race -count=1 -timeout 40m ./integration && \
+		go run ./api/unreached "$$record"

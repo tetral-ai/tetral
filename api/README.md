@@ -53,9 +53,12 @@ A handler and the file change in the same pull request.
   file fails the test as Engine's defect; a request outside it as the test's.
 - When `TETRAL_API_COVERAGE_FILE` names a record file, the client appends
   what it checked. `Unreached` lists, for such a record, every operation
-  with no checked success answer, every declared error type checked on no
-  operation and every declared stream event checked on no stream. No command
-  of the repository collects the record of a whole run at present.
+  with no checked success answer, every stream with no event checked on it
+  (a stream's success answer alone does not count), every declared error
+  type checked on no operation and every declared stream event checked on
+  no stream. `make integration-test` is the gate: it runs `./integration`
+  with a new, empty record file and then `go run ./api/unreached <record>`,
+  which prints each line `Unreached` gives and fails when there is one.
   `unreachable.json` lists what no test can reach, each with its reason; an
   entry a test did check fails the gate too.
 
