@@ -2499,6 +2499,12 @@
         "managed_network": {
           "$ref": "#/$defs/ManagedNetworkCapability"
         },
+        "isolation": {
+          "enum": [
+            "sandboxed",
+            "container_permissive"
+          ]
+        },
         "limits": {
           "$ref": "#/$defs/TransportLimits"
         }
@@ -2533,6 +2539,27 @@
               "required": [
                 "managed_network"
               ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "isolation": {
+                "const": "container_permissive"
+              }
+            },
+            "required": [
+              "isolation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "network_modes": {
+                "const": [
+                  "direct"
+                ]
+              }
             }
           }
         }

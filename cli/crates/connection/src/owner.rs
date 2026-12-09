@@ -108,6 +108,7 @@ pub struct Config {
     pub instance_id: Id,
     pub credential: Credential,
     pub state_root: StateRoot,
+    pub memory_credentials: bool,
     pub ready: ReadyFields,
     pub started: Duration,
     pub sessions: Arc<dyn SessionFactory>,
@@ -428,6 +429,7 @@ struct Owner {
     credential: Credential,
     written: Option<Credential>,
     state_root: StateRoot,
+    memory_credentials: bool,
     ready: ReadyFields,
     started: Duration,
     times: Times,
@@ -486,6 +488,7 @@ impl Owner {
             activity: config.activity,
             mcp: config.mcp,
             state_root: config.state_root,
+            memory_credentials: config.memory_credentials,
             ready: config.ready,
             started: config.started,
             times,
@@ -1726,13 +1729,15 @@ impl Owner {
         let instance_id = self.instance_id.clone();
         let mailbox = self.mailbox.clone();
         let written = credential.clone();
+        let memory = self.memory_credentials;
         tokio::spawn(async move {
             let writing = written.clone();
-            let saved = tokio::task::spawn_blocking(move || {
-                credential::persist(&root, &server_url, &instance_id, &writing).is_ok()
-            })
-            .await
-            .unwrap_or(false);
+            let saved = memory
+                || tokio::task::spawn_blocking(move || {
+                    credential::persist(&root, &server_url, &instance_id, &writing).is_ok()
+                })
+                .await
+                .unwrap_or(false);
             if saved {
                 state::seams::barrier("renewal.persisted").await;
             }
@@ -2164,6 +2169,7 @@ mod tests {
                 .unwrap(),
             },
             state_root,
+            memory_credentials: false,
             started: Duration::ZERO,
             sessions: Arc::new(NoSessions),
             activity: Arc::new(protocol::ports::NoActivity),

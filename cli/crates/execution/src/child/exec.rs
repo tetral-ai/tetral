@@ -76,7 +76,9 @@ fn launch(
         return Some(directory_failure(error));
     }
     #[cfg(target_os = "linux")]
-    if rustix::process::setpgid(None, None).is_err() {
+    if rustix::process::getpgrp() != rustix::process::getpid()
+        && rustix::process::setpgid(None, None).is_err()
+    {
         return Some(not_started());
     }
     for descriptor in [status, start] {

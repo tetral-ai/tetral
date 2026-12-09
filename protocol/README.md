@@ -475,7 +475,12 @@ is acknowledged ([registration failure](#registration-failure)).
   3. The CLI writes the new credential to its credential file atomically, then
      resumes its stream with it: `resume=true`, the same
      `previous_connection_id` and the new `credential_id`. After `connected`
-     with `resumed: true`, every request uses the new credential.
+     with `resumed: true`, every request uses the new credential. A CLI that
+     holds its credential only in memory (Linux container mode with
+     memory-only credentials, see [Ready capability
+     declaration](#ready-capability-declaration)) writes nothing: it replaces
+     the credential in memory and resumes the same way, and a restart of that
+     CLI needs a new bootstrap from its Computer Controller.
   4. Engine commits at the first authenticated use of the pending credential:
      that resume or, after a CLI restart, a new connection. In the transaction
      that moves the lease it makes the new credential the connection's
@@ -711,8 +716,8 @@ for that Session, or another Session on this instance.
   cleanup and are not advertised erased or safe for reuse.
   It reports only once the binding admits nothing, binding
   access is removed and every managed descendant has exited: tool processes (on
-  macOS those of each task's process group) and directory probes included; a
-  sent signal is not enough. Meanwhile heartbeats and other bindings stay
+  macOS and in Linux container mode those of each task's process group) and
+  directory probes included; a sent signal is not enough. Meanwhile heartbeats and other bindings stay
   responsive.
 - A repeated close joins the pending cleanup or returns the saved `closed`
   result, `lost_changes` and `cleanup_failures` included; it never reports
@@ -1295,7 +1300,13 @@ Intentionally shared project directories are not Session-private;
   a new task. The CLI has no elevation request, no permission request message
   and no local approval state, and never merges partial grants.
 - Every call, however broad its grant, runs through the same restricted path. No
-  grant disables isolation.
+  grant disables isolation. The one exception is a CLI whose ready says
+  `isolation: "container_permissive"`: it runs tools without a sandbox of its
+  own, inside a container that its Computer Controller isolates, and refuses
+  with `unsupported_policy` every `sandbox_policy` that restricts anything:
+  any rule other than `read_write`, no `read_write` rule for `/`, or a
+  network mode other than `direct`. It never ignores a restriction it cannot
+  enforce.
 - The CLI rejects an execution, before any side effect, when `sandbox_policy` is
   missing or invalid, its `schema_version` is unsupported, or the machine cannot
   enforce it. When the platform isolation itself is unavailable, the rejection's
@@ -1614,6 +1625,15 @@ A task belongs to the connection and binding that admitted it.
   under the restrictions it inherited, and no report names it. The cleanup of a
   task's descendants and a close's wait for every managed descendant cover the
   group only.
+- Linux container mode (`isolation: "container_permissive"`) is a deliberate
+  exception of the same kind: with no sandbox of the CLI's own, a task's
+  managed descendants are the processes of its process group, and the CLI
+  manages and guarantees the cleanup of that group and its same-group
+  descendants at cancel, timeout, connection end, shutdown and, after a crash,
+  at the next start. On a persistent container `closed` certifies that the
+  group has ended. A command that calls `setsid()` leaves the group: in an
+  on-demand sandbox the Computer Controller destroying the container collects
+  it; on a persistent container it is the host container's responsibility.
 - A cancellation or termination signal does not confirm exit. While an old
   execution may still run, the CLI admits no replacement execution for that
   Session on that instance (`cleanup_pending` at preparation); other Sessions
@@ -1645,12 +1665,16 @@ A task belongs to the connection and binding that admitted it.
 | `controls` | Available controls among `stdin`, `cancel` |
 | `sandbox_policy_versions` | Enforceable `sandbox_policy` versions: `[1]` |
 | `network_modes` | Enforceable modes among `disabled`, `direct`, `managed` |
+| `isolation` | Optional: `sandboxed`, the meaning when absent, or `container_permissive`, which a Linux CLI in container mode says, with `network_modes` exactly `["direct"]` |
 | `managed_network` | Present exactly when `managed` is advertised: `{transports, listen}`, the enforceable subset of `tcp` and `udp`, and whether listening rules can be enforced. A proxy program's UDP support alone does not establish support through the isolated channel |
 | `limits` | The exact byte limits of [message sizes](#message-sizes-and-encoding), with the fixed field names and values of `tool-execution-v1.schema.json#/$defs/TransportLimits` |
 
 - The CLI advertises only what its startup checks establish. Advertising any
   tool requires `cancel`; advertising `exec_command` requires both `stdin` and
   `cancel`.
+- A `container_permissive` CLI enforces no `sandbox_policy`: Engine sends it
+  only the open policy, `/` `read_write` with the `direct` network, and any
+  other is refused with `unsupported_policy` ([permissions](#permissions-sandbox_policy)).
 - Engine dispatches only what the capability intersection supports, and sends no
   tool instruction to a CLI without `tool_execution`. A missing tool, policy
   version or network capability is never discovered only after execution. A

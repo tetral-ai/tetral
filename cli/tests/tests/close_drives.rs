@@ -252,6 +252,7 @@ impl Env {
                     tetral,
                     cua_driver: watch::channel(None).1,
                     drive_server_port: None,
+                    tracking: execution::process::Tracking::Sandbox,
                 }),
                 leftovers: Leftovers::none(),
                 drives,
@@ -959,7 +960,7 @@ async fn close_reports_root_owned_residuals_and_replays_the_same_loss_and_cleanu
     std::fs::write(&source, b"must remain for operator cleanup").unwrap();
     let session = env.root.join("sessions").join(SESSION);
     let parent = execution::store::task_parent(&env.root);
-    execution::store::ensure_task_parent(&parent).unwrap();
+    execution::store::ensure_task_parent(&parent, false).unwrap();
     let residuals = RootOwned(
         ["task_residual_a", "task_residual_b"]
             .map(|name| {

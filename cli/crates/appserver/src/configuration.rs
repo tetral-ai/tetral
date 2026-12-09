@@ -37,6 +37,8 @@ pub enum ConfigurationError {
     Rule { path: PathBuf, member: &'static str },
     #[error("config.toml and credentials.json name different values of {member}")]
     Mismatch { member: &'static str },
+    #[error("{} exists, but the credential is to live only in memory", path.display())]
+    DiskCredentials { path: PathBuf },
 }
 
 impl From<ConfigError> for ConfigurationError {
@@ -68,6 +70,39 @@ pub fn read(root: &StateRoot) -> Result<Configuration, ConfigurationError> {
     };
     ServerUrl::new(config.server_url.as_str()).map_err(|_| rule("server_url"))?;
     Id::new(config.instance_id.as_str()).map_err(|_| rule("instance_id"))?;
+    matching(&config, &credentials)?;
+    Ok(Configuration {
+        config,
+        credentials,
+    })
+}
+
+pub fn in_memory(
+    root: &StateRoot,
+    bootstrap: &Bootstrap,
+    app: &str,
+) -> Result<Configuration, ConfigurationError> {
+    for file in [paths::CREDENTIALS, paths::LEGACY_CREDENTIALS] {
+        let path = root.join(file);
+        if std::fs::symlink_metadata(&path).is_ok() {
+            return Err(ConfigurationError::DiskCredentials { path });
+        }
+    }
+    let config = config::read(root)?.unwrap_or_else(|| Config {
+        app: app.to_owned(),
+        server_url: bootstrap.server_url.as_str().to_owned(),
+        instance_id: bootstrap.instance_id.as_str().to_owned(),
+        drives_enabled: false,
+        computer_use: None,
+    });
+    matching(&config, bootstrap)?;
+    Ok(Configuration {
+        config,
+        credentials: bootstrap.clone(),
+    })
+}
+
+fn matching(config: &Config, credentials: &Bootstrap) -> Result<(), ConfigurationError> {
     if config.server_url != credentials.server_url.as_str() {
         return Err(ConfigurationError::Mismatch {
             member: "server_url",
@@ -78,8 +113,5 @@ pub fn read(root: &StateRoot) -> Result<Configuration, ConfigurationError> {
             member: "instance_id",
         });
     }
-    Ok(Configuration {
-        config,
-        credentials,
-    })
+    Ok(())
 }

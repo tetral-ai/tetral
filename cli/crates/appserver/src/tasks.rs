@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use execution::isolation::Isolation;
+use execution::isolation::{Isolation, Mode};
 use execution::limits::Visible;
 use execution::store::{LOG_HEAD_BYTES, TaskFiles};
 use execution::supervisor::{self, Bounds, Context, SupervisorMailbox, TaskListener, TaskSpec};
@@ -41,7 +41,11 @@ impl TaskStarter for Supervisors {
                 task.task_directory,
                 task.temporary_directory,
                 LOG_HEAD_BYTES,
-            ),
+            )
+            .handed_to(match self.isolation.mode() {
+                Mode::Container { run_as } => run_as,
+                Mode::Sandboxed => None,
+            }),
             traceparent: task.traceparent,
             received: task.received,
             record: task.record,

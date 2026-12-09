@@ -27,10 +27,14 @@ pub const TEST_TOOL_EXECUTION_VARIABLE: &str = "TETRAL_TEST_TOOL_EXECUTION";
 
 /// The capabilities, or a start error when a `test-seams` build is given a
 /// value that is not a `tool_execution` fragment.
-pub fn assemble(tetral: &Path, mounting: &Mounting) -> Result<Capabilities, StartError> {
+pub fn assemble(
+    tetral: &Path,
+    mounting: &Mounting,
+    container: bool,
+) -> Result<Capabilities, StartError> {
     let tool_execution = match test_tool_execution()? {
         Some(fragment) => fragment,
-        None => execution::capability::fragment(startup_checks(tetral)),
+        None => execution::capability::fragment(startup_checks(tetral, container)),
     };
     Ok(Capabilities {
         session_preparation: True,
@@ -48,12 +52,13 @@ const LOCAL_MCP: LocalMcpCapability = LocalMcpCapability {
 
 /// The startup checks of tool execution: the running `tetral`, which every
 /// tool's restricted child runs, and a shell for `exec_command`.
-fn startup_checks(tetral: &Path) -> StartupChecks {
+fn startup_checks(tetral: &Path, container: bool) -> StartupChecks {
     StartupChecks {
         restricted_child: executable(tetral),
         shell: ["/bin/bash", "/bin/sh"]
             .into_iter()
             .any(|shell| executable(Path::new(shell))),
+        container,
     }
 }
 
@@ -103,6 +108,7 @@ mod tests {
         let capabilities = assemble(
             Path::new("/nonexistent/tetral"),
             &Mounting::Unavailable("no FUSE".into()),
+            false,
         )
         .unwrap();
         let encoded = serde_json::to_value(&capabilities).unwrap();

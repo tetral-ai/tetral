@@ -54,6 +54,25 @@ which owns that task's process tree; the translation of a call's
   the launch-status descriptor 3, for exec the environment-data descriptor 4,
   and the read end of its start pipe at descriptor 5, whose write end the App
   Server keeps close-on-exec as `StartPipe` (`isolation/mod.rs`).
+- Linux container mode (`isolation::Mode::Container`, from `server run
+  --container`) runs no inner sandbox: the check admits a task only when its
+  policy restricts nothing (`TaskPermissions::is_open`: `/` read_write, no
+  rule of another access, the direct network) and refuses any other with
+  `unsupported_policy`, whatever `bwrap` the machine has; the launch starts
+  the task's child itself, with the same launcher environment, descriptors
+  and start pipe, as the leader of a new session and process group, and,
+  with a `RunAs`, as that user and group, with `PR_SET_NO_NEW_PRIVS` and the
+  parent-death signal set after the drop, which clears it. The child then
+  keeps its group (`child/exec.rs`). Such a task is tracked by its process
+  group (`process::Tracking::Group`): the launched process is its leader,
+  signals of the termination procedure go to the group, the shell's exit
+  begins the procedure for the group's other processes as on macOS, and the
+  task is gone once no process is in the group. A descendant that leaves
+  the group (`setsid`) is not one of its processes. Its record names the
+  group in `pid_namespace` and its user in `group_user`, which a sandboxed
+  record lacks. With a `RunAs` the task's temporary directory is handed to
+  that user and `T` has mode `0711` (`store`). The capability fragment then
+  says `container_permissive` with only `direct` (`capability`).
 - The check's `bwrap` lookup and the launch's profile and transform read
   the task's paths in the App Server, the drive mounts this process serves
   among them. They run on blocking threads, never on the runtime's workers,
@@ -276,7 +295,8 @@ which owns that task's process tree; the translation of a call's
   that report, while the task is being ended, the supervisor finds the
   task's first process and writes `execution/<task name>.json` with the
   boot ID, that process's ID and start time and the namespace's inode, on
-  macOS the group's ID, and reports it to the binding owner; on Linux it
+  macOS and in container mode the group's ID, and reports it to the binding
+  owner; on Linux it
   holds the namespace open until confirmation, so that no later namespace
   takes the inode, while on macOS no group takes the ID of one that still
   has members. At the report it writes the record before the start pipe's
@@ -294,9 +314,11 @@ which owns that task's process tree; the translation of a call's
   process of the namespace; the recorded inode is not read, since nothing
   holds the namespace open after its App Server and a later namespace can
   take the inode. On macOS no signal reaches the tasks when the App
-  Server dies. A record of this boot whose leader's ID now names a live
-  process with another start time, or whose group holds a process of
-  another user, names a reused group that is not the task's, and is
+  Server dies, and in container mode only the shell gets the parent-death
+  signal. For a group's record, on macOS or in container mode, one of this
+  boot whose leader's ID now names a live process with another start time,
+  or whose group holds a process of a user the task does not run as, names
+  a reused group that is not the task's, and is
   confirmed without a signal; otherwise the recorded group gets SIGKILL when
   the recorded process is alive or the group has members, and the record is
   confirmed once the group is empty. Until then its Session is `cleanup_pending`; its
@@ -343,8 +365,9 @@ which owns that task's process tree; the translation of a call's
 - `terminate.rs`: `Termination`, its `Steps` and `interrupt`.
 - `process/mod.rs`, `process/linux.rs`, `process/macos.rs`: a task's
   `Leader`, its PID namespace, held open (`hold_namespace`), or its process
-  group, whether either is empty, start times, the boot ID and the SIGKILL
-  of a recorded task (`kill_recorded`).
+  group, whether either is empty, start times, the boot ID, and `Tracking`,
+  which finds a task's processes either way and sends the SIGKILL of a
+  recorded task (`Tracking::kill_recorded`).
 - `cleanup.rs`: a task's `Record` and its path; `read`, `Check`, the records
   an earlier App Server left and their checks, and `Leftovers`, which
   Sessions they keep `cleanup_pending`.
@@ -353,7 +376,8 @@ which owns that task's process tree; the translation of a call's
 - `policy/validate.rs`: the validation steps, path normalization and the
   network rules' host, CIDR and address forms.
 - `policy/translate.rs`: `TranslationInputs` and the profile's entries.
-- `isolation/mod.rs`: `Isolation`, its `check` and `launch`, `Available`,
+- `isolation/mod.rs`: `Isolation`, its `Mode` and `RunAs`, its `check` and
+  `launch`, `Available`,
   `Command`, `Process`, `StartPipe`, `PASSED_DESCRIPTOR`, `START_DESCRIPTOR`,
   `LaunchError` and `trusted_programs`.
 - `isolation/linux.rs`: the choice of `bwrap` and its candidates, the walk

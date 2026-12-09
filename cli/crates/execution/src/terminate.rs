@@ -19,6 +19,8 @@ use std::time::Duration;
 
 use rustix::process::{Pid, Signal};
 
+use crate::process::Tracking;
+
 /// How long the task has between SIGTERM and SIGKILL.
 pub const GRACE: Duration = Duration::from_secs(2);
 
@@ -46,6 +48,7 @@ impl Default for Steps {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Termination {
     pid: u32,
+    tracking: Tracking,
     steps: Steps,
     killed: bool,
     due: Duration,
@@ -53,10 +56,11 @@ pub struct Termination {
 
 impl Termination {
     /// Sends SIGTERM to the task whose launched process is `pid`.
-    pub fn begin(pid: u32, steps: Steps) -> Termination {
-        signal_task(pid, Signal::TERM);
+    pub fn begin(pid: u32, tracking: Tracking, steps: Steps) -> Termination {
+        signal_task(pid, tracking, Signal::TERM);
         Termination {
             pid,
+            tracking,
             steps,
             killed: false,
             due: state::seams::now() + steps.grace,
@@ -65,10 +69,11 @@ impl Termination {
 
     /// Sends SIGKILL at once to the task whose launched process is `pid`,
     /// as at a connection's end.
-    pub fn kill(pid: u32, steps: Steps) -> Termination {
-        kill_task(pid);
+    pub fn kill(pid: u32, tracking: Tracking, steps: Steps) -> Termination {
+        kill_task(pid, tracking);
         Termination {
             pid,
+            tracking,
             steps,
             killed: true,
             due: state::seams::now() + steps.kill_wait,
@@ -91,7 +96,7 @@ impl Termination {
         if self.killed {
             return None;
         }
-        kill_task(self.pid);
+        kill_task(self.pid, self.tracking);
         Some(Termination {
             killed: true,
             due: state::seams::now() + self.steps.kill_wait,
@@ -102,8 +107,8 @@ impl Termination {
 
 /// Sends SIGINT to the task whose launched process is `pid`, as [`Termination::begin`]
 /// sends SIGTERM.
-pub fn interrupt(pid: u32) {
-    signal_task(pid, Signal::INT);
+pub fn interrupt(pid: u32, tracking: Tracking) {
+    signal_task(pid, tracking, Signal::INT);
 }
 
 fn group(pid: u32) -> Option<Pid> {
@@ -115,13 +120,16 @@ fn process_id(pid: u32) -> Option<Pid> {
 }
 
 #[cfg(target_os = "linux")]
-fn leader(pid: u32) -> Option<Pid> {
-    crate::process::namespace_leader(pid).and_then(process_id)
+fn leader(pid: u32, tracking: Tracking) -> Option<Pid> {
+    match tracking {
+        Tracking::Sandbox => crate::process::namespace_leader(pid).and_then(process_id),
+        Tracking::Group { .. } => None,
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn signal_task(pid: u32, signal: Signal) {
-    match leader(pid) {
+fn signal_task(pid: u32, tracking: Tracking, signal: Signal) {
+    match leader(pid, tracking) {
         Some(leader) => {
             let _ = rustix::process::kill_process(leader, signal);
         }
@@ -134,15 +142,17 @@ fn signal_task(pid: u32, signal: Signal) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn signal_task(pid: u32, signal: Signal) {
+fn signal_task(pid: u32, _tracking: Tracking, signal: Signal) {
     if let Some(group) = group(pid) {
         let _ = rustix::process::kill_process_group(group, signal);
     }
 }
 
-fn kill_task(pid: u32) {
+fn kill_task(pid: u32, tracking: Tracking) {
     #[cfg(target_os = "linux")]
-    let leader = leader(pid);
+    let leader = leader(pid, tracking);
+    #[cfg(not(target_os = "linux"))]
+    let _ = tracking;
     if let Some(group) = group(pid) {
         let _ = rustix::process::kill_process_group(group, Signal::KILL);
     }

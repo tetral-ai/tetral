@@ -725,7 +725,14 @@ type ToolExecutionCapability struct {
 	SandboxPolicyVersions []SandboxPolicyVersion        `json:"sandbox_policy_versions" wire:"unique"`
 	NetworkModes          []NetworkMode                 `json:"network_modes" wire:"unique"`
 	ManagedNetwork        Opt[ManagedNetworkCapability] `json:"managed_network,omitzero"`
+	Isolation             Opt[Isolation]                `json:"isolation,omitzero"`
 	Limits                TransportLimits               `json:"limits"`
+}
+
+type Isolation string
+
+func (isolation *Isolation) check() error {
+	return oneOf(string(*isolation), "sandboxed", "container_permissive")
 }
 
 type ExecutionTool string
@@ -749,8 +756,13 @@ type NetworkMode string
 func (mode *NetworkMode) check() error { return oneOf(string(*mode), "disabled", "direct", "managed") }
 
 func (capability *ToolExecutionCapability) check() error {
-	return want(slices.Contains(capability.NetworkModes, "managed") == capability.ManagedNetwork.Set,
-		"managed_network exactly when the managed network mode is declared")
+	if err := want(slices.Contains(capability.NetworkModes, "managed") == capability.ManagedNetwork.Set,
+		"managed_network exactly when the managed network mode is declared"); err != nil {
+		return err
+	}
+	return want(!capability.Isolation.Set || capability.Isolation.Value != "container_permissive" ||
+		slices.Equal(capability.NetworkModes, []NetworkMode{"direct"}),
+		"container_permissive declares only the direct network mode")
 }
 
 // checkDeclarations holds a ready or a ReadyExtension to declaring tools,

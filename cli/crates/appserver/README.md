@@ -58,7 +58,19 @@ ones it uses belong here too.
   (`startup`). A held lock is `Running` and touches nothing in `S`.
   `SocketOwnership` removes this process's socket before releasing its root
   lock on normal shutdown and on setup failure; the listener closes first.
-  No report directory is created or reset. Signal handlers are installed
+  No report directory is created or reset. In Linux container mode
+  (`startup::Container`, from `server run --container`) the process first
+  makes itself undumpable (`startup::protect_memory`; a `test-seams` build
+  given `TETRAL_TEST_PTRACER_ANY` also lets any process of its user trace it
+  as far as Yama decides, so that a test sees what the undumpable state
+  alone refuses); memory-only credentials replace both files with the
+  bootstrap read from stdin (`configuration::in_memory`), which a credential
+  file in the root refuses, and tell the Connection owner to write nothing
+  at a renewal; without the local API no `S` and no socket are made and
+  nothing serves or touches one; tasks run through
+  `execution::isolation::Isolation::container`, and with a tool user the
+  mount is `Unavailable`, since only the App Server's user reaches it, and
+  `T` is checked as the shared one of mode `0711`. Signal handlers are installed
   before actors and the local listener start. Before installation, signals
   keep their system default behavior.
 - Only a held lock or an answering socket shows that an App Server runs; a
@@ -150,7 +162,8 @@ ones it uses belong here too.
 - `lock.rs`: the state-root lock, `run/app-server.lock` held with `flock`
   without waiting (`acquire`, `RootLock`).
 - `configuration.rs`: the configuration an App Server starts from, read
-  under the lock and refused when the two files disagree (`read`).
+  under the lock and refused when the two files disagree (`read`), or held
+  in memory from the bootstrap (`in_memory`).
 - `startup.rs`: the start steps (`lock`, `serve`, `StartError`), the raise
   of the descriptor limit before them (`raise_descriptor_limit`) and the
   socket's hourly modification time (`keep_socket_fresh`).

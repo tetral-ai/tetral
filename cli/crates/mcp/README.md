@@ -56,6 +56,13 @@ runs as `<driver> mcp`.
 - The driver the manager last recorded is published to the binding owners
   (`McpManager::recorded_driver`), so a task admitted after an enable keeps
   that driver read-only.
+- A server's process (`process.rs`) is spawned without a sandbox in a new
+  process group, in the working directory it serves, with the App Server's
+  environment less every `TETRAL_*` variable, so no `TETRAL_HOME` and no
+  `TETRAL_DRIVES`, and with no descriptor beyond stdin, stdout and stderr:
+  every inherited one is marked close-on-exec. Its stdin and stdout are the
+  MCP stdio transport; its stderr is read as it arrives and each chunk is
+  recorded as its size, never its content.
 - A process is stopped with SIGTERM to its process group and, when any
   member that has not exited remains after the stop grace, SIGKILL to the
   group. Every time is on the seam clock; each reading of it for the

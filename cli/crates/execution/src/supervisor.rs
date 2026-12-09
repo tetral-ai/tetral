@@ -488,6 +488,10 @@ enum Staged {
 }
 
 impl Supervisor {
+    fn tracking(&self) -> process::Tracking {
+        self.context.isolation.tracking()
+    }
+
     fn new(spec: TaskSpec, tool: ToolInput, context: Context) -> (Self, SupervisorMailbox) {
         let (mailbox, messages) = mpsc::unbounded_channel();
         let supervisor = Supervisor {
@@ -799,9 +803,9 @@ impl Supervisor {
     /// group running, so the termination procedure ends them, unless one is
     /// already under way.
     fn end_the_group_after_exit(&mut self, pid: u32) {
-        if process::MEMBERS_OUTLIVE_THE_LEADER && self.ending.is_none() {
+        if self.tracking().is_group() && self.ending.is_none() {
             self.ending = Some((
-                Termination::begin(pid, self.context.bounds.termination),
+                Termination::begin(pid, self.tracking(), self.context.bounds.termination),
                 Expiry::Exited,
             ));
         }
@@ -813,7 +817,7 @@ impl Supervisor {
     fn group_step_due(&self) -> Option<Duration> {
         match self.ending {
             Some((termination, _))
-                if process::MEMBERS_OUTLIVE_THE_LEADER && !self.gone && !termination.killed() =>
+                if self.tracking().is_group() && !self.gone && !termination.killed() =>
             {
                 Some(termination.due())
             }
@@ -836,7 +840,7 @@ impl Supervisor {
     fn check_gone(&mut self) {
         self.checked = state::seams::now();
         let gone = match self.leader {
-            Some(leader) => process::namespace_empty(leader.namespace),
+            Some(leader) => self.tracking().empty(leader.namespace),
             None => self.process.as_mut().is_none_or(|process| {
                 process
                     .child
@@ -868,20 +872,24 @@ impl Supervisor {
         if self.leader.is_some() {
             return Some(self.recorded);
         }
-        let leader = process::leader(pid)?;
+        let tracking = self.tracking();
+        let leader = tracking.leader(pid)?;
         self.leader = Some(leader);
-        self._namespace = process::hold_namespace(leader.pid, leader.namespace);
+        self._namespace = tracking.hold(leader.pid, leader.namespace);
         let written = match &self.context.boot_id {
-            Ok(boot_id) => {
-                cleanup::Record::new(self.spec.correlation.session_id.as_str(), boot_id, leader)
-                    .write(&self.spec.record)
-                    .map_err(|failure| {
-                        (
-                            failure.source.raw_os_error().unwrap_or(0),
-                            failure.to_string(),
-                        )
-                    })
-            }
+            Ok(boot_id) => cleanup::Record::new(
+                self.spec.correlation.session_id.as_str(),
+                boot_id,
+                leader,
+                tracking,
+            )
+            .write(&self.spec.record)
+            .map_err(|failure| {
+                (
+                    failure.source.raw_os_error().unwrap_or(0),
+                    failure.to_string(),
+                )
+            }),
             Err(unread) => Err(unread.clone()),
         };
         self.recorded = written.is_ok();
@@ -1069,6 +1077,7 @@ impl Supervisor {
     /// its exit status and output are the command's result.
     async fn running(&mut self, call: ExecCall, status: Receiver) {
         let bounds = self.context.bounds;
+        let tracking = self.tracking();
         let pid = self.process.as_ref().map_or(0, |process| process.pid);
         let mut status = Some(status);
         let mut failure = Vec::new();
@@ -1156,10 +1165,10 @@ impl Supervisor {
                     waited = true;
                     match (self.start, call.on_expiry) {
                         (None, _) => {
-                            self.ending = Some((Termination::begin(pid, bounds.termination), Expiry::NotStarted));
+                            self.ending = Some((Termination::begin(pid, tracking, bounds.termination), Expiry::NotStarted));
                         }
                         (Some(_), OnExpiry::Kill) => {
-                            self.ending = Some((Termination::begin(pid, bounds.termination), Expiry::Wait));
+                            self.ending = Some((Termination::begin(pid, tracking, bounds.termination), Expiry::Wait));
                         }
                         (Some(start), OnExpiry::Detach) => pending = Some(self.running_report(start)),
                     }
@@ -1169,9 +1178,9 @@ impl Supervisor {
                     self.report_running_synced(running, answered);
                 }
                 () = state::seams::sleep_until(lifetime_ends), if detached && started && quiet => {
-                    self.ending = Some((Termination::begin(pid, bounds.termination), Expiry::Lifetime));
+                    self.ending = Some((Termination::begin(pid, tracking, bounds.termination), Expiry::Lifetime));
                 }
-                () = state::seams::sleep_until_counted(ending_due, ENDING_CHECKED), if self.ending.is_some() && (self.exit.is_none() || process::MEMBERS_OUTLIVE_THE_LEADER) => {
+                () = state::seams::sleep_until_counted(ending_due, ENDING_CHECKED), if self.ending.is_some() && (self.exit.is_none() || tracking.is_group()) => {
                     let Some((termination, expiry)) = self.ending else { break };
                     match termination.step() {
                         Some(next) => self.ending = Some((next, expiry)),
@@ -1846,7 +1855,7 @@ impl Supervisor {
                 }
                 Check::New if chars == stdin::INTERRUPT => {
                     if let Some(process) = &self.process {
-                        terminate::interrupt(process.pid);
+                        terminate::interrupt(process.pid, self.tracking());
                     }
                     self.records.record(write_seq, digest, 0, None);
                     self.wait_reply(control, wait, Some(0));
@@ -1951,7 +1960,7 @@ impl Supervisor {
         if receipt == Receipt::Running {
             let pid = self.process.as_ref().map_or(0, |process| process.pid);
             self.ending = Some((
-                Termination::begin(pid, self.context.bounds.termination),
+                Termination::begin(pid, self.tracking(), self.context.bounds.termination),
                 Expiry::Cancel,
             ));
         }
@@ -1968,7 +1977,7 @@ impl Supervisor {
         self.cancelled = true;
         self.write_interrupted();
         self.ending = Some((
-            Termination::begin(pid, self.context.bounds.termination),
+            Termination::begin(pid, self.tracking(), self.context.bounds.termination),
             Expiry::Cancel,
         ));
     }
@@ -1996,10 +2005,12 @@ impl Supervisor {
         self.ending = match (self.ending, expiry) {
             (Some((termination, _)), _) if termination.killed() => self.ending,
             (Some((_, current)), Expiry::ConnectionEnded) => {
-                Some((Termination::kill(pid, steps), current))
+                Some((Termination::kill(pid, self.tracking(), steps), current))
             }
-            (None, Expiry::ConnectionEnded) => Some((Termination::kill(pid, steps), expiry)),
-            (None, _) => Some((Termination::begin(pid, steps), expiry)),
+            (None, Expiry::ConnectionEnded) => {
+                Some((Termination::kill(pid, self.tracking(), steps), expiry))
+            }
+            (None, _) => Some((Termination::begin(pid, self.tracking(), steps), expiry)),
             (ending, _) => ending,
         };
     }

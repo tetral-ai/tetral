@@ -63,6 +63,41 @@ runs as child processes of itself.
   integer followed by `s`, `m` or `h`, with its other arguments; with it the
   App Server also exits once idle that long (`appserver::idle`), with exit
   code 0 and its status.
+- `tetral server run --app <app> --container [--credentials-from-stdin]
+  [--no-local-api] [--tool-user <uid>:<gid>]`: Linux container mode, for a
+  machine whose container a Computer Controller isolates. Tools run without
+  bwrap, so a missing or replaced `bwrap` does not matter here, while
+  without `--container` it still refuses every task with
+  `sandbox_unavailable`. The ready says `isolation: "container_permissive"`
+  with only the `direct` network mode, and every task whose `sandbox_policy`
+  restricts anything is refused with `unsupported_policy`. The App Server
+  makes itself undumpable before it reads any credential, so no tool
+  process of its user that is not root reads its memory or traces it; tool
+  processes get none of the App Server's `TETRAL_*` variables, none a task
+  asks for and no descriptor beyond stdin, stdout and stderr, and
+  `TETRAL_DRIVES` only when the mount is usable by the user they run as.
+  Container mode needs one of two shapes that keep the credential from
+  tools, or the argument check fails with `invalid_arguments`:
+  - `--credentials-from-stdin`, for an on-demand container: the bootstrap is
+    read from stdin as `configure` reads it and held only in memory. A
+    missing root and `run/` are created; a root that holds a credential file
+    fails with `invalid_configuration`, and an existing `config.toml` must
+    name the bootstrap's `server_url` and `instance_id`. A renewal replaces
+    the credential in memory only. `--no-local-api` then leaves the local
+    API off: no socket directory and no socket are made, so `server status`
+    and `server stop` find no App Server and SIGTERM stops it.
+  - `--tool-user <uid>:<gid>`, for a persistent container that connected
+    itself with `configure`: the App Server runs as root and keeps the
+    private root and its credential, and every task drops to that user and
+    group, other than root, with `no_new_privs`; its temporary directory is
+    handed to that user and `T` gets mode `0711`. The FUSE mount is reachable
+    only by the App Server's user, so the ready offers no mount and no task
+    gets `TETRAL_DRIVES`.
+
+  `--credentials-from-stdin`, `--no-local-api` and `--tool-user` without
+  `--container`, `--container` on macOS, a `--tool-user` that is not two
+  decimal IDs or names root, and `--tool-user` from a process that is not
+  root fail the argument check with `invalid_arguments`.
 - `tetral diag --app <app> --output <path>`: writes a `tar.gz` with mode
   `0600` holding the root's log files (`logs/`), `config.toml`,
   `system.json` and the App Server's `status.json` and `metrics.txt`, or

@@ -175,6 +175,7 @@ impl Fixture {
                 expires_at: bootstrap.expires_at,
             },
             state_root: state::paths::StateRoot::new(root.path().as_os_str()).unwrap(),
+            memory_credentials: false,
             ready: ReadyFields {
                 cli_version: serde_json::from_value(json!("0.1.0")).unwrap(),
                 capabilities: serde_json::from_value(

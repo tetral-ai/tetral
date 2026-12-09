@@ -44,10 +44,17 @@ pub struct Record {
     pub pid: u32,
     pub start_time: u64,
     pub pid_namespace: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_user: Option<u32>,
 }
 
 impl Record {
-    pub fn new(session_id: &str, boot_id: &str, leader: process::Leader) -> Record {
+    pub fn new(
+        session_id: &str,
+        boot_id: &str,
+        leader: process::Leader,
+        tracking: process::Tracking,
+    ) -> Record {
         Record {
             session_id: session_id.to_owned(),
             platform: PLATFORM.to_owned(),
@@ -55,7 +62,12 @@ impl Record {
             pid: leader.pid,
             start_time: leader.start_time,
             pid_namespace: leader.namespace,
+            group_user: tracking.record_user(),
         }
+    }
+
+    fn tracking(&self) -> process::Tracking {
+        process::Tracking::of_record(self.group_user)
     }
 
     pub fn write(&self, path: &Path) -> Result<(), IoFailure> {
@@ -180,18 +192,16 @@ impl Check {
             let mut kept = Vec::new();
             for mut leftover in leftovers.drain(..) {
                 let record = &leftover.record;
-                if process::not_the_tasks(record.pid, record.start_time, record.pid_namespace) {
+                let tracking = record.tracking();
+                if tracking.not_the_tasks(record.pid, record.start_time, record.pid_namespace) {
                     state::seams::barrier("cleanup.confirmed").await;
                     remove(&leftover.path);
                     continue;
                 }
                 let alive = process::start_time(record.pid) == Some(record.start_time);
-                if alive
-                    || (process::MEMBERS_OUTLIVE_THE_LEADER
-                        && !process::namespace_empty(record.pid_namespace))
-                {
+                if alive || (tracking.is_group() && !tracking.empty(record.pid_namespace)) {
                     if !leftover.signalled {
-                        process::kill_recorded(record.pid, record.pid_namespace);
+                        tracking.kill_recorded(record.pid, record.pid_namespace);
                         leftover.signalled = true;
                     }
                     kept.push(leftover);

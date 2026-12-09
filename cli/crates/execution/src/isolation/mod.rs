@@ -37,6 +37,41 @@ pub const PROBE_OUTPUT_LIMIT_BYTES: usize = 65_536;
 pub struct Isolation {
     probe_timeout: Duration,
     probe_output_limit: usize,
+    mode: Mode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Sandboxed,
+    Container { run_as: Option<RunAs> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunAs {
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl RunAs {
+    pub fn parse(text: &str) -> Result<RunAs, &'static str> {
+        let number = |part: &str| {
+            if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            part.parse::<u32>().ok()
+        };
+        let (uid, gid) = text
+            .split_once(':')
+            .and_then(|(uid, gid)| Some((number(uid)?, number(gid)?)))
+            .ok_or("--tool-user takes <uid>:<gid> in decimal")?;
+        if !rustix::process::geteuid().is_root() {
+            return Err("--tool-user needs the App Server to run as root");
+        }
+        if uid == 0 {
+            return Err("--tool-user names a user other than root");
+        }
+        Ok(RunAs { uid, gid })
+    }
 }
 
 impl Default for Isolation {
@@ -136,6 +171,7 @@ impl Isolation {
         Isolation {
             probe_timeout: PROBE_TIMEOUT,
             probe_output_limit: PROBE_OUTPUT_LIMIT_BYTES,
+            mode: Mode::Sandboxed,
         }
     }
 
@@ -143,6 +179,27 @@ impl Isolation {
         Isolation {
             probe_timeout,
             probe_output_limit,
+            mode: Mode::Sandboxed,
+        }
+    }
+
+    pub fn container(run_as: Option<RunAs>) -> Isolation {
+        Isolation {
+            mode: Mode::Container { run_as },
+            ..Isolation::new()
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub fn tracking(&self) -> crate::process::Tracking {
+        match self.mode {
+            Mode::Sandboxed => crate::process::Tracking::Sandbox,
+            Mode::Container { run_as } => crate::process::Tracking::Group {
+                user: run_as.map_or_else(|| rustix::process::geteuid().as_raw(), |run| run.uid),
+            },
         }
     }
 
@@ -152,6 +209,16 @@ impl Isolation {
         cwd: &Path,
         tetral: &Path,
     ) -> Result<Available, PolicyRejection> {
+        if let Mode::Container { .. } = self.mode {
+            return if permissions.is_open() {
+                Ok(Available(()))
+            } else {
+                Err(PolicyRejection {
+                    code: RejectionCode::UnsupportedPolicy,
+                    message: "this CLI runs tools in container mode, which enforces no sandbox_policy that restricts anything".to_owned(),
+                })
+            };
+        }
         #[cfg(target_os = "linux")]
         let checked = linux::check(self, permissions, cwd, tetral).await;
         #[cfg(target_os = "macos")]
@@ -193,36 +260,32 @@ impl Isolation {
         let environment = environment.map(OwnedFd::from).map(duplicate).transpose()?;
         let start_reader = duplicate(OwnedFd::from(start_reader))?;
         let mut launcher_environment = crate::env::launcher_environment(std::env::vars_os());
-        if permissions.profile().network_sandbox_policy().is_enabled()
+        if (permissions.profile().network_sandbox_policy().is_enabled()
+            || self.mode != Mode::Sandboxed)
             && let Some((name, value)) = state::seams::harness_variable()
         {
             launcher_environment.insert(name.to_owned(), value.to_string_lossy().into_owned());
         }
-        let profile = permissions.profile().clone();
-        let cwd = cwd.to_path_buf();
-        let tetral = tetral.to_path_buf();
-        let directory = command.directory.clone();
-        let argv = command.argv;
-        let request = tokio::task::spawn_blocking(move || {
-            transform(
-                profile,
-                &cwd,
-                &tetral,
-                directory,
-                argv,
-                launcher_environment,
-            )
-        })
-        .await
-        .map_err(|error| LaunchError::Spawn(io::Error::other(error)))??;
-        #[cfg(target_os = "macos")]
-        let request = {
-            let mut request = request;
-            macos::append_socket_rules(&mut request.command, permissions)
-                .map_err(LaunchError::Spawn)?;
-            request
+        let run_as = match self.mode {
+            Mode::Sandboxed => None,
+            Mode::Container { run_as } => Some(run_as),
         };
-        let Some((program, args)) = request.command.split_first() else {
+        let (argv, env, arg0) = match run_as {
+            None => {
+                let request = transformed(
+                    command.directory.clone(),
+                    command.argv,
+                    permissions,
+                    cwd,
+                    tetral,
+                    launcher_environment,
+                )
+                .await?;
+                (request.command, request.env, request.arg0)
+            }
+            Some(_) => (command.argv, launcher_environment, None),
+        };
+        let Some((program, args)) = argv.split_first() else {
             return Err(LaunchError::Spawn(io::Error::other(
                 "the sandboxed command is empty",
             )));
@@ -231,22 +294,35 @@ impl Isolation {
         child
             .args(args)
             .env_clear()
-            .envs(&request.env)
+            .envs(&env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if let Some(directory) = &command.directory {
             child.current_dir(directory);
         }
-        if let Some(arg0) = &request.arg0 {
+        if let Some(arg0) = &arg0 {
             child.arg0(arg0);
+        }
+        let drop_to = run_as.flatten();
+        if let Some(run) = drop_to {
+            child.uid(run.uid).gid(run.gid);
         }
         let passed_raw = passed.as_ref().map(AsRawFd::as_raw_fd);
         let environment_raw = environment.as_ref().map(AsRawFd::as_raw_fd);
         let start_raw = start_reader.as_raw_fd();
         let parent = rustix::process::getpid().as_raw_nonzero().get();
+        let no_new_privileges = drop_to.is_some();
         unsafe {
-            child.pre_exec(move || prepare_child(passed_raw, environment_raw, start_raw, parent));
+            child.pre_exec(move || {
+                prepare_child(
+                    passed_raw,
+                    environment_raw,
+                    start_raw,
+                    parent,
+                    no_new_privileges,
+                )
+            });
         }
         state::seams::count("process.spawn");
         let child = child.spawn().map_err(LaunchError::Spawn)?;
@@ -260,6 +336,39 @@ impl Isolation {
             start: Some(StartPipe(start_writer)),
         })
     }
+}
+
+async fn transformed(
+    directory: Option<PathBuf>,
+    argv: Vec<String>,
+    permissions: &TaskPermissions,
+    cwd: &Path,
+    tetral: &Path,
+    launcher_environment: HashMap<String, String>,
+) -> Result<SandboxExecRequest, LaunchError> {
+    let profile = permissions.profile().clone();
+    let cwd = cwd.to_path_buf();
+    let tetral = tetral.to_path_buf();
+    let request = tokio::task::spawn_blocking(move || {
+        transform(
+            profile,
+            &cwd,
+            &tetral,
+            directory,
+            argv,
+            launcher_environment,
+        )
+    })
+    .await
+    .map_err(|error| LaunchError::Spawn(io::Error::other(error)))??;
+    #[cfg(target_os = "macos")]
+    let request = {
+        let mut request = request;
+        macos::append_socket_rules(&mut request.command, permissions)
+            .map_err(LaunchError::Spawn)?;
+        request
+    };
+    Ok(request)
 }
 
 fn transform(
@@ -322,8 +431,12 @@ fn prepare_child(
     environment: Option<RawFd>,
     start: RawFd,
     parent: libc::pid_t,
+    no_new_privileges: bool,
 ) -> io::Result<()> {
     codex_utils_pty::process_group::detach_from_tty()?;
+    if no_new_privileges && unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
     codex_utils_pty::process_group::set_parent_death_signal(parent)?;
     prepare_descriptors(passed, environment, Some(start))
 }
