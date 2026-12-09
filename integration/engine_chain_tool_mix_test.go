@@ -59,13 +59,13 @@ type followedEvents struct {
 
 func (c *engineChain) follow(key, session string) *followedEvents {
 	c.t.Helper()
-	return c.followStream(key, "/v1/sessions/"+session+"/events/stream")
+	return c.followStream(key, "/v1/sessions/"+session+"/events/stream?beta=true")
 }
 
-func (c *engineChain) followStream(key, path string) *followedEvents {
+func (c *engineChain) followStream(key, target string) *followedEvents {
 	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+path+"?beta=true", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+target, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func (c *engineChain) followStream(key, path string) *followedEvents {
 		c.t.Fatal(err)
 	}
 	if response.StatusCode != http.StatusOK {
-		c.t.Fatalf("open the stream %s: %d", path, response.StatusCode)
+		c.t.Fatalf("open the stream %s: %d", target, response.StatusCode)
 	}
 	followed := &followedEvents{c: c, of: map[string][]map[string]any{}}
 	read := make(chan struct{})

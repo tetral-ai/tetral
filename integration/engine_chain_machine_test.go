@@ -27,6 +27,7 @@ type connectedMachine struct {
 	withheld  []enginetest.Event
 	tools     chan enginetest.Event
 	noticed   map[string][]int64
+	renewals  []string
 }
 
 func (c *engineChain) connectMachine(key, name string) *connectedMachine {
@@ -112,6 +113,10 @@ func (m *connectedMachine) serves() {
 			case protocol.DriveChangedPayload:
 				m.mu.Lock()
 				m.noticed[payload.DriveID] = append(m.noticed[payload.DriveID], payload.Seq)
+				m.mu.Unlock()
+			case protocol.CredentialRenewPayload:
+				m.mu.Lock()
+				m.renewals = append(m.renewals, payload.CredentialID)
 				m.mu.Unlock()
 			}
 		}
@@ -219,6 +224,12 @@ func (m *connectedMachine) noticesOf(drive string) []int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.noticed[drive])
+}
+
+func (m *connectedMachine) renewedWith() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.renewals)
 }
 
 func (m *connectedMachine) reportDriveSync(session, messageID string, outcome protocol.DriveSyncOutcome) {
