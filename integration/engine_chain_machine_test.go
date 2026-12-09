@@ -26,6 +26,7 @@ type connectedMachine struct {
 	closed    []string
 	withheld  []enginetest.Event
 	tools     chan enginetest.Event
+	noticed   map[string][]int64
 }
 
 func (c *engineChain) connectMachine(key, name string) *connectedMachine {
@@ -59,7 +60,7 @@ func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey
 	cli.CredentialID = credential
 	cli.Key = connectionKey
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256),
+	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256), noticed: map[string][]int64{},
 		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true},
 			ToolExecution: protocol.Some(protocol.ToolExecutionCapability{
 				Tools: tools, Controls: []string{"stdin", "cancel"},
@@ -108,6 +109,10 @@ func (m *connectedMachine) serves() {
 				}
 			case protocol.ExecutePayload, protocol.StdinPayload, protocol.CancelPayload:
 				m.tools <- instruction
+			case protocol.DriveChangedPayload:
+				m.mu.Lock()
+				m.noticed[payload.DriveID] = append(m.noticed[payload.DriveID], payload.Seq)
+				m.mu.Unlock()
 			}
 		}
 	})
@@ -208,6 +213,12 @@ func (m *connectedMachine) preparedFor(session string) string {
 		return binding != "", ""
 	})
 	return binding
+}
+
+func (m *connectedMachine) noticesOf(drive string) []int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.noticed[drive])
 }
 
 func (m *connectedMachine) reportDriveSync(session, messageID string, outcome protocol.DriveSyncOutcome) {

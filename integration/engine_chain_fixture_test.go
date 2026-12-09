@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -379,6 +382,45 @@ func (c *engineChain) callMarked(invalid bool, method, path string, header http.
 	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
 	if err != nil {
 		c.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return publicAnswer{status: response.StatusCode, header: response.Header, body: data}
+}
+
+func (c *engineChain) callForm(path, key string, fields map[string]string, files map[string][]byte) publicAnswer {
+	c.t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if err := form.WriteField(name, fields[name]); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		part, err := form.CreateFormFile(name, name)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		if _, err := part.Write(files[name]); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		c.t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, c.entry+path+"?beta=true", &body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	request.Header = apiKey(key)
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
+	if err != nil {
+		c.t.Fatalf("POST %s: %v", path, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	data, err := io.ReadAll(response.Body)
