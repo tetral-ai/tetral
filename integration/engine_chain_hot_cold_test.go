@@ -65,10 +65,13 @@ func listed(tx *sql.Tx, query string, row func(rows *sql.Rows) error) error {
 	return rows.Err()
 }
 
-func (c *engineChain) holdCheckpoint() heldCheckpoint {
+func (c *engineChain) holdCheckpoint(session string) (held heldCheckpoint, sessionRows string) {
 	c.t.Helper()
-	held := heldCheckpoint{sequences: map[string]sql.NullInt64{}}
+	held = heldCheckpoint{sequences: map[string]sql.NullInt64{}}
 	c.inOneTransaction(sql.LevelRepeatableRead, func(tx *sql.Tx) error {
+		if err := tx.QueryRow(rowsOfASession, session).Scan(&sessionRows); err != nil {
+			return err
+		}
 		if err := listed(tx, `SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename`, func(rows *sql.Rows) error {
 			var table string
 			err := rows.Scan(&table)
@@ -96,7 +99,7 @@ func (c *engineChain) holdCheckpoint() heldCheckpoint {
 		}
 		return nil
 	})
-	return held
+	return held, sessionRows
 }
 
 func (c *engineChain) returnTo(held heldCheckpoint) {
@@ -159,8 +162,7 @@ func TestTheSameTurnAskedFromOneStoredCheckpointByTheRuntimeThatHeldItsSessionAn
 		rests := c.threadRests(session)
 		return strings.HasPrefix(rests, "idle stop=end_turn run=false"), rests
 	})
-	rested := c.rowsOf(session)
-	checkpoint := c.holdCheckpoint()
+	checkpoint, rested := c.holdCheckpoint(session)
 
 	bothTurns := append(append([]string{}, firstTurn...), answered("the compared message", "the second reply")...)
 	ask := func(expectation string) providerArrival {
@@ -251,7 +253,8 @@ type comparedPoint struct {
 
 func (v *conversation) holdsThePoint(laptop *connectedMachine, session string) *comparedPoint {
 	v.c.t.Helper()
-	return &comparedPoint{v: v, laptop: laptop, session: session, rows: v.c.rowsOf(session), checkpoint: v.c.holdCheckpoint(),
+	checkpoint, rows := v.c.holdCheckpoint(session)
+	return &comparedPoint{v: v, laptop: laptop, session: session, rows: rows, checkpoint: checkpoint,
 		loads: len(v.loadsOf(session)), requests: len(v.gateway.callsOf("StreamProviderRequest"))}
 }
 

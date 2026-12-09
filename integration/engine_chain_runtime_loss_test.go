@@ -139,12 +139,14 @@ func (c *engineChain) awaitDelivered(session string, inputs int, runtimeID strin
 	return bound
 }
 
+const rowsOfASession = `SELECT
+	(SELECT coalesce(string_agg(binding_id || '/' || binding_generation || '/' || runtime_process_id, ','), '') FROM session_runtime_bindings WHERE session_id=$1) || ' ' ||
+	(SELECT coalesce(string_agg(runtime_input_id || '/' || status || '/' || coalesce(binding_id,''), ',' ORDER BY runtime_input_id), '') FROM session_runtime_inbox WHERE session_id=$1)`
+
 func (c *engineChain) rowsOf(session string) string {
 	c.t.Helper()
 	var rows string
-	if err := c.admin.QueryRow(`SELECT
-		(SELECT coalesce(string_agg(binding_id || '/' || binding_generation || '/' || runtime_process_id, ','), '') FROM session_runtime_bindings WHERE session_id=$1) || ' ' ||
-		(SELECT coalesce(string_agg(runtime_input_id || '/' || status || '/' || coalesce(binding_id,''), ',' ORDER BY runtime_input_id), '') FROM session_runtime_inbox WHERE session_id=$1)`, session).Scan(&rows); err != nil {
+	if err := c.admin.QueryRow(rowsOfASession, session).Scan(&rows); err != nil {
 		c.t.Fatal(err)
 	}
 	return rows
