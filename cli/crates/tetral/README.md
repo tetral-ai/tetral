@@ -98,6 +98,9 @@ runs as child processes of itself.
     only by the App Server's user, so the ready offers no mount and no task
     gets `TETRAL_DRIVES`.
 
+  The container's image holds the system's CA certificates: without them
+  `tetral` does not start, also for an `http` Engine address.
+
   `--credentials-from-stdin`, `--no-local-api` and `--tool-user` without
   `--container`, `--from-stdin` beside `--credentials-from-stdin`, since the
   one installs the bootstrap on disk and the other keeps it only in memory,

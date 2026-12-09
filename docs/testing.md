@@ -282,6 +282,105 @@ root can drop its tasks to another user, which a user namespace allows only
 with `newuidmap`. It needs Docker. A run killed with SIGKILL can leave that
 container running; `docker rm --force` of its name ends it.
 
+## The release smoke of Engine and the CLI
+
+The two test graphs above meet only through `protocol/`: Engine's tests use
+a simulated CLI and the CLI's tests use the reference control server. One
+more proof stands outside both: `scripts/smoke-engine-cli.py` starts the real
+Engine and runs the real Linux `tetral` against it. It is run by hand before
+a release. It is part of no make target, no CI job and no profile of
+`scripts/verify-cli.py`.
+
+It checks, in this order, and stops at the first check that fails:
+
+1. **Strict mode.** A persistent `sandboxed` instance registered through the
+   public API, with a `tetral` configured from its credential in a state
+   root of its own, connects; its accepted ready declares no container
+   isolation and both network modes. A command the model calls on a
+   computer of that instance writes and reads back a file inside the
+   working directory, and its write outside the working directory, to a
+   directory the smoke has just written to itself, is refused by the
+   sandbox: the tool result holds both outcomes and the outside file does
+   not exist.
+2. **No bubblewrap, no container switch.** The same binary in an
+   `ubuntu:24.04` container, which has no `bwrap`, as a second persistent
+   `sandboxed` instance started without the container switch, refuses the
+   model's command with `sandbox_unavailable`: the call is settled as not
+   executed, the Session shows a `computer_sandbox_error`, and the file the
+   command would have made in a directory mounted from the host does not
+   exist.
+3. **Container mode.** A Session's ephemeral computer makes Engine open an
+   instance request; the smoke plays the Computer Controller, claims it
+   through the public API, and starts `tetral` with the container switch in
+   an `ubuntu:24.04` container, the credentials on standard input and held
+   in memory. Its accepted ready declares `container_permissive` and only
+   the `direct` network mode, the model's command runs and its output comes
+   back, and no `credentials.json` exists under the container's state root.
+4. **Local MCP sync** on the instance of check 1, reading
+   `instance_mcp_tool_lists` after each step: a server added with
+   `tetral mcp add` leaves exactly its row; a connection of an older client,
+   whose ready declares `local_mcp` without `servers`, keeps the row; after
+   `tetral mcp remove` the CLI's ready carries `servers: []` and the instance
+   has no row. The instance is never deregistered.
+
+Engine runs as the whole-system tests run it: a fresh database owned by a
+fresh account that is neither a superuser nor `BYPASSRLS`, a home and a
+block of 50 ports of its own, `tetral-server init`, `provider-key add`,
+`workspace create` and `start`. Every program of `tetral-server start` is the
+one `make build` built, but the Gateway, which is the Gateway's own code
+bundled by `integration/fakeprovider/gateway/build.ts` with its provider
+transport pointed at the fake provider of `integration/fakeprovider`
+([its README](../integration/fakeprovider/README.md)), which the smoke
+scripts with each model reply. No request reaches a real model provider.
+
+It needs Linux with Docker and the image `ubuntu:24.04`, a working `bwrap`
+on the host, `psql`, Bun on `PATH` with the fake provider's packages
+installed (`make build` installs them), and `TETRAL_TEST_DATABASE_URL`, the
+variable of [the database tests](#go-tests-that-need-a-database), naming an
+account that creates databases and roles and reads past row-level security,
+as a superuser does: the compose file's `postgres` account is one. Its
+password goes to `psql` and to `tetral-server` only in their environment,
+never on a command line, and appears in no output.
+
+It takes the release `tetral`, built without test seams, and the CLI's
+test MCP server `mcp-test-server`, a program of the `tetral-tests` package,
+both built in `cli/`:
+
+```sh
+(cd cli && cargo build --locked --release -p tetral \
+  && cargo build --locked -p tetral-tests --bin mcp-test-server)
+python3 scripts/smoke-engine-cli.py --engine-bin "$PWD/bin" \
+  --tetral "$PWD/cli/target/release/tetral" \
+  --mcp-server "$PWD/cli/target/debug/mcp-test-server" \
+  --evidence-dir <directory> [--port-base <port>]
+```
+
+`--port-base` is the first of the 50 ports, 9400 when left out; a block
+that reaches 7700 to 7799 is refused, the whole-system tests draw theirs
+from 10000 to 31999, and every port of the block must be free. The smoke
+records the MCP server with one argument, the path of a scenario it writes
+for `mcp-test-server` that lists one tool, `echo`. Each container gets the
+binary and the host's `/etc/ssl/certs` read-only, the host's network and
+no AppArmor profile, as the CLI's own container tests do: `tetral` does not
+start without the system's CA certificates, also for an `http` Engine
+address.
+
+The smoke prints one line for each check it passes and, at a failure, what
+it saw and what it wanted, and exits 1. It writes
+`smoke-engine-cli.json` into the evidence directory after each check: each
+check with its status, its seconds and the values it observed, the error,
+and what the teardown could not remove; after a failure, the processes'
+logs go to `logs/` beside it. API keys, connection keys, credentials and
+database passwords are masked in all of it. Whether it passes, fails or is
+stopped by SIGINT or SIGTERM, it ends what it started: the CLI and
+the fake provider by their process IDs, Engine with `tetral-server stop`,
+the containers it named `tetral-smoke-<hex>`, the database and the account
+it named `tetral_smoke_<hex>`, its temporary directory
+`tetral-smoke-*` in `TMPDIR`, and what the CLI on the host keeps in `/tmp`
+for the state root of check 1, its task parent and a socket left behind,
+which the evidence names as `cli_files_removed_from_tmp`; a thing it could
+not remove fails the run and is named.
+
 ## Before a push
 
 The author of a change runs this check before pushing it, and coding agents
