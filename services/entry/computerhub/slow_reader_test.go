@@ -90,7 +90,7 @@ func smallReceiveBuffer(_, _ string, raw syscall.RawConn) error {
 // bytes a second and, when stopAfter is positive, stops after that many.
 func (f *hubFixture) openSlow(rate, stopAfter int64) (*enginetest.CLI, *testStream, *slowBody) {
 	f.t.Helper()
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	bodies := make(chan *slowBody, 1)
 	dialer := &net.Dialer{Control: smallReceiveBuffer}
 	cli.HTTP = &http.Client{Transport: slowTransport{base: &http.Transport{DialContext: dialer.DialContext}, rate: rate, stopAfter: stopAfter, bodies: bodies}}

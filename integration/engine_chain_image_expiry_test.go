@@ -13,7 +13,7 @@ func TestAnImageAToolViewedIsListedAndStreamedAsItsBytesWhileItLivesAndAsExpired
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	stream := c.follow(v.key, session)
 	first, second := picture(t, 200), picture(t, 90)
 	view := func(path string) providerAnswer {

@@ -51,3 +51,19 @@ func ReportMCPToolList(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, i
 	stored, err := result.RowsAffected()
 	return stored == 1, err
 }
+
+func pruneMCPToolLists(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string, capabilities []byte) error {
+	decoded, err := protocol.DecodeCapabilities(capabilities)
+	if err != nil {
+		return err
+	}
+	servers := decoded.LocalMcp.Value.Servers
+	switch {
+	case !decoded.LocalMcp.Set || servers.Set && len(servers.Value) == 0:
+		_, err = tx.Exec(ctx, `DELETE FROM instance_mcp_tool_lists WHERE workspace_id=$1 AND instance_id=$2`, string(ws), instanceID)
+	case servers.Set:
+		_, err = tx.Exec(ctx, `DELETE FROM instance_mcp_tool_lists WHERE workspace_id=$1 AND instance_id=$2 AND NOT (server=ANY($3))`,
+			string(ws), instanceID, servers.Value)
+	}
+	return err
+}

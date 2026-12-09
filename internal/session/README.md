@@ -93,6 +93,9 @@ value means.
 - A committed creation keeps its identity when a dependency that only creation
   reads changes later. The creation transaction checks the idempotency record
   again, so two concurrent requests that both found none are arbitrated there.
+  A computer addition sent again under its Idempotency-Key answers the
+  computer it recorded (`GetRecordedComputer`), also after that computer was
+  removed and closed.
 - A creation's `providers` entries each name the provider of a model that the
   Session may use, and each such model's provider has an entry or is
   platform-hosted (`validateProviderSelectors`, `service.go`). Each entry

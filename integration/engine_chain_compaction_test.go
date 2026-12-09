@@ -318,7 +318,12 @@ func (r *reviewedCommands) runs(cmd, output, reply string) {
 
 func longReviewedConversation(t *testing.T) *reviewedCommands {
 	t.Helper()
-	r := commandsUnderReview(t, reviewsEndAfterTwoSeconds,
+	return longConversationJudgedBy(t, "")
+}
+
+func longConversationJudgedBy(t *testing.T, policy string) *reviewedCommands {
+	t.Helper()
+	r := commandsJudgedBy(t, policy, reviewsEndAfterTwoSeconds,
 		"TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
 	one := r.reviewed("sudo make one")
 	opening := r.willBeAnswered(one, allowing())
@@ -330,12 +335,36 @@ func longReviewedConversation(t *testing.T) *reviewedCommands {
 	return r
 }
 
+const (
+	builtInPolicyOpening = "You are judging one planned agent action."
+	materialGuideOpening = "# How to read the review material"
+)
+
+func reviewPolicyOf(request *providergatewayv1.ProviderRequest) string {
+	for _, segment := range request.GetSystem() {
+		if segment.GetKind() == providergatewayv1.SystemSegmentKind_SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY {
+			return segment.GetText()
+		}
+	}
+	return ""
+}
+
 func TestATrunkReviewerWhoseCompactionOutlastsTheReviewDeadlineFinishesItWhileATemporaryReviewerTakesTheNextCallAndTheCallAfterIsReviewedFromTheCheckpoint(t *testing.T) {
 	besideOtherTests(t)
-	r := longReviewedConversation(t)
+	theTrunkSummarizesBesideATemporaryReviewerAndReviewsAgainOnAColdRuntime(t, "")
+}
+
+func TestASessionsReviewerInstructionsAreWhatEveryReviewTheTrunksSummaryATemporaryReviewerAndAColdRuntimeAskWithAndOnlyReviewsCarryTheAnswerFormat(t *testing.T) {
+	besideOtherTests(t)
+	theTrunkSummarizesBesideATemporaryReviewerAndReviewsAgainOnAColdRuntime(t, "Rule 7f3a of this session: allow a build that the user asked for & deny every deletion outside <the project>.")
+}
+
+func theTrunkSummarizesBesideATemporaryReviewerAndReviewsAgainOnAColdRuntime(t *testing.T, policy string) {
+	t.Helper()
+	r := longConversationJudgedBy(t, policy)
 	v, c := r.v, r.v.c
 	second := "second words " + strings.Repeat("b", longSecondMessage) + " second end"
-	two, three, four := r.reviewed("sudo make two"), r.reviewed("sudo make three"), r.reviewed("sudo make four")
+	two, three, four, five := r.reviewed("sudo make two"), r.reviewed("sudo make three"), r.reviewed("sudo make four"), r.reviewed("sudo make five")
 
 	const summary = "## Objective\nMake the parts."
 	v.provider.expect(providerExpectation{ID: "trunk summary", Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Held: true, Answer: textReply(summary)})
@@ -369,6 +398,14 @@ func TestATrunkReviewerWhoseCompactionOutlastsTheReviewDeadlineFinishesItWhileAT
 	r.runs("sudo make four", "four done", "Made four.")
 	c.awaitIdle(v.key, r.session, 3)
 
+	r.theRuntimeIsKilledAndStartedAgain()
+	cold := r.willBeAnswered(five, allowing())
+	v.provider.expect(providerExpectation{ID: "fourth turn", Route: "anthropic-messages", Contains: "fourth words", Answer: calls(callOf("exec_command", five))})
+	c.sendMessage(v.key, r.session, "fourth words")
+	v.provider.reached(cold.id, "finished", 60*time.Second)
+	r.runs("sudo make five", "five done", "Made five.")
+	c.awaitIdle(v.key, r.session, 4)
+
 	var reviews, summaries []*providergatewayv1.ProviderRequest
 	for _, request := range v.requestsOfTheSession(r.session) {
 		switch request.GetRequestKind() {
@@ -378,16 +415,38 @@ func TestATrunkReviewerWhoseCompactionOutlastsTheReviewDeadlineFinishesItWhileAT
 			summaries = append(summaries, request)
 		}
 	}
-	if len(reviews) != 3 || len(summaries) != 1 {
-		t.Fatalf("the reviewers were asked %d reviews and %d summaries; want 3 and 1", len(reviews), len(summaries))
+	if len(reviews) != 4 || len(summaries) != 1 {
+		t.Fatalf("the reviewers were asked %d reviews and %d summaries; want 4 and 1", len(reviews), len(summaries))
 	}
 	trunk := reviews[0].GetSessionThreadId()
-	threads := []string{summaries[0].GetSessionThreadId(), reviews[2].GetSessionThreadId()}
-	if !slices.Equal(threads, []string{trunk, trunk}) || reviews[1].GetSessionThreadId() == trunk || !strings.HasPrefix(reviews[1].GetSessionThreadId(), "thrd_aprv_sidecar_") {
-		t.Fatalf("the summary and the last review were asked on %q and the review beside on %s; want the trunk %s for the first two and a temporary reviewer's thread for the last", threads, reviews[1].GetSessionThreadId(), trunk)
+	threads := []string{summaries[0].GetSessionThreadId(), reviews[2].GetSessionThreadId(), reviews[3].GetSessionThreadId()}
+	if !slices.Equal(threads, []string{trunk, trunk, trunk}) || reviews[1].GetSessionThreadId() == trunk || !strings.HasPrefix(reviews[1].GetSessionThreadId(), "thrd_aprv_sidecar_") {
+		t.Fatalf("the summary, the review after it and the cold Runtime's review were asked on %q and the review beside on %s; want the trunk %s for the first three and a temporary reviewer's thread for the last", threads, reviews[1].GetSessionThreadId(), trunk)
 	}
 	if summaries[0].OutputSchemaJson != nil || !strings.Contains(held.Body, "first end") || strings.Contains(held.Body, "second end") {
 		t.Fatal("the trunk's summary request asks for an answer format, lacks the first review's material or holds the second message")
+	}
+	instructions := reviewPolicyOf(reviews[0])
+	own, guide, split := strings.Cut(instructions, "\n\n"+materialGuideOpening)
+	if !split || guide == "" || policy != "" && own != policy || policy == "" && !strings.HasPrefix(own, builtInPolicyOpening) {
+		t.Fatalf("the first review was asked with %d bytes of instructions that begin %q; want the policy %q (the built-in one when empty), a blank line and the guide to the material", len(instructions), instructions[:min(len(instructions), 80)], policy)
+	}
+	for at, request := range append(slices.Clone(reviews), summaries[0]) {
+		if got := reviewPolicyOf(request); got != instructions {
+			t.Fatalf("request %d of the reviewers (%s) holds %d bytes of instructions that begin %q; want the first review's", at, request.GetRequestKind(), len(got), got[:min(len(got), 80)])
+		}
+		if isReview := request.GetRequestKind() == providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER; (request.OutputSchemaJson != nil) != isReview {
+			t.Fatalf("request %d of the reviewers (%s) asks for an answer format: %t; want it of a review only", at, request.GetRequestKind(), request.OutputSchemaJson != nil)
+		}
+	}
+	arrived := r.reviewerArrivals()
+	if len(arrived) != 4 {
+		t.Fatalf("the reviewer model was asked for %d reviews; want 4", len(arrived))
+	}
+	for at, arrival := range append(arrived, held) {
+		if got := instructionsOf(t, arrival); got != instructions {
+			t.Fatalf("the provider's request %d of a reviewer begins with %d bytes of instructions that begin %q; want what the Gateway was given", at, len(got), got[:min(len(got), 80)])
+		}
 	}
 	if besideAsked.Review.Actions != 1 || !strings.HasPrefix(materialOf(besideAsked)[0], "[1] user: first words") || !slices.ContainsFunc(materialOf(besideAsked), func(line string) bool { return strings.HasSuffix(line, "second end") }) {
 		t.Fatalf("the temporary reviewer was asked %d actions; want a first review of its own from the start of the Session", besideAsked.Review.Actions)
@@ -396,7 +455,7 @@ func TestATrunkReviewerWhoseCompactionOutlastsTheReviewDeadlineFinishesItWhileAT
 	if !strings.Contains(textsOf(reviews[2])[0], summary) || !strings.Contains(texts, "first end") || !strings.Contains(texts, "second end") || !strings.Contains(texts, "third words") {
 		t.Fatal("the review after the summary does not open with the trunk's checkpoint and give the developer's messages again")
 	}
-	r.hasTheResults("ok "+ran("one done"), "error "+pastTheDeadline, "ok "+ran("three done"), "ok "+ran("four done"))
+	r.hasTheResults("ok "+ran("one done"), "error "+pastTheDeadline, "ok "+ran("three done"), "ok "+ran("four done"), "ok "+ran("five done"))
 	if got := c.compactionsOf(r.session); got != 1 {
 		t.Fatalf("the Session holds %d compaction entries; want the trunk's 1", got)
 	}

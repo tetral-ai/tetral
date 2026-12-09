@@ -46,6 +46,7 @@ type Transaction interface {
 	CheckComputerEntries(ctx context.Context, sessionID string, entries []computer.Entry) ([]computer.Checked, error)
 	AddComputers(ctx context.Context, sessionID string, checked []computer.Checked) ([]string, error)
 	GetComputer(ctx context.Context, sessionID string, computerID string) (computer.Object, error)
+	GetRecordedComputer(ctx context.Context, sessionID string, computerID string) (computer.Object, error)
 	WriteMachineMessage(ctx context.Context, sessionID string, computerID string, change string, now time.Time) error
 	ReadComputerRemoval(ctx context.Context, sessionID string, computerID string) (computer.Removal, error)
 	RemoveComputer(ctx context.Context, sessionID string, computerID string, now time.Time) (string, error)

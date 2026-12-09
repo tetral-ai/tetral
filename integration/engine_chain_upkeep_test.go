@@ -157,7 +157,7 @@ func TestAMachineRequestClaimedButNeverConnectedReturnsToPendingWithItsCredentia
 	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{})
 	v.provider.expect(providerExpectation{ID: "builds", Contains: "build it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]})}}})
 	v.provider.expect(providerExpectation{ID: "built", Contains: "built", Answer: textReply("Built.")})
 	c.sendMessage(v.key, session, "build it")
@@ -181,14 +181,14 @@ func TestAMachineRequestClaimedButNeverConnectedReturnsToPendingWithItsCredentia
 	if machine.instance == silent.instance || machine.credential == silent.credential || machine.connectionKey == "" {
 		t.Fatalf("the claim after the timeout gave the instance %s under the credential %s; want a new instance and credential with its key", machine.instance, machine.credential)
 	}
-	cloud := c.connectMachineAs("cloud", machine.instance, machine.credential, machine.connectionKey)
-	cloud.ends(cloud.nextTool(30*time.Second), 0, "built\n", "")
+	sandbox := c.connectMachineAs("sandbox", machine.instance, machine.credential, machine.connectionKey)
+	sandbox.ends(sandbox.nextTool(30*time.Second), 0, "built\n", "")
 	v.provider.reached("built", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 1)
 	if got, want := c.results(v.key, session), []string{"ok " + built}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the results are %q; want %q", got, want)
 	}
-	cloud.wasSentNoOtherTool()
+	sandbox.wasSentNoOtherTool()
 }
 
 func TestDriveChangesPastTheirThirtyDaysAreDroppedByUpkeepAndAListFromBelowThemIsToldItsCursorExpired(t *testing.T) {

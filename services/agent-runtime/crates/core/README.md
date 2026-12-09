@@ -20,7 +20,7 @@ names a gRPC method, a proto message or a field of one.
 | `SubAgentPort` | `children`, `create`, `mail`, `latest_mail_of`, `admit_command`, `await_command`, `resume`, `settle_sub_agent_call` | `RuntimeFailure` |
 | `ReviewerPort` | `review`, given a `ReviewInput` and the mark that ends it, answers what it staged and what it still holds; `record` writes a staged review's record on the reviewer thread; `clean` settles what the review left, given the word of what was recorded | `review`: none, a review that cannot be staged says why (`CustodyLost`, `Unwritable`, `Cut`); `record`: `TurnWriteError` |
 | `ReviewPort` | `ensure_trunk`, `ensure_sidecar`, `admit_review`, `open_review`, `write_record`, `close_out_call`, `close_reviewer` | `RuntimeFailure`; `write_record` answers as a turn write |
-| `ReviewPolicyPort` | `read`, at the start of a review: the operator's review policy, or the word that the built-in text stands | none: an operator's text that cannot be used answers as the built-in one |
+| `ReviewPolicyPort` | `read`, at the start of a review of a Session without `reviewer_instructions`: the operator's review policy, or the word that the built-in text stands | none: an operator's text that cannot be used answers as the built-in one |
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 
@@ -271,9 +271,9 @@ config and no load judges a declared call again.
 | holds an input that does not fit the tool's properties | denied: `Invalid input for <tool>: <the first misfit>` |
 | is a `spawn_agent` whose `prompt`, or a `send_message` whose `message`, is white space only | denied: `Invalid input for <tool>: <prompt or message> must not be empty.` |
 | is a `write_stdin` whose `session_id` is no running command of the thread | denied: `Unknown process id <id>` |
-| stays within its sandbox | `always_allow` and `auto` run it; `always_ask` waits for the developer's answer |
-| asks to leave its sandbox (`sandbox_permissions: "require_escalated"`) on a cloud computer, or under `always_allow` | denied |
-| asks to leave its sandbox on a user computer under `always_ask` | waits for the developer's answer |
+| stays within its sandbox, or runs on a computer whose commands run unsandboxed (an ephemeral sandbox or a persistent container), whatever its `sandbox_permissions` | `always_allow` and `auto` run it; `always_ask` waits for the developer's answer |
+| asks to leave its sandbox (`sandbox_permissions: "require_escalated"`) on a persistent machine under `always_allow` | denied |
+| asks the same under `always_ask` | waits for the developer's answer |
 | asks the same under `auto` | is reviewed through `ReviewerPort`, and runs or is denied with the review's message |
 
 A call is judged under the config that its model request was sent with, and
@@ -325,11 +325,16 @@ answers its commands and takes no turn; only the stop of its Scope ends the
 wait early, as when its Session is cleaned up or the process passes its
 drain deadline.
 
-A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`):
-a cloud computer's, a user computer's baseline (its working directory
-writable, the network as the computer's networking says), a user computer's
-after an approved escalation, or the reviewer's read-only one, which no call
-of a model carries yet. `assets/sandbox-policies.json` lists the JSON of each,
+A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`),
+chosen by the `MachineKind` of its computer's row (`machine_table.rs`): the
+open one (`/` read_write, the network direct) on an ephemeral sandbox and a
+persistent container, whose commands run unsandboxed; on a persistent
+machine, a computer of a sandboxed instance, the baseline (its working
+directory writable, the network as the computer's networking says) or the
+escalated one after an approved escalation; or the reviewer's read-only one,
+which no call of a model carries yet. `assets/sandbox-policies.json` lists
+the JSON of each (rows `open`, `baseline`, `baseline_with_network`,
+`baseline_at_the_root`, `escalated` and `reviewer_read_only`),
 and the tests of this crate and of Agent Controller read that one file. A
 `write_stdin` carries none: it runs under the policy of its command.
 
@@ -631,6 +636,8 @@ yet.
 
 `instructions_of` (`review/instructions.rs`) joins the review policy and the
 material guide with one blank line between them. The policy is the
+Session's `reviewer_instructions` (`ReviewPolicy::OfTheSession`, taken from
+the config the call was judged under) when the Session has them, else the
 operator's text, unchanged, or the built-in
 `assets/approval-reviewer-policy.md`; the guide is
 `assets/approval-reviewer-material.md`. `answer_schema` is
@@ -795,14 +802,19 @@ A token's `Debug` form does not print the token.
 `parse_session_config` parses the text that the builder of
 `internal/runtimeconfig` writes into one immutable `SessionConfig`:
 `generation`, `model`, `system`, `drives`, the policy of the built-in toolset
-and the same for each listed Agent. An entry that no code of the Runtime reads
+and the same for each listed Agent, and the Session's
+`reviewer_instructions` when it has them. An entry that no code of the Runtime reads
 (MCP toolsets, custom tools, `mcpServers`) does not make the text fail: of each
 tool entry only `type`, `default_config` and `configs` are read, and every other
 key is skipped without its value being interpreted, so a number beyond the
 range of `f64` in a custom tool's schema installs. A text
 that fails names its `generation` in `ConfigParseFailure` when the text holds
 one. `parse_machine_table` parses the cold load's `machineTable` into one
-`MachineRow` per computer. The tests parse the builder's golden files.
+`MachineRow` per computer, whose `MachineKind` is `EphemeralSandbox` (kind
+`ephemeral`, isolation `permissive`, with networking), `PersistentMachine`
+(`persistent`, `sandboxed`, with networking) or `PersistentContainer`
+(`persistent`, `permissive`, without networking); any other row fails the
+table. The tests parse the builder's golden files.
 
 ## Session level
 

@@ -1037,7 +1037,7 @@ impl<'r, 'c> Family<'r, 'c> {
             Plan::StaysAtWork => self.children[at].stream = Some(stream),
             Plan::LeavesACommandRunning => {
                 let call = self.name("serve");
-                stream.send(tool_use(&call, "exec_command", &exec(CLOUD, "serve")));
+                stream.send(tool_use(&call, "exec_command", &exec(SANDBOX, "serve")));
                 stream.send(finished());
                 self.children[at].command_left_running = true;
             }
@@ -1049,7 +1049,7 @@ impl<'r, 'c> Family<'r, 'c> {
             Plan::AsksForThree => {
                 for path in ["/workspace/a", "/workspace/b", "/workspace/c"] {
                     let call = self.name("asks");
-                    stream.send(tool_use(&call, "edit", &edit(CLOUD, path)));
+                    stream.send(tool_use(&call, "edit", &edit(SANDBOX, path)));
                 }
                 stream.send(finished());
             }
@@ -1424,7 +1424,7 @@ impl<'r, 'c> Family<'r, 'c> {
         }
         if self.dice.chance(8) {
             for path in ["/workspace/a", "/workspace/b", "/workspace/c"] {
-                calls.push((self.name("c"), "edit", edit(CLOUD, path)));
+                calls.push((self.name("c"), "edit", edit(SANDBOX, path)));
             }
             return calls;
         }
@@ -1498,7 +1498,7 @@ impl<'r, 'c> Family<'r, 'c> {
         }
         if theme < 56 {
             let task = self.name("kid");
-            calls.push((self.name("c"), "exec_command", exec(CLOUD, "ls")));
+            calls.push((self.name("c"), "exec_command", exec(SANDBOX, "ls")));
             calls.push((self.name("c"), "list_agents", json!({})));
             calls.push((
                 self.name("c"),
@@ -1540,7 +1540,7 @@ impl<'r, 'c> Family<'r, 'c> {
                 62..74 => (call, "interrupt_agent", named(&task)),
                 74..86 => (call, "close_agent", named(&task)),
                 86..94 => (call, "resume_agent", named(&task)),
-                _ => (call, "exec_command", exec(CLOUD, "ls")),
+                _ => (call, "exec_command", exec(SANDBOX, "ls")),
             });
         }
         calls
@@ -1752,7 +1752,7 @@ impl<'r, 'c> Family<'r, 'c> {
                 let order = self.next_order();
                 let payload = json!({
                     "task_id": null,
-                    "computer_id": CLOUD,
+                    "computer_id": SANDBOX,
                     "drive_sync": {"committed": 1, "deleted": 0, "rejected": [], "not_synced": []},
                 })
                 .to_string();

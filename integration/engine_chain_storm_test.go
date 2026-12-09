@@ -60,7 +60,7 @@ func stormMustReach() []string {
 	reach := []string{
 		"calls sent to a machine", "requests the model answered with calls", "turns the model finished", "answers taken", "interrupts",
 		"Runtimes killed", "Runtimes stopped", "refused requests", "reads of a Session from what is stored",
-		"cloud machines claimed", "cloud machines made ready", "cloud machines failed", "calls sent to a cloud machine",
+		"ephemeral machines claimed", "ephemeral machines made ready", "ephemeral machines failed", "calls sent to an ephemeral machine",
 	}
 	for _, tool := range stormSubAgentTools {
 		reach = append(reach, "calls of "+tool)
@@ -69,19 +69,19 @@ func stormMustReach() []string {
 }
 
 type stormSession struct {
-	listed, unlisted     []map[string]any
-	listedTo             string
-	stored               int
-	marker, id, computer string
-	tools                []string
-	sent                 int
-	leads, cloud, silent bool
-	reviewed, denied     bool
-	asksBeforeAnEdit     bool
-	machine              *connectedMachine
-	refused              map[string]bool
-	asked                int
-	messagedAfter        map[string]bool
+	listed, unlisted         []map[string]any
+	listedTo                 string
+	stored                   int
+	marker, id, computer     string
+	tools                    []string
+	sent                     int
+	leads, ephemeral, silent bool
+	reviewed, denied         bool
+	asksBeforeAnEdit         bool
+	machine                  *connectedMachine
+	refused                  map[string]bool
+	asked                    int
+	messagedAfter            map[string]bool
 }
 
 type stormClaim struct {
@@ -237,8 +237,8 @@ func (s *storm) arrives(machine *connectedMachine, instruction toolInstruction) 
 		call.reviewers = s.takesAReviewedCall(session, use, tool, instruction)
 		if !call.reviewers {
 			s.reached["calls sent to a machine"]++
-			if session.cloud {
-				s.reached["calls sent to a cloud machine"]++
+			if session.ephemeral {
+				s.reached["calls sent to an ephemeral machine"]++
 			}
 		}
 		if err := s.c.admin.QueryRow(`SELECT session_thread_id FROM session_tool_calls WHERE session_id = $1 AND tool_use_event_id = $2`, session.id, use).Scan(&call.thread); err != nil {
@@ -587,7 +587,7 @@ func (s *storm) answers(session *stormSession, wait stormWait, result string, wo
 	s.note("answer", "%s to a call of %s of %s: %v", result, whose, session.marker, statuses)
 }
 
-func (s *storm) theCloudWorks() int {
+func (s *storm) theEphemeralMachinesWork() int {
 	s.t.Helper()
 	c, key := s.c, s.v.key
 	claimed := make([]string, 0, len(s.claimed))
@@ -606,21 +606,21 @@ func (s *storm) theCloudWorks() int {
 				s.breaks("the failure of machine %d asked for %s was answered %d", claim.nth, session.marker, ended.status)
 			}
 			if ended.status == http.StatusOK {
-				s.reached["cloud machines failed"]++
+				s.reached["ephemeral machines failed"]++
 			}
-			s.note("cloud", "machine %d asked for %s cannot be provided: %d", claim.nth, session.marker, ended.status)
+			s.note("ephemeral", "machine %d asked for %s cannot be provided: %d", claim.nth, session.marker, ended.status)
 			continue
 		}
-		session.machine = c.connectMachineAs("cloud of "+session.marker, claim.machine.instance, claim.machine.credential, claim.machine.connectionKey)
+		session.machine = c.connectMachineAs("ephemeral of "+session.marker, claim.machine.instance, claim.machine.credential, claim.machine.connectionKey)
 		s.machines = append(s.machines, session.machine)
-		s.reached["cloud machines made ready"]++
-		s.note("cloud", "machine %d asked for %s connects", claim.nth, session.marker)
+		s.reached["ephemeral machines made ready"]++
+		s.note("ephemeral", "machine %d asked for %s connects", claim.nth, session.marker)
 	}
 	asked := c.instanceRequests(key)
 	for _, request := range asked {
 		session := s.sessionOf(request.session)
-		if session == nil || !session.cloud {
-			s.breaks("a machine is asked for the Session %s, which has no cloud computer", request.session)
+		if session == nil || !session.ephemeral {
+			s.breaks("a machine is asked for the Session %s, which has no ephemeral computer", request.session)
 			continue
 		}
 		answer := c.call(http.MethodPost, "/v1/instance_requests/"+request.id+"/claim", apiKey(key), map[string]any{"worker_id": "storm-worker"})
@@ -628,7 +628,7 @@ func (s *storm) theCloudWorks() int {
 			if answer.status >= http.StatusInternalServerError {
 				s.breaks("the claim of a machine asked for %s was answered %d", session.marker, answer.status)
 			}
-			s.note("cloud", "a machine asked for %s is claimed: %d", session.marker, answer.status)
+			s.note("ephemeral", "a machine asked for %s is claimed: %d", session.marker, answer.status)
 			continue
 		}
 		session.asked++
@@ -643,8 +643,8 @@ func (s *storm) theCloudWorks() int {
 			continue
 		}
 		s.claimed[request.id] = claim
-		s.reached["cloud machines claimed"]++
-		s.note("cloud", "machine %d asked for %s is claimed", claim.nth, session.marker)
+		s.reached["ephemeral machines claimed"]++
+		s.note("ephemeral", "machine %d asked for %s is claimed", claim.nth, session.marker)
 	}
 	return len(claimed) + len(asked)
 }
@@ -913,8 +913,8 @@ func (s *storm) acts(action string) {
 		machine := s.machines[s.random.IntN(len(s.machines))]
 		machine.resumesItsStream()
 		s.note(action, "the stream of one of %d machines, with %d calls open on them", len(s.machines), len(s.open))
-	case "cloud":
-		if s.theCloudWorks() == 0 {
+	case "ephemeral":
+		if s.theEphemeralMachinesWork() == 0 {
 			s.note(action+" missed", "no machine is asked for")
 		}
 	case "refused":
@@ -1003,11 +1003,11 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	asksBeforeAnEdit := map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}
 	withoutImages := map[string]map[string]any{"view_image": {"enabled": false}}
 	shapes := []struct {
-		toolset              map[string]any
-		tools                []string
-		leads, cloud, silent bool
-		reviewed, denied     bool
-		asksBeforeAnEdit     bool
+		toolset                  map[string]any
+		tools                    []string
+		leads, ephemeral, silent bool
+		reviewed, denied         bool
+		asksBeforeAnEdit         bool
 	}{
 		{toolset: toolset("auto", nil), tools: every, reviewed: true},
 		{toolset: toolset("auto", asksBeforeAnEdit), tools: every, reviewed: true, asksBeforeAnEdit: true},
@@ -1019,8 +1019,8 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		{toolset: toolset("always_allow", withoutImages), tools: []string{"edit", "exec_command", "write_stdin"}},
 		{toolset: toolset("always_allow", nil), tools: every, leads: true},
 		{toolset: toolset("always_ask", nil), tools: every, leads: true},
-		{toolset: toolset("always_allow", nil), tools: every, cloud: true},
-		{toolset: toolset("always_allow", nil), tools: every, cloud: true},
+		{toolset: toolset("always_allow", nil), tools: every, ephemeral: true},
+		{toolset: toolset("always_allow", nil), tools: every, ephemeral: true},
 		{toolset: toolset("always_allow", nil), tools: every, silent: true},
 	}
 	reviews := &stormReviews{policy: filepath.Join(t.TempDir(), "policy.md"), version: 1, streams: map[string]*followedEvents{}, tasks: map[string]string{}, released: map[int]bool{}, allReleased: map[*stormSession]int{}}
@@ -1050,16 +1050,16 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		"auth": map[string]any{"type": "provider_api_key", "provider_id": "anthropic", "access_mode": "user_api_key", "token": stormKey},
 	}))["id"].(string)
 	for index, shape := range shapes {
-		session := &stormSession{marker: fmt.Sprintf("storm-session-%d", index+1), tools: shape.tools, leads: shape.leads, cloud: shape.cloud, silent: shape.silent,
+		session := &stormSession{marker: fmt.Sprintf("storm-session-%d", index+1), tools: shape.tools, leads: shape.leads, ephemeral: shape.ephemeral, silent: shape.silent,
 			reviewed: shape.reviewed, denied: shape.denied, asksBeforeAnEdit: shape.asksBeforeAnEdit, refused: map[string]bool{}, messagedAfter: map[string]bool{}}
 		agent := map[string]any{"name": session.marker, "model": anthropicModel, "tools": []any{shape.toolset}}
 		if session.leads {
 			agent["multiagent"] = subAgents("enabled")
 		}
-		computer := map[string]any{"type": "cloud"}
-		if !session.cloud {
+		computer := map[string]any{}
+		if !session.ephemeral {
 			session.machine = laptop
-			computer = map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/" + session.marker}
+			computer = map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/" + session.marker}
 		}
 		created := made("create the Session of "+session.marker, c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
 			"agent": c.createAgentAs(v.key, agent), "vault_ids": []any{vault}, "providers": map[string]any{"anthropic": map[string]any{"credential_id": credential}},
@@ -1094,7 +1094,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 
 	plan := []string{}
 	for action, count := range map[string]int{"message": 30, "message to a lead": 14, "machine": 40, "end": 10, "answer": 26, "interrupt": 8, "interrupt and message": 5, "two interrupts": 4,
-		"kill": 2, "stop": 1, "resume": 2, "refused": 5, "cloud": 12,
+		"kill": 2, "stop": 1, "resume": 2, "refused": 5, "ephemeral": 12,
 		"message to a reviewed": 26, "release": 30, "policy": 4, "answer beside a review": 10, "interrupt beside a review": 6, "withdraw beside a review": 5,
 		"message beside a review": 6, "resume beside a review": 3, "mail beside a review": 10, "kill beside a review": 1, "stop beside a review": 1} {
 		for range count {
@@ -1123,7 +1123,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 			}
 			s.messagesWhatRanOutOfRetries(session, events)
 		}
-		s.theCloudWorks()
+		s.theEphemeralMachinesWork()
 		s.theMachinesWork(true)
 		s.releases(100)
 		s.watchesTheSubAgents()
@@ -1424,7 +1424,7 @@ func (s *storm) verifies() {
 	for _, out := range ranOut {
 		s.reached[stormOutOfRetries] += out.turns
 	}
-	if s.failing != 0 && s.reached["cloud machines failed"] == 0 {
+	if s.failing != 0 && s.reached["ephemeral machines failed"] == 0 {
 		t.Errorf("the storm failed %d claimed machines and the Engine took the failure of none", s.failing)
 	}
 	for _, problem := range s.broken {

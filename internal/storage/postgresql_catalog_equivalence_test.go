@@ -106,7 +106,7 @@ func seedCatalogTenantData(t *testing.T, db *sql.DB) {
 		`INSERT INTO agents (workspace_id, id, name, created_at, updated_at) VALUES ($1, $1 || '-agent', 'agent', NOW(), NOW())`,
 		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, created_at) VALUES ($1, $1 || '-version', $1 || '-agent', 1, '{}', NOW())`,
 		`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, NOW(), NOW())`,
-		`INSERT INTO computers (workspace_id, session_id, id, kind, working_directory, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'cloud', '/workspace', '[]', 'attached', 'waiting')`,
+		`INSERT INTO computers (workspace_id, session_id, id, kind, isolation, working_directory, networking, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'ephemeral', 'permissive', '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`,
 	}
 	for _, workspace := range []string{"tenant-a", "tenant-b"} {
 		for _, statement := range statements {

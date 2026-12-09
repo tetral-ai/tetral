@@ -24,10 +24,10 @@ use tetral_runtime_testkit::{TestClock, registry_settings, run};
 const SESSION: &str = "sesn_t";
 const THREAD: &str = "sthr_t";
 
-const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. A cloud computer's machine can be replaced; its local files and running commands are then gone. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
+const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. An ephemeral sandbox belongs to this session and can be replaced; its local files and running commands are then gone. A persistent machine or container outlives this session. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
 
 const COMPUTERS_TEXT: &str =
-    "Computers of this session:\n- comp_laptop: cloud computer, working directory /workspace";
+    "Computers of this session:\n- comp_laptop: ephemeral sandbox, working directory /workspace, networking unrestricted; commands run unsandboxed";
 
 const TOOL_NAMES: [&str; 4] = ["exec_command", "write_stdin", "edit", "view_image"];
 
@@ -944,11 +944,13 @@ fn session_config(generation: i64, system: &str, drives: Value) -> String {
     .to_string()
 }
 
-fn cloud(computer: &str) -> Value {
+fn ephemeral(computer: &str) -> Value {
     json!({
         "computerId": computer,
-        "kind": "cloud",
+        "kind": "ephemeral",
+        "isolation": "permissive",
         "workingDirectory": "/workspace",
+        "networking": {"type": "unrestricted"},
         "driveExclude": [],
     })
 }
@@ -1057,7 +1059,7 @@ fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_mo
             let mut turn = Turn::start(harness, with_both_drives(StoredThread::default()));
             let load = session_load(
                 &session_config(1, "Operate.", json!([scratch()])),
-                json!([cloud("comp_laptop")]),
+                json!([ephemeral("comp_laptop")]),
             );
             turn.deliver_loaded("rin_1", load)
                 .await
@@ -1198,7 +1200,7 @@ fn a_turn_that_ends_with_an_error_before_its_input_was_committed_is_read_again_f
         let harness = start_with_every_call(&recorded, registry_settings());
         let mut turn = Turn::start(harness, with_both_drives(StoredThread::default()));
         let config = session_config(1, "Operate.", json!([scratch()]));
-        let machines = json!([cloud("comp_laptop")]);
+        let machines = json!([ephemeral("comp_laptop")]);
         turn.deliver_loaded("rin_1", session_load(&config, machines.clone()))
             .await
             .expect("the delivery is answered");
@@ -1326,7 +1328,7 @@ fn a_notice_that_meets_a_newer_stored_prompt_drops_the_thread_which_is_loaded_ag
             let mut turn = Turn::start(harness, stored);
             let load = session_load(
                 &session_config(1, "Operate.", json!([])),
-                json!([cloud("comp_laptop")]),
+                json!([ephemeral("comp_laptop")]),
             );
             first_turn(&mut turn, load).await;
             turn.taken();
@@ -1357,7 +1359,7 @@ fn a_notice_that_meets_a_newer_stored_prompt_drops_the_thread_which_is_loaded_ag
             let told = format!("Your drives changed. Added: {SCRATCH_LINE}");
             let mut again = session_load(
                 &session_config(2, "Operate.", one.clone()),
-                json!([cloud("comp_laptop")]),
+                json!([ephemeral("comp_laptop")]),
             );
             again.thread = Some(agent_controller::LoadedThread {
                 session_thread_id: THREAD.to_owned(),

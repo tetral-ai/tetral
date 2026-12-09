@@ -319,6 +319,7 @@ where
             review_token,
             agent: thread.stored.facts.agent.clone(),
             system: hearing.judged_under.system.as_deref().map(Arc::from),
+            instructions: hearing.judged_under.reviewer_instructions.clone(),
             open_turn: open_turn(&history, &run.id),
             history,
             tool: Arc::clone(&subject.tool),

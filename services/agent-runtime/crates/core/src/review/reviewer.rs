@@ -20,7 +20,7 @@ use crate::ports::machine_tool_port::{Admission, Awaited, Cancellation, Settleme
 use crate::ports::model_port::{
     Instructions, ModelEvent, ModelLimits, ModelRequest, ModelStream, ReviewInstructions,
 };
-use crate::ports::policy_port::ReviewPolicyPort;
+use crate::ports::policy_port::{ReviewPolicy, ReviewPolicyPort};
 use crate::ports::review_port::{
     ClosedOut, Ensured, Opened, ReviewAdmission, ReviewRecord, ReviewerClose, ReviewerEnd,
 };
@@ -547,9 +547,12 @@ where
             return Err(End::Failed(ReviewFailure::DenialLimitReached));
         }
         watch.stands()?;
-        let policy = match watch.waited(self.policy.read(&watch.signal)).await? {
-            Ok(policy) => policy,
-            Err(Stopped) => return Err(End::Cut),
+        let policy = match &input.instructions {
+            Some(text) => ReviewPolicy::OfTheSession(Arc::clone(text)),
+            None => match watch.waited(self.policy.read(&watch.signal)).await? {
+                Ok(policy) => policy,
+                Err(Stopped) => return Err(End::Cut),
+            },
         };
         let instructions = instructions_of(&policy);
         let command = self.toolbox.reviewer_command();

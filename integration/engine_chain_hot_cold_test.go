@@ -368,7 +368,7 @@ func TestACallAllowedAfterItWaitedIsFollowedByTheSameModelRequestFromTheRuntimeT
 	agent := c.createAgentWithToolset(v.key, "asks before an edit", toolset("always_allow", map[string]map[string]any{
 		"edit": {"permission_policy": map[string]any{"type": "always_ask"}},
 	}))
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
 	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("edit", edit)}}})
 	c.sendMessage(v.key, session, "fix it")
@@ -410,7 +410,7 @@ func TestAMessageWhileACommandRunsInTheBackgroundIsFollowedByTheSameModelRequest
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "runs what it is asked", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	serve := map[string]any{"cmd": "serve", "computer_id": computers[0]}
 	v.provider.expect(providerExpectation{ID: "serves", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", serve)}}})
 	v.provider.expect(providerExpectation{ID: "started", Contains: "session ID 1000", Answer: textReply("Started.")})
@@ -453,7 +453,7 @@ func TestTheLastEditsOfAReplyAreFollowedByTheSameModelRequestFromTheRuntimeThatH
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "runs what it is asked", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	edit := func(path string) map[string]any {
 		return map[string]any{"path": path, "old_string": "x", "new_string": "y", "computer_id": computers[0]}
 	}

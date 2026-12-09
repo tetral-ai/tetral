@@ -219,12 +219,15 @@ Gateway owns all provider lowering and credential injection.
   agent's create-time `system` text when it has one, the Session's drives when
   it binds any (each with its access, its memory and Skills folders and its
   memory instructions, read from Agent Controller), and the Session's
-  computers (a user computer with its networking, and for each bound drive the
-  paths that are not on that computer). The segments are stored once per
+  computers (each an ephemeral sandbox, a persistent machine or a persistent
+  container with its working directory, its networking unless it is a
+  container, and whether its commands run in a sandbox, and for each bound
+  drive the paths that are not on that computer). The segments are stored once per
   thread and sent unchanged in every later request until a compaction of the
   thread builds them again from the Session's current drives and computers;
   a change in between is told as a notice in the history. Reviewer
-  requests carry base + reviewer policy only; a summary request carries the
+  requests carry base + reviewer policy only (the Session's
+  `reviewer_instructions` in place of the policy when it has them); a summary request carries the
   segments of the request it summarizes.
 - Lifecycle: a provider request begins at the `span.model_request_start` ACK; before
   that ACK no request end is owed. After it, every terminal success, provider
@@ -304,9 +307,9 @@ Invariants a replacement must preserve:
 - A run asks the model only for what the model has not seen: an input, a
   retry it owes, a tool result or a notice. A developer's answer to a call
   that already has its result starts no model request.
-- No call leaves the sandbox of a cloud computer's policy, and a call leaves
-  a user computer's baseline only with a developer's allow or an automatic
-  review's allow.
+- A call on an ephemeral sandbox or a persistent container carries the open
+  policy, whatever it asks, and a call leaves a persistent machine's baseline
+  only with a developer's allow or an automatic review's allow.
 - A reply is read to its end whatever holds back its storing, and its blocks
   are stored in the order the model said them. The stream's time limit ends
   no write, no settlement and no review.

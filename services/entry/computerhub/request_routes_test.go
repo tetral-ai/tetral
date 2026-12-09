@@ -34,15 +34,16 @@ type claimBody struct {
 		ConnectionKey *string `json:"connection_key"`
 		ExpiresAt     string  `json:"expires_at"`
 	} `json:"bootstrap"`
-	WorkingDirectory *string `json:"working_directory"`
+	WorkingDirectory *string         `json:"working_directory"`
+	Networking       json.RawMessage `json:"networking"`
 }
 
-func (f *hubFixture) cloudComputer(sessionID string, current bool) *enginetest.CLI {
+func (f *hubFixture) ephemeralComputer(sessionID string, current bool) *enginetest.CLI {
 	f.t.Helper()
 	f.sessionWithoutComputer(sessionID)
 	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO computers
-		(workspace_id,session_id,id,kind,working_directory,drive_exclude,association_state,execution_state)
-		VALUES ($1,$2,$3,'cloud','/workspace','[]','attached','waiting')`,
+		(workspace_id,session_id,id,kind,isolation,working_directory,networking,drive_exclude,association_state,execution_state)
+		VALUES ($1,$2,$3,'ephemeral','permissive','/workspace','{"type":"blocked"}','[]','attached','waiting')`,
 		string(f.ws), sessionID, "comp_"+sessionID); err != nil {
 		f.t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func (f *hubFixture) cloudComputer(sessionID string, current bool) *enginetest.C
 	}
 	var cli *enginetest.CLI
 	f.ownerTx(func(tx *dbconnect.Tx) error {
-		created, err := instance.CreateCloudInstance(f.ctx, tx, f.ws, "comp_"+sessionID, sessionID)
+		created, err := instance.CreateEphemeralInstance(f.ctx, tx, f.ws, "comp_"+sessionID, sessionID)
 		if err != nil {
 			return err
 		}
@@ -138,7 +139,7 @@ func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	for _, kind := range []string{computer.RequestNew, computer.RequestWake} {
 		sessionID := "sesn_claim_" + kind
-		current := f.cloudComputer(sessionID, kind == computer.RequestWake)
+		current := f.ephemeralComputer(sessionID, kind == computer.RequestWake)
 		request := f.ensureRequest(sessionID)
 		if request.Kind != kind || request.State != computer.RequestPending || request.SessionID != sessionID || request.ComputerID != "comp_"+sessionID {
 			t.Fatalf("recorded request %+v; want a pending %s request of comp_%s", request, kind, sessionID)
@@ -168,12 +169,10 @@ func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
 		}
 		var winner claimBody
 		decodeJSON(t, won.data, &winner)
-		var fields map[string]json.RawMessage
-		decodeJSON(t, won.data, &fields)
-		_, hasDirectory := fields["working_directory"]
 		if winner.Request["state"] != computer.RequestClaimed || winner.Request["worker_id"] != "worker_a" || winner.Request["instance_id"] != winner.Bootstrap.InstanceID ||
-			winner.Bootstrap.ServerURL != requestServerURL || winner.Bootstrap.ConnectionKey == nil || hasDirectory != (kind == computer.RequestNew) {
-			t.Fatalf("claim result %s; want worker_a's claim with a key, server_url %s and a working directory only for new", won.data, requestServerURL)
+			winner.Bootstrap.ServerURL != requestServerURL || winner.Bootstrap.ConnectionKey == nil ||
+			winner.WorkingDirectory == nil || *winner.WorkingDirectory != "/workspace" || string(winner.Networking) != `{"type":"blocked"}` {
+			t.Fatalf("claim result %s; want worker_a's claim with a key, server_url %s, the working directory /workspace and blocked networking", won.data, requestServerURL)
 		}
 		credential := f.credentialRow(winner.Bootstrap.CredentialID)
 		wantState := map[string]string{computer.RequestNew: instance.CredentialActive, computer.RequestWake: instance.CredentialPending}[kind]
@@ -182,8 +181,8 @@ func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
 		}
 		claimed := f.instanceRead(winner.Bootstrap.InstanceID)
 		if kind == computer.RequestNew {
-			if *winner.WorkingDirectory != "/workspace" || claimed["kind"] != instance.KindCloud || claimed["computer_id"] != "comp_"+sessionID || claimed["name"] != nil || claimed["registration_state"] != "active" {
-				t.Fatalf("new claim's instance %v, working directory %v; want an active unnamed cloud instance of comp_%s and /workspace", claimed, *winner.WorkingDirectory, sessionID)
+			if claimed["kind"] != instance.KindEphemeral || claimed["isolation"] != instance.IsolationPermissive || claimed["computer_id"] != "comp_"+sessionID || claimed["name"] != nil || claimed["registration_state"] != "active" {
+				t.Fatalf("new claim's instance %v; want an active unnamed permissive ephemeral instance of comp_%s", claimed, sessionID)
 			}
 		} else if winner.Bootstrap.InstanceID != current.InstanceID {
 			t.Fatalf("wake claim for instance %s; want the current instance %s", winner.Bootstrap.InstanceID, current.InstanceID)
@@ -191,8 +190,9 @@ func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
 
 		repeated := f.claim(request.ID, "worker_a")
 		if repeated.Request["id"] != request.ID || repeated.Bootstrap.InstanceID != winner.Bootstrap.InstanceID ||
-			repeated.Bootstrap.CredentialID != winner.Bootstrap.CredentialID || repeated.Bootstrap.ConnectionKey != nil {
-			t.Fatalf("repeated claim %+v; want the same request, instance and credential and connection_key null", repeated)
+			repeated.Bootstrap.CredentialID != winner.Bootstrap.CredentialID || repeated.Bootstrap.ConnectionKey != nil ||
+			repeated.WorkingDirectory == nil || *repeated.WorkingDirectory != "/workspace" || string(repeated.Networking) != `{"type":"blocked"}` {
+			t.Fatalf("repeated claim %+v; want the same request, instance, credential, working directory and networking and connection_key null", repeated)
 		}
 		if released := f.requestObject(request.ID, "release"); released["state"] != computer.RequestPending || released["worker_id"] != "worker_a" {
 			t.Fatalf("release = %v; want pending, keeping worker_a", released)
@@ -221,7 +221,7 @@ func TestRequestRoutesAnswerEveryState(t *testing.T) {
 
 	into := func(name, state string, wake bool) string {
 		sessionID := "sesn_state_" + name
-		f.cloudComputer(sessionID, wake)
+		f.ephemeralComputer(sessionID, wake)
 		request := f.ensureRequest(sessionID)
 		if state == computer.RequestPending || state == computer.RequestExpired {
 			if state == computer.RequestExpired {
@@ -294,7 +294,7 @@ func TestRequestRoutesAnswerEveryState(t *testing.T) {
 func TestWakeClaimAtTheCredentialLimitChangesNothing(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	current := f.cloudComputer("sesn_wake_limit", true)
+	current := f.ephemeralComputer("sesn_wake_limit", true)
 
 	for id, state := range map[string]string{"ccred_limit_active": instance.CredentialActive, "ccred_limit_pending": instance.CredentialPending} {
 		if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery)
@@ -320,7 +320,7 @@ func TestReturnedNewClaimRetiresItsInstance(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	events := f.instanceEvents()
-	f.cloudComputer("sesn_returned", false)
+	f.ephemeralComputer("sesn_returned", false)
 	request := f.ensureRequest("sesn_returned")
 	first := f.claim(request.ID, "worker_a")
 	if unused := f.instanceRead(first.Bootstrap.InstanceID)["unused"]; unused != false {
@@ -357,7 +357,7 @@ func TestReturnedNewClaimRetiresItsInstance(t *testing.T) {
 func TestExpiredNewRequestMakesWayForTheNext(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	f.cloudComputer("sesn_expired", false)
+	f.ephemeralComputer("sesn_expired", false)
 	request := f.ensureRequest("sesn_expired")
 	f.hubTx(func(tx *dbconnect.Tx) error {
 		_, err := computer.Expire(f.ctx, tx, f.ws, request.ID, time.Now().Add(time.Hour))
@@ -375,7 +375,7 @@ func TestRefusedReadyLeavesTheClaimUntilTheControllerFails(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour, withCLIVersions("2.0.0", "2.0.0"))
 	refused := func(sessionID string) (string, claimBody, *testStream) {
-		f.cloudComputer(sessionID, false)
+		f.ephemeralComputer(sessionID, false)
 		request := f.ensureRequest(sessionID)
 		claimed := f.claim(request.ID, "worker_a")
 		cli := f.cli(claimed.Bootstrap.InstanceID, claimed.Bootstrap.CredentialID)
@@ -409,9 +409,9 @@ func TestRefusedReadyLeavesTheClaimUntilTheControllerFails(t *testing.T) {
 func TestAcceptedReadyFulfilsTheRequestOfItsInstance(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	current := f.cloudComputer("sesn_fulfil_wake", true)
+	current := f.ephemeralComputer("sesn_fulfil_wake", true)
 	wake := f.ensureRequest("sesn_fulfil_wake")
-	other := f.cloudComputer("sesn_fulfil_other", true)
+	other := f.ephemeralComputer("sesn_fulfil_other", true)
 	otherWake := f.ensureRequest("sesn_fulfil_other")
 	f.acceptReady(current, f.open(current), "ready_wake")
 	if state := f.requestRow(wake.ID)["state"]; state != computer.RequestFulfilled {
@@ -427,7 +427,7 @@ func TestAcceptedReadyFulfilsTheRequestOfItsInstance(t *testing.T) {
 	status, data := f.requestRoute(wake.ID, "claim", `{"worker_id":"worker_a"}`)
 	requireAPIError(t, status, data, http.StatusConflict, "request_not_pending_error", "")
 
-	f.cloudComputer("sesn_fulfil_claimed", true)
+	f.ephemeralComputer("sesn_fulfil_claimed", true)
 	claimedWake := f.ensureRequest("sesn_fulfil_claimed")
 	woken := f.claim(claimedWake.ID, "worker_a")
 	wokenCLI := f.cli(woken.Bootstrap.InstanceID, woken.Bootstrap.CredentialID)
@@ -436,7 +436,7 @@ func TestAcceptedReadyFulfilsTheRequestOfItsInstance(t *testing.T) {
 		t.Fatalf("claimed wake request state %v after the ready under its claim's credential; want fulfilled", state)
 	}
 
-	f.cloudComputer("sesn_fulfil_new", false)
+	f.ephemeralComputer("sesn_fulfil_new", false)
 	created := f.ensureRequest("sesn_fulfil_new")
 	claimed := f.claim(created.ID, "worker_a")
 	cli := f.cli(claimed.Bootstrap.InstanceID, claimed.Bootstrap.CredentialID)
@@ -455,7 +455,7 @@ func TestOnlyUsesOfACredentialAWakeClaimReplacedAreRecorded(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	events := f.instanceEvents()
-	f.cloudComputer("sesn_reuse_new", false)
+	f.ephemeralComputer("sesn_reuse_new", false)
 	returned := f.ensureRequest("sesn_reuse_new")
 	claimed := f.claim(returned.ID, "worker_a")
 	f.hubTx(func(tx *dbconnect.Tx) error {
@@ -477,7 +477,7 @@ func TestOnlyUsesOfACredentialAWakeClaimReplacedAreRecorded(t *testing.T) {
 	}
 	events.none(t)
 
-	current := f.cloudComputer("sesn_reuse_wake", true)
+	current := f.ephemeralComputer("sesn_reuse_wake", true)
 	wake := f.claim(f.ensureRequest("sesn_reuse_wake").ID, "worker_a")
 	f.open(f.cli(current.InstanceID, wake.Bootstrap.CredentialID))
 	if replaced := f.credentialRow(current.CredentialID); replaced["state"] != "revoked" || replaced["revocation_cause"] != "pending_activation" {
@@ -508,7 +508,7 @@ func (f *hubFixture) instanceEvents() streamedEvents {
 func TestRequestRoutesRefuseMalformedInput(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	f.cloudComputer("sesn_malformed", false)
+	f.ephemeralComputer("sesn_malformed", false)
 	request := f.ensureRequest("sesn_malformed")
 	for _, row := range []struct {
 		name, method, target, body string
@@ -553,13 +553,13 @@ func TestRequestListPagesTheWorkspacesPendingRequests(t *testing.T) {
 	t.Parallel()
 	a := newHubFixture(t, 720*time.Hour)
 	b := a.otherWorkspace("ws_request_list_b")
-	a.cloudComputer("sesn_list_a1", false)
+	a.ephemeralComputer("sesn_list_a1", false)
 	first := a.ensureRequest("sesn_list_a1")
-	b.cloudComputer("sesn_list_b", false)
+	b.ephemeralComputer("sesn_list_b", false)
 	foreign := b.ensureRequest("sesn_list_b")
-	a.cloudComputer("sesn_list_a2", false)
+	a.ephemeralComputer("sesn_list_a2", false)
 	second := a.ensureRequest("sesn_list_a2")
-	a.cloudComputer("sesn_list_claimed", false)
+	a.ephemeralComputer("sesn_list_claimed", false)
 	a.claim(a.ensureRequest("sesn_list_claimed").ID, "worker_a")
 
 	var listed []string
@@ -601,7 +601,7 @@ func TestAClaimOfAnotherWorkspacesRequestAnswersAsAnUnknownOne(t *testing.T) {
 	t.Parallel()
 	a := newHubFixture(t, 720*time.Hour)
 	b := a.otherWorkspace("ws_request_claim_b")
-	b.cloudComputer("sesn_claim_foreign", false)
+	b.ephemeralComputer("sesn_claim_foreign", false)
 	foreign := b.ensureRequest("sesn_claim_foreign")
 	answer := func(requestID string) string {
 		status, data := a.requestRoute(requestID, "claim", `{"worker_id":"worker_a"}`)
@@ -649,9 +649,9 @@ func TestRequestStreamCarriesItsWorkspacesEvents(t *testing.T) {
 		streams = append(streams, f.openRequestStream(other.url, query))
 		foreignStreams = append(foreignStreams, foreign.openRequestStream(other.url, query))
 	}
-	foreign.cloudComputer("sesn_stream_foreign", false)
+	foreign.ephemeralComputer("sesn_stream_foreign", false)
 	foreignRequest := foreign.ensureRequest("sesn_stream_foreign")
-	f.cloudComputer("sesn_stream", false)
+	f.ephemeralComputer("sesn_stream", false)
 	request := f.ensureRequest("sesn_stream")
 	f.claim(request.ID, "worker_a")
 	f.requestObject(request.ID, "release")
@@ -688,7 +688,7 @@ func TestTerminalWakeRequestsRevokeOnlyUnusedCredentials(t *testing.T) {
 		for _, used := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/used=%t", action, used), func(t *testing.T) {
 				f := newHubFixture(t, 720*time.Hour)
-				f.cloudComputer("sesn_wake_terminal", true)
+				f.ephemeralComputer("sesn_wake_terminal", true)
 				request := f.ensureRequest("sesn_wake_terminal")
 				claim := f.claim(request.ID, "worker")
 				cli := f.cli(claim.Bootstrap.InstanceID, claim.Bootstrap.CredentialID)
@@ -728,7 +728,7 @@ func TestRequestStreamsEndWhenTheListenerListensAgain(t *testing.T) {
 	f.restartChannelListener(computer.RequestEventChannel)
 	before.ended(t)
 	after := f.openRequestStream(f.url, "")
-	f.cloudComputer("sesn_relisten", false)
+	f.ephemeralComputer("sesn_relisten", false)
 	request := f.ensureRequest("sesn_relisten")
 	name, data := readServerSentEvent(t, after)
 	var object map[string]any
@@ -741,7 +741,7 @@ func TestRequestStreamsEndWhenTheListenerListensAgain(t *testing.T) {
 func TestClaimObservesTheRequestQueueWait(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	f.cloudComputer("sesn_queue_wait", false)
+	f.ephemeralComputer("sesn_queue_wait", false)
 	request := f.ensureRequest("sesn_queue_wait")
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE computer_requests SET created_at=clock_timestamp()-interval '2 seconds' WHERE id=$1`, request.ID); err != nil {
 		t.Fatal(err)
@@ -760,7 +760,7 @@ func TestEveryHubReadsTheSameRequestPressure(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	var requests []computer.Request
 	for _, sessionID := range []string{"sesn_pressure_old", "sesn_pressure_new", "sesn_pressure_claimed", "sesn_pressure_failed"} {
-		f.cloudComputer(sessionID, false)
+		f.ephemeralComputer(sessionID, false)
 		requests = append(requests, f.ensureRequest(sessionID))
 	}
 	f.claim(requests[2].ID, "worker_a")
@@ -791,7 +791,7 @@ func TestControllerFailCountsOnceAtTheRequestPressurePoint(t *testing.T) {
 	var records bytes.Buffer
 	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: ServiceName, Logger: workload.NewLogger(&records, ServiceName, "test", "unit"), SampleRatio: 1})
 	t.Cleanup(workload.InstallTelemetry(telemetry))
-	f.cloudComputer("sesn_fail_counted", false)
+	f.ephemeralComputer("sesn_fail_counted", false)
 	request := f.ensureRequest("sesn_fail_counted")
 	f.claim(request.ID, "worker_a")
 	f.requestObject(request.ID, "fail")
@@ -824,7 +824,7 @@ func TestFreshClaimEndsAQuietRequestRejectionEpisode(t *testing.T) {
 	metrics := f.replicas[hubTestReplica].metrics
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	metrics.requests.WithClock(func() time.Time { return now })
-	f.cloudComputer("sesn_claim_admission", false)
+	f.ephemeralComputer("sesn_claim_admission", false)
 	request := f.ensureRequest("sesn_claim_admission")
 	metrics.requestFailed(f.ctx)
 	now = now.Add(59 * time.Second)
@@ -854,7 +854,7 @@ func TestFreshClaimEndsAQuietRequestRejectionEpisode(t *testing.T) {
 	if countEnded() != 0 {
 		t.Fatal("claim replay counted as admission")
 	}
-	f.cloudComputer("sesn_claim_after_quiet", false)
+	f.ephemeralComputer("sesn_claim_after_quiet", false)
 	fresh := f.ensureRequest("sesn_claim_after_quiet")
 	f.claim(fresh.ID, "worker_b")
 	if countEnded() != 1 {

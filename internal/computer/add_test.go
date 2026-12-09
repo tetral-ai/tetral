@@ -23,7 +23,7 @@ func TestDriveExcludeLengthMatchesPreparationDecoder(t *testing.T) {
 				}
 				exclude := []DriveExclude{{DriveID: "drive_test", Paths: []string{path}}}
 				_, admissionErr := checkDriveExclude(exclude)
-				payload := preparePayload("sesn_test", "bind_test", KindCloud, "/workspace", exclude, nil)
+				payload := preparePayload("sesn_test", "bind_test", KindEphemeral, "/workspace", exclude, nil)
 				_, decoderErr := protocol.DecodeDownstream(protocol.Encode(protocol.Downstream{ConnectionID: "conn_test", MessageID: "msg_test", Payload: payload}))
 				valid := length == 1024
 				if (admissionErr == nil) != valid || (decoderErr == nil) != valid {

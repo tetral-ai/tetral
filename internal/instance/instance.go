@@ -71,11 +71,9 @@ func LockInstanceNoKeyUpdate(ctx context.Context, tx *dbconnect.Tx, ws workspace
 	return scanInstance(tx.QueryRow(ctx, `SELECT `+instanceColumns+` FROM instances WHERE workspace_id=$1 AND id=$2 FOR NO KEY UPDATE`, string(ws), instanceID))
 }
 
-// CreateCloudInstance creates an active cloud instance with a new inst_ ID
-// for computerID of sessionID, the computer whose claim creates it.
-func CreateCloudInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, computerID, sessionID string) (Instance, error) {
-	return scanInstance(tx.QueryRow(ctx, `INSERT INTO instances (workspace_id,id,kind,registration_state,computer_id,session_id)
-		VALUES ($1,$2,$3,'active',$4,$5) RETURNING `+instanceColumns, string(ws), id.New("inst_"), KindCloud, computerID, sessionID))
+func CreateEphemeralInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, computerID, sessionID string) (Instance, error) {
+	return scanInstance(tx.QueryRow(ctx, `INSERT INTO instances (workspace_id,id,kind,isolation,registration_state,computer_id,session_id)
+		VALUES ($1,$2,$3,$4,'active',$5,$6) RETURNING `+instanceColumns, string(ws), id.New("inst_"), KindEphemeral, IsolationPermissive, computerID, sessionID))
 }
 
 // SetUnused is the one writer of an instance's unused. It writes value when
@@ -93,11 +91,9 @@ func SetUnused(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceI
 	return NotifyInstanceEvent(ctx, tx, ws, instanceID, EventUnused)
 }
 
-// CreateUserInstance creates an active user instance named name with a new
-// inst_ ID.
-func CreateUserInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, name string) (Instance, error) {
-	return scanInstance(tx.QueryRow(ctx, `INSERT INTO instances (workspace_id,id,kind,name,registration_state)
-		VALUES ($1,$2,$3,$4,'active') RETURNING `+instanceColumns, string(ws), id.New("inst_"), KindUser, name))
+func CreatePersistentInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, name, isolation string) (Instance, error) {
+	return scanInstance(tx.QueryRow(ctx, `INSERT INTO instances (workspace_id,id,kind,isolation,name,registration_state)
+		VALUES ($1,$2,$3,$4,$5,'active') RETURNING `+instanceColumns, string(ws), id.New("inst_"), KindPersistent, isolation, name))
 }
 
 // Deregister marks an active instance deregistered at the database clock,
@@ -171,6 +167,7 @@ func NotifyInstanceEvent(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID,
 type InstanceObject struct {
 	ID                  string            `json:"id"`
 	Kind                string            `json:"kind"`
+	Isolation           string            `json:"isolation"`
 	ComputerID          *string           `json:"computer_id"`
 	Name                *string           `json:"name"`
 	RegistrationState   string            `json:"registration_state"`
@@ -217,6 +214,7 @@ func ReadObjects(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, values 
 		objects[i] = InstanceObject{
 			ID:                 value.ID,
 			Kind:               value.Kind,
+			Isolation:          value.Isolation,
 			ComputerID:         value.ComputerID,
 			Name:               value.Name,
 			RegistrationState:  value.RegistrationState,

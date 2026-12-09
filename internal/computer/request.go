@@ -105,8 +105,8 @@ func EnsureRequest(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessi
 	if err != nil {
 		return Request{}, false, err
 	}
-	if kind != KindCloud || association != Attached {
-		return Request{}, false, &InvalidError{Message: "only an attached cloud computer gets a request"}
+	if kind != KindEphemeral || association != Attached {
+		return Request{}, false, &InvalidError{Message: "only an attached ephemeral computer gets a request"}
 	}
 	requestKind := RequestNew
 	if currentInstanceID.Valid {
@@ -177,7 +177,8 @@ type Claim struct {
 	Request          Request
 	Credential       instance.Credential
 	Key              *instance.ConnectionKey
-	WorkingDirectory *string
+	WorkingDirectory string
+	Networking       json.RawMessage
 	Revoked          []string
 	First            bool
 }
@@ -206,9 +207,7 @@ func ClaimRequest(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, reques
 			return Claim{}, err
 		}
 		claim := Claim{Request: request, Credential: credential}
-		if request.Kind == RequestNew {
-			claim.WorkingDirectory, err = workingDirectory(ctx, tx, ws, request)
-		}
+		claim.WorkingDirectory, claim.Networking, err = machineSettings(ctx, tx, ws, request)
 		return claim, err
 	case RequestPending:
 	default:
@@ -220,9 +219,12 @@ func ClaimRequest(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, reques
 	}
 	expiresAt := now.Add(maxLifetime)
 	var claim Claim
+	if claim.WorkingDirectory, claim.Networking, err = machineSettings(ctx, tx, ws, request); err != nil {
+		return Claim{}, err
+	}
 	var instanceID string
 	if request.Kind == RequestNew {
-		created, err := instance.CreateCloudInstance(ctx, tx, ws, request.ComputerID, request.SessionID)
+		created, err := instance.CreateEphemeralInstance(ctx, tx, ws, request.ComputerID, request.SessionID)
 		if err != nil {
 			return Claim{}, err
 		}
@@ -232,9 +234,6 @@ func ClaimRequest(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, reques
 			return Claim{}, err
 		}
 		claim.Credential, claim.Key = credential, &key
-		if claim.WorkingDirectory, err = workingDirectory(ctx, tx, ws, request); err != nil {
-			return Claim{}, err
-		}
 	} else {
 		instanceID = *request.InstanceID
 		if _, err := instance.LockInstance(ctx, tx, ws, instanceID); err != nil {
@@ -439,13 +438,14 @@ func revokeUnusedWakeCredential(ctx context.Context, tx *dbconnect.Tx, ws worksp
 	return *request.ClaimCredentialID, nil
 }
 
-func workingDirectory(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, request Request) (*string, error) {
+func machineSettings(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, request Request) (string, json.RawMessage, error) {
 	var directory string
-	if err := tx.QueryRow(ctx, `SELECT working_directory FROM computers WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
-		string(ws), request.SessionID, request.ComputerID).Scan(&directory); err != nil {
-		return nil, err
+	var networking []byte
+	if err := tx.QueryRow(ctx, `SELECT working_directory,networking FROM computers WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
+		string(ws), request.SessionID, request.ComputerID).Scan(&directory, &networking); err != nil {
+		return "", nil, err
 	}
-	return &directory, nil
+	return directory, json.RawMessage(networking), nil
 }
 
 func lockRequest(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, requestID string) (Request, error) {

@@ -24,7 +24,7 @@ const asked = (text: string, more: Record<string, unknown> = {}): RequestInit =>
   headers: { "content-type": "application/json", "x-api-key": "key-of-the-messages-route" },
   body: JSON.stringify({
     model: "claude-opus-5-5", max_tokens: 4096, stream: true,
-    system: [{ type: "text", text: "The computers: comp_00000000000000aa (user), comp_00000000000000bb (cloud)." }],
+    system: [{ type: "text", text: "The computers: comp_00000000000000aa (persistent machine), comp_00000000000000bb (ephemeral sandbox)." }],
     tools: declared(tools),
     messages: [{ role: "user", content: [{ type: "text", text }] }],
     ...more,

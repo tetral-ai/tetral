@@ -1,7 +1,8 @@
 # Engine's public API
 
 `engine-v1.openapi.json` is the contract between Engine and its clients, the
-SDK included: every public operation, the developers' and the Controllers'.
+SDK included: every public operation, the developers' and the Computer
+Controllers'.
 The operations are the route table of `internal/auth/operations.go` and `POST
 /v1/oauth/token`. The machine's routes under `/v1/client/` are not here; their
 contract is [`protocol/`](../protocol/README.md).

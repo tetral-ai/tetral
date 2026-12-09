@@ -112,24 +112,35 @@ All public endpoints require an admitted credential.
 
 `internal/httpapi/computer_handler.go` and `internal/session/computers.go`
 serve the computers of a Session on `internal/computer`, the one writer of new
-computers. An entry is `{type: "user", instance_id, working_directory,
-networking?, drive_exclude?}` or `{type: "cloud", working_directory?,
-drive_exclude?}`. In an entry a member set to `null` counts as absent, so a
-cloud entry may carry `instance_id: null` and `networking: null`; any other
-value of either is refused. Session creation takes `computers`; absent, `null`
-or empty it is one cloud computer at `/workspace`. A Session may have only user
-computers, and any number of cloud computers. Each entry is checked in this
-order, and nothing is written when one fails: its `type`, then for a cloud
-entry no `instance_id`, for a user entry the instance it names,
-`working_directory`, `networking` (a value is refused on a cloud entry;
-`blocked` by default or `unrestricted` on a user entry) and `drive_exclude`. A failure
-answers `400 invalid_request_error`, `404 not_found_error` (an unknown
-instance), `409 instance_not_attachable_error` (a cloud or deregistered
-instance) or `409 computer_already_attached_error` (an instance named twice or
-already attached to the Session). A cloud computer has no `networking`: the
-public object holds `null` and the machine row leaves the member out. A cloud
-computer starts `waiting` with no instance and no request; a Controller of the
-Workspace is asked for a machine only when a tool call is admitted to it. Drive
+computers. An entry is `{instance_id?, working_directory?, networking?,
+drive_exclude?}`; any other member, `type` included, is refused. Without
+`instance_id` the computer is `ephemeral`: a sandbox a Computer Controller of
+the Workspace starts on the computer's first use, owned by this Session. With
+`instance_id` it is `persistent`: the registered instance it names, which
+connects by itself and which several Sessions may use at once. In an entry a
+member set to `null` counts as absent. Session creation takes `computers`;
+absent, `null` or empty it is one ephemeral computer at `/workspace`. A
+Session may hold any number of ephemeral computers and each instance at most
+once. Each entry is checked in this order, and nothing is written when one
+fails: the instance it names, `working_directory` (`/workspace` by default on
+an ephemeral computer, required on a persistent one), `networking` and
+`drive_exclude`. `networking` is `{type: "blocked" | "unrestricted"}`:
+`unrestricted` by default on an ephemeral computer, `blocked` by default on a
+computer of a `sandboxed` instance, and refused on a computer of a
+`permissive` instance, which enforces none. A failure answers `400
+invalid_request_error`, `404 not_found_error` (an unknown instance), `409
+instance_not_attachable_error` (an ephemeral or deregistered instance) or
+`409 computer_already_attached_error` (an instance named twice or already
+attached to the Session). The computer object's `kind` is `ephemeral` or
+`persistent` and its `isolation` `permissive` on an ephemeral computer or,
+on a persistent one, its instance's `isolation` at the addition. A computer
+of a permissive instance has no `networking`: the public object holds `null`
+and the machine row leaves the member out. An ephemeral computer's
+networking goes to the Computer Controller in the claim result, and the
+Computer Controller enforces it outside the sandbox; a sandboxed instance's
+own sandbox enforces it there. An ephemeral computer starts `waiting` with no
+instance and no request; a Computer Controller of the Workspace is asked for
+a machine only when a tool call is admitted to it. Drive
 exclusion paths are limited to 1,024 bytes including the optional trailing
 slash, matching the machine protocol.
 
@@ -137,7 +148,7 @@ slash, matching the machine protocol.
 and answers `201` with the computer object. It requires `Idempotency-Key`
 (trimmed, 1 to 255 bytes, scoped to the credential, method and path, kept in
 `computer_idempotency_records` for the Session's life); a replay answers the
-same computer, a changed body `409 idempotency_conflict_error`. Session
+same computer as recorded, also after it was removed and closed, a changed body `409 idempotency_conflict_error`. Session
 creation takes the same optional key and replays the same Session. `GET
 /v1/sessions/{session_id}/computers/{computer_id}` answers an `attached`
 computer, or a `detached` one still `closing` or `unknown`; otherwise `404`.
@@ -150,7 +161,7 @@ leaves the Session with none; nothing replaces them. A `detached` computer is an
 idle check: `202` with the computer object while it is `closing` or
 `unknown`, `204` once it is `closed`. Session archive and deletion detach
 every attached computer the same way in their transaction, with no machine
-message. A computer's open Controller request stays as it is.
+message. A computer's open Computer Controller request stays as it is.
 Every Session object carries `computers`, its `attached` computers in
 addition order. An instance's `computer_count` counts the computers attached
 to it.
@@ -284,6 +295,7 @@ archive voids the inputs the Session has not started
 | `agent` version | canonicalized and pinned to an immutable version at create |
 | `vault_ids` | create-time-only; must be supplied explicitly (empty list allowed); any update payload carrying it is `400 "field is immutable"` |
 | `providers` (credential selector) | create-time-only; any update payload carrying it — an entry, `{}`, anything — is `400`; only an omitted field passes. Fixes the session's model-supply route for life; changing it means a new session. Credential *repair* (rotating the same `credential_id` through the Vault update path) is unaffected. Omitted or `{}` means platform-hosted provider access for every model (no credential row). |
+| `reviewer_instructions` | create-time-only and optional: 1 to 65,536 bytes holding more than white space, else `400 invalid_request_error` "reviewer_instructions must hold 1 to 65536 bytes and more than white space"; stored in `sessions.reviewer_instructions` and shown on the Session object (`null` when not given); any update payload carrying it is `400 "field is immutable"`. The Session's Approval Reviewer judges by this text in place of the built-in policy (`services/agent-runtime/crates/core/README.md`) |
 | `title`, `metadata`, runtime-visible `agent.tools` / `agent.mcp_servers` | mutable only when the session locks `idle` |
 
 `providers` maps a provider ID to a credential, at most one entry for each
@@ -629,7 +641,7 @@ the close fence rejects admission without persisting an event or a mailbox row.
 | `internal/vault/sdk_compatibility_test.go`, `internal/vault/encryption_boundary_test.go`, `internal/vault/validation_security_test.go` | credential wire shape, write-only secret redaction, encryption at rest |
 | `internal/drive/commit_test.go`, `.../redact_test.go`, `.../retention_test.go`, `.../upload_budget_test.go`, `internal/httpapi/drive_handler_test.go` | the developer drive API: commits and path rules, version reads and redaction, restore, the change list and its stream, retention and the upload budget |
 | `internal/httpapi/drive_skill_handler_test.go` | Skills published from a drive: archive rules, entries and republishing |
-| `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation (none listed, user only, several cloud), removal down to none, one `session.prepare` for an online user computer and the `session.prepare` size limit |
+| `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation (none listed, persistent only, several ephemeral), removal down to none, one `session.prepare` for an online persistent computer and the `session.prepare` size limit |
 | `internal/httpapi/removed_surface_integration_test.go` | removed routes, members and the `web` tool config answer as their unknown neighbours; a custom tool and an MCP toolset still reach the Session; usage has no web member |
 | `internal/httpapi/session_event_handler_test.go` | batch-atomic event admission, per-type rejection, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
 | `services/entry/api/startup_config_error_test.go`, `config_validators_test.go`, `data_dir_test.go` | invalid startup settings are refused with a message that names the setting and never its value |

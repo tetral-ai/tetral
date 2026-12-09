@@ -3,7 +3,8 @@
     "table": [
       {
         "computerId": "comp_0000000000000001",
-        "kind": "user",
+        "kind": "persistent",
+        "isolation": "sandboxed",
         "workingDirectory": "/Users/me/one",
         "networking": {
           "type": "blocked"
@@ -20,8 +21,12 @@
       },
       {
         "computerId": "comp_0000000000000002",
-        "kind": "cloud",
+        "kind": "ephemeral",
+        "isolation": "permissive",
         "workingDirectory": "/workspace",
+        "networking": {
+          "type": "unrestricted"
+        },
         "driveExclude": []
       }
     ],
@@ -31,7 +36,8 @@
     "table": [
       {
         "computerId": "comp_0000000000000003",
-        "kind": "user",
+        "kind": "persistent",
+        "isolation": "sandboxed",
         "workingDirectory": "/Users/me/two",
         "networking": {
           "type": "unrestricted"
@@ -44,8 +50,12 @@
         "change": "added",
         "row": {
           "computerId": "comp_0000000000000004",
-          "kind": "cloud",
+          "kind": "ephemeral",
+          "isolation": "permissive",
           "workingDirectory": "/srv",
+          "networking": {
+            "type": "unrestricted"
+          },
           "driveExclude": []
         }
       },
@@ -53,8 +63,12 @@
         "change": "removed",
         "row": {
           "computerId": "comp_0000000000000004",
-          "kind": "cloud",
+          "kind": "ephemeral",
+          "isolation": "permissive",
           "workingDirectory": "/srv",
+          "networking": {
+            "type": "unrestricted"
+          },
           "driveExclude": []
         }
       }

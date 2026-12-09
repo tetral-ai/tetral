@@ -214,6 +214,9 @@ func AcceptReady(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connect
 		ready.OS, ready.Arch, ready.CLIVersion, []byte(ready.Capabilities)); err != nil {
 		return err
 	}
+	if err := pruneMCPToolLists(ctx, tx, ws, connection.InstanceID, ready.Capabilities); err != nil {
+		return err
+	}
 	return setInstanceCLIVersion(ctx, tx, ws, connection.InstanceID, ready.CLIVersion)
 }
 

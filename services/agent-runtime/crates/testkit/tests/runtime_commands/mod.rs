@@ -440,8 +440,10 @@ pub fn config(generation: i64, system: &str, edit: bool) -> String {
 pub fn machines(computer: &str) -> String {
     json!([{
         "computerId": computer,
-        "kind": "cloud",
+        "kind": "ephemeral",
+        "isolation": "permissive",
         "workingDirectory": "/workspace",
+        "networking": {"type": "unrestricted"},
         "driveExclude": [],
     }])
     .to_string()
@@ -718,7 +720,8 @@ pub fn machine_message(change: &str, computer: &str) -> String {
         "change": change,
         "row": {
             "computerId": computer,
-            "kind": "user",
+            "kind": "persistent",
+            "isolation": "sandboxed",
             "workingDirectory": "/home/dev",
             "networking": {"type": "blocked"},
             "driveExclude": [],

@@ -129,7 +129,12 @@ func (c *engineChain) createSessionOn(key, agent string, computers ...map[string
 	for i, computer := range computers {
 		listed[i] = computer
 	}
-	answer := c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{"agent": agent, "vault_ids": []any{}, "computers": listed})
+	return c.createSessionWith(key, map[string]any{"agent": agent, "vault_ids": []any{}, "computers": listed})
+}
+
+func (c *engineChain) createSessionWith(key string, request map[string]any) (string, []string) {
+	c.t.Helper()
+	answer := c.call(http.MethodPost, "/v1/sessions", apiKey(key), request)
 	if answer.status != http.StatusOK && answer.status != http.StatusCreated {
 		c.t.Fatalf("create the Session: %d %s", answer.status, answer.body)
 	}
@@ -141,8 +146,8 @@ func (c *engineChain) createSessionOn(key, agent string, computers ...map[string
 		id, _ := computer.(map[string]any)["id"].(string)
 		ids = append(ids, id)
 	}
-	if len(ids) != len(computers) {
-		c.t.Fatalf("the created Session holds the computers %v; want %d", created["computers"], len(computers))
+	if listed, _ := request["computers"].([]any); len(ids) != len(listed) {
+		c.t.Fatalf("the created Session holds the computers %v; want %d", created["computers"], len(listed))
 	}
 	return session, ids
 }
@@ -157,7 +162,7 @@ func TestACommandTheModelCallsRunsOnceOnTheUsersComputerInItsSandboxAndItsResult
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	onTheLaptop := computers[0]
 
 	v.provider.expect(providerExpectation{ID: "calls", Contains: "list the files", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
@@ -307,7 +312,7 @@ func TestADriveSyncOutcomeOfTheLargestSizeItsMachineMaySendIsToldToTheModelWhate
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
 	for number, folder := range []string{"R-D", "R&D", "<D>"} {
-		session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+		session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 		words, stdout := fmt.Sprintf("build number %d", number), fmt.Sprintf("built number %d\n", number)
 		v.provider.expect(providerExpectation{ID: "builds " + folder, Contains: words, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 			callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]}),
@@ -366,7 +371,7 @@ func TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDeveloper
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	onTheLaptop := computers[0]
 
 	v.provider.expect(providerExpectation{ID: "calls", Contains: "install it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{

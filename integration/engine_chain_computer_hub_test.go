@@ -76,7 +76,7 @@ func (f *followedEvents) awaitOf(kind, id string) map[string]any {
 	return found
 }
 
-func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneIsRefusedAndShownToItsDeveloper(t *testing.T) {
+func TestAPersistentInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneIsRefusedAndShownToItsDeveloper(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -112,7 +112,7 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 	if len(listed) != 1 || !reflect.DeepEqual(shown(listed[0].(map[string]any)), read()) {
 		t.Fatalf("the instances listed are %v; want the laptop as it reads, %v", listed, read())
 	}
-	if got, want := read(), []any{laptop.instance, "user", "laptop", "active", false, connection, "online", original, nil}; !reflect.DeepEqual(got, want) {
+	if got, want := read(), []any{laptop.instance, "persistent", "laptop", "active", false, connection, "online", original, nil}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the laptop reads as %v; want %v", got, want)
 	}
 	if got, want := credentials(), map[string]string{original: "active in_use=true"}; !reflect.DeepEqual(got, want) {
@@ -121,7 +121,7 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 
 	created := objectOf(t, "create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
 		"agent": v.agent, "vault_ids": []any{},
-		"computers": []any{map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"}},
+		"computers": []any{map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"}},
 	}), http.StatusOK)
 	session, _ := created["id"].(string)
 	computers, _ := created["computers"].([]any)
@@ -135,11 +135,11 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 		read := objectOf(t, "read the Session's computer", c.call(http.MethodGet, computerPath+"?beta=true", apiKey(v.key), nil), http.StatusOK)
 		return []any{read["kind"], read["instance_id"], read["association_state"], read["execution_state"], read["connection_id"], read["binding_id"], read["cwd"]}
 	}
-	if got, want := computer(), []any{"user", laptop.instance, "attached", "ready", connection, binding, "/home/dev/project"}; !reflect.DeepEqual(got, want) {
+	if got, want := computer(), []any{"persistent", laptop.instance, "attached", "ready", connection, binding, "/home/dev/project"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the Session's computer reads as %v; want %v", got, want)
 	}
 	if got := refusal(t, c.call(http.MethodPost, "/v1/sessions/"+session+"/computers", withIdempotencyKey(v.key, "the laptop again"), map[string]any{
-		"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/other",
+		"instance_id": laptop.instance, "working_directory": "/home/dev/other",
 	})); got != "409 computer_already_attached_error" {
 		t.Fatalf("the laptop added again to its Session is answered %s; want 409 computer_already_attached_error", got)
 	}
@@ -193,10 +193,10 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 	if failure, err := refused.Error(); err != nil || failure.Code != protocol.ErrorCredentialRevoked {
 		t.Fatalf("a report under the replaced credential = %d %s; want 401 credential_revoked", refused.Status, refused.Body)
 	}
-	if got, want := shown(instances.awaitOf("credential_reused", laptop.instance)), []any{laptop.instance, "user", "laptop", "active", false, connection, "online", renewed, original}; !reflect.DeepEqual(got, want) {
+	if got, want := shown(instances.awaitOf("credential_reused", laptop.instance)), []any{laptop.instance, "persistent", "laptop", "active", false, connection, "online", renewed, original}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the instance stream showed the reuse as %v; want %v", got, want)
 	}
-	if got, want := read(), []any{laptop.instance, "user", "laptop", "active", false, connection, "online", renewed, original}; !reflect.DeepEqual(got, want) {
+	if got, want := read(), []any{laptop.instance, "persistent", "laptop", "active", false, connection, "online", renewed, original}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the reuse the laptop reads as %v; want %v", got, want)
 	}
 
@@ -235,7 +235,7 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 	if got := refusal(t, c.call(http.MethodPost, credentialsPath, withIdempotencyKey(v.key, "renew offline"), map[string]any{})); got != "409 instance_offline_error" {
 		t.Fatalf("a renewal of the disconnected laptop is answered %s; want 409 instance_offline_error", got)
 	}
-	if got, want := read(), []any{laptop.instance, "user", "laptop", "active", false, connection, "offline", renewed, original}; !reflect.DeepEqual(got, want) {
+	if got, want := read(), []any{laptop.instance, "persistent", "laptop", "active", false, connection, "offline", renewed, original}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the disconnect the laptop reads as %v; want %v", got, want)
 	}
 
@@ -244,7 +244,7 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 			t.Fatalf("deregister the laptop = %d %s; want 204", deleted.status, deleted.body)
 		}
 	}
-	if got, want := read(), []any{laptop.instance, "user", "laptop", "deregistered", false, connection, "offline", renewed, original}; !reflect.DeepEqual(got, want) {
+	if got, want := read(), []any{laptop.instance, "persistent", "laptop", "deregistered", false, connection, "offline", renewed, original}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after its deregistration the laptop reads as %v; want %v", got, want)
 	}
 	if got, want := credentials(), map[string]string{original: "revoked in_use=false", renewed: "revoked in_use=false", spared: "revoked in_use=false"}; !reflect.DeepEqual(got, want) {
@@ -254,7 +254,7 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 		t.Fatalf("a credential of the deregistered laptop is answered %s; want 403 instance_unavailable_error", got)
 	}
 	if got := refusal(t, c.call(http.MethodPost, "/v1/sessions/"+session+"/computers", withIdempotencyKey(v.key, "the deregistered laptop"), map[string]any{
-		"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project",
+		"instance_id": laptop.instance, "working_directory": "/home/dev/project",
 	})); got != "409 instance_not_attachable_error" {
 		t.Fatalf("the deregistered laptop added to a Session is answered %s; want 409 instance_not_attachable_error", got)
 	}
@@ -263,14 +263,14 @@ func TestAUserInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheOldOneI
 	}
 }
 
-func TestAControllerSeesACloudComputersRequestCreatedClaimedReturnedAndExpiredOnItsStreamAndTheInstanceItLeftUnused(t *testing.T) {
+func TestAControllerSeesAnEphemeralComputersRequestCreatedClaimedReturnedAndExpiredOnItsStreamAndTheInstanceItLeftUnused(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	requests := c.followStream(v.key, "/v1/instance_requests/stream")
 	instances := c.followStream(v.key, "/v1/instances/stream")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{})
 	calls := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]})}}
 	requestPath := func(id, action string) string { return "/v1/instance_requests/" + id + "/" + action }
 	frame := func(kind, id string) []any {
@@ -300,8 +300,8 @@ func TestAControllerSeesACloudComputersRequestCreatedClaimedReturnedAndExpiredOn
 	if got, want := frame("pending", asked.id), []any{asked.id, "pending", session, computers[0]}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the request stream showed the release as %v; want %v", got, want)
 	}
-	if left := instances.awaitOf("unused", claimed.instance); left["unused"] != true || left["kind"] != "cloud" {
-		t.Fatalf("the instance of the returned claim was shown as %v; want an unused cloud instance", left)
+	if left := instances.awaitOf("unused", claimed.instance); left["unused"] != true || left["kind"] != "ephemeral" {
+		t.Fatalf("the instance of the returned claim was shown as %v; want an unused ephemeral instance", left)
 	}
 
 	if _, err := c.admin.Exec(`UPDATE computer_requests SET pending_since = pending_since - interval '1 hour' WHERE id=$1`, asked.id); err != nil {
@@ -328,8 +328,8 @@ func TestAControllerSeesACloudComputersRequestCreatedClaimedReturnedAndExpiredOn
 	}
 	machine := c.claim(v.key, next.id, "worker-1")
 	frame("claimed", next.id)
-	cloud := c.connectMachineAs("cloud", machine.instance, machine.credential, machine.connectionKey)
-	cloud.ends(cloud.nextTool(30*time.Second), 0, "built\n", "")
+	sandbox := c.connectMachineAs("sandbox", machine.instance, machine.credential, machine.connectionKey)
+	sandbox.ends(sandbox.nextTool(30*time.Second), 0, "built\n", "")
 	v.provider.reached("ran", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 2)
 	if got, want := c.results(v.key, session), []string{"error The tool call was not executed: No machine could be provided for the computer.", "ok " + built}; !reflect.DeepEqual(got, want) {
@@ -342,18 +342,18 @@ func TestAControllerSeesACloudComputersRequestCreatedClaimedReturnedAndExpiredOn
 		read := objectOf(t, "read the Session's computer", c.call(http.MethodGet, computerPath+"?beta=true", apiKey(v.key), nil), http.StatusOK)
 		return []any{read["kind"], read["current_instance_id"], read["association_state"], read["execution_state"], read["connection_id"]}
 	}
-	if got, want := computer(), []any{"cloud", machine.instance, "attached", "ready", cloud.machine.ConnectionID}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the cloud computer reads as %v; want %v", got, want)
+	if got, want := computer(), []any{"ephemeral", machine.instance, "attached", "ready", sandbox.machine.ConnectionID}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the ephemeral computer reads as %v; want %v", got, want)
 	}
-	removed := objectOf(t, "remove the cloud computer", c.call(http.MethodDelete, computerPath, apiKey(v.key), nil), http.StatusAccepted)
+	removed := objectOf(t, "remove the ephemeral computer", c.call(http.MethodDelete, computerPath, apiKey(v.key), nil), http.StatusAccepted)
 	if got, want := []any{removed["association_state"], removed["execution_state"]}, []any{"detached", "closing"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the removal answered the computer %v; want %v", got, want)
 	}
 	if left := instances.awaitOf("unused", machine.instance); left["unused"] != true {
 		t.Fatalf("the instance of the removed computer was shown as %v; want it unused", left)
 	}
-	if got := cloud.closedSessions(); !reflect.DeepEqual(got, []string{session}) {
-		t.Fatalf("the cloud machine closed the Sessions %v; want %s", got, session)
+	if got := sandbox.closedSessions(); !reflect.DeepEqual(got, []string{session}) {
+		t.Fatalf("the ephemeral machine closed the Sessions %v; want %s", got, session)
 	}
 	if gone := c.call(http.MethodGet, computerPath+"?beta=true", apiKey(v.key), nil); refusal(t, gone) != "404 not_found_error" {
 		t.Fatalf("the closed computer reads as %d %s; want 404 not_found_error", gone.status, gone.body)
@@ -361,5 +361,5 @@ func TestAControllerSeesACloudComputersRequestCreatedClaimedReturnedAndExpiredOn
 	if got := c.instanceRequests(v.key); len(got) != 0 {
 		t.Fatalf("at the end the pending requests are %v; want none", got)
 	}
-	cloud.wasSentNoOtherTool()
+	sandbox.wasSentNoOtherTool()
 }

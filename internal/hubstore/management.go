@@ -25,11 +25,15 @@ func (s *Store) CreateInstance(ctx context.Context, ws workspace.ID, scope insta
 		if !canonical {
 			return invalidBody()
 		}
-		fields, err := DecodeObject(body, "name", "credential")
+		fields, err := DecodeObject(body, "name", "isolation", "credential")
 		if err != nil {
 			return err
 		}
 		name, err := instanceName(fields["name"])
+		if err != nil {
+			return err
+		}
+		isolation, err := instanceIsolation(fields["isolation"])
 		if err != nil {
 			return err
 		}
@@ -53,7 +57,7 @@ func (s *Store) CreateInstance(ctx context.Context, ws workspace.ID, scope insta
 		if !ok {
 			return s.expiryError()
 		}
-		created, err := instance.CreateUserInstance(ctx, tx, ws, name)
+		created, err := instance.CreatePersistentInstance(ctx, tx, ws, name, isolation)
 		if err != nil {
 			return err
 		}

@@ -345,8 +345,8 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	if _, err := t.tx.Exec(ctx,
 		`INSERT INTO sessions (
 			workspace_id, id, type, title, metadata_json, status, lifecycle_state, archived_at,
-			config_generation, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+			config_generation, installed_tools_json, agent_id, agent_version_id, agent_version, vault_ids_json, reviewer_instructions, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		string(t.workspaceID),
 		sess.ID,
 		sess.Type,
@@ -361,6 +361,7 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 		sess.AgentVersionID,
 		sess.AgentVersion,
 		string(vaultIDsJSON),
+		nullablePointerString(sess.ReviewerInstructions),
 		sess.CreatedAt,
 		sess.UpdatedAt,
 	); err != nil {
@@ -1363,7 +1364,7 @@ func sessionSelectSQL(alias string) string {
 	END AS status,
 	%[1]s.lifecycle_state, %[1]s.archived_at,
 	%[1]s.config_generation, %[1]s.installed_tools_json,
-	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.vault_ids_json, %[1]s.usage_json,
+	%[1]s.agent_id, %[1]s.agent_version_id, %[1]s.agent_version, %[1]s.vault_ids_json, %[1]s.reviewer_instructions, %[1]s.usage_json,
 	srs.running_since, COALESCE(srs.active_seconds_total, 0), main_thread.closed_at,
 	%[1]s.created_at, %[1]s.updated_at
 	FROM sessions %[1]s
@@ -1464,6 +1465,7 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		agentVersionID    string
 		agentVersion      int
 		vaultIDsJSON      string
+		reviewerText      nullableString
 		usageJSON         string
 		runningSince      sql.NullTime
 		activeSeconds     float64
@@ -1474,7 +1476,7 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &typeValue, &title, &metadataJSON, &status, &lifecycleState, &archivedAt,
 		&configGeneration, &runtimeConfigJSON,
-		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &usageJSON,
+		&agentID, &agentVersionID, &agentVersion, &vaultIDsJSON, &reviewerText, &usageJSON,
 		&runningSince, &activeSeconds, &terminatedAt, &createdAt, &updatedAt,
 	)
 	if dbconnect.IsNoRows(err) {
@@ -1524,6 +1526,10 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 	if title.Valid {
 		titlePtr = &title.String
 	}
+	var reviewerInstructions *string
+	if reviewerText.Valid {
+		reviewerInstructions = &reviewerText.String
+	}
 	statusValue := Status(status)
 	if err := validateStatus(statusValue); err != nil {
 		return nil, err
@@ -1536,26 +1542,27 @@ func scanSession(scanner interface{ Scan(dest ...any) error }) (*Session, error)
 		return nil, err
 	}
 	return &Session{
-		ID:                 sessionID,
-		Type:               typeValue,
-		WorkspaceID:        workspace.ID(workspaceIDValue),
-		Title:              titlePtr,
-		Metadata:           metadata,
-		Status:             statusValue,
-		LifecycleState:     lifecycleStateValue,
-		ConfigGeneration:   configGeneration,
-		RuntimeAgentConfig: runtimeAgentConfig,
-		ArchivedAt:         archived,
-		AgentID:            agentID,
-		AgentVersionID:     agentVersionID,
-		AgentVersion:       agentVersion,
-		VaultIDs:           vaultIDs,
-		Usage:              usage,
-		RunningSince:       runningSincePtr,
-		ActiveSecondsTotal: activeSeconds,
-		TerminatedAt:       terminatedAtPtr,
-		CreatedAt:          created,
-		UpdatedAt:          updated,
+		ID:                   sessionID,
+		Type:                 typeValue,
+		WorkspaceID:          workspace.ID(workspaceIDValue),
+		Title:                titlePtr,
+		Metadata:             metadata,
+		Status:               statusValue,
+		LifecycleState:       lifecycleStateValue,
+		ConfigGeneration:     configGeneration,
+		RuntimeAgentConfig:   runtimeAgentConfig,
+		ArchivedAt:           archived,
+		AgentID:              agentID,
+		AgentVersionID:       agentVersionID,
+		AgentVersion:         agentVersion,
+		VaultIDs:             vaultIDs,
+		ReviewerInstructions: reviewerInstructions,
+		Usage:                usage,
+		RunningSince:         runningSincePtr,
+		ActiveSecondsTotal:   activeSeconds,
+		TerminatedAt:         terminatedAtPtr,
+		CreatedAt:            created,
+		UpdatedAt:            updated,
 	}, nil
 }
 

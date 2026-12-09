@@ -26,7 +26,7 @@ func TestInstanceStreamDeliversOnlyItsWorkspaceEvents(t *testing.T) {
 	createIn := func(ws workspace.ID) string {
 		var id string
 		if err := admin.WithWorkspaceTx(f.ctx, string(ws), "computer_hub.test_instance", func(tx *dbconnect.Tx) error {
-			row, err := instance.CreateUserInstance(f.ctx, tx, ws, "laptop")
+			row, err := instance.CreatePersistentInstance(f.ctx, tx, ws, "laptop", instance.IsolationSandboxed)
 			id = row.ID
 			return err
 		}); err != nil {
@@ -75,7 +75,7 @@ func TestInstanceStreamsEndWhenTheListenerListensAgain(t *testing.T) {
 	after := f.instanceEvents()
 	admin := dbconnect.NewClientForTesting(f.admin)
 	if err := admin.WithWorkspaceTx(f.ctx, string(f.ws), "computer_hub.test_notify", func(tx *dbconnect.Tx) error {
-		row, err := instance.CreateUserInstance(f.ctx, tx, f.ws, "laptop")
+		row, err := instance.CreatePersistentInstance(f.ctx, tx, f.ws, "laptop", instance.IsolationSandboxed)
 		if err != nil {
 			return err
 		}

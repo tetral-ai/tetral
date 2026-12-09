@@ -148,12 +148,12 @@ var (
 	sandboxOfTheProject = map[string]any{"schema_version": float64(1),
 		"filesystem": map[string]any{"rules": []any{map[string]any{"path": "/", "access": "read"}, map[string]any{"path": "/home/dev/project", "access": "read_write"}}},
 		"network":    map[string]any{"mode": "disabled"}}
-	sandboxOfACloudComputer = map[string]any{"schema_version": float64(1),
+	sandboxThatIsOpen = map[string]any{"schema_version": float64(1),
 		"filesystem": map[string]any{"rules": []any{map[string]any{"path": "/", "access": "read_write"}}},
 		"network":    map[string]any{"mode": "direct"}}
 )
 
-func TestOneTurnOfACommandAnEditAndTwoImagesOnAUsersAndACloudComputerGivesTheModelEachResultInItsPlace(t *testing.T) {
+func TestOneTurnOfACommandAnEditAndTwoImagesOnAPersistentAndAnEphemeralComputerGivesTheModelEachResultInItsPlace(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -166,8 +166,8 @@ func TestOneTurnOfACommandAnEditAndTwoImagesOnAUsersAndACloudComputerGivesTheMod
 	made := c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{"agent": agent, "vault_ids": []any{},
 		"drives": []any{map[string]any{"drive_id": stored.json(t)["id"], "access": "read_write"}},
 		"computers": []any{
-			map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"},
-			map[string]any{"type": "cloud"},
+			map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"},
+			map[string]any{},
 		}})
 	if made.status != http.StatusOK {
 		t.Fatalf("create the Session: %d %s", made.status, made.body)
@@ -175,16 +175,16 @@ func TestOneTurnOfACommandAnEditAndTwoImagesOnAUsersAndACloudComputerGivesTheMod
 	session, _ := made.json(t)["id"].(string)
 	held, _ := made.json(t)["computers"].([]any)
 	onLaptop, _ := held[0].(map[string]any)["id"].(string)
-	onCloud, _ := held[1].(map[string]any)["id"].(string)
+	onSandbox, _ := held[1].(map[string]any)["id"].(string)
 	stream := c.follow(v.key, session)
 
 	calls := []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "gen", "computer_id": onLaptop}),
 		callOf("edit", map[string]any{"path": "/home/dev/project/a.txt", "old_string": "a", "new_string": "b", "computer_id": onLaptop}),
 		callOf("view_image", map[string]any{"path": "/home/dev/project/a.png", "computer_id": onLaptop}),
-		callOf("view_image", map[string]any{"path": "/workspace/b.png", "computer_id": onCloud}),
+		callOf("view_image", map[string]any{"path": "/workspace/b.png", "computer_id": onSandbox}),
 	}
-	build := callOf("exec_command", map[string]any{"cmd": "make", "computer_id": onCloud})
+	build := callOf("exec_command", map[string]any{"cmd": "make", "computer_id": onSandbox})
 	v.provider.expect(providerExpectation{ID: "mixes", Contains: "mix it", Answer: providerAnswer{Kind: "reply", Events: calls}})
 	v.provider.expect(providerExpectation{ID: "builds", Contains: "Original token count", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{build}}})
 	v.provider.expect(providerExpectation{ID: "ends", Contains: "built", Answer: textReply("Done.")})
@@ -206,22 +206,22 @@ func TestOneTurnOfACommandAnEditAndTwoImagesOnAUsersAndACloudComputerGivesTheMod
 	laptop.views(view, theirs, conflict)
 	asked := c.awaitInstanceRequest(v.key)
 	machine := c.claim(v.key, asked.id, "worker-1")
-	cloud := c.connectMachineAs("cloud", machine.instance, machine.credential, machine.connectionKey)
-	viewOnCloud := cloud.nextTool(30 * time.Second)
-	cloud.views(viewOnCloud, mine, nil)
+	sandbox := c.connectMachineAs("sandbox", machine.instance, machine.credential, machine.connectionKey)
+	viewOnSandbox := sandbox.nextTool(30 * time.Second)
+	sandbox.views(viewOnSandbox, mine, nil)
 	second := v.provider.reached("builds", "finished", 30*time.Second).asked(t)
-	made2 := cloud.nextTool(30 * time.Second)
-	cloud.ends(made2, 0, "built\n", "")
+	made2 := sandbox.nextTool(30 * time.Second)
+	sandbox.ends(made2, 0, "built\n", "")
 	v.provider.reached("ends", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 1)
 
-	sent := [][]any{instructed(gen), instructed(edit), instructed(view), instructed(viewOnCloud), instructed(made2)}
+	sent := [][]any{instructed(gen), instructed(edit), instructed(view), instructed(viewOnSandbox), instructed(made2)}
 	wantSent := [][]any{
 		{"exec_command", map[string]any{"cmd": "gen", "cwd": "/home/dev/project", "on_wait_expiry": "detach"}, sandboxOfTheProject},
 		{"edit", map[string]any{"path": "/home/dev/project/a.txt", "old_string": "a", "new_string": "b"}, sandboxOfTheProject},
 		{"view_image", map[string]any{"path": "/home/dev/project/a.png"}, sandboxOfTheProject},
-		{"view_image", map[string]any{"path": "/workspace/b.png"}, sandboxOfACloudComputer},
-		{"exec_command", map[string]any{"cmd": "make", "cwd": "/workspace", "on_wait_expiry": "detach"}, sandboxOfACloudComputer},
+		{"view_image", map[string]any{"path": "/workspace/b.png"}, sandboxThatIsOpen},
+		{"exec_command", map[string]any{"cmd": "make", "cwd": "/workspace", "on_wait_expiry": "detach"}, sandboxThatIsOpen},
 	}
 	if !reflect.DeepEqual(sent, wantSent) {
 		t.Errorf("the machines were sent\n%v\nwant\n%v", sent, wantSent)
@@ -271,5 +271,5 @@ func TestOneTurnOfACommandAnEditAndTwoImagesOnAUsersAndACloudComputerGivesTheMod
 		t.Errorf("the Session shows the errors %q; want none", got)
 	}
 	laptop.wasSentNoOtherTool()
-	cloud.wasSentNoOtherTool()
+	sandbox.wasSentNoOtherTool()
 }

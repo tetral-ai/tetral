@@ -38,7 +38,7 @@ func withToolsAndSubAgents(name, policy string) map[string]any {
 }
 
 func onTheLaptop(laptop *connectedMachine) map[string]any {
-	return map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"}
+	return map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"}
 }
 
 func (c *engineChain) awaitStoredChildren(session, want string) {

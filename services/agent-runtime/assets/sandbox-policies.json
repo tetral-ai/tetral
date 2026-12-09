@@ -1,6 +1,6 @@
 [
   {
-    "row": "cloud",
+    "row": "open",
     "policy": {
       "schema_version": 1,
       "filesystem": {
@@ -17,7 +17,7 @@
     }
   },
   {
-    "row": "user_baseline",
+    "row": "baseline",
     "policy": {
       "schema_version": 1,
       "filesystem": {
@@ -38,7 +38,7 @@
     }
   },
   {
-    "row": "user_baseline_with_network",
+    "row": "baseline_with_network",
     "policy": {
       "schema_version": 1,
       "filesystem": {
@@ -59,7 +59,7 @@
     }
   },
   {
-    "row": "user_baseline_at_the_root",
+    "row": "baseline_at_the_root",
     "policy": {
       "schema_version": 1,
       "filesystem": {
@@ -76,7 +76,7 @@
     }
   },
   {
-    "row": "user_escalated",
+    "row": "escalated",
     "policy": {
       "schema_version": 1,
       "filesystem": {

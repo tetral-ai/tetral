@@ -5,14 +5,14 @@
 The part of the public entry ([`services/entry`](../README.md)) between Engine
 and the machines it uses. It serves every path
 under `/v1/client/` (the routes a CLI calls with its connection key), and the
-Controller and developer routes under `/v1/instance_requests` and
+Computer Controller and developer routes under `/v1/instance_requests` and
 `/v1/instances`; `api` keeps every other `/v1` route.
 
 The service owns no table. It reads and writes through `internal/instance`
 (instances, their connection credentials, the idempotency records of the
 issuing routes, connections, their replay ledger, protocol-error reports,
-Session instructions and MCP tool lists), `internal/computer` (Controller
-requests, the computer whose request a ready fulfils, preparation bindings
+Session instructions and MCP tool lists), `internal/computer` (Computer
+Controller requests, the computer whose request a ready fulfils, preparation bindings
 and their reports, and the Session errors a report writes),
 `internal/runtimecontrol` (tool reports and drive sync reports, with the
 settlements and inputs they write), `internal/drive` (a binding's drive
@@ -46,7 +46,7 @@ one database account and holds the blob store open through
 | `config.go` | Every `TETRAL_COMPUTER_HUB_*` setting (`ConfigFromEnv`) |
 | `routes.go`, `errors.go` | `NewRouter`, the route groups, the principal check and the client and API error bodies |
 | `instance_routes.go` | Instances, credentials and their idempotency |
-| `request_routes.go` | The Controller's requests: list, claim, release and fail |
+| `request_routes.go` | The Computer Controller's requests: list, claim, release and fail |
 | `pagination.go` | List pages and their signed page tokens |
 | `instance_stream.go` | The instance event stream (`InstanceEvents`) |
 | `request_stream.go` | The request event stream (`RequestEvents`) |
@@ -103,6 +103,12 @@ operations `instances.*` and `instance_credentials.*`.
   request_too_large`; U+0000 refused; a body that cannot be read `400
   invalid_request_error`) only after the instance and key checks below, and
   must be one JSON object without repeated or unknown keys.
+- Creation takes `{name, isolation?, credential}`. `isolation` is
+  `sandboxed` (the default: a whole machine whose CLI confines each command
+  in the machine's own sandbox) or `permissive` (a container whose CLI runs
+  commands unconfined); another value answers `400 invalid_request_error`
+  `isolation must be "sandboxed" or "permissive"`. The instance is
+  `persistent`; the instance object carries its `kind` and `isolation`.
 - The issuing routes require `Idempotency-Key` once, 1 to 255 bytes after
   trimming, checked before any idempotency record is read. Creation checks the
   key, the record, then the body; issuance checks that the instance exists, the
@@ -135,11 +141,11 @@ operations `instances.*` and `instance_credentials.*`.
   (`hubflow.EndConnection`, cause `revoked`), holding its row `FOR UPDATE`.
 - Deregistration runs `hubflow.Deregister` in one transaction and answers
   `204` after the commit. It ends the instance's connection that has not
-  ended, whatever its lease, with cause `deregistered`. A `user` instance is
+  ended, whatever its lease, with cause `deregistered`. A `persistent` instance is
   removed from every Session that uses it, whatever the Session's run state:
   each computer becomes `detached` with a `removed` machine message, and
   `unknown` when it ever had a binding, since no close can reach the
-  instance. A `cloud` instance that is the current instance of an `attached`
+  instance. An `ephemeral` instance that is the current instance of an `attached`
   computer is retired: the computer keeps its ID with no current instance,
   its Session gets a `replaced` machine message and one
   `session.computer_replaced`, and its next call records a `new` request.
@@ -175,7 +181,7 @@ operations `instances.*` and `instance_credentials.*`.
   Delivery is best effort: a subscriber more than 64 events behind is closed,
   a reconnecting subscriber gets no backlog, every stream ends at shutdown,
   and every open stream ends when the replica listens again after a failure,
-  since the notices sent meanwhile are lost, so that its Controller reads
+  since the notices sent meanwhile are lost, so that its Computer Controller reads
   the instances again.
 - `last_credential_reuse` is the latest use of a credential that an
   activation revoked (client routes below).
@@ -185,9 +191,9 @@ operations `instances.*` and `instance_credentials.*`.
   `operation` `issue`, `fetch`, `activate` or `revoke`; the client routes'
   actor is the connection key.
 
-## Controller request routes
+## Computer Controller request routes
 
-A cloud computer without a usable instance holds at most one open request,
+An ephemeral computer without a usable instance holds at most one open request,
 represented by `computer.EnsureRequest`: `new` without a current instance,
 `wake` for an offline current instance. Request creation is a transaction
 helper; these HTTP routes serve already stored requests.
@@ -200,25 +206,28 @@ instance row before the request row, the order ready keeps. A release or fail
 that finds a Session it did not lock runs again up to three times and then
 answers `503`; callers retry the unchanged request.
 
-- The list and the stream are scoped by the Controller's workspace alone. The
+- The list and the stream are scoped by the Computer Controller's workspace alone. The
   list accepts `state` only as `pending`, and another value answers `400
   invalid_request_error`; a parameter the routes do not read, such as
   `environment_id`, is ignored like any unknown one. The list pages the workspace's pending requests
   in creation order as the instance lists do, with the filter and the
   workspace bound into the token. A request object carries its `session_id`
-  and `computer_id`, so a Controller can tell the computers of one Session
+  and `computer_id`, so a Computer Controller can tell the computers of one Session
   apart. A request of another workspace is answered as an unknown one.
 - Claim takes `{worker_id}`, a nonempty string. A pending `new` request gets, in
-  one transaction, a new active unnamed `cloud` instance of the computer with
-  an `active` credential of delivery `claim` expiring after the maximum
-  lifetime, and answers `request`, `bootstrap` (`server_url` from
+  one transaction, a new active unnamed `ephemeral` instance of the computer,
+  `permissive`, with an `active` credential of delivery `claim` expiring after
+  the maximum lifetime, and answers `request`, `bootstrap` (`server_url` from
   `TETRAL_COMPUTER_HUB_SERVER_URL`, `instance_id`, `credential_id`,
-  `connection_key`, `expires_at`) and the computer's `working_directory`. A
-  pending `wake` request first revokes its instance's never-used `pending`
-  credentials with cause `request_ended` and then issues a `pending` claim
-  credential, without `working_directory`; at the credential limit the
+  `connection_key`, `expires_at`) and the computer's `working_directory` and
+  `networking` (`{type: "blocked" | "unrestricted"}`, which the Computer
+  Controller enforces outside the sandbox). A pending `wake` request first
+  revokes its instance's never-used `pending` credentials with cause
+  `request_ended` and then issues a `pending` claim credential, answered with
+  the same `working_directory` and `networking`; at the credential limit the
   transaction rolls back and answers `409 credential_limit_error`. The worker
-  holding a claim gets the same IDs again with `connection_key: null`, another
+  holding a claim gets the same IDs, `working_directory` and `networking`
+  again with `connection_key: null`, another
   worker `409 request_already_claimed_error`, and an ended request `409
   request_not_pending_error`.
 - Release returns a claimed request to `pending` and fail ends it as `failed`,
@@ -244,7 +253,7 @@ answers `503`; callers retry the unchanged request.
   `created`, `claimed`, `pending` or `expired` with the request object to its
   subscribers of that workspace, best effort as the instance
   stream is: a replica that listens again after a failure ends every open request
-  stream, and its Controller lists the requests again.
+  stream, and its Computer Controller lists the requests again.
 
 ## Client connection routes
 
@@ -336,7 +345,14 @@ the ready's record and the latest heartbeat's; other messages are rows of
   it with the ready's `os`, `arch`, `cli_version` and `capabilities` and
   notices the stream's replica. The ACK's `valid_for_ms` is the grant in whole
   milliseconds. A second ready under a new `message_id` answers `400
-  invalid_message`.
+  invalid_message`. `tool_execution.isolation` is `sandboxed` when absent or
+  `container_permissive`, which lists only the `direct` network mode (else
+  `400 invalid_message`); Engine sends such a CLI no call of a computer of a
+  sandboxed instance and no sandbox policy other than the open one: the call
+  ends not executed (`capabilityGap` in `internal/runtimecontrol`). An accepted ready whose `local_mcp` lists
+  `servers` deletes the instance's rows of `instance_mcp_tool_lists` of every
+  server it does not list (an empty list deletes all); `local_mcp` without
+  `servers` deletes none, and a ready without `local_mcp` deletes all.
 - `POST /v1/client/heartbeat` is accepted after the ready, when
   `request_message_id` is `hb_<connection_id>_<heartbeat_seq>` and
   `heartbeat_seq` is above the latest accepted one; it renews the lease by
@@ -462,7 +478,8 @@ the ready's record and the latest heartbeat's; other messages are rows of
   when it is absent, came from another connection or holds a lower `seq`
   (`instance.ReportMCPToolList`), and saves the ACK, which answers an older
   report too. Any replica accepts the report, whichever holds the stream. Rows
-  outlive their connection; a deregistration deletes the instance's rows.
+  outlive their connection; an accepted ready deletes the rows of servers it
+  does not list (above), and a deregistration deletes the instance's rows.
   Engine sends no `initialize` or `tools/list` to a local server.
 
 ## Drive transfer routes
@@ -643,7 +660,7 @@ point has no rejection counter. The pressure point
 (claimed, not yet fulfilled) and `_oldest_queued_seconds` the same way through
 `tetral_computer_hub_request_pressure`; `_queue_wait_seconds` is observed from
 creation to claim by the replica that handles the claim, and
-`_rejected_total{cause}` counts each Controller `fail` as `failed`, with the
+`_rejected_total{cause}` counts each Computer Controller `fail` as `failed`, with the
 episode records `pressure.rejecting_started` and `pressure.rejecting_ended`.
 
 A ready that carries `startup` and is answered for the first time records the
@@ -664,8 +681,8 @@ and `reloaded` for a later one. A `prepared` report records `outcome` `ok` and
 observes both histograms, the `engine` scope leaving out `request` and
 `instance`; a `failed` report records the error code and observes nothing.
 
-Controllers authenticate with the workspace API key; there is no
-Controller-specific credential. Every management route acts only in the
+Computer Controllers authenticate with the workspace API key; there is no
+Computer Controller-specific credential. Every management route acts only in the
 principal's workspace, under that workspace's row-level security; no body field
 names a workspace.
 
@@ -729,7 +746,7 @@ or dies. `tetral-server start` runs one, `entry-1`.
   the repeated claim and the claim after release; every other action on a
   request in every state; a `wake` claim at the credential limit changing nothing; a
   returned `new` claim retiring its instance and an expired request making way
-  for the next; a refused ready leaving the claim and a Controller's fail
+  for the next; a refused ready leaving the claim and a Computer Controller's fail
   ending it; readies fulfilling a `wake` and a `new` request; reuse recorded
   for a credential a `wake` claim replaced and not for a returned claim's;
   malformed queries; paging one workspace's pending requests, its cursor
@@ -793,8 +810,8 @@ or dies. `tetral-server start` runs one, `entry-1`.
   of the revoked old credential recorded with one `credential_reused` event,
   a use of a deleted or an expired one not.
 - `client_preparation_test.go`, over HTTP and SSE with the test CLI: a
-  `session.prepare` for each attached computer at ready, and one for a user
-  computer added while its connection is online and none after its prepared
+  `session.prepare` for each attached computer at ready, and one for a
+  persistent computer added while its connection is online and none after its prepared
   report; a failed preparation prepared again with a new binding and no second
   error for the same code; each failure of a prepared report written once,
   and its replay writing nothing; a binding left preparing for 10 minutes
@@ -827,8 +844,8 @@ instance phase and starts each issued `prepare`; a changed preparation report
 ends `prepare` and records the existing completion summary. Replays emit no
 transition. Durations use the stored database endpoints. The request-creation
 helper exposes fresh creation and its stored time. Session creation and computer addition emit preparation starts from the
-API transaction boundary when an online user computer receives its binding.
+API transaction boundary when an online persistent computer receives its binding.
 
-A fresh Controller claim also records admission at the request pressure point,
+A fresh Computer Controller claim also records admission at the request pressure point,
 ending rejection episodes that have been quiet for at least 60 seconds. Replayed
 claims do not count another admission or queue wait.

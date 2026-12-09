@@ -11,8 +11,13 @@ import (
 )
 
 const (
-	KindCloud = "cloud"
-	KindUser  = "user"
+	KindEphemeral  = "ephemeral"
+	KindPersistent = "persistent"
+)
+
+const (
+	NetworkingBlocked      = "blocked"
+	NetworkingUnrestricted = "unrestricted"
 )
 
 const (
@@ -43,7 +48,7 @@ func (e *NotFoundError) Error() string { return e.Message }
 type NotAttachableError struct{}
 
 func (*NotAttachableError) Error() string {
-	return "a cloud or deregistered instance cannot be attached to a Session"
+	return "an ephemeral or deregistered instance cannot be attached to a Session"
 }
 
 type AlreadyAttachedError struct{}
@@ -60,6 +65,7 @@ type DriveExclude struct {
 type Object struct {
 	ID                string          `json:"id"`
 	Kind              string          `json:"kind"`
+	Isolation         string          `json:"isolation"`
 	InstanceID        *string         `json:"instance_id"`
 	CurrentInstanceID *string         `json:"current_instance_id"`
 	WorkingDirectory  string          `json:"working_directory"`
@@ -80,7 +86,7 @@ type Error struct {
 	Message string `json:"message"`
 }
 
-const objectColumns = `session_id,id,kind,instance_id,current_instance_id,working_directory,cwd,networking,drive_exclude,
+const objectColumns = `session_id,id,kind,isolation,instance_id,current_instance_id,working_directory,cwd,networking,drive_exclude,
  association_state,execution_state,connection_id,binding_id,error_code,error_message`
 
 func ListAttached(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionIDs []string) (map[string][]Object, error) {
@@ -100,8 +106,16 @@ func ListAttached(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 }
 
 func Get(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (Object, error) {
+	return get(ctx, tx, ws, sessionID, computerID, ` AND (association_state='attached' OR execution_state IN ('closing','unknown'))`)
+}
+
+func GetRecorded(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (Object, error) {
+	return get(ctx, tx, ws, sessionID, computerID, "")
+}
+
+func get(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID, shown string) (Object, error) {
 	objects, err := scanObjects(tx.Query(ctx, `SELECT `+objectColumns+` FROM computers
-		WHERE workspace_id=$1 AND session_id=$2 AND id=$3 AND (association_state='attached' OR execution_state IN ('closing','unknown'))`,
+		WHERE workspace_id=$1 AND session_id=$2 AND id=$3`+shown,
 		string(ws), sessionID, computerID))
 	if err != nil {
 		return Object{}, err
@@ -122,7 +136,7 @@ func scanObjects(rows *dbconnect.Rows, err error) ([]Object, error) {
 		var object Object
 		var instanceID, currentInstanceID, cwd, connectionID, bindingID, errorCode, errorMessage sql.NullString
 		var networking, driveExclude []byte
-		if err := rows.Scan(&object.sessionID, &object.ID, &object.Kind, &instanceID, &currentInstanceID, &object.WorkingDirectory, &cwd,
+		if err := rows.Scan(&object.sessionID, &object.ID, &object.Kind, &object.Isolation, &instanceID, &currentInstanceID, &object.WorkingDirectory, &cwd,
 			&networking, &driveExclude, &object.AssociationState, &object.ExecutionState, &connectionID, &bindingID, &errorCode, &errorMessage); err != nil {
 			return nil, err
 		}

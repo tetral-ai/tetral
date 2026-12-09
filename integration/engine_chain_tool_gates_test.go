@@ -32,7 +32,7 @@ func TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce(t
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "runs freely", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	command := func(cmd string) map[string]any { return map[string]any{"cmd": cmd, "computer_id": computers[0]} }
 	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
 	v.provider.expect(providerExpectation{ID: "calls", Route: "anthropic-messages", Contains: "do it", Answer: providerAnswer{Kind: "reply", PauseAfterToolCalls: 4, Events: []providerReplyEvent{
@@ -139,7 +139,7 @@ func TestACallAllowedAfterItsReplyEndedWaitsForTheCallOfThatReplyThatStillRunsWh
 		agent := c.createAgentWithToolset(v.key, "asks before "+way.asked, toolset("always_allow", map[string]map[string]any{
 			way.asked: {"permission_policy": map[string]any{"type": "always_ask"}},
 		}))
-		session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+		session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 		edit, command, _ := anEditThenACommand(computers[0])
 		sent := map[string]map[string]any{"edit": theEditSent, "exec_command": theCommandSent}
 		results := map[string]string{"edit": edited, "exec_command": built}
@@ -206,7 +206,7 @@ func TestAnInterruptCancelsTheCallThatRunsAndStartsNoCallThatWaitedBehindIt(t *t
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "runs freely", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	command := func(cmd string) map[string]any { return map[string]any{"cmd": cmd, "computer_id": computers[0]} }
 	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
 	v.provider.expect(providerExpectation{ID: "calls", Contains: "do it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{

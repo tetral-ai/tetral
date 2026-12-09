@@ -34,7 +34,11 @@ type CreateRequest struct {
 	VaultIDs    []string
 	Providers   ProviderSelectors
 	Idempotency *Idempotency
+
+	ReviewerInstructions *string
 }
+
+const ReviewerInstructionsByteCap = 65536
 
 type ProviderSelectors map[string]ProviderCredentialSelector
 
@@ -67,24 +71,25 @@ type ThreadListResult struct {
 }
 
 type Response struct {
-	Budget             *struct{}             `json:"budget"`
-	ID                 string                `json:"id"`
-	Type               string                `json:"type"`
-	DeploymentID       *string               `json:"deployment_id"`
-	Title              *string               `json:"title"`
-	Status             Status                `json:"status"`
-	ArchivedAt         *time.Time            `json:"archived_at"`
-	Agent              *SessionAgentResponse `json:"agent"`
-	Computers          []computer.Object     `json:"computers"`
-	Drives             []DriveBinding        `json:"drives"`
-	VaultIDs           []string              `json:"vault_ids"`
-	Providers          ProviderSelectors     `json:"providers"`
-	Metadata           map[string]string     `json:"metadata"`
-	OutcomeEvaluations agent.RawArray        `json:"outcome_evaluations"`
-	Usage              Usage                 `json:"usage"`
-	Stats              SessionStats          `json:"stats"`
-	CreatedAt          time.Time             `json:"created_at"`
-	UpdatedAt          time.Time             `json:"updated_at"`
+	Budget               *struct{}             `json:"budget"`
+	ID                   string                `json:"id"`
+	Type                 string                `json:"type"`
+	DeploymentID         *string               `json:"deployment_id"`
+	Title                *string               `json:"title"`
+	Status               Status                `json:"status"`
+	ArchivedAt           *time.Time            `json:"archived_at"`
+	Agent                *SessionAgentResponse `json:"agent"`
+	Computers            []computer.Object     `json:"computers"`
+	Drives               []DriveBinding        `json:"drives"`
+	VaultIDs             []string              `json:"vault_ids"`
+	Providers            ProviderSelectors     `json:"providers"`
+	ReviewerInstructions *string               `json:"reviewer_instructions"`
+	Metadata             map[string]string     `json:"metadata"`
+	OutcomeEvaluations   agent.RawArray        `json:"outcome_evaluations"`
+	Usage                Usage                 `json:"usage"`
+	Stats                SessionStats          `json:"stats"`
+	CreatedAt            time.Time             `json:"created_at"`
+	UpdatedAt            time.Time             `json:"updated_at"`
 }
 
 type SessionStats struct {

@@ -69,7 +69,7 @@ func (v *conversation) sessionOnAConnectedComputer() (laptop *connectedMachine, 
 	laptop = v.c.connectMachine(v.key, "laptop")
 	created := v.c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
 		"agent": v.agent, "vault_ids": []any{},
-		"computers": []any{map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/Users/me/project"}},
+		"computers": []any{map[string]any{"instance_id": laptop.instance, "working_directory": "/Users/me/project"}},
 	})
 	if created.status != http.StatusOK {
 		v.c.t.Fatalf("create the Session: %d %s", created.status, created.body)

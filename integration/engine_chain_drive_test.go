@@ -88,7 +88,7 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 	created := object("create the Session", c.call(http.MethodPost, "/v1/sessions", header, map[string]any{
 		"agent": v.agent, "vault_ids": []any{},
 		"drives":    []any{map[string]any{"drive_id": drive, "access": "read_write"}},
-		"computers": []any{map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"}},
+		"computers": []any{map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"}},
 	}), http.StatusOK)
 	session, _ := created["id"].(string)
 	computers, _ := created["computers"].([]any)

@@ -30,7 +30,7 @@ func TestAMachinesFirstIsolationFailureAndAFirstFailedPreparationAreEachShownOnc
 
 	t.Run("a machine that cannot isolate a command", func(t *testing.T) {
 		laptop := c.connectMachine(v.key, "laptop")
-		session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+		session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 		calls := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]})}}
 		const noBwrap = "no bwrap is available"
 		for turn, message := range []string{"build it", "build it again"} {
@@ -55,7 +55,7 @@ func TestAMachinesFirstIsolationFailureAndAFirstFailedPreparationAreEachShownOnc
 		const gone = "the working directory /home/dev/gone does not exist"
 		desktop := c.connectMachine(v.key, "desktop")
 		desktop.failsPreparations("cwd_not_found", gone)
-		session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": desktop.instance, "working_directory": "/home/dev/gone"})
+		session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": desktop.instance, "working_directory": "/home/dev/gone"})
 		calls := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]})}}
 		for turn, message := range []string{"build it", "build it again"} {
 			v.provider.expect(providerExpectation{ID: "gone calls " + message, Contains: message, Answer: calls})
@@ -86,10 +86,9 @@ func TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShow
 	bare := c.connectMachineThatRuns(v.key, "bare", "exec_command", "edit")
 	agent := c.createAgentWithToolset(v.key, "without edit", toolset("always_allow", map[string]map[string]any{"edit": {"enabled": false}}))
 	session, computers := c.createSessionOn(v.key, agent,
-		map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"},
-		map[string]any{"type": "user", "instance_id": bare.instance, "working_directory": "/home/dev/bare"},
-		map[string]any{"type": "cloud"})
-	onLaptop, onBare, onCloud := computers[0], computers[1], computers[2]
+		map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"},
+		map[string]any{"instance_id": bare.instance, "working_directory": "/home/dev/bare"})
+	onLaptop, onBare := computers[0], computers[1]
 
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "serve", "computer_id": onLaptop}),
@@ -104,7 +103,6 @@ func TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShow
 	calls := []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "make", "computer_id": "comp_of_nobody"}),
 		callOf("exec_command", map[string]any{"cmd": "make"}),
-		callOf("exec_command", map[string]any{"cmd": "make", "computer_id": onCloud, "sandbox_permissions": "require_escalated", "justification": "needs the network"}),
 		callOf("view_image", map[string]any{"path": "/home/dev/bare/a.png", "computer_id": onBare}),
 		callOf("exec_command", map[string]any{"cmd": "make", "computer_id": onLaptop}),
 		callOf("write_stdin", map[string]any{"session_id": 1000, "chars": strings.Repeat("x", 32769)}),
@@ -129,22 +127,18 @@ func TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShow
 		"user: result of edit failed " + quoted("tool not available"),
 		"user: result of exec_command failed " + quoted("The tool call was not executed: the binding is not prepared"),
 		"user: result of exec_command failed " + quoted("Unknown computer_id comp_of_nobody: it is not one of this session's computers."),
-		"user: result of exec_command failed " + quoted(onCloud+" is a cloud computer; reject command — you cannot ask for escalated permissions on a cloud computer, where commands already write anywhere and the network follows its environment"),
 		"user: result of exec_command failed " + quoted("computer_id is required: name one of this session's computers."),
 		"user: result of view_image failed " + quoted("The tool call was not executed: The computer's CLI does not provide this tool."),
 		"user: result of write_stdin failed " + quoted("The tool call was not executed: chars is larger than the limit of 32768 bytes."),
 	}
 	if !reflect.DeepEqual(told, want) {
-		t.Errorf("the model was told the seven refused calls, sorted, as\n%.4000q\nwant\n%.4000q", told, want)
+		t.Errorf("the model was told the six refused calls, sorted, as\n%.4000q\nwant\n%.4000q", told, want)
 	}
 	if got := c.results(v.key, session); len(got) != 1+len(calls) {
 		t.Errorf("the Session holds %d results; want one for the command that runs and one for each refused call", len(got))
 	}
 	if got := c.sessionErrors(v.key, session); len(got) != 0 {
 		t.Errorf("the Session shows the errors %q; want none for calls that were refused", got)
-	}
-	if got := c.instanceRequests(v.key); len(got) != 0 {
-		t.Errorf("a refused call of the cloud computer asked for the machines %v; want none", got)
 	}
 	laptop.wasSentNoOtherTool()
 	bare.wasSentNoOtherTool()
@@ -176,7 +170,7 @@ func TestAModelThatTakesNoImageIsRefusedItsViewOfAnImageAndNoMachineIsAsked(t *t
 		"name": "takes no image", "model": modelWithoutImages, "tools": []any{toolset("always_allow", nil)}}))
 	created := c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
 		"agent": agent, "vault_ids": []any{vault}, "providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
-		"computers": []any{map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"}},
+		"computers": []any{map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"}},
 	})
 	session := made("create the Session", created)
 	held, _ := created.json(t)["computers"].([]any)

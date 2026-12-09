@@ -82,7 +82,7 @@ func TestFourSessionsOnOneMachineRunTheirToolsApartAndWhatOneOfThemDoesReachesNo
 		if name == "north" {
 			agent = asks
 		}
-		id, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.machine.instance, "working_directory": s.directory()})
+		id, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.machine.instance, "working_directory": s.directory()})
 		s.id, s.computer = id, computers[0]
 		sessions[name] = s
 	}
@@ -321,7 +321,7 @@ func TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndT
 	}
 	for _, l := range lookers {
 		agent := c.createAgentWithTools(l.key, "with tools", "always_allow")
-		id, computers := c.createSessionOn(l.key, agent, map[string]any{"type": "user", "instance_id": l.machine.instance, "working_directory": "/home/dev/" + l.name})
+		id, computers := c.createSessionOn(l.key, agent, map[string]any{"instance_id": l.machine.instance, "working_directory": "/home/dev/" + l.name})
 		l.id, l.computer = id, computers[0]
 		v.provider.expect(providerExpectation{ID: l.name + " looks", Contains: "look for " + l.name, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 			callOf("view_image", map[string]any{"path": "/home/dev/" + l.name + "/shot.png", "computer_id": l.computer})}}})
@@ -339,7 +339,7 @@ func TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndT
 
 	refused := c.call(http.MethodPost, "/v1/sessions", apiKey(second), map[string]any{
 		"agent": c.createAgentWithTools(second, "another", "always_allow"), "vault_ids": []any{},
-		"computers": []any{map[string]any{"type": "user", "instance_id": mine.instance, "working_directory": "/home/dev/stranger"}},
+		"computers": []any{map[string]any{"instance_id": mine.instance, "working_directory": "/home/dev/stranger"}},
 	})
 	if failure, _ := refused.json(t)["error"].(map[string]any); refused.status != http.StatusNotFound || failure["type"] != "not_found_error" || failure["message"] != "instance not found" {
 		t.Fatalf("a Session of the second workspace on the first's machine = %d %s; want 404 not_found_error, instance not found", refused.status, refused.body)
@@ -412,7 +412,7 @@ func TestWithOneDeliveryPlaceAndTwoPlacesOnTheRuntimeAnAnswerAnInterruptAndAWait
 	}))
 	on := func(name, agent string) *sharingSession {
 		s := &sharingSession{name: name}
-		id, computers := c.createSessionOn(key, agent, map[string]any{"type": "user", "instance_id": laptop.machine.instance, "working_directory": s.directory()})
+		id, computers := c.createSessionOn(key, agent, map[string]any{"instance_id": laptop.machine.instance, "working_directory": s.directory()})
 		s.id, s.computer = id, computers[0]
 		return s
 	}

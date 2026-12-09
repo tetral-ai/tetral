@@ -9,7 +9,8 @@ RPC server or worker lifecycle.
 ## The configuration text
 
 The text is one compact JSON object with these keys, in this order;
-`contextWindowTokens` is left out where the version sets none:
+`contextWindowTokens` is left out where the version sets none, and
+`reviewerInstructions` where the Session has none:
 
 | Key | Source |
 | --- | --- |
@@ -22,6 +23,7 @@ The text is one compact JSON object with these keys, in this order;
 | `mcpServers` | `mcp_servers` of the copy, each reduced to `{type, name}` |
 | `agents` | each entry of the pinned version's `multiagent.subagents.predefined_agents`, in order: a listed Agent as `{name, description, model, contextWindowTokens, system, tools, mcpServers}` from its pinned version (`contextWindowTokens` only where that version sets one), and `self` as `{name, self: true}` with the main Agent's name |
 | `inlineAgents` | whether the pinned version enables inline sub-agents |
+| `reviewerInstructions` | `sessions.reviewer_instructions`: the text the Session's Approval Reviewer judges by in place of the built-in or operator's policy |
 
 Names and descriptions come from pinned versions, never from the `agents`
 row, so a rename does not change the text of a generation. The original

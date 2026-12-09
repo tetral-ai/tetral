@@ -63,7 +63,7 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	const count = 129
 	calls := make([]providerReplyEvent, count)
 	for i := range calls {

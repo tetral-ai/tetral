@@ -106,9 +106,7 @@ func (f *hubFixture) cli(instanceID, credentialID string) *enginetest.CLI {
 	return cli
 }
 
-// userInstance creates a user instance whose first credential expires at
-// expiresAt (the maximum lifetime when zero) and returns its CLI.
-func (f *hubFixture) userInstance(expiresAt time.Time) *enginetest.CLI {
+func (f *hubFixture) persistentInstance(expiresAt time.Time) *enginetest.CLI {
 	f.t.Helper()
 	credential := `{}`
 	if !expiresAt.IsZero() {

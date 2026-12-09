@@ -34,6 +34,7 @@ const (
 	MessageCancelledBeforeStart = "Tool execution was cancelled before it started."
 	MessageToolMissing          = "The computer's CLI does not provide this tool."
 	MessagePolicyUnenforceable  = "The computer's CLI cannot enforce this call's sandbox policy."
+	MessageSandboxNotProvided   = "The computer's CLI runs in container mode and does not provide this computer's sandbox."
 )
 
 // MessageComputerOfflineResultUnknown is the unknown-outcome text of a call,

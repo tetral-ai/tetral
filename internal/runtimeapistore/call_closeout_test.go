@@ -31,7 +31,7 @@ func (h *heldThread) lateReport(body map[string]any, answered sentInstruction, t
 	}
 }
 
-func (h *heldThread) commandAt(computer sessionfixture.UserComputer, permission string) (string, string, sentInstruction) {
+func (h *heldThread) commandAt(computer sessionfixture.PersistentComputer, permission string) (string, string, sentInstruction) {
 	h.t.Helper()
 	h.startRun(h.say("build it"))
 	use := h.askedWith(commandOn(computer.ComputerID, "toolu_1", "make", permission))[0]
@@ -132,7 +132,7 @@ var callStates = []callState{
 	}},
 	{name: "was admitted and waits for its computer's preparation", call: "cancelled allow",
 		result: always("error text:The tool call was not executed: Tool execution was cancelled before it started."), place: func(h *heldThread) placedCall {
-			desktop := sessionfixture.SeedUserComputer(h.t, h.admin, "default", h.session, "desktop", "preparing")
+			desktop := sessionfixture.SeedPersistentComputer(h.t, h.admin, "default", h.session, "desktop", "preparing")
 			use, task, sent := h.commandAt(desktop, "allow")
 			if sent.State != "waiting_preparation" {
 				h.t.Fatalf("the instruction of a computer that is not prepared is %+v; want it to wait for the preparation", sent)

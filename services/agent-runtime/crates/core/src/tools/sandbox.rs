@@ -20,12 +20,12 @@ pub enum Escalation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SandboxPolicy {
-    Cloud,
-    UserBaseline {
+    Open,
+    Baseline {
         working_directory: String,
         network: Network,
     },
-    UserEscalated,
+    Escalated,
     ReviewerReadOnly,
     OfItsTask,
 }
@@ -33,9 +33,11 @@ pub enum SandboxPolicy {
 impl SandboxPolicy {
     pub fn of(machine: &MachineRow, escalation: Escalation) -> SandboxPolicy {
         match (machine.kind, escalation) {
-            (MachineKind::Cloud, _) => SandboxPolicy::Cloud,
-            (MachineKind::User, Escalation::Approved) => SandboxPolicy::UserEscalated,
-            (MachineKind::User, Escalation::Within) => SandboxPolicy::UserBaseline {
+            (MachineKind::EphemeralSandbox | MachineKind::PersistentContainer, _) => {
+                SandboxPolicy::Open
+            }
+            (MachineKind::PersistentMachine, Escalation::Approved) => SandboxPolicy::Escalated,
+            (MachineKind::PersistentMachine, Escalation::Within) => SandboxPolicy::Baseline {
                 working_directory: machine.working_directory.clone(),
                 network: if machine.networking_type() == UNRESTRICTED {
                     Network::Direct
@@ -48,14 +50,14 @@ impl SandboxPolicy {
 
     pub fn json(&self) -> Option<String> {
         let (rules, network) = match self {
-            SandboxPolicy::Cloud | SandboxPolicy::UserEscalated => {
+            SandboxPolicy::Open | SandboxPolicy::Escalated => {
                 (vec![rule(ROOT, "read_write")], Network::Direct)
             }
-            SandboxPolicy::UserBaseline {
+            SandboxPolicy::Baseline {
                 working_directory,
                 network,
             } if working_directory == ROOT => (vec![rule(ROOT, "read_write")], *network),
-            SandboxPolicy::UserBaseline {
+            SandboxPolicy::Baseline {
                 working_directory,
                 network,
             } => (

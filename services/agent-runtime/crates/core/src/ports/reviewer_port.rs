@@ -50,6 +50,7 @@ pub struct ReviewInput {
     pub review_token: ReviewToken,
     pub agent: ThreadAgent,
     pub system: Option<Arc<str>>,
+    pub instructions: Option<Arc<str>>,
     pub history: Arc<[Arc<ContextEntry>]>,
     pub open_turn: OpenTurn,
     pub tool: Arc<str>,

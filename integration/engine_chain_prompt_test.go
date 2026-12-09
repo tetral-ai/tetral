@@ -11,7 +11,7 @@ import (
 )
 
 const platformText = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\n" +
-	"Files you write on a computer outside a drive stay on that computer. A cloud computer's machine can be replaced; its local files and running commands are then gone. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\n" +
+	"Files you write on a computer outside a drive stay on that computer. An ephemeral sandbox belongs to this session and can be replaced; its local files and running commands are then gone. A persistent machine or container outlives this session. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\n" +
 	"Messages from the platform tell you when a computer, a drive or your tools change."
 
 func TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAndByAColdRuntime(t *testing.T) {
@@ -33,9 +33,9 @@ func TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAn
 		"agent": v.agent, "vault_ids": []any{},
 		"drives": []any{map[string]any{"drive_id": drive, "access": "read_only"}},
 		"computers": []any{
-			map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/Users/me/project",
+			map[string]any{"instance_id": laptop.instance, "working_directory": "/Users/me/project",
 				"drive_exclude": []any{map[string]any{"drive_id": drive, "paths": []any{"datasets/", "tmp/"}}}},
-			map[string]any{"type": "cloud"},
+			map[string]any{},
 		},
 	}), http.StatusOK)
 	session, _ := created["id"].(string)
@@ -44,7 +44,7 @@ func TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAn
 		t.Fatalf("the created Session holds computers %v; want two", created["computers"])
 	}
 	onTheLaptop, _ := computers[0].(map[string]any)["id"].(string)
-	inTheCloud, _ := computers[1].(map[string]any)["id"].(string)
+	inTheSandbox, _ := computers[1].(map[string]any)["id"].(string)
 	sessionPath := "/v1/sessions/" + session
 	setAccess := func(access string) {
 		t.Helper()
@@ -67,8 +67,8 @@ func TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAn
 			"When a Skill may help, look in these Skills folders for one that fits, and use it if it does.\n" +
 			"$TETRAL_DRIVES is set in your commands' environment; edit and view_image take the absolute path, which a command such as echo \"$TETRAL_DRIVES\" prints.",
 		"Computers of this session:\n" +
-			"- " + onTheLaptop + ": user computer, working directory /Users/me/project, networking blocked; " + drive + ": datasets/, tmp/ are not on this computer\n" +
-			"- " + inTheCloud + ": cloud computer, working directory /workspace",
+			"- " + onTheLaptop + ": persistent machine, working directory /Users/me/project, networking blocked; commands run in a sandbox; " + drive + ": datasets/, tmp/ are not on this computer\n" +
+			"- " + inTheSandbox + ": ephemeral sandbox, working directory /workspace, networking unrestricted; commands run unsandboxed",
 	}
 	history := []string{"user: the first message"}
 	if !reflect.DeepEqual(first.system, system) || !reflect.DeepEqual(first.history, history) {
@@ -79,8 +79,8 @@ func TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAn
 
 	setAccess("read_write")
 	header := apiKey(v.key)
-	header.Set("Idempotency-Key", "another-cloud-computer")
-	added, _ := done("add a computer", c.call(http.MethodPost, sessionPath+"/computers", header, map[string]any{"type": "cloud", "working_directory": "/srv"}), http.StatusCreated)["id"].(string)
+	header.Set("Idempotency-Key", "another-ephemeral-computer")
+	added, _ := done("add a computer", c.call(http.MethodPost, sessionPath+"/computers", header, map[string]any{"working_directory": "/srv", "networking": map[string]any{"type": "blocked"}}), http.StatusCreated)["id"].(string)
 	laptop.reportDriveSync(session, "sync_1", protocol.DriveSyncOutcome{Committed: 2, Deleted: 1, Rejected: []protocol.DriveRejection{}, NotSynced: []protocol.DriveNotSynced{}})
 	c.eventually("the notice of the computer and the drive sync report held by the Runtime", 30*time.Second, func() (bool, string) {
 		inbox := c.inbox(session)
@@ -92,7 +92,7 @@ func TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAn
 
 	second := turn("second", "the second message", "the second reply")
 	history = append(history, "assistant: the first reply",
-		"user: Computer added: "+added+": cloud computer, working directory /srv",
+		"user: Computer added: "+added+": ephemeral sandbox, working directory /srv, networking blocked; commands run unsandboxed",
 		"user: Drive sync of earlier writes on computer "+onTheLaptop+": saved 2 written and 1 deleted files to the drives",
 		"user: Your drives changed. Access changed: $TETRAL_DRIVES/"+drive+" is now read-write.",
 		"user: the second message")

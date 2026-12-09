@@ -79,7 +79,7 @@ type heldThread struct {
 	session  string
 	thread   string
 	scope    *agentcontrollerv1.RuntimeScope
-	laptop   sessionfixture.UserComputer
+	laptop   sessionfixture.PersistentComputer
 	run      string
 	request  string
 	requests int
@@ -104,7 +104,7 @@ func (b *engineBench) threadOf(name string) *heldThread {
 	b.reportsItsProcess()
 	h := &heldThread{engineBench: b, session: "sesn_" + name, thread: "sthr_" + name}
 	sessionfixture.SeedRuntimeAPISession(b.t, b.admin, "default", h.session, h.thread)
-	h.laptop = sessionfixture.SeedUserComputer(b.t, b.admin, "default", h.session, "laptop", "prepared")
+	h.laptop = sessionfixture.SeedPersistentComputer(b.t, b.admin, "default", h.session, "laptop", "prepared")
 	h.binding = runtimefixture.Bind(b.ctx, b.t, b.client, "default", h.session)
 	binding := h.binding
 	h.scope = &agentcontrollerv1.RuntimeScope{WorkspaceId: "default", SessionId: h.session, SessionThreadId: h.thread,

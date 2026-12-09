@@ -5,7 +5,8 @@ const createPostgreSQLComputersTable = `CREATE TABLE computers (
  workspace_id TEXT NOT NULL,
  session_id TEXT NOT NULL,
  id TEXT NOT NULL,
- kind TEXT NOT NULL CHECK(kind IN ('cloud','user')),
+ kind TEXT NOT NULL CHECK(kind IN ('ephemeral','persistent')),
+ isolation TEXT NOT NULL CHECK(isolation IN ('sandboxed','permissive')),
  instance_id TEXT,
  current_instance_id TEXT,
  working_directory TEXT NOT NULL CHECK(working_directory LIKE '/%'),
@@ -26,9 +27,10 @@ const createPostgreSQLComputersTable = `CREATE TABLE computers (
  FOREIGN KEY(workspace_id,session_id) REFERENCES sessions(workspace_id,id) ON DELETE CASCADE,
  FOREIGN KEY(workspace_id,instance_id) REFERENCES instances(workspace_id,id),
  FOREIGN KEY(workspace_id,current_instance_id) REFERENCES instances(workspace_id,id),
- CHECK((kind='user')=(instance_id IS NOT NULL)),
- CHECK((kind='user')=(networking IS NOT NULL)),
- CHECK(kind='cloud' OR current_instance_id=instance_id),
+ CHECK((kind='persistent')=(instance_id IS NOT NULL)),
+ CHECK(kind='persistent' OR isolation='permissive'),
+ CHECK((networking IS NULL)=(kind='persistent' AND isolation='permissive')),
+ CHECK(kind='ephemeral' OR current_instance_id=instance_id),
  CHECK((association_state='detached')=(detached_at IS NOT NULL)),
  CHECK((error_code IS NULL)=(error_message IS NULL))
 )`

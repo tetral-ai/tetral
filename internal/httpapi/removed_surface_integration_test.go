@@ -88,7 +88,7 @@ func TestRemovedRoutesMembersAndToolsAnswerAsTheirUnknownNeighbours(t *testing.T
 		{"environment_id", `"env_x"`},
 		{"repositories", `[{"url":"https://github.com/acme/app","path":"app"}]`},
 	} {
-		entry := func(name string) string { return `{"type":"cloud","` + name + `":` + member.value + `}` }
+		entry := func(name string) string { return `{"` + name + `":` + member.value + `}` }
 		same("computer entry member "+member.name, answer(http.MethodPost, "/v1/sessions?beta=true", head+`"computers":[`+entry(member.name)+`]}`, member.name),
 			answer(http.MethodPost, "/v1/sessions?beta=true", head+`"computers":[`+entry("zz_unknown")+`]}`, "zz_unknown"))
 		same("added computer member "+member.name, answer(http.MethodPost, "/v1/sessions/"+session.ID+"/computers?beta=true", entry(member.name), member.name),

@@ -1,8 +1,9 @@
 # internal/computer
 
 This package owns a Session's computers: the machines its tools run
-on. A cloud computer gets a cloud instance from a Controller of its
-Workspace; a user computer is defined by a registered user instance.
+on. An ephemeral computer gets an ephemeral instance from a Computer
+Controller of its Workspace; a persistent computer is defined by a
+registered persistent instance.
 Each write runs in its caller's Workspace-scoped transaction.
 
 Session and thread running and idle status belongs to `internal/runtimecontrol`;
@@ -13,11 +14,13 @@ this package owns computer association and execution state.
 - Table computers: one row per computer of a Session, kept as long as the
   Session. storage_sequence orders a Session's computers by addition.
   networking, working_directory and drive_exclude are fixed when the
-  computer is added. kind is user exactly when instance_id is set, and
-  networking is set exactly on a user computer: a cloud computer has none,
-  its public object shows null and its machine row leaves the member out.
-  current_instance_id is a user computer's instance_id and a cloud
-  computer's instance once one serves it. cwd, connection_id, binding_id
+  computer is added. kind is persistent exactly when instance_id is set.
+  isolation is permissive on an ephemeral computer and, on a persistent
+  computer, its instance's isolation copied at the addition. networking is
+  set on every computer but a persistent computer of a permissive instance,
+  whose public object shows null and whose machine row leaves the member
+  out. current_instance_id is a persistent computer's instance_id and an
+  ephemeral computer's instance once one serves it. cwd, connection_id, binding_id
   and error_code/error_message describe the latest preparation;
   last_failed_code is the code of the failure since the last success, so
   a repeated failure writes no second computer_preparation_error.
@@ -38,13 +41,13 @@ this package owns computer association and execution state.
   that moment; its runtime_input_id names the machine_message input of the
   Session's main thread that carries it to the Runtime. Rows are never
   updated.
-- Table computer_requests: one row per Controller request of a cloud
-  computer without a usable instance, new (no current instance) or wake
+- Table computer_requests: one row per Computer Controller request of an
+  ephemeral computer without a usable instance, new (no current instance) or wake
   (an offline current instance). At most one request of a computer is
   open (pending or claimed); every waiting call shares it, and concurrent
   EnsureRequest calls share one: the open-request index makes the later
-  insert wait and do nothing, and it then reads the winner's. A Controller
-  finds pending requests by workspace; each request names its Session
+  insert wait and do nothing, and it then reads the winner's. A Computer
+  Controller finds pending requests by workspace; each request names its Session
   and computer. A request's first claim ends its request phase; a claim
   after a return to pending keeps that boundary. Expire revokes only a
   credential that was never used, so no connection ends with it. The
@@ -128,7 +131,7 @@ removal.go owns Detach, the one writer of detached
 computers, and its callers: the removal route through internal/session (an
 attached computer of an idle Session, any one of them, with a removed
 machine message), DetachAll (archive and deletion: no machine message) and
-hubflow.Deregister for a user instance (a removed
+hubflow.Deregister for a persistent instance (a removed
 machine message, whatever the Session's run state). Detach runs under the
 Session's runtime mutation lock and locks the computer FOR UPDATE, then its
 binding, then reads the live connection. Agent Controller's admission, release and
@@ -149,7 +152,7 @@ cleanup.
 
 ## Replacement (`RetireCurrentInstance`)
 
-RetireCurrentInstance, run by hubflow.Deregister for a cloud
+RetireCurrentInstance, run by hubflow.Deregister for an ephemeral
 instance, is the one writer that clears an attached computer's current
 instance. The computer keeps its ID and becomes waiting, its Session gets a
 replaced machine message and one session.computer_replaced, and its next
@@ -172,8 +175,10 @@ one whose closure is closing or unknown.
 
 - api, through internal/session: CheckEntries and AddComputers at Session
   creation and at POST /v1/sessions/{session_id}/computers, ListAttached
-  for the Session object, Get for the computer read route, and the
-  idempotency records of both writes. The add route alone writes an added
+  for the Session object, Get for the computer read route, GetRecorded
+  for an addition sent again under its Idempotency-Key (the recorded
+  computer, removed and closed ones included), and the idempotency
+  records of both writes. The add route alone writes an added
   machine message; Session creation writes none.
 - api, through internal/session: ReadRemoval and Detach for DELETE
   /v1/sessions/{session_id}/computers/{computer_id}; DetachAll for
@@ -181,7 +186,7 @@ one whose closure is closing or unknown.
 - api, through internal/session: WriteMachineMessageTx for a computer
   addition.
 - api, through AddComputers: IssuePreparation for each new computer;
-  only a user computer can be online then. internal/session calls
+  only a persistent computer can be online then. internal/session calls
   CheckPrepareSize for each checked entry.
 - api, through internal/session: CheckDrivesFit and SendDrives for
   the Session drive binding routes.

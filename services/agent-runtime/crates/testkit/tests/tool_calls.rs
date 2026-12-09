@@ -24,7 +24,7 @@ fn an_admission_that_records_no_call_gives_the_call_its_error_result_and_only_a_
         one_call_turn(
             &mut turns,
             "rin_0",
-            ("serve", "exec_command", exec(CLOUD, "serve")),
+            ("serve", "exec_command", exec(SANDBOX, "serve")),
             Some(MachineEnd::Running),
         )
         .await;
@@ -33,7 +33,7 @@ fn an_admission_that_records_no_call_gives_the_call_its_error_result_and_only_a_
             (
                 "input",
                 "exec_command",
-                exec(CLOUD, "x"),
+                exec(SANDBOX, "x"),
                 large("input", 4_194_304),
             ),
             (
@@ -51,19 +51,19 @@ fn an_admission_that_records_no_call_gives_the_call_its_error_result_and_only_a_
             (
                 "metadata",
                 "exec_command",
-                exec(CLOUD, "y"),
+                exec(SANDBOX, "y"),
                 large("metadata", 4_096),
             ),
             (
                 "detached",
                 "exec_command",
-                exec(CLOUD, "z"),
+                exec(SANDBOX, "z"),
                 AdmissionAnswer::ComputerNotAttached,
             ),
             (
                 "invalid",
                 "edit",
-                edit(CLOUD, "/workspace/a"),
+                edit(SANDBOX, "/workspace/a"),
                 AdmissionAnswer::Fails(GrpcCode::InvalidArgument),
             ),
         ];
@@ -100,7 +100,7 @@ fn an_admission_that_records_no_call_gives_the_call_its_error_result_and_only_a_
         assert_eq!(
             result_of(&turns, "detached"),
             Some((
-                json!("Unknown computer_id comp_cloud: it is not one of this session's computers."),
+                json!("Unknown computer_id comp_sandbox: it is not one of this session's computers."),
                 true
             ))
         );
@@ -123,7 +123,7 @@ fn an_admission_has_three_seconds_and_is_sent_again_after_100_and_300_millisecon
         let mut stream = replying(
             &mut turns,
             "rin_1",
-            &[("build", "exec_command", exec(CLOUD, "make"))],
+            &[("build", "exec_command", exec(SANDBOX, "make"))],
         )
         .await;
         stream.send(finished());

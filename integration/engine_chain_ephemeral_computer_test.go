@@ -49,6 +49,7 @@ type claimedMachine struct {
 	credential    string
 	connectionKey string
 	directory     string
+	networking    string
 }
 
 func (c *engineChain) claim(key, request, worker string) claimedMachine {
@@ -62,6 +63,8 @@ func (c *engineChain) claim(key, request, worker string) claimedMachine {
 	machine := claimedMachine{instance: bootstrap["instance_id"].(string), credential: bootstrap["credential_id"].(string)}
 	machine.connectionKey, _ = bootstrap["connection_key"].(string)
 	machine.directory, _ = body["working_directory"].(string)
+	networking, _ := body["networking"].(map[string]any)
+	machine.networking, _ = networking["type"].(string)
 	return machine
 }
 
@@ -76,25 +79,25 @@ func (m *connectedMachine) losesItsLease() {
 	})
 }
 
-func (m *connectedMachine) isSentOnACloudComputer(instruction toolInstruction, toolUse string, input map[string]any) {
+func (m *connectedMachine) isSentTheOpenPolicy(instruction toolInstruction, toolUse string, input map[string]any) {
 	m.c.t.Helper()
 	sent := []any{instruction.kind, instruction.payload["tool_use_event_id"], instruction.payload["input"], instruction.payload["sandbox_policy"]}
 	want := []any{"tool.execute", toolUse, input, map[string]any{"schema_version": float64(1),
 		"filesystem": map[string]any{"rules": []any{map[string]any{"path": "/", "access": "read_write"}}},
 		"network":    map[string]any{"mode": "direct"}}}
 	if !reflect.DeepEqual(sent, want) {
-		m.c.t.Fatalf("the cloud machine was sent %v; want %v", sent, want)
+		m.c.t.Fatalf("the machine without a sandbox was sent %v; want %v", sent, want)
 	}
 }
 
-func TestACloudComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOutWakesIt(t *testing.T) {
+func TestAnEphemeralComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOutWakesIt(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{})
 	if got := c.instanceRequests(v.key); len(got) != 0 {
-		t.Fatalf("a Session with a cloud computer that no call has used asks for the machines %v; want none", got)
+		t.Fatalf("a Session with an ephemeral computer that no call has used asks for the machines %v; want none", got)
 	}
 	make := map[string]any{"cmd": "make", "computer_id": computers[0]}
 	test := map[string]any{"cmd": "make test", "computer_id": computers[0]}
@@ -105,57 +108,58 @@ func TestACloudComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOu
 	asked := c.awaitInstanceRequest(v.key)
 	uses := c.toolUses(v.key, session)
 	if want := (instanceRequest{id: asked.id, kind: "new", state: "pending", session: session, computer: computers[0]}); asked != want {
-		t.Fatalf("the first command of a cloud computer asks for %+v; want %+v", asked, want)
+		t.Fatalf("the first command of an ephemeral computer asks for %+v; want %+v", asked, want)
 	}
 	if got, want := c.callState(session, uses[0]), "call resolving allow, machine pending, instruction tool.execute waiting_instance, command none"; got != want {
 		t.Fatalf("with no machine the call stands as %q; want %q", got, want)
 	}
 	first := c.claim(v.key, asked.id, "worker-1")
 	again := c.claim(v.key, asked.id, "worker-1")
-	if first.connectionKey == "" || first.directory != "/workspace" || again != (claimedMachine{instance: first.instance, credential: first.credential, directory: first.directory}) {
-		t.Fatalf("the claim gave an instance %s with a connection key: %v, in %q, and the same worker's second claim the instance %s with a key: %v; want one instance, its key once, in /workspace",
-			first.instance, first.connectionKey != "", first.directory, again.instance, again.connectionKey != "")
+	if first.connectionKey == "" || first.directory != "/workspace" || first.networking != "unrestricted" ||
+		again != (claimedMachine{instance: first.instance, credential: first.credential, directory: first.directory, networking: first.networking}) {
+		t.Fatalf("the claim gave an instance %s with a connection key: %v, in %q with %s networking, and the same worker's second claim the instance %s with a key: %v, in %q with %s networking; want one instance, its key once, in /workspace with unrestricted networking both times",
+			first.instance, first.connectionKey != "", first.directory, first.networking, again.instance, again.connectionKey != "", again.directory, again.networking)
 	}
-	cloud := c.connectMachineAs("cloud", first.instance, first.credential, first.connectionKey)
-	sent := cloud.nextTool(30 * time.Second)
-	cloud.isSentOnACloudComputer(sent, uses[0], map[string]any{"cmd": "make", "cwd": "/workspace", "on_wait_expiry": "detach"})
+	sandbox := c.connectMachineAs("sandbox", first.instance, first.credential, first.connectionKey)
+	sent := sandbox.nextTool(30 * time.Second)
+	sandbox.isSentTheOpenPolicy(sent, uses[0], map[string]any{"cmd": "make", "cwd": "/workspace", "on_wait_expiry": "detach"})
 	if got := c.instanceRequests(v.key); len(got) != 0 {
 		t.Fatalf("with the machine connected the instance requests are %v; want none left", got)
 	}
-	cloud.ends(sent, 0, "built\n", "")
+	sandbox.ends(sent, 0, "built\n", "")
 	v.provider.reached("built", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 1)
 
-	cloud.losesItsLease()
+	sandbox.losesItsLease()
 	v.provider.expect(providerExpectation{ID: "tests", Contains: "test it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", test)}}})
 	v.provider.expect(providerExpectation{ID: "tested", Contains: "passed", Answer: textReply("Passed.")})
 	c.sendMessage(v.key, session, "test it")
 	var waking []instanceRequest
 	c.eventually("a machine is asked for, or the machine whose lease ran out is sent the command", 30*time.Second, func() (bool, string) {
 		waking = c.instanceRequests(v.key)
-		return len(waking) == 1 || len(cloud.tools) > 0, fmt.Sprint(waking)
+		return len(waking) == 1 || len(sandbox.tools) > 0, fmt.Sprint(waking)
 	})
-	cloud.wasSentNoOtherTool()
+	sandbox.wasSentNoOtherTool()
 	wake := waking[0]
 	uses = c.toolUses(v.key, session)
 	if want := (instanceRequest{id: wake.id, kind: "wake", state: "pending", session: session, computer: computers[0], instance: first.instance}); wake != want || wake.id == asked.id {
 		t.Fatalf("a command after the machine's lease ran out asks for %+v; want a new request %+v", wake, want)
 	}
 	woken := c.claim(v.key, wake.id, "worker-1")
-	if woken.instance != first.instance || woken.credential == first.credential || woken.connectionKey == "" || woken.directory != "" {
-		t.Fatalf("the claim of the wake gave the instance %s under the credential %s with a key: %v, in %q; want the same instance %s under a new credential with its key and no directory",
-			woken.instance, woken.credential, woken.connectionKey != "", woken.directory, first.instance)
+	if woken.instance != first.instance || woken.credential == first.credential || woken.connectionKey == "" || woken.directory != "/workspace" || woken.networking != "unrestricted" {
+		t.Fatalf("the claim of the wake gave the instance %s under the credential %s with a key: %v, in %q with %s networking; want the same instance %s under a new credential with its key, in /workspace with unrestricted networking",
+			woken.instance, woken.credential, woken.connectionKey != "", woken.directory, woken.networking, first.instance)
 	}
-	back := c.connectMachineAs("cloud again", woken.instance, woken.credential, woken.connectionKey)
+	back := c.connectMachineAs("sandbox again", woken.instance, woken.credential, woken.connectionKey)
 	sent = back.nextTool(30 * time.Second)
-	back.isSentOnACloudComputer(sent, uses[1], map[string]any{"cmd": "make test", "cwd": "/workspace", "on_wait_expiry": "detach"})
+	back.isSentTheOpenPolicy(sent, uses[1], map[string]any{"cmd": "make test", "cwd": "/workspace", "on_wait_expiry": "detach"})
 	back.ends(sent, 0, "passed\n", "")
 	v.provider.reached("tested", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 2)
 	if got, want := c.results(v.key, session), []string{"ok " + built, "ok Wall time: N seconds\nProcess exited with code 0\nStdout:\npassed\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the results are %q; want %q", got, want)
 	}
-	cloud.wasSentNoOtherTool()
+	sandbox.wasSentNoOtherTool()
 	back.wasSentNoOtherTool()
 }
 
@@ -177,12 +181,12 @@ func (c *engineChain) endInstanceRequest(key, request, how string) {
 	}
 }
 
-func TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun(t *testing.T) {
+func TestACommandWhoseEphemeralMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{})
 	input := map[string]any{"cmd": "make", "computer_id": computers[0]}
 	calls := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", input)}}
 
@@ -204,11 +208,11 @@ func TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun(t
 	c.sendMessage(v.key, session, "once more")
 	asked = c.awaitInstanceRequest(v.key)
 	machine := c.claim(v.key, asked.id, "worker-1")
-	cloud := c.connectMachineAs("cloud", machine.instance, machine.credential, machine.connectionKey)
-	cloud.ends(cloud.nextTool(30*time.Second), 0, "built\n", "")
+	sandbox := c.connectMachineAs("sandbox", machine.instance, machine.credential, machine.connectionKey)
+	sandbox.ends(sandbox.nextTool(30*time.Second), 0, "built\n", "")
 	v.provider.reached("ran", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 2)
-	cloud.losesItsLease()
+	sandbox.losesItsLease()
 
 	v.provider.expect(providerExpectation{ID: "third", Contains: "and again", Answer: calls})
 	v.provider.expect(providerExpectation{ID: "asleep", Contains: "could not be started", Answer: textReply("It stays asleep.")})
@@ -229,18 +233,18 @@ func TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun(t
 	if got := c.sessionErrors(v.key, session); len(got) != 0 {
 		t.Errorf("the Session shows the errors %q; want none for a machine that was not provided", got)
 	}
-	cloud.wasSentNoOtherTool()
+	sandbox.wasSentNoOtherTool()
 	if got := c.instanceRequests(v.key); len(got) != 0 {
 		t.Errorf("at the end the instance requests are %v; want none", got)
 	}
 }
 
-func TestAnInterruptWhileACommandWaitsForItsCloudMachineCancelsItAndTheMachineThatConnectsLaterIsSentNothingOfIt(t *testing.T) {
+func TestAnInterruptWhileACommandWaitsForItsEphemeralMachineCancelsItAndTheMachineThatConnectsLaterIsSentNothingOfIt(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{})
 	v.provider.expect(providerExpectation{ID: "first", Contains: "build it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]})}}})
 	c.sendMessage(v.key, session, "build it")
@@ -260,26 +264,26 @@ func TestAnInterruptWhileACommandWaitsForItsCloudMachineCancelsItAndTheMachineTh
 		t.Fatalf("after the interrupt the call stands as %q; want %q", got, want)
 	}
 
-	cloud := c.connectMachineAs("cloud", machine.instance, machine.credential, machine.connectionKey)
+	sandbox := c.connectMachineAs("sandbox", machine.instance, machine.credential, machine.connectionKey)
 	v.provider.expect(providerExpectation{ID: "second", Contains: "test it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "make test", "computer_id": computers[0]})}}})
 	v.provider.expect(providerExpectation{ID: "tested", Contains: "passed", Answer: textReply("Passed.")})
 	c.sendMessage(v.key, session, "test it")
-	sent := cloud.nextTool(30 * time.Second)
+	sent := sandbox.nextTool(30 * time.Second)
 	uses = c.toolUses(v.key, session)
-	cloud.isSentOnACloudComputer(sent, uses[1], map[string]any{"cmd": "make test", "cwd": "/workspace", "on_wait_expiry": "detach"})
-	cloud.ends(sent, 0, "passed\n", "")
+	sandbox.isSentTheOpenPolicy(sent, uses[1], map[string]any{"cmd": "make test", "cwd": "/workspace", "on_wait_expiry": "detach"})
+	sandbox.ends(sent, 0, "passed\n", "")
 	v.provider.reached("tested", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 2)
-	cloud.wasSentNoOtherTool()
+	sandbox.wasSentNoOtherTool()
 }
 
-func TestADeregisteredCloudMachineIsShownAsItsComputerReplacedOnTheSessionStreamAndTheNextCommandAsksForANewMachine(t *testing.T) {
+func TestADeregisteredEphemeralMachineIsShownAsItsComputerReplacedOnTheSessionStreamAndTheNextCommandAsksForANewMachine(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{})
 	stream := c.follow(v.key, session)
 	build := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]})}}
 	run := func(id, message string, turns int) claimedMachine {
@@ -288,8 +292,8 @@ func TestADeregisteredCloudMachineIsShownAsItsComputerReplacedOnTheSessionStream
 		v.provider.expect(providerExpectation{ID: id + " built", Contains: "built", Answer: textReply("Built.")})
 		c.sendMessage(v.key, session, message)
 		machine := c.claim(v.key, c.awaitInstanceRequest(v.key).id, "worker-1")
-		cloud := c.connectMachineAs("cloud", machine.instance, machine.credential, machine.connectionKey)
-		cloud.ends(cloud.nextTool(30*time.Second), 0, "built\n", "")
+		sandbox := c.connectMachineAs("sandbox", machine.instance, machine.credential, machine.connectionKey)
+		sandbox.ends(sandbox.nextTool(30*time.Second), 0, "built\n", "")
 		v.provider.reached(id+" built", "finished", 30*time.Second)
 		c.awaitIdle(v.key, session, turns)
 		return machine
@@ -297,7 +301,7 @@ func TestADeregisteredCloudMachineIsShownAsItsComputerReplacedOnTheSessionStream
 
 	first := run("first", "build it", 1)
 	if deleted := c.call(http.MethodDelete, "/v1/instances/"+first.instance, apiKey(v.key), nil); deleted.status != http.StatusNoContent {
-		t.Fatalf("deregister the cloud machine = %d %s; want 204", deleted.status, deleted.body)
+		t.Fatalf("deregister the ephemeral machine = %d %s; want 204", deleted.status, deleted.body)
 	}
 	replaced := stream.await("session.computer_replaced", 1)
 	if got := []any{len(replaced), replaced[0]["computer_id"]}; !reflect.DeepEqual(got, []any{1, computers[0]}) {

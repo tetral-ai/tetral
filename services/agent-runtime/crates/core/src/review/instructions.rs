@@ -11,7 +11,7 @@ fn built_in(asset: &'static str) -> &'static str {
 pub fn instructions_of(policy: &ReviewPolicy) -> String {
     let policy = match policy {
         ReviewPolicy::BuiltIn => built_in(POLICY),
-        ReviewPolicy::OfTheOperator(text) => text,
+        ReviewPolicy::OfTheOperator(text) | ReviewPolicy::OfTheSession(text) => text,
     };
     format!("{policy}\n\n{}", built_in(MATERIAL_GUIDE))
 }

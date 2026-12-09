@@ -267,7 +267,7 @@ func TestCommandsThatKeepRunningAreHeldByTheirNumbersAcrossAColdLoadAndTakeInput
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	onTheLaptop := computers[0]
 	call := func(tool string, arguments map[string]any) string {
 		encoded, _ := json.Marshal(arguments)
@@ -406,7 +406,7 @@ func TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce(t *testing.T)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	onTheLaptop := computers[0]
 	v.provider.expect(providerExpectation{ID: "starts two", Contains: "start both", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "serve a", "computer_id": onTheLaptop}),
@@ -524,7 +524,7 @@ func TestTheEndOfACommandWhileItsThreadsModelRequestIsOpenIsReadOnceByTheNextReq
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	serve := map[string]any{"cmd": "serve", "computer_id": computers[0]}
 	v.provider.expect(providerExpectation{ID: "serves", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", serve)}}})
 	v.provider.holds("started", "session ID 1000", "Started.")
@@ -582,7 +582,7 @@ func TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotific
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	serve := map[string]any{"cmd": "serve a", "computer_id": computers[0]}
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", serve)}}})
 	v.provider.expect(providerExpectation{ID: "ended", Contains: "a is done", Answer: textReply("It ended.")})
@@ -640,7 +640,7 @@ func TestACommandsInstructionIsDeliveredAgainUnderItsIdentityWhenItsMachinesStre
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "serve", "computer_id": computers[0]}),
 	}}})
@@ -686,7 +686,7 @@ func TestAReadOfARunningCommandWaitsAtLeastFiveSecondsAndItsReplyTellsTheModelWh
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	v.provider.expect(providerExpectation{ID: "starts two", Contains: "start both", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "serve a", "computer_id": computers[0]}),
 		callOf("exec_command", map[string]any{"cmd": "serve b", "computer_id": computers[0]}),
@@ -755,7 +755,7 @@ func TestACommandWhoseEndAnInterruptCommitsIsUnknownToTheNextTurnOfTheSameRuntim
 			delivery := v.reachTheRuntimeThroughARelay()
 			laptop := c.connectMachine(v.key, "laptop")
 			agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-			session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+			session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 			v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 				callOf("exec_command", map[string]any{"cmd": "serve", "computer_id": computers[0]}),
 			}}})
@@ -823,7 +823,7 @@ func TestAnInterruptCancelsTheCommandThatHasReportedNothingAndLeavesTheCommandTh
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "serve", "computer_id": computers[0]}),
 	}}})

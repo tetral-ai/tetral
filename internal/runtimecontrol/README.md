@@ -481,6 +481,16 @@ event of the call commits. Each downstream instruction of a call has a
 | none to stdin `ready` | `AdmitToolControlTx`: Agent Controller `AdmitToolControl` |
 | none to cancel `ready`, or ended when its route is gone | `CancelToolCallTx`, also for a stored running report whose call has no result at Agent Controller's interrupt closeout and termination; at most one per task |
 
+An execute record is released to `ready` only when the connection's accepted
+ready provides the call (`capabilityGap` in `tool_dispatch.go`); otherwise the
+call settles not executed with one of: "The computer's CLI does not provide
+this tool." (no capabilities, or the tool missing); "The computer's CLI runs
+in container mode and does not provide this computer's sandbox." (a CLI whose
+`tool_execution.isolation` is `container_permissive`, on a computer of a
+sandboxed instance); "The computer's CLI cannot enforce this call's sandbox
+policy." (a policy version or network mode the CLI does not list, or, on a
+container CLI, any policy but the open one).
+
 Every writer that moves or issues a record locks the computer row first
 (`FOR NO KEY UPDATE`), then the row and the record: in Agent Controller after its thread,
 route and Session locks; in a termination, which Agent Controller writes,

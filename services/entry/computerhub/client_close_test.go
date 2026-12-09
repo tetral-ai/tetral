@@ -17,9 +17,9 @@ func TestClosedReportStoresTerminalDiagnosticsOnce(t *testing.T) {
 	for _, failure := range []bool{false, true} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
 			f := newHubFixture(t, 720*time.Hour)
-			cli := f.userInstance(time.Time{})
+			cli := f.persistentInstance(time.Time{})
 			const sessionID = "sesn_close"
-			f.userComputer(cli, sessionID)
+			f.persistentComputer(cli, sessionID)
 			stream := f.open(cli)
 			f.acceptReady(cli, stream, "ready_close")
 			prepare, payload := prepareOn(t, stream)

@@ -55,28 +55,29 @@ const (
 )
 
 type Session struct {
-	ID                 string
-	Type               string
-	WorkspaceID        workspace.ID
-	Title              *string
-	Metadata           map[string]string
-	Status             Status
-	LifecycleState     LifecycleState
-	ConfigGeneration   int64
-	RuntimeAgentConfig *RuntimeAgentConfig
-	ArchivedAt         *time.Time
-	AgentID            string
-	AgentVersionID     string
-	AgentVersion       int
-	VaultIDs           []string
-	Usage              Usage
-	RunningSince       *time.Time
-	ActiveSecondsTotal float64
-	TerminatedAt       *time.Time
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	Computers          []computer.Object
-	Drives             []DriveBinding
+	ID                   string
+	Type                 string
+	WorkspaceID          workspace.ID
+	Title                *string
+	Metadata             map[string]string
+	Status               Status
+	LifecycleState       LifecycleState
+	ConfigGeneration     int64
+	RuntimeAgentConfig   *RuntimeAgentConfig
+	ArchivedAt           *time.Time
+	AgentID              string
+	AgentVersionID       string
+	AgentVersion         int
+	VaultIDs             []string
+	ReviewerInstructions *string
+	Usage                Usage
+	RunningSince         *time.Time
+	ActiveSecondsTotal   float64
+	TerminatedAt         *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Computers            []computer.Object
+	Drives               []DriveBinding
 }
 
 type DriveBinding struct {

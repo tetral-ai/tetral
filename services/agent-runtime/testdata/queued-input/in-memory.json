@@ -125,7 +125,7 @@
                 "status": "queued"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_000000000000000a\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_000000000000000a\",\"kind\":\"ephemeral\",\"isolation\":\"permissive\",\"workingDirectory\":\"/workspace\",\"networking\":{\"type\":\"unrestricted\"},\"driveExclude\":[]}]",
             "recent_developer_messages": [
               {
                 "accept_order": "2",

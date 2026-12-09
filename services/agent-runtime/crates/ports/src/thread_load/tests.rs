@@ -435,8 +435,8 @@ fn placed(id: &str, order: i64, content: InputContent, run: Option<&str>) -> Acc
     }
 }
 
-const REPLACED: &str = r#"{"change":"replaced","row":{"computerId":"comp_1","kind":"cloud","workingDirectory":"/work","driveExclude":[]}}"#;
-const ADDED: &str = r#"{"change":"added","row":{"computerId":"comp_1","kind":"cloud","workingDirectory":"/work","driveExclude":[]}}"#;
+const REPLACED: &str = r#"{"change":"replaced","row":{"computerId":"comp_1","kind":"ephemeral","isolation":"permissive","workingDirectory":"/work","networking":{"type":"unrestricted"},"driveExclude":[]}}"#;
+const ADDED: &str = r#"{"change":"added","row":{"computerId":"comp_1","kind":"ephemeral","isolation":"permissive","workingDirectory":"/work","networking":{"type":"unrestricted"},"driveExclude":[]}}"#;
 
 fn machine_notice(id: &str, payload: &str) -> QueuedNotice {
     QueuedNotice {

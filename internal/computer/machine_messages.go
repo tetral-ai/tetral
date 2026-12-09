@@ -21,6 +21,7 @@ const (
 type RuntimeRow struct {
 	ComputerID       string                `json:"computerId"`
 	Kind             string                `json:"kind"`
+	Isolation        string                `json:"isolation"`
 	WorkingDirectory string                `json:"workingDirectory"`
 	Networking       json.RawMessage       `json:"networking,omitempty"`
 	DriveExclude     []RuntimeDriveExclude `json:"driveExclude"`
@@ -57,7 +58,7 @@ func ReadRuntimeRow(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sess
 
 func runtimeRowOf(object Object) RuntimeRow {
 	row := RuntimeRow{
-		ComputerID: object.ID, Kind: object.Kind, WorkingDirectory: object.WorkingDirectory, Networking: object.Networking,
+		ComputerID: object.ID, Kind: object.Kind, Isolation: object.Isolation, WorkingDirectory: object.WorkingDirectory, Networking: object.Networking,
 		DriveExclude: []RuntimeDriveExclude{},
 	}
 	for _, exclude := range object.DriveExclude {

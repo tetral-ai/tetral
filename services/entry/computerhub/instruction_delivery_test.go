@@ -99,7 +99,7 @@ func (f *hubFixture) dbNow() time.Time {
 
 func (f *hubFixture) openOnline() (*enginetest.CLI, *testStream) {
 	f.t.Helper()
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	f.acceptReady(cli, stream, "ready_1")
 	return cli, stream
@@ -417,11 +417,11 @@ func TestStreamsHeldBeforeTheFirstListenAreWokenOnceItIsInPlace(t *testing.T) {
 func TestSixtyFourInstructionsGoOutBeforeTheFirstSessionReport(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	sessions := map[string]bool{}
 	for i := range 70 {
 		sessions["sess_"+strconv.Itoa(i)] = true
-		f.userComputer(cli, "sess_"+strconv.Itoa(i))
+		f.persistentComputer(cli, "sess_"+strconv.Itoa(i))
 	}
 	stream := f.open(cli)
 	started := time.Now()

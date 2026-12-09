@@ -32,8 +32,8 @@ fn the_longest_wait_at_a_gate_is_the_age_when_it_is_read_of_the_call_that_waits_
             &mut turns,
             "rin_1",
             &[
-                ("change", "edit", edit(CLOUD, "/workspace/a")),
-                ("behind", "exec_command", exec(CLOUD, "make")),
+                ("change", "edit", edit(SANDBOX, "/workspace/a")),
+                ("behind", "exec_command", exec(SANDBOX, "make")),
             ],
         )
         .await;
@@ -57,8 +57,8 @@ fn the_longest_wait_at_a_gate_is_the_age_when_it_is_read_of_the_call_that_waits_
             .await
             .expect("the neighbour's input is accepted");
         let mut stream = turns.until_asked().await.open();
-        stream.send(tool_use("change", "edit", &edit(CLOUD, "/workspace/b")));
-        stream.send(tool_use("behind", "exec_command", &exec(CLOUD, "make")));
+        stream.send(tool_use("change", "edit", &edit(SANDBOX, "/workspace/b")));
+        stream.send(tool_use("behind", "exec_command", &exec(SANDBOX, "make")));
         stream.send(finished());
         let neighbour = |turns: &ToolTurns<'_>, call: &str| {
             let (_, stored) = turns.neighbour.as_ref()?;

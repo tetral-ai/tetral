@@ -26,7 +26,8 @@ const (
 type claimResult struct {
 	Request          computer.RequestObject `json:"request"`
 	Bootstrap        bootstrap              `json:"bootstrap"`
-	WorkingDirectory *string                `json:"working_directory,omitempty"`
+	WorkingDirectory string                 `json:"working_directory"`
+	Networking       json.RawMessage        `json:"networking"`
 }
 
 type bootstrap struct {
@@ -90,7 +91,7 @@ func (h *instanceHandler) claimRequest(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	result := claimResult{Request: claim.Request.Object(), WorkingDirectory: claim.WorkingDirectory, Bootstrap: bootstrap{
+	result := claimResult{Request: claim.Request.Object(), WorkingDirectory: claim.WorkingDirectory, Networking: claim.Networking, Bootstrap: bootstrap{
 		ServerURL: h.ServerURL, InstanceID: claim.Credential.InstanceID, CredentialID: claim.Credential.ID, ExpiresAt: instance.FormatTime(claim.Credential.ExpiresAt),
 	}}
 	if claim.Key != nil {

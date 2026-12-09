@@ -149,7 +149,7 @@ write and of its final report; the connection row keeps its latest issue
 sequence and the time of its first Session report. Computer Hub
 writes these four tables and only inserts protocol errors. API also updates
 the connection issue sequence and inserts preparation instructions when Session
-creation or computer addition attaches an online user instance.
+creation or computer addition attaches an online persistent instance.
 The hub's instruction pressure gauges read across Workspaces through the
 account-owned security-definer
 `public.tetral_computer_hub_instruction_pressure()`, which only

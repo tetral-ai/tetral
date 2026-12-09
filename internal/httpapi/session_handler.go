@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -59,6 +60,8 @@ type createSessionHTTPRequest struct {
 	Metadata  json.RawMessage `json:"metadata"`
 	VaultIDs  json.RawMessage `json:"vault_ids"`
 	Providers json.RawMessage `json:"providers"`
+
+	ReviewerInstructions *string `json:"reviewer_instructions"`
 }
 
 type agentReferenceHTTPRequest struct {
@@ -139,20 +142,27 @@ func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if text := httpRequest.ReviewerInstructions; text != nil {
+		if len(*text) > session.ReviewerInstructionsByteCap || strings.TrimSpace(*text) == "" {
+			writeError(w, r, &ValidationError{Message: "reviewer_instructions must hold 1 to 65536 bytes and more than white space"})
+			return
+		}
+	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	response, err := h.service.Create(r.Context(), ws, session.CreateRequest{
-		Agent:       agentRef,
-		Computers:   computers,
-		Drives:      drives,
-		Title:       httpRequest.Title,
-		Metadata:    metadata,
-		VaultIDs:    vaultIDs,
-		Providers:   providers,
-		Idempotency: idempotency,
+		Agent:                agentRef,
+		Computers:            computers,
+		Drives:               drives,
+		Title:                httpRequest.Title,
+		Metadata:             metadata,
+		VaultIDs:             vaultIDs,
+		Providers:            providers,
+		ReviewerInstructions: httpRequest.ReviewerInstructions,
+		Idempotency:          idempotency,
 	})
 	if err != nil {
 		writeError(w, r, err)

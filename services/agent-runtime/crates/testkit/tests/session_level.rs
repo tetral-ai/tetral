@@ -74,7 +74,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             config(4, "Review the pull request.", true),
             config(4, "Write the release notes.", false),
         );
-        let (s_machines, t_machines) = (machines("comp_s_cloud"), machines("comp_t_laptop"));
+        let (s_machines, t_machines) = (machines("comp_s_sandbox"), machines("comp_t_laptop"));
         let s = harness
             .resident("sesn_s", &s_config, &s_machines, S_BUDGETS)
             .await;
@@ -117,7 +117,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
         let first_outcome = first.join().await.map(|handle| handle.is_some());
         held.answer(&loaded(
             &config(1, "Triage the issues.", true),
-            &machines("comp_u_cloud"),
+            &machines("comp_u_sandbox"),
             budgets(3, 2),
         ));
         let u = second
@@ -342,7 +342,7 @@ fn a_binding_the_agent_controller_answers_absent_leaves_memory_and_the_next_sess
             let mut harness = start_of_one_slot(&recorded);
             settled().await;
             let installed = config(1, "Operate.", true);
-            let table = machines("comp_cloud");
+            let table = machines("comp_sandbox");
             let mut loading = None;
             let mut resident = None;
             match held {
@@ -465,7 +465,7 @@ fn a_binding_check_that_does_not_answer_absent_for_a_residency_leaves_it_and_one
         run(TestClock::Paused, async {
             let mut harness = start_of_one_slot(&recorded);
             let installed = config(1, "Operate.", true);
-            let table = machines("comp_cloud");
+            let table = machines("comp_sandbox");
             let session = harness
                 .resident("sesn_a", &installed, &table, budgets(3, 2))
                 .await;
@@ -539,7 +539,7 @@ fn an_absent_answer_that_arrives_after_its_residency_was_replaced_ends_no_reside
             let mut harness = start_of_one_slot(&recorded);
             let installed = config(1, "Operate.", true);
             let replacing = config(2, "Operate again.", false);
-            let table = machines("comp_cloud");
+            let table = machines("comp_sandbox");
             let asked_about = harness
                 .resident("sesn_a", &installed, &table, budgets(3, 2))
                 .await;
@@ -666,7 +666,7 @@ fn a_binding_check_asks_about_every_residency_in_batches_and_trusts_only_a_batch
                 },
             );
             let installed = config(1, "Operate.", true);
-            let table = machines("comp_cloud");
+            let table = machines("comp_sandbox");
             let mut sessions = Vec::new();
             for session in ["sesn_a", "sesn_b", "sesn_c"] {
                 sessions.push(
@@ -823,7 +823,7 @@ fn a_round_cut_short_halves_the_next_rounds_batches_until_a_round_reaches_the_la
             },
         );
         let installed = config(1, "Operate.", true);
-        let table = machines("comp_cloud");
+        let table = machines("comp_sandbox");
         let mut sessions = Vec::new();
         for session in names {
             sessions.push(
@@ -943,7 +943,7 @@ fn a_hot_update_replaces_the_tools_and_the_drives_that_the_session_holds() {
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let mut harness = start(&recorded);
-        let table = machines("comp_cloud");
+        let table = machines("comp_sandbox");
         let session = harness
             .resident(
                 "sesn_hot",
@@ -1035,7 +1035,7 @@ fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
     run(TestClock::RealOnOneThread, async {
         let mut harness = start(&recorded);
         let installed = config(3, "Operate.", true);
-        let table = machines("comp_cloud");
+        let table = machines("comp_sandbox");
         let session = harness
             .resident("sesn_cells", &installed, &table, budgets(3, 2))
             .await;
@@ -1125,7 +1125,7 @@ fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed
     run(TestClock::RealOnOneThread, async {
         let mut harness = start(&recorded);
         let installed = config(8, "Operate.", true);
-        let table = machines("comp_cloud");
+        let table = machines("comp_sandbox");
         let session = harness
             .resident("sesn_invalid", &installed, &table, budgets(3, 2))
             .await;
@@ -1171,7 +1171,7 @@ fn a_hot_update_of_a_generation_not_above_the_installed_one_is_a_duplicate_witho
     run(TestClock::RealOnOneThread, async {
         let mut harness = start(&recorded);
         let installed = config(6, "Operate.", true);
-        let table = machines("comp_cloud");
+        let table = machines("comp_sandbox");
         let session = harness
             .resident("sesn_stale", &installed, &table, budgets(3, 2))
             .await;
@@ -1226,7 +1226,7 @@ fn a_stale_generation_is_held_in_the_memo_so_that_other_content_of_it_is_an_iden
     run(TestClock::RealOnOneThread, async {
         let mut harness = start(&recorded);
         let installed = config(6, "Operate.", true);
-        let table = machines("comp_cloud");
+        let table = machines("comp_sandbox");
         let session = harness
             .resident("sesn_stale_memo", &installed, &table, budgets(3, 2))
             .await;
@@ -1384,7 +1384,7 @@ fn a_config_whose_unread_entries_hold_a_number_beyond_f64_installs_cold_and_hot(
         let built =
             include_str!("../../../../../internal/runtimeconfig/testdata/large_number.json")
                 .trim_end();
-        let table = machines("comp_cloud");
+        let table = machines("comp_sandbox");
         let session = harness
             .resident("sesn_large", built, &table, budgets(3, 2))
             .await;
@@ -1536,7 +1536,7 @@ fn each_sessions_machine_table_from_the_producer_reads_as_its_own_computers() {
         vec![
             machine_row(
                 "comp_0000000000000001",
-                MachineKind::User,
+                MachineKind::PersistentMachine,
                 "/Users/me/one",
                 Some(json!({"type": "blocked"})),
                 vec![DriveExclude {
@@ -1546,9 +1546,9 @@ fn each_sessions_machine_table_from_the_producer_reads_as_its_own_computers() {
             ),
             machine_row(
                 "comp_0000000000000002",
-                MachineKind::Cloud,
+                MachineKind::EphemeralSandbox,
                 "/workspace",
-                None,
+                Some(json!({"type": "unrestricted"})),
                 vec![]
             ),
         ]
@@ -1556,7 +1556,7 @@ fn each_sessions_machine_table_from_the_producer_reads_as_its_own_computers() {
     let unrestricted = table("unrestricted");
     let user = machine_row(
         "comp_0000000000000003",
-        MachineKind::User,
+        MachineKind::PersistentMachine,
         "/Users/me/two",
         Some(json!({"type": "unrestricted"})),
         vec![],
@@ -1577,9 +1577,9 @@ fn each_sessions_machine_table_from_the_producer_reads_as_its_own_computers() {
             user.clone(),
             machine_row(
                 "comp_0000000000000004",
-                MachineKind::Cloud,
+                MachineKind::EphemeralSandbox,
                 "/srv",
-                None,
+                Some(json!({"type": "unrestricted"})),
                 vec![]
             ),
         ]

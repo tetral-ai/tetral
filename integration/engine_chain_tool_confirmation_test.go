@@ -113,7 +113,7 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 	agent := c.createAgentWithToolset(v.key, "asks before an edit", toolset("always_allow", map[string]map[string]any{
 		"edit": {"permission_policy": map[string]any{"type": "always_ask"}},
 	}))
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	edit, command, reply := anEditThenACommand(computers[0])
 	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix it", Answer: reply})
 	v.provider.expect(providerExpectation{ID: "fixed", Contains: "built", Answer: textReply("Fixed.")})
@@ -183,7 +183,7 @@ func TestCallsAllowedWhileTheirReplyStillRunsStartInTheOrderTheirAnswersAreCommi
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	edit, command, reply := anEditThenACommand(computers[0])
 	reply.PauseAfterToolCalls = 2
 	v.provider.expect(providerExpectation{ID: "calls", Route: "anthropic-messages", Contains: "fix it", Answer: reply})
@@ -243,7 +243,7 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	edit, command, reply := anEditThenACommand(computers[0])
 	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix it", Answer: reply})
 	v.provider.expect(providerExpectation{ID: "fixed", Contains: "built", Answer: textReply("Fixed.")})
@@ -344,7 +344,7 @@ func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCall
 			c := v.c
 			laptop := c.connectMachine(v.key, "laptop")
 			agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
-			session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+			session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 			command := map[string]any{"cmd": "make", "computer_id": computers[0]}
 			makes := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", command)}}
 			v.provider.expect(providerExpectation{ID: "first", Contains: "build it", Answer: makes})
@@ -450,7 +450,7 @@ func TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNo
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	v.provider.expect(providerExpectation{ID: "calls", Contains: "run them", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
 		callOf("exec_command", map[string]any{"cmd": "one", "computer_id": computers[0]}),
 		callOf("exec_command", map[string]any{"cmd": "two", "computer_id": computers[0]}),

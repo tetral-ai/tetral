@@ -18,7 +18,7 @@ func TestFirstClientMessageRejectsCrossRouteReplay(t *testing.T) {
 	for _, route := range []string{"ready", "heartbeat"} {
 		t.Run(route, func(t *testing.T) {
 			f := newHubFixture(t, 720*time.Hour)
-			cli := f.userInstance(time.Time{})
+			cli := f.persistentInstance(time.Time{})
 			stream := f.open(cli)
 			const messageID = "shared_message"
 			if route == "heartbeat" {
@@ -64,7 +64,7 @@ func TestClientDependencyFailureDoesNotAcceptFirstMessage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newHubFixture(t, 720*time.Hour)
-			cli := f.userInstance(time.Time{})
+			cli := f.persistentInstance(time.Time{})
 			stream := f.open(cli)
 			if tc.route == "heartbeat" {
 				f.acceptReady(cli, stream, "ready_before_failure")

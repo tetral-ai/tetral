@@ -973,8 +973,8 @@ func seedStorageSchemaSession(t *testing.T, db *sql.DB, workspaceID string, sess
 		t.Fatalf("seed session: %v", err)
 	}
 	if _, err := db.ExecContext(context.Background(),
-		`INSERT INTO computers (workspace_id, session_id, id, kind, working_directory, drive_exclude, association_state, execution_state)
-		 VALUES ($1, $2, $3, 'cloud', '/workspace', '[]', 'attached', 'waiting')`,
+		`INSERT INTO computers (workspace_id, session_id, id, kind, isolation, working_directory, networking, drive_exclude, association_state, execution_state)
+		 VALUES ($1, $2, $3, 'ephemeral', 'permissive', '/workspace', '{"type":"unrestricted"}', '[]', 'attached', 'waiting')`,
 		workspaceID, sessionID, "comp_"+sessionID); err != nil {
 		t.Fatalf("seed computer: %v", err)
 	}

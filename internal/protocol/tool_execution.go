@@ -182,6 +182,11 @@ type SandboxPolicy struct {
 	Network    NetworkPolicy
 }
 
+func (p SandboxPolicy) Open() bool {
+	rules := p.Filesystem.Rules
+	return p.Network.Mode == "direct" && len(rules) == 1 && rules[0].Path == "/" && rules[0].Access == "read_write"
+}
+
 type FilesystemPolicy struct {
 	Rules []FilesystemRule
 }
@@ -2102,8 +2107,14 @@ type ToolExecutionCapability struct {
 	SandboxPolicyVersions []int64
 	NetworkModes          []string                           // disabled, direct, managed
 	ManagedNetwork        Optional[ManagedNetworkCapability] // set exactly when NetworkModes holds managed
+	Isolation             string
 	Limits                TransportLimits
 }
+
+const (
+	IsolationSandboxed           = "sandboxed"
+	IsolationContainerPermissive = "container_permissive"
+)
 
 func toolExecutionCapability(d *decoder, ptr string, v *value) ToolExecutionCapability {
 	o := d.object(ptr, v)
@@ -2118,6 +2129,13 @@ func toolExecutionCapability(d *decoder, ptr string, v *value) ToolExecutionCapa
 		c.ManagedNetwork = Some(required(o, "managed_network", managedNetworkCapability))
 	} else {
 		o.absent("managed_network")
+	}
+	c.Isolation = IsolationSandboxed
+	if isolation := optional(o, "isolation", enum(IsolationSandboxed, IsolationContainerPermissive)); isolation.Set {
+		c.Isolation = isolation.Value
+	}
+	if c.Isolation == IsolationContainerPermissive && !d.failed() && !slices.Equal(c.NetworkModes, []string{"direct"}) {
+		d.fail(ptr+"/network_modes", "a container_permissive CLI lists only the direct network mode")
 	}
 	c.Limits = required(o, "limits", transportLimitsTable)
 	o.open()
@@ -2141,23 +2159,32 @@ func (c ToolExecutionCapability) encode(e *encoder) {
 	e.key("network_modes")
 	e.strings(c.NetworkModes)
 	optionalMember(e, "managed_network", c.ManagedNetwork, writeValue)
+	if c.Isolation == IsolationContainerPermissive {
+		e.stringMember("isolation", c.Isolation)
+	}
 	e.valueMember("limits", c.Limits)
 	e.endObject()
 }
 
-// LocalMcpCapability declares local MCP servers on a machine.
-type LocalMcpCapability struct{}
+type LocalMcpCapability struct {
+	Servers Optional[[]string]
+}
 
 func localMcpCapability(d *decoder, ptr string, v *value) LocalMcpCapability {
 	o := d.object(ptr, v)
 	required(o, "schema_version", constInteger(toolExecutionSchemaVersion))
+	c := LocalMcpCapability{Servers: optional(o, "servers", uniqueStrings(arrayOf(stringWith(minLength(1)), 0, -1)))}
 	o.open()
-	return LocalMcpCapability{}
+	return c
 }
 
-func (LocalMcpCapability) encode(e *encoder) {
+func (c LocalMcpCapability) encode(e *encoder) {
 	e.beginObject()
 	e.integerMember("schema_version", toolExecutionSchemaVersion)
+	if c.Servers.Set {
+		e.key("servers")
+		e.strings(c.Servers.Value)
+	}
 	e.endObject()
 }
 

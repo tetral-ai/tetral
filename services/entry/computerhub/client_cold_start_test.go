@@ -18,7 +18,7 @@ func TestFirstAnsweredReadyRecordsTheReportedCLIColdStart(t *testing.T) {
 	startup := protocol.Some(protocol.ReadyStartup{ConfigMS: 35, ConnectMS: 410, ReadyMS: 12})
 
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	ready := readyOf(stream.connectionID, "ready_1", "1.0.0")
 	ready.Startup = startup
@@ -53,7 +53,7 @@ func TestFirstAnsweredReadyRecordsTheReportedCLIColdStart(t *testing.T) {
 	}
 
 	refusing := newHubFixture(t, 720*time.Hour, withCLIVersions("1.0.0", "1.0.0"))
-	old := refusing.userInstance(time.Time{})
+	old := refusing.persistentInstance(time.Time{})
 	oldStream := refusing.open(old)
 	refused := readyOf(oldStream.connectionID, "ready_1", "0.9.0")
 	refused.Startup = startup

@@ -6,7 +6,7 @@
   "tools": [
     {
       "name": "exec_command",
-      "description": "Runs a command on a computer of this session, returning output or a session ID for ongoing interaction. The command runs with bash -c (sh -c where bash is missing), with plain pipes and no terminal. A command that finishes within the yield time returns its exit code and output. A command still running then keeps running in the background for at most 30 minutes from its start: the result gives its session_id, which you pass to write_stdin to poll it or write to it, and its final output is delivered to you when it ends. Use this tool also to read, create and search files; to see a PDF, extract its text or render a page to PNG and open it with view_image. On a user computer the command is sandboxed: it reads anywhere except protected paths, writes only inside the computer's working directory and the session's read-write drives, and has network access only when the computer's networking is unrestricted. When the sandbox blocks a command that needs more, run it again with sandbox_permissions \"require_escalated\" and a justification; the request is reviewed or asked of the user, and it is rejected on a cloud computer.",
+      "description": "Runs a command on a computer of this session, returning output or a session ID for ongoing interaction. The command runs with bash -c (sh -c where bash is missing), with plain pipes and no terminal. A command that finishes within the yield time returns its exit code and output. A command still running then keeps running in the background for at most 30 minutes from its start: the result gives its session_id, which you pass to write_stdin to poll it or write to it, and its final output is delivered to you when it ends. Use this tool also to read, create and search files; to see a PDF, extract its text or render a page to PNG and open it with view_image. On a persistent machine the command is sandboxed: it reads anywhere except protected paths, writes only inside the computer's working directory and the session's read-write drives, and has network access only when the computer's networking is unrestricted. When the sandbox blocks a command that needs more, run it again with sandbox_permissions \"require_escalated\" and a justification; the request is reviewed or asked of the user. On an ephemeral sandbox or a persistent container the command runs unsandboxed and sandbox_permissions changes nothing; an ephemeral sandbox whose networking is blocked cannot reach the internet.",
       "properties": [
         {
           "name": "cmd",
@@ -35,7 +35,7 @@
             "use_default",
             "require_escalated"
           ],
-          "description": "Per-command sandbox override. Defaults to \"use_default\"; use \"require_escalated\" on a user computer to run outside its sandbox, with write access everywhere and network access."
+          "description": "Per-command sandbox override. Defaults to \"use_default\"; use \"require_escalated\" on a persistent machine to run outside its sandbox, with write access everywhere and network access."
         },
         {
           "name": "justification",

@@ -18,6 +18,7 @@ type builderSession struct {
 	name      string
 	mainAgent string
 	installed string
+	reviewer  string
 	drives    [][2]string
 	listed    []listedVersion
 }
@@ -50,6 +51,7 @@ func TestBuildSessionConfigMatchesItsGoldenTextOnEveryBuild(t *testing.T) {
 				`{"type":"mcp_toolset", "mcp_server_name":"github","default_config":{"enabled":false}},{"type":"mcp_toolset","mcp_server_name":"cua","configs":[{"name":"click","enabled":true}]},` +
 				`{"type":"custom","name":"lookup_ticket","description":"Find a ticket.","input_schema":{"type":"object","properties":{"id":{"type":"string"}}}},{"type":"custom","name":"page_oncall","input_schema":{"type":"object"}}],` +
 				`"mcp_servers":[{"type":"url","name":"github","url":"https://mcp.github.example/sse","authorization_token":"secret"},{"type":"local","name":"cua","command":"cua-driver"}]}`,
+			reviewer: "Approve reads of <docs> & nothing else.",
 		},
 		{
 			name:      "stored_escapes",
@@ -124,7 +126,7 @@ func seedBuilderSession(t *testing.T, admin *sql.DB, s builderSession) {
 		}
 	}
 	exec(`UPDATE agent_versions SET config_json=$2 WHERE workspace_id='default' AND id=$1`, "agv_"+sessionID, s.mainAgent)
-	exec(`UPDATE sessions SET installed_tools_json=$2 WHERE workspace_id='default' AND id=$1`, sessionID, s.installed)
+	exec(`UPDATE sessions SET installed_tools_json=$2, reviewer_instructions=NULLIF($3,'') WHERE workspace_id='default' AND id=$1`, sessionID, s.installed, s.reviewer)
 	for _, drive := range s.drives {
 		exec(`INSERT INTO drives (workspace_id, drive_id) VALUES ('default', $1) ON CONFLICT DO NOTHING`, drive[0])
 		exec(`INSERT INTO session_drive_bindings (workspace_id, session_id, drive_id, access) VALUES ('default', $1, $2, $3)`, sessionID, drive[0], drive[1])

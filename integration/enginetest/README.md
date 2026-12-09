@@ -8,7 +8,7 @@ Computer Hub routes. It sends the connection key as a bearer token, as the CLI
 does, unless its `Authorize` hook sets the request's credentials instead.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
-or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The
+or a Computer Controller's place, held to Engine's OpenAPI file (`api/`); see "The
 developer client" below.
 
 ## Design rule

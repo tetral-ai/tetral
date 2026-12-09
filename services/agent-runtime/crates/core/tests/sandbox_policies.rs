@@ -4,10 +4,16 @@ use tetral_runtime_core::tools::sandbox::{Escalation, SandboxPolicy};
 
 const ROWS: &str = include_str!("../../../assets/sandbox-policies.json");
 
-fn machine(kind: &str, working_directory: &str, networking: Option<&str>) -> MachineRow {
+fn machine(
+    kind: &str,
+    isolation: &str,
+    working_directory: &str,
+    networking: Option<&str>,
+) -> MachineRow {
     let mut row = json!({
         "computerId": "comp_1",
         "kind": kind,
+        "isolation": isolation,
         "workingDirectory": working_directory,
         "driveExclude": [],
     });
@@ -33,25 +39,37 @@ fn each_sandbox_policy_is_sent_as_its_row_of_the_shared_file_and_a_task_bound_ca
     let laptop = "/home/dev/project";
     let policies = [
         (
-            "cloud",
-            SandboxPolicy::of(&machine("cloud", "/workspace", None), within),
-        ),
-        (
-            "user_baseline",
-            SandboxPolicy::of(&machine("user", laptop, Some("blocked")), within),
-        ),
-        (
-            "user_baseline_with_network",
-            SandboxPolicy::of(&machine("user", laptop, Some("unrestricted")), within),
-        ),
-        (
-            "user_baseline_at_the_root",
-            SandboxPolicy::of(&machine("user", "/", Some("blocked")), within),
-        ),
-        (
-            "user_escalated",
+            "open",
             SandboxPolicy::of(
-                &machine("user", laptop, Some("blocked")),
+                &machine("ephemeral", "permissive", "/workspace", Some("blocked")),
+                within,
+            ),
+        ),
+        (
+            "baseline",
+            SandboxPolicy::of(
+                &machine("persistent", "sandboxed", laptop, Some("blocked")),
+                within,
+            ),
+        ),
+        (
+            "baseline_with_network",
+            SandboxPolicy::of(
+                &machine("persistent", "sandboxed", laptop, Some("unrestricted")),
+                within,
+            ),
+        ),
+        (
+            "baseline_at_the_root",
+            SandboxPolicy::of(
+                &machine("persistent", "sandboxed", "/", Some("blocked")),
+                within,
+            ),
+        ),
+        (
+            "escalated",
+            SandboxPolicy::of(
+                &machine("persistent", "sandboxed", laptop, Some("blocked")),
                 Escalation::Approved,
             ),
         ),
@@ -73,9 +91,17 @@ fn each_sandbox_policy_is_sent_as_its_row_of_the_shared_file_and_a_task_bound_ca
         .collect();
 
     assert_eq!(made, listed);
-    assert_eq!(
-        SandboxPolicy::of(&machine("cloud", "/workspace", None), Escalation::Approved),
-        SandboxPolicy::Cloud
-    );
+    for unsandboxed in [
+        machine("ephemeral", "permissive", "/workspace", Some("blocked")),
+        machine("ephemeral", "permissive", "/workspace", Some("unrestricted")),
+        machine("persistent", "permissive", "/srv/app", None),
+    ] {
+        for escalation in [within, Escalation::Approved] {
+            assert_eq!(
+                SandboxPolicy::of(&unsandboxed, escalation),
+                SandboxPolicy::Open
+            );
+        }
+    }
     assert_eq!(sent(&SandboxPolicy::OfItsTask), None);
 }

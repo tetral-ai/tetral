@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -15,6 +16,7 @@ pub struct SessionConfig {
     pub tool_policy: ToolPolicy,
     pub agents: Vec<ListedAgent>,
     pub inline_agents: bool,
+    pub reviewer_instructions: Option<Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +140,7 @@ struct Wire {
     tools: Vec<WireTool>,
     agents: Vec<WireAgent>,
     inline_agents: bool,
+    reviewer_instructions: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +225,7 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
         tool_policy,
         agents,
         inline_agents: wire.inline_agents,
+        reviewer_instructions: wire.reviewer_instructions.map(Arc::from),
     })
 }
 

@@ -18,6 +18,7 @@ pub(super) fn config_of(agent: &ThreadAgent, session: &Arc<SessionConfig>) -> Ar
             tool_policy,
             agents: Vec::new(),
             inline_agents: false,
+            reviewer_instructions: session.reviewer_instructions.clone(),
         })
     };
     let own = |system: Option<&String>| {

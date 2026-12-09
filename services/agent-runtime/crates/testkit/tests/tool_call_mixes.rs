@@ -456,12 +456,19 @@ impl<'r, 'c> Mix<'r, 'c> {
                     self.within_its_right(call, &asked);
                     let first = self.first_admitted.insert(event.clone());
                     if first {
-                        let escalated = asked.sandbox_policy_json.contains(r#""direct""#)
-                            && asked.computer_id != CLOUD;
+                        let escalated = asked.sandbox_policy_json.contains(r#""direct""#);
+                        let asks_to_leave = call.input.contains("require_escalated");
                         let kind = match (asked.computer_id.as_str(), escalated) {
-                            (CLOUD, _) => "the cloud computer",
-                            (LAPTOP, false) => "a user's computer in its sandbox",
-                            (LAPTOP, true) => "a user's computer outside its sandbox",
+                            (SANDBOX, _) if asks_to_leave => {
+                                "an ephemeral sandbox, asked to leave a sandbox it lacks"
+                            }
+                            (SANDBOX, _) => "an ephemeral sandbox",
+                            (BOX, _) if asks_to_leave => {
+                                "a persistent container, asked to leave a sandbox it lacks"
+                            }
+                            (BOX, _) => "a persistent container",
+                            (LAPTOP, false) => "a persistent machine in its sandbox",
+                            (LAPTOP, true) => "a persistent machine outside its sandbox",
                             (_, false) => "a computer added later in its sandbox",
                             (_, true) => "a computer added later outside its sandbox",
                         };
@@ -563,7 +570,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         let root = |access: &str| json!({"path": "/", "access": access});
         let policy = |rules: Vec<Value>, network: &str| json!({"schema_version": 1, "filesystem": {"rules": rules}, "network": {"mode": network}});
         let expected = match (asked.computer_id.as_str(), escalated) {
-            (CLOUD, _) => policy(vec![root("read_write")], "direct"),
+            (SANDBOX | BOX, _) => policy(vec![root("read_write")], "direct"),
             (LAPTOP | DESK, true) => policy(vec![root("read_write")], "direct"),
             (DESK, false) => policy(
                 vec![
@@ -584,15 +591,11 @@ impl<'r, 'c> Mix<'r, 'c> {
                 call.event
             ),
         };
-        assert!(
-            !(escalated && asked.computer_id == CLOUD),
-            "the call {} asks to leave its sandbox on a cloud computer and is sent there",
-            call.event
-        );
+        let sandboxed = !matches!(asked.computer_id.as_str(), SANDBOX | BOX);
         let sent: Value = serde_json::from_str(&asked.sandbox_policy_json).unwrap_or_default();
         assert_eq!(sent, expected, "the sandbox policy of {}", call.event);
         assert_eq!(input["computer_id"], asked.computer_id.as_str());
-        if escalated && asked.computer_id != CLOUD {
+        if escalated && sandboxed {
             let approved = match call.evaluation.as_deref() {
                 Some(evaluation) if call.permission == "ask" => {
                     evaluation.contains("always_ask") && call.decision.as_deref() == Some("allow")
@@ -690,6 +693,12 @@ impl<'r, 'c> Mix<'r, 'c> {
             self.waiting = Some(model);
         }
         while let Some(review) = self.reviewer.try_next() {
+            assert!(
+                review.input.machine.kind.sandboxes_commands(),
+                "the call {} is reviewed on {}, a computer without a sandbox",
+                review.input.call.0,
+                review.input.machine.computer_id.0
+            );
             self.reviews_asked += 1;
             self.last_reviews
                 .insert(review.input.call.0.clone(), (self.reviews_asked, false));
@@ -796,9 +805,10 @@ impl<'r, 'c> Mix<'r, 'c> {
     fn tool_use(&mut self) -> (String, &'static str, Value) {
         let name = self.name("call");
         let computer = *self.dice.pick(&[
-            CLOUD,
-            CLOUD,
-            CLOUD,
+            SANDBOX,
+            SANDBOX,
+            BOX,
+            BOX,
             LAPTOP,
             LAPTOP,
             LAPTOP,
@@ -1154,7 +1164,8 @@ impl<'r, 'c> Mix<'r, 'c> {
                 });
                 let row = json!({
                     "computerId": DESK,
-                    "kind": "user",
+                    "kind": "persistent",
+                    "isolation": "sandboxed",
                     "workingDirectory": DESK_DIRECTORY,
                     "networking": {"type": "blocked"},
                     "driveExclude": [],
@@ -1429,9 +1440,12 @@ const OTHER_CELLS: [(&str, &[&str]); 10] = [
     (
         "sent to",
         &[
-            "the cloud computer",
-            "a user's computer in its sandbox",
-            "a user's computer outside its sandbox",
+            "an ephemeral sandbox",
+            "an ephemeral sandbox, asked to leave a sandbox it lacks",
+            "a persistent container",
+            "a persistent container, asked to leave a sandbox it lacks",
+            "a persistent machine in its sandbox",
+            "a persistent machine outside its sandbox",
             "a computer added later in its sandbox",
             "a computer added later outside its sandbox",
             "a running command",

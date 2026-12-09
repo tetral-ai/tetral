@@ -58,11 +58,16 @@ func checkComputersTx(ctx context.Context, tx Transaction, sessionID string, ent
 
 func (s *Service) AddComputer(ctx context.Context, ws workspace.ID, sessionID string, entry computer.Entry, idempotency Idempotency) (*computer.Object, error) {
 	var computerID string
+	var replayed *computer.Object
 	err := s.idempotentTx(ctx, ws, sessionID, func(tx Transaction) error {
-		computerID = ""
+		computerID, replayed = "", nil
 		record, found, err := idempotency.replay(ctx, tx)
-		if found || err != nil {
-			computerID = record.ComputerID
+		if err != nil {
+			return err
+		}
+		if found {
+			recorded, err := tx.GetRecordedComputer(ctx, sessionID, record.ComputerID)
+			replayed = &recorded
 			return err
 		}
 		if !idempotency.Canonical {
@@ -92,6 +97,9 @@ func (s *Service) AddComputer(ctx context.Context, ws workspace.ID, sessionID st
 	})
 	if err != nil {
 		return nil, err
+	}
+	if replayed != nil {
+		return replayed, nil
 	}
 	return s.GetComputer(ctx, ws, sessionID, computerID)
 }
@@ -146,7 +154,7 @@ func (s *Service) RemoveComputer(ctx context.Context, ws workspace.ID, sessionID
 
 func createComputers(request CreateRequest) []computer.Entry {
 	if len(request.Computers) == 0 {
-		return []computer.Entry{{Kind: computer.KindCloud}}
+		return []computer.Entry{{}}
 	}
 	return request.Computers
 }

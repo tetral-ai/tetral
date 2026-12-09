@@ -11,8 +11,11 @@ import (
 )
 
 const (
-	KindUser  = "user"
-	KindCloud = "cloud"
+	KindPersistent = "persistent"
+	KindEphemeral  = "ephemeral"
+
+	IsolationSandboxed  = "sandboxed"
+	IsolationPermissive = "permissive"
 
 	RegistrationActive       = "active"
 	RegistrationDeregistered = "deregistered"
@@ -33,6 +36,7 @@ type Instance struct {
 	WorkspaceID       workspace.ID
 	ID                string
 	Kind              string
+	Isolation         string
 	Name              *string
 	RegistrationState string
 	CreatedAt         time.Time
@@ -41,10 +45,7 @@ type Instance struct {
 	CLIVersion *string
 	// LastReuse is the latest use of a credential that a pending
 	// credential's activation revoked, nil before the first.
-	LastReuse *Reuse
-	// ComputerID and SessionID name, for a cloud instance, the computer
-	// whose claim created it; nil for a user instance. Unused is the
-	// instance object's unused (SetUnused).
+	LastReuse       *Reuse
 	ComputerID      *string
 	SessionID       *string
 	Unused          bool
@@ -81,7 +82,7 @@ type Credential struct {
 	StorageSequence int64
 }
 
-const instanceColumns = `workspace_id,id,kind,name,registration_state,created_at,deregistered_at,cli_version,
+const instanceColumns = `workspace_id,id,kind,isolation,name,registration_state,created_at,deregistered_at,cli_version,
  last_credential_reuse_credential_id,last_credential_reuse_at,computer_id,session_id,unused,storage_sequence`
 const credentialColumns = `workspace_id,instance_id,id,state,issued_at,expires_at,revoked_at,revocation_cause,
  delivery,renewal_connection_id,replaces_credential_id,fetched_at,used_at,storage_sequence`
@@ -104,7 +105,7 @@ func scanInstance(row scanner) (Instance, error) {
 	var value Instance
 	var name, cliVersion, reused, computerID, sessionID sql.NullString
 	var deregistered, reusedAt sql.NullTime
-	err := row.Scan(&value.WorkspaceID, &value.ID, &value.Kind, &name, &value.RegistrationState, &value.CreatedAt, &deregistered, &cliVersion, &reused, &reusedAt,
+	err := row.Scan(&value.WorkspaceID, &value.ID, &value.Kind, &value.Isolation, &name, &value.RegistrationState, &value.CreatedAt, &deregistered, &cliVersion, &reused, &reusedAt,
 		&computerID, &sessionID, &value.Unused, &value.StorageSequence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Instance{}, ErrNotFound

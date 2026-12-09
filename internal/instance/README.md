@@ -12,8 +12,11 @@ has one writer here, running in its caller's Workspace-scoped transaction
 ## Owns
 
   - Table instances: one row per registration of a CLI with a Workspace.
-    kind is user (name is its display label) or cloud (name is NULL;
-    computer_id and session_id name the computer whose claim created it).
+    kind is persistent (name is its display label) or ephemeral (name is
+    NULL; computer_id and session_id name the computer whose claim created
+    it). isolation is sandboxed (a whole machine whose CLI confines each
+    command in the machine's own sandbox) or permissive (its CLI runs
+    commands unconfined); an ephemeral instance is always permissive.
     The row stays after deregistration as a tombstone, so an instance ID is
     never issued again. last_credential_reuse_* is the latest use of a
     credential that an activation revoked. unused is the instance object's
@@ -23,8 +26,8 @@ has one writer here, running in its caller's Workspace-scoped transaction
     unique across every Workspace. delivery is response (the key is in the
     issuing response), stream (a live renewal of renewal_connection_id,
     replacing replaces_credential_id, whose key_digest stays NULL until
-    its one fetch at fetched_at) or claim (in a Controller's claim result,
-    active for a new instance, pending for a wake); used_at is a pending
+    its one fetch at fetched_at) or claim (in a Computer Controller's claim
+    result, active for a new instance, pending for a wake); used_at is a pending
     credential's first authenticated use, which activated it.
   - Table instance_idempotency_records: one row per (principal credential,
     route, Idempotency-Key) of an issuing request, holding the canonical
@@ -55,7 +58,8 @@ has one writer here, running in its caller's Workspace-scoped transaction
   - Table instance_mcp_tool_lists: one row per instance and local MCP
     server, from the report that last replaced it: its connection_id, seq,
     server_info, tools and error, and reported_at. computer-hub writes it
-    (POST /v1/client/mcp-tools).
+    (POST /v1/client/mcp-tools); an accepted ready deletes the rows of the
+    servers it does not list.
   - The connection key format: KeyPrefix followed by the unpadded base64url
     encoding of 32 bytes from crypto/rand, KeyLength characters in all.
   - The instance event notice on EventChannel, and the connection notice on
@@ -81,8 +85,10 @@ instance_connections:         live (not ended, lease_expires_at later
                               offline (ConnectionState).
 
 Transitions (writer; callers):
-  (none) -> active user instance      CreateUserInstance   computer-hub
-  (none) -> active cloud instance     CreateCloudInstance  internal/computer (claim)
+  (none) -> active persistent
+    instance                          CreatePersistentInstance computer-hub
+  (none) -> active ephemeral
+    instance                          CreateEphemeralInstance internal/computer (claim)
   unused -> its new value, an unused
     event when it turns true          SetUnused            internal/computer (RefreshUnused)
   (none) -> active credential         IssueCredential      computer-hub
@@ -105,6 +111,9 @@ Transitions (writer; callers):
   (none) or an older or another
     connection's MCP tool list ->
     the report's                      ReportMCPToolList    computer-hub
+  MCP tool lists of servers the
+    accepted ready does not list
+    -> (none)                         AcceptReady          hubflow.AcceptReady
   (none) -> idempotency record        SaveIdempotencyRecord computer-hub
   stale record -> (none)              FindIdempotencyRecord computer-hub
   (none) -> live connection           CreateConnection     computer-hub
@@ -184,11 +193,16 @@ UnreportedInstructions, ReadInstructionPressure.
     of them. These rows come after the runtime mutation locks of the
     Sessions the transaction changes and before a computer request's row
     (internal/hubflow states the whole order).
-  - Only a report (ReportMCPToolList) or a deregistration (Deregister)
-    changes an MCP tool list row. A lease expiry, an ended connection, a
-    resume, an offline instance or a sleeping machine leaves it as it is.
-    Each writer locks the instance row before a tool list row: a report
-    FOR SHARE through its authorization, a deregistration FOR UPDATE.
+  - Only a report (ReportMCPToolList), an accepted ready (AcceptReady) or
+    a deregistration (Deregister) changes an MCP tool list row. A ready
+    whose local_mcp lists servers deletes the rows of every server it does
+    not list (an empty list deletes all), one whose local_mcp has no
+    servers member deletes none, and one without local_mcp deletes all. A
+    lease expiry, an ended connection, a resume, an offline instance or a
+    sleeping machine leaves the rows as they are. Each writer locks the
+    instance row before a tool list row: a report FOR SHARE through its
+    authorization, a ready FOR NO KEY UPDATE through its authorization, a
+    deregistration FOR UPDATE.
   - A replay record is written in the transaction that accepts the
     message; a message refused by an earlier check records nothing. The
     connection row keeps the ready's record and the latest heartbeat's

@@ -77,15 +77,23 @@ func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 		vaultIDs = append(vaultIDs, created.ID)
 	}
 
+	reviewerInstructions := "Approve reads only. " + strings.Repeat("r", 65536-len("Approve reads only. "))
 	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
 			"agent":{"type":"agent","id":"agent_http_session","version":2},
 			"title":"integration session",
 			"metadata":{"team":"runtime"},
-			"vault_ids":["`+strings.Join(vaultIDs, `","`)+`"]
+			"vault_ids":["`+strings.Join(vaultIDs, `","`)+`"],
+			"reviewer_instructions":"`+reviewerInstructions+`"
 		}`)
 	assertHTTPStatus(t, createRecorder, http.StatusOK)
-	var created sessionIntegrationSessionResponse
+	var created, read, plain sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, createRecorder, &created)
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", ""), &read)
+	decodeSessionIntegrationJSON(t, env.request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":"agent","id":"agent_http_session","version":1},"vault_ids":[]}`), &plain)
+	if want := `"` + reviewerInstructions + `"`; string(created.ReviewerInstructions) != want || string(read.ReviewerInstructions) != want || string(plain.ReviewerInstructions) != "null" {
+		t.Fatalf("reviewer_instructions created with %d bytes, read with %d bytes, and %s without them; want the 65536 bytes sent on both and null without",
+			len(created.ReviewerInstructions)-2, len(read.ReviewerInstructions)-2, plain.ReviewerInstructions)
+	}
 
 	if created.Status != string(session.StatusIdle) || created.Agent.Version != 2 {
 		t.Fatalf("created session status/version = %s/%d", created.Status, created.Agent.Version)
@@ -318,6 +326,8 @@ type sessionIntegrationSessionResponse struct {
 	VaultIDs   []string                        `json:"vault_ids"`
 	Providers  session.ProviderSelectors       `json:"providers"`
 	Metadata   map[string]string               `json:"metadata"`
+
+	ReviewerInstructions json.RawMessage `json:"reviewer_instructions"`
 }
 
 type sessionIntegrationAgentResponse struct {

@@ -349,8 +349,8 @@ func TestInstanceCreationReplaysWithoutASecondInstance(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	status, first := f.createInstance("create-1", `{"name":"laptop","credential":{}}`)
-	if status != http.StatusCreated || first.Credential["connection_key"] == nil {
-		t.Fatalf("create = %d %+v", status, first)
+	if status != http.StatusCreated || first.Credential["connection_key"] == nil || first.Instance["kind"] != "persistent" || first.Instance["isolation"] != "sandboxed" {
+		t.Fatalf("create = %d %+v; want a persistent, sandboxed instance and its key", status, first)
 	}
 	instanceID, credentialID := first.Instance["id"].(string), first.Credential["id"].(string)
 
@@ -373,6 +373,12 @@ func TestInstanceCreationReplaysWithoutASecondInstance(t *testing.T) {
 	}
 	status, body := f.do(http.MethodPost, "/v1/instances", []string{"create-1"}, `{"name":"desktop","credential":{}}`)
 	requireAPIError(t, status, body, http.StatusConflict, "idempotency_conflict_error", "Idempotency-Key")
+	status, body = f.do(http.MethodPost, "/v1/instances", []string{"create-1"}, `{"name":"laptop","isolation":"permissive","credential":{}}`)
+	requireAPIError(t, status, body, http.StatusConflict, "idempotency_conflict_error", "Idempotency-Key")
+	status, box := f.createInstance("create-box", `{"name":"box","isolation":"permissive","credential":{}}`)
+	if read := f.instanceRead(box.Instance["id"].(string)); status != http.StatusCreated || box.Instance["isolation"] != "permissive" || read["isolation"] != "permissive" || read["kind"] != "persistent" {
+		t.Fatalf("permissive creation = %d %+v, read %v; want a persistent, permissive instance", status, box, read)
+	}
 	status, replayed := f.issue(instanceID, "replace-1", `{"delivery":"response"}`)
 	if status != http.StatusCreated || replayed["id"] != replacement["id"] || replayed["connection_key"] != nil {
 		t.Fatalf("issuance replay = %d %+v; want credential %v with connection_key null", status, replayed, replacement["id"])
@@ -393,6 +399,9 @@ func TestInstanceCreationBoundsNamesAndIdempotencyKeys(t *testing.T) {
 		{"name of 257 code points", []string{"name-257"}, `{"name":"` + strings.Repeat("界", 257) + `","credential":{}}`, http.StatusBadRequest, "name"},
 		{"empty name", []string{"name-empty"}, `{"name":"","credential":{}}`, http.StatusBadRequest, "name"},
 		{"name a number", []string{"name-number"}, `{"name":5,"credential":{}}`, http.StatusBadRequest, "name"},
+		{"isolation null", []string{"isolation-null"}, `{"name":"laptop","isolation":null,"credential":{}}`, http.StatusCreated, ""},
+		{"unknown isolation", []string{"isolation-unknown"}, `{"name":"laptop","isolation":"container_permissive","credential":{}}`, http.StatusBadRequest, "isolation"},
+		{"isolation a boolean", []string{"isolation-boolean"}, `{"name":"laptop","isolation":true,"credential":{}}`, http.StatusBadRequest, "isolation"},
 		{"key sent twice", []string{"key-a", "key-b"}, `{"name":"laptop","credential":{}}`, http.StatusBadRequest, "Idempotency-Key"},
 		{"key of only spaces", []string{"   "}, `{"name":"laptop","credential":{}}`, http.StatusBadRequest, "Idempotency-Key"},
 		{"key of 256 bytes", []string{strings.Repeat("k", 256)}, `{"name":"laptop","credential":{}}`, http.StatusBadRequest, "Idempotency-Key"},
@@ -572,13 +581,13 @@ func TestInstanceAndCredentialReadsShowStatesWithoutSecrets(t *testing.T) {
 	goneID := gone.Instance["id"].(string)
 	f.do(http.MethodDelete, "/v1/instances/"+goneID, nil, "")
 
-	instanceFields := []string{"binding_count", "cli_update_available", "cli_version", "computer_count", "computer_id", "connection", "id", "kind", "last_credential_reuse", "name", "observed_at", "registration_state", "unused"}
+	instanceFields := []string{"binding_count", "cli_update_available", "cli_version", "computer_count", "computer_id", "connection", "id", "isolation", "kind", "last_credential_reuse", "name", "observed_at", "registration_state", "unused"}
 	credentialFields := []string{"expires_at", "id", "in_use", "instance_id", "issued_at", "revoked_at", "state"}
 	for _, tc := range []struct{ id, state string }{{liveID, "active"}, {goneID, "deregistered"}} {
 		status, data := f.do(http.MethodGet, "/v1/instances/"+tc.id, nil, "")
 		var object map[string]any
 		decodeJSON(t, data, &object)
-		if status != http.StatusOK || object["registration_state"] != tc.state || object["kind"] != "user" || !slices.Equal(sortedKeys(object), instanceFields) {
+		if status != http.StatusOK || object["registration_state"] != tc.state || object["kind"] != "persistent" || object["isolation"] != "sandboxed" || !slices.Equal(sortedKeys(object), instanceFields) {
 			t.Fatalf("instance %s = %d %s; want %s with exactly %v", tc.id, status, data, tc.state, instanceFields)
 		}
 	}
@@ -712,7 +721,7 @@ func TestInstanceListPagesInCreationOrder(t *testing.T) {
 	var created []string
 	if err := dbconnect.NewClientForTesting(f.admin).WithWorkspaceTx(f.ctx, string(f.ws), "computer_hub.test_instances", func(tx *dbconnect.Tx) error {
 		for i := range 101 {
-			row, err := instance.CreateUserInstance(f.ctx, tx, f.ws, fmt.Sprintf("machine %d", i))
+			row, err := instance.CreatePersistentInstance(f.ctx, tx, f.ws, fmt.Sprintf("machine %d", i), instance.IsolationSandboxed)
 			if err != nil {
 				return err
 			}
@@ -795,7 +804,7 @@ func TestCredentialIssuanceChecksReplayAndInputBeforeRefusal(t *testing.T) {
 	t.Parallel()
 	t.Run("deregistration refuses new issuance but preserves replay", func(t *testing.T) {
 		f := newHubFixture(t, 720*time.Hour)
-		cli := f.userInstance(time.Time{})
+		cli := f.persistentInstance(time.Time{})
 		const body = `{"delivery":"response"}`
 		status, issued := f.issue(cli.InstanceID, "before-deregistration", body)
 		if status != http.StatusCreated {
@@ -821,7 +830,7 @@ func TestCredentialIssuanceChecksReplayAndInputBeforeRefusal(t *testing.T) {
 	})
 	t.Run("invalid delivery precedes a full credential limit", func(t *testing.T) {
 		f := newHubFixture(t, 720*time.Hour)
-		cli := f.userInstance(time.Time{})
+		cli := f.persistentInstance(time.Time{})
 		if status, _ := f.issue(cli.InstanceID, "second-active", `{"delivery":"response"}`); status != http.StatusCreated {
 			t.Fatalf("second issuance = %d", status)
 		}

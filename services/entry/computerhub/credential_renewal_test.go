@@ -88,7 +88,7 @@ func (f *hubFixture) credentialState(instanceID, credentialID string) string {
 func TestAResponseIssuedCredentialIsInUseOnceItConnects(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	first := f.userInstance(time.Time{})
+	first := f.persistentInstance(time.Time{})
 	stream := f.open(first)
 	f.acceptReady(first, stream, "ready_1")
 	status, issued := f.issue(first.InstanceID, "issue-response", `{"delivery":"response"}`)
@@ -132,9 +132,9 @@ func TestStreamIssuanceRenewsOnlyAnOnlineConnection(t *testing.T) {
 	}
 	requireNoEvent(t, stream)
 
-	registering := f.userInstance(time.Time{})
+	registering := f.persistentInstance(time.Time{})
 	f.open(registering)
-	for name, instanceID := range map[string]string{"no connection": f.userInstance(time.Time{}).InstanceID, "ready not accepted": registering.InstanceID} {
+	for name, instanceID := range map[string]string{"no connection": f.persistentInstance(time.Time{}).InstanceID, "ready not accepted": registering.InstanceID} {
 		before := f.rowCounts()
 		status, data := f.do(http.MethodPost, "/v1/instances/"+instanceID+"/credentials", []string{"renew-" + name}, `{"delivery":"stream"}`)
 		requireAPIError(t, status, data, http.StatusConflict, "instance_offline_error", "")

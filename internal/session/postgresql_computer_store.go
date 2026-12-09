@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/computer"
+	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 func (t *postgresqlTransaction) CheckComputerEntries(ctx context.Context, sessionID string, entries []computer.Entry) ([]computer.Checked, error) {
@@ -38,11 +40,20 @@ func (t *postgresqlTransaction) WriteMachineMessage(ctx context.Context, session
 }
 
 func (t *postgresqlTransaction) GetComputer(ctx context.Context, sessionID string, computerID string) (computer.Object, error) {
+	return t.readComputer(ctx, sessionID, computerID, computer.Get)
+}
+
+func (t *postgresqlTransaction) GetRecordedComputer(ctx context.Context, sessionID string, computerID string) (computer.Object, error) {
+	return t.readComputer(ctx, sessionID, computerID, computer.GetRecorded)
+}
+
+func (t *postgresqlTransaction) readComputer(ctx context.Context, sessionID string, computerID string,
+	read func(context.Context, *dbconnect.Tx, workspace.ID, string, string) (computer.Object, error)) (computer.Object, error) {
 	tx, err := t.rawDBTx()
 	if err != nil {
 		return computer.Object{}, err
 	}
-	object, err := computer.Get(ctx, tx, t.workspaceID, sessionID, computerID)
+	object, err := read(ctx, tx, t.workspaceID, sessionID, computerID)
 	if errors.Is(err, computer.ErrNotFound) {
 		return computer.Object{}, &NotFoundError{Message: "computer not found"}
 	}

@@ -189,7 +189,7 @@ func preparePayload(sessionID, bindingID, kind, cwd string, exclude []DriveExclu
 	for _, entry := range exclude {
 		payload.DriveExclude = append(payload.DriveExclude, protocol.DriveExclude(entry))
 	}
-	if kind != KindCloud {
+	if kind != KindEphemeral {
 		return payload
 	}
 	payload.CreateCwd = protocol.Some(true)

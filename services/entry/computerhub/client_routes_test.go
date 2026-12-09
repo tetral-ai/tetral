@@ -23,16 +23,16 @@ import (
 func TestEventsRefusesEachCredentialFailureAndWritesNoConnection(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	mine, other := f.userInstance(time.Time{}), f.userInstance(time.Time{})
+	mine, other := f.persistentInstance(time.Time{}), f.persistentInstance(time.Time{})
 	revoked := f.secondCredential(mine, time.Time{})
 	if status, _ := f.do(http.MethodDelete, "/v1/instances/"+mine.InstanceID+"/credentials/"+revoked.CredentialID, nil, ""); status != http.StatusNoContent {
 		t.Fatalf("revoke = %d", status)
 	}
-	expired := f.userInstance(time.Time{})
+	expired := f.persistentInstance(time.Time{})
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE instance_credentials SET issued_at=clock_timestamp()-interval '2 hours',expires_at=clock_timestamp()-interval '1 hour' WHERE id=$1`, expired.CredentialID); err != nil {
 		t.Fatal(err)
 	}
-	deregistered := f.userInstance(time.Time{})
+	deregistered := f.persistentInstance(time.Time{})
 	if status, _ := f.do(http.MethodDelete, "/v1/instances/"+deregistered.InstanceID, nil, ""); status != http.StatusNoContent {
 		t.Fatalf("deregister = %d", status)
 	}
@@ -66,7 +66,7 @@ func TestEventsRefusesEachCredentialFailureAndWritesNoConnection(t *testing.T) {
 func TestReadyAndHeartbeatGrantsAreCappedByTheCredential(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	short := f.userInstance(time.Now().Add(10 * time.Second))
+	short := f.persistentInstance(time.Now().Add(10 * time.Second))
 	stream := f.open(short)
 	grant := f.acceptReady(short, stream, "ready_1")
 	row := f.connectionRow(stream.connectionID)
@@ -84,7 +84,7 @@ func TestReadyAndHeartbeatGrantsAreCappedByTheCredential(t *testing.T) {
 		t.Fatal("the lease passed the credential's expiry")
 	}
 
-	long := f.userInstance(time.Now().Add(time.Hour))
+	long := f.persistentInstance(time.Now().Add(time.Hour))
 	longStream := f.open(long)
 	pending := f.clock.waiting()
 	if grant := f.acceptReady(long, longStream, "ready_1"); grant.ValidForMS <= 0 || grant.ValidForMS > 45_000 {
@@ -104,7 +104,7 @@ func TestReadyAndHeartbeatGrantsAreCappedByTheCredential(t *testing.T) {
 func TestReplayedOrRefusedReadyAndHeartbeatRenewNothing(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	ready := readyOf(stream.connectionID, "ready_1", "1.0.0")
 	readyAnswer, err := cli.Ready(f.ctx, ready)
@@ -148,7 +148,7 @@ func TestReplayedOrRefusedReadyAndHeartbeatRenewNothing(t *testing.T) {
 		t.Logf("%s refused", name)
 	}
 
-	early := f.userInstance(time.Time{})
+	early := f.persistentInstance(time.Time{})
 	earlyStream := f.open(early)
 	earlyBefore := f.connectionRow(earlyStream.connectionID)
 	response, err := early.Heartbeat(f.ctx, protocol.Heartbeat{ConnectionID: earlyStream.connectionID, MessageID: "heartbeat_1",
@@ -160,7 +160,7 @@ func TestReplayedOrRefusedReadyAndHeartbeatRenewNothing(t *testing.T) {
 func TestReportOnAnEndedConnectionIsStale(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	first := f.userInstance(time.Now().Add(2 * time.Second))
+	first := f.persistentInstance(time.Now().Add(2 * time.Second))
 	second := f.secondCredential(first, time.Time{})
 	ended := f.open(first)
 	time.Sleep(2100 * time.Millisecond)
@@ -186,7 +186,7 @@ func TestReportOnAnEndedConnectionIsStale(t *testing.T) {
 func TestProtocolErrorReportReplaysAndConflicts(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	report := protocol.ProtocolErrorReport{ConnectionID: stream.connectionID, MessageID: "report_1", RequestMessageID: protocol.Some("msg_never_sent"),
 		Error: protocol.ProtocolError{Code: "invalid_message", Message: "REPORT_TEXT_SENTINEL"}}
@@ -285,7 +285,7 @@ func TestConcurrentCopiesOfAMessageGetTheFirstOnesAnswer(t *testing.T) {
 		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			cli := f.userInstance(time.Time{})
+			cli := f.persistentInstance(time.Time{})
 			stream := f.open(cli)
 			pause := f.pauseOn(row.hold)
 			release := sync.OnceFunc(func() { close(pause.release) })
@@ -314,7 +314,7 @@ func TestConcurrentCopiesOfAMessageGetTheFirstOnesAnswer(t *testing.T) {
 func TestProtocolVersionTwoIsInvalidAndUnknownOptionalFieldsAreAccepted(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	query := cli.EventsQuery("", nil)
 	query.Set("protocol_version", "2")
 	stream, response, err := cli.Invalid().OpenEvents(f.ctx, query)
@@ -346,7 +346,7 @@ func TestProtocolVersionTwoIsInvalidAndUnknownOptionalFieldsAreAccepted(t *testi
 func TestReadyBelowTheMinimumVersionIsRefusedAndShownOffline(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour, withCLIVersions("1.0.0", "1.0.0"))
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	before := f.connectionRow(stream.connectionID)
 	response, err := cli.Ready(f.ctx, readyOf(stream.connectionID, "ready_1", "0.9.0"))
@@ -368,7 +368,7 @@ func TestReadyBelowTheMinimumVersionIsRefusedAndShownOffline(t *testing.T) {
 func TestReadyAcceptsACLIVersionOfAnyLength(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	version := "1.0.0+" + strings.Repeat("a", 300)
 	response, err := cli.Ready(f.ctx, readyOf(stream.connectionID, "ready_long_version", version))
@@ -383,7 +383,7 @@ func TestReadyAcceptsACLIVersionOfAnyLength(t *testing.T) {
 func TestInstanceReadsFollowTheConnectionStates(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	waiting := f.userInstance(time.Now().Add(2 * time.Second))
+	waiting := f.persistentInstance(time.Now().Add(2 * time.Second))
 	replacement := f.secondCredential(waiting, time.Time{})
 	unanswered := f.open(waiting)
 	requireConnectionObject(t, f.connectionState(waiting.InstanceID), unanswered.connectionID, waiting.CredentialID, instance.ConnectionRegistering)
@@ -395,7 +395,7 @@ func TestInstanceReadsFollowTheConnectionStates(t *testing.T) {
 	}
 	requireConnectionObject(t, f.connectionState(waiting.InstanceID), next.connectionID, replacement.CredentialID, instance.ConnectionRegistering)
 
-	online := f.userInstance(time.Now().Add(3 * time.Second))
+	online := f.persistentInstance(time.Now().Add(3 * time.Second))
 	stream := f.open(online)
 	grant := f.acceptReady(online, stream, "ready_1")
 	granted := time.Now()
@@ -424,7 +424,7 @@ func TestReadyBodyLimitIs65536Bytes(t *testing.T) {
 		size   int
 		status int
 	}{{protocol.DefaultMessageJSONBytes, http.StatusOK}, {protocol.DefaultMessageJSONBytes + 1, http.StatusRequestEntityTooLarge}} {
-		cli := f.userInstance(time.Time{})
+		cli := f.persistentInstance(time.Time{})
 		stream := f.open(cli)
 		body := paddedReady(t, readyOf(stream.connectionID, "ready_1", "1.0.0"), tc.size)
 		sender := cli
@@ -452,7 +452,7 @@ func TestReadyBodyLimitIs65536Bytes(t *testing.T) {
 func TestHeartbeatsFollowTheAcceptedReadyOnTheStreamClock(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	if n := f.clock.waiting(); n != 1 {
 		t.Fatalf("pending timers before the ready = %d; want only the stream's age limit", n)
@@ -501,7 +501,7 @@ func TestRevocationAndDeregistrationEndTheLiveConnection(t *testing.T) {
 		{"deregistration", func(cli *enginetest.CLI) string { return "/v1/instances/" + cli.InstanceID }, instance.EndDeregistered, protocol.ErrorInstanceUnavailable},
 	} {
 		func() {
-			cli := f.userInstance(time.Time{})
+			cli := f.persistentInstance(time.Time{})
 			stream := f.open(cli)
 			pending := f.clock.waiting()
 			f.acceptReady(cli, stream, "ready_1")
@@ -559,7 +559,7 @@ func TestRevocationWaitsForAGrantUnderTheConnectionsCredential(t *testing.T) {
 		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			cli := f.userInstance(time.Time{})
+			cli := f.persistentInstance(time.Time{})
 			other := f.secondCredential(cli, time.Time{})
 			stream := f.open(cli)
 			if row.ready {
@@ -710,11 +710,11 @@ func TestHeartbeatRejectsMismatchedRequestIDWithoutRenewing(t *testing.T) {
 func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	sessionfixture.SeedRuntimeAPISession(t, f.admin, string(f.ws), "sesn_hub_no_message", "sthr_hub_no_message")
 	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO computers
-		(workspace_id,session_id,id,kind,instance_id,current_instance_id,working_directory,networking,drive_exclude,association_state,execution_state)
-		VALUES ($1,'sesn_hub_no_message','comp_hub_no_message','user',$2,$2,'/Users/me/shop','{"type":"unrestricted"}','[]','attached','waiting')`,
+		(workspace_id,session_id,id,kind,isolation,instance_id,current_instance_id,working_directory,networking,drive_exclude,association_state,execution_state)
+		VALUES ($1,'sesn_hub_no_message','comp_hub_no_message','persistent','sandboxed',$2,$2,'/Users/me/shop','{"type":"unrestricted"}','[]','attached','waiting')`,
 		string(f.ws), cli.InstanceID); err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +736,7 @@ func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
 func TestTheGitTicketRouteAnswersAsAnUnknownClientRoute(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.cloudComputer("sesn_no_git_ticket", true)
+	cli := f.ephemeralComputer("sesn_no_git_ticket", true)
 	answer := func(path string) string {
 		response, err := cli.Invalid().Post(f.ctx, path, []byte(`{"message_id":"msg_ticket","session_id":"sesn_no_git_ticket"}`))
 		if err != nil {

@@ -3,6 +3,7 @@ package runtimeconfig
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,15 +22,16 @@ type SessionConfig struct {
 var ErrSessionNotFound = errors.New("runtime config session is missing")
 
 type configObject struct {
-	Generation          int64             `json:"generation"`
-	Model               string            `json:"model"`
-	ContextWindowTokens *int64            `json:"contextWindowTokens,omitempty"`
-	System              *string           `json:"system"`
-	Drives              []driveEntry      `json:"drives"`
-	Tools               []json.RawMessage `json:"tools"`
-	MCPServers          []serverEntry     `json:"mcpServers"`
-	Agents              []any             `json:"agents"`
-	InlineAgents        bool              `json:"inlineAgents"`
+	Generation           int64             `json:"generation"`
+	Model                string            `json:"model"`
+	ContextWindowTokens  *int64            `json:"contextWindowTokens,omitempty"`
+	System               *string           `json:"system"`
+	Drives               []driveEntry      `json:"drives"`
+	Tools                []json.RawMessage `json:"tools"`
+	MCPServers           []serverEntry     `json:"mcpServers"`
+	Agents               []any             `json:"agents"`
+	InlineAgents         bool              `json:"inlineAgents"`
+	ReviewerInstructions *string           `json:"reviewerInstructions,omitempty"`
 }
 
 type driveEntry struct {
@@ -77,13 +79,14 @@ type toolsCopy struct {
 func BuildSessionConfigTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (SessionConfig, error) {
 	var generation int64
 	var installedJSON, mainJSON string
+	var reviewerInstructions sql.NullString
 	err := tx.QueryRow(ctx,
-		`SELECT s.config_generation, s.installed_tools_json, av.config_json
+		`SELECT s.config_generation, s.installed_tools_json, av.config_json, s.reviewer_instructions
 		   FROM sessions s
 		   JOIN agent_versions av ON av.workspace_id = s.workspace_id AND av.id = s.agent_version_id
 		  WHERE s.workspace_id = $1 AND s.id = $2`,
 		workspaceID, sessionID,
-	).Scan(&generation, &installedJSON, &mainJSON)
+	).Scan(&generation, &installedJSON, &mainJSON, &reviewerInstructions)
 	if dbconnect.IsNoRows(err) {
 		return SessionConfig{}, ErrSessionNotFound
 	}
@@ -113,6 +116,9 @@ func BuildSessionConfigTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 	object := configObject{
 		Generation: generation, Model: main.Model, ContextWindowTokens: main.ContextWindowTokens, System: main.System,
 		Drives: drives, Tools: tools, MCPServers: servers, Agents: []any{},
+	}
+	if reviewerInstructions.Valid {
+		object.ReviewerInstructions = &reviewerInstructions.String
 	}
 	if main.Multiagent != nil && main.Multiagent.Subagents != nil {
 		object.InlineAgents = main.Multiagent.Subagents.InlineAgents

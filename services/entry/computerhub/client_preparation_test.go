@@ -16,12 +16,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-func (f *hubFixture) userComputer(cli *enginetest.CLI, sessionID string) {
+func (f *hubFixture) persistentComputer(cli *enginetest.CLI, sessionID string) {
 	f.t.Helper()
 	f.sessionWithoutComputer(sessionID)
 	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO computers
-		(workspace_id,session_id,id,kind,instance_id,current_instance_id,working_directory,networking,drive_exclude,association_state,execution_state)
-		VALUES ($1,$2,$3,'user',$4,$4,'/Users/me/shop','{"type":"unrestricted"}','[]','attached','waiting')`,
+		(workspace_id,session_id,id,kind,isolation,instance_id,current_instance_id,working_directory,networking,drive_exclude,association_state,execution_state)
+		VALUES ($1,$2,$3,'persistent','sandboxed',$4,$4,'/Users/me/shop','{"type":"unrestricted"}','[]','attached','waiting')`,
 		string(f.ws), sessionID, "comp_"+sessionID, cli.InstanceID); err != nil {
 		f.t.Fatal(err)
 	}
@@ -122,14 +122,14 @@ func (f *hubFixture) bindingState(bindingID string) string {
 func TestFailedPreparationIsPreparedAgain(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
-	f.userComputer(cli, "sesn_again")
+	cli := f.persistentInstance(time.Time{})
+	f.persistentComputer(cli, "sesn_again")
 	stream := f.open(cli)
 	f.acceptReady(cli, stream, "ready_1")
 	first, firstPayload := prepareOn(t, stream)
 	if firstPayload.SessionID != "sesn_again" || firstPayload.Cwd != "/Users/me/shop" || firstPayload.CreateCwd.Set ||
 		len(firstPayload.Drives) != 0 || len(firstPayload.DriveExclude) != 0 {
-		t.Fatalf("user computer session.prepare = %s", first.Data)
+		t.Fatalf("persistent computer session.prepare = %s", first.Data)
 	}
 	for i, change := range []func(*protocol.SessionStatus){
 		func(s *protocol.SessionStatus) { s.ConnectionID = "conn_other" },
@@ -228,16 +228,16 @@ func TestFailedPreparationIsPreparedAgain(t *testing.T) {
 	}
 }
 
-func TestCloudPreparationFailuresWriteOneErrorPerComputer(t *testing.T) {
+func TestEphemeralPreparationFailuresWriteOneErrorPerComputer(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, sessionID := range []string{"sesn_path_a", "sesn_path_b"} {
-		cli := f.cloudComputer(sessionID, true)
+		cli := f.ephemeralComputer(sessionID, true)
 		stream := f.open(cli)
 		f.acceptReady(cli, stream, "ready_1")
 		prepare, payload := prepareOn(t, stream)
 		if !payload.CreateCwd.Set || !payload.CreateCwd.Value || payload.Cwd != "/workspace" {
-			t.Fatalf("cloud computer session.prepare = %s", prepare.Data)
+			t.Fatalf("ephemeral computer session.prepare = %s", prepare.Data)
 		}
 		acknowledged(t, f.report(cli, prepare, "status_1", failed("cwd_forbidden")), "status_1")
 		if f.bindingState(payload.BindingID) != computer.BindingFailed {
@@ -262,7 +262,7 @@ func TestCloudPreparationFailuresWriteOneErrorPerComputer(t *testing.T) {
 func TestPreparedReportWritesEachFailureOnce(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.cloudComputer("sesn_failures", true)
+	cli := f.ephemeralComputer("sesn_failures", true)
 	stream := f.open(cli)
 	f.acceptReady(cli, stream, "ready_1")
 	prepare, payload := prepareOn(t, stream)
@@ -301,13 +301,13 @@ func TestPreparedReportWritesEachFailureOnce(t *testing.T) {
 	}
 }
 
-func TestOnlineUserComputerIsPreparedOnce(t *testing.T) {
+func TestOnlinePersistentComputerIsPreparedOnce(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.userInstance(time.Time{})
+	cli := f.persistentInstance(time.Time{})
 	stream := f.open(cli)
 	f.acceptReady(cli, stream, "ready_1")
-	f.userComputer(cli, "sesn_online")
+	f.persistentComputer(cli, "sesn_online")
 	issue := func() bool {
 		var issued *computer.Binding
 		f.ownerTx(func(tx *dbconnect.Tx) error {
@@ -345,8 +345,8 @@ func TestPreparationWaitsWithoutATimeout(t *testing.T) {
 	var clis []*enginetest.CLI
 	var prepares []enginetest.Event
 	for _, sessionID := range []string{"sesn_wait_ok", "sesn_wait_fail"} {
-		cli := f.userInstance(time.Time{})
-		f.userComputer(cli, sessionID)
+		cli := f.persistentInstance(time.Time{})
+		f.persistentComputer(cli, sessionID)
 		stream := f.open(cli)
 		f.acceptReady(cli, stream, "ready_1")
 		prepare, _ := prepareOn(t, stream)
@@ -369,7 +369,7 @@ func TestSessionComputerColdStartUsesStoredTimes(t *testing.T) {
 	t.Cleanup(workload.InstallTelemetry(telemetry))
 	f := newHubFixture(t, 720*time.Hour)
 	other := f.addReplica("computer-hub-test-1")
-	f.cloudComputer("sesn_cold", false)
+	f.ephemeralComputer("sesn_cold", false)
 	request := f.ensureRequest("sesn_cold")
 	claim := f.claim(request.ID, "worker_1")
 	cli := f.cli(claim.Bootstrap.InstanceID, claim.Bootstrap.CredentialID)
@@ -452,14 +452,14 @@ func sessionComputerColdStarts(logs string) []map[string]any {
 func TestPrepareAtTheSizeLimitFitsOneEvent(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
-	cli := f.cloudComputer("sesn_limit", true)
+	cli := f.ephemeralComputer("sesn_limit", true)
 	exclude := []computer.DriveExclude{{DriveID: "drive_limit", Paths: nil}}
-	for i := 0; computer.PrepareEnvelopeSize("sesn_limit", computer.KindCloud, "/workspace", exclude, nil) < computer.PrepareEnvelopeLimit-600; i++ {
+	for i := 0; computer.PrepareEnvelopeSize("sesn_limit", computer.KindEphemeral, "/workspace", exclude, nil) < computer.PrepareEnvelopeLimit-600; i++ {
 		exclude[0].Paths = append(exclude[0].Paths, longDrivePath(i, 500))
 	}
-	missing := computer.PrepareEnvelopeLimit - computer.PrepareEnvelopeSize("sesn_limit", computer.KindCloud, "/workspace", exclude, nil)
+	missing := computer.PrepareEnvelopeLimit - computer.PrepareEnvelopeSize("sesn_limit", computer.KindEphemeral, "/workspace", exclude, nil)
 	exclude[0].Paths = append(exclude[0].Paths, longDrivePath(len(exclude[0].Paths), missing-3))
-	if size := computer.PrepareEnvelopeSize("sesn_limit", computer.KindCloud, "/workspace", exclude, nil); size != computer.PrepareEnvelopeLimit {
+	if size := computer.PrepareEnvelopeSize("sesn_limit", computer.KindEphemeral, "/workspace", exclude, nil); size != computer.PrepareEnvelopeLimit {
 		t.Fatalf("prepared size = %d; want exactly the limit", size)
 	}
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE computers SET drive_exclude=$2 WHERE id=$1`, "comp_sesn_limit", string(mustJSON(t, exclude))); err != nil {
@@ -487,7 +487,7 @@ func TestSessionComputerPhasesAreVisibleBeforeThePreparationReport(t *testing.T)
 		Service: ServiceName, Logger: workload.NewLogger(lines, ServiceName, "test", "unit"),
 	})))
 	f := newHubFixture(t, 720*time.Hour)
-	f.cloudComputer("sesn_live_phases", false)
+	f.ephemeralComputer("sesn_live_phases", false)
 	request := f.ensureRequest("sesn_live_phases")
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE computer_requests SET created_at=$2 WHERE id=$1`, request.ID, base); err != nil {
@@ -559,7 +559,7 @@ func TestSessionComputerPhasesAreVisibleBeforeThePreparationReport(t *testing.T)
 
 func TestRequestCreationReportsFreshStoredTransition(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	f.cloudComputer("sesn_request_created", false)
+	f.ephemeralComputer("sesn_request_created", false)
 	var request computer.Request
 	for _, wantCreated := range []bool{true, false} {
 		f.ownerTx(func(tx *dbconnect.Tx) error {

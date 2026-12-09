@@ -5568,7 +5568,7 @@
     "/v1/instances": {
       "post": {
         "operationId": "instances.create",
-        "summary": "Register a user instance and issue its first credential.",
+        "summary": "Register a persistent instance and issue its first credential.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -13969,7 +13969,7 @@
             "items": {
               "$ref": "#/components/schemas/SessionComputerEntry"
             },
-            "description": "Engine only. Absent, null or empty means one cloud computer."
+            "description": "Engine only. Absent, null or empty means one ephemeral computer."
           },
           "drives": {
             "type": [
@@ -14011,6 +14011,15 @@
               "$ref": "#/components/schemas/SessionProviderSelector"
             },
             "description": "Engine only. Provider ID to a provider credential of a bound vault, at most one entry for each provider of the main model or of a listed Agent's model; needs vault_ids."
+          },
+          "reviewer_instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "Engine only. The security policy the Approval Reviewer of this Session judges by, in place of the default one: 1 to 65536 bytes, more than white space, without U+0000. Engine appends its fixed guide to the review material. Fixed for the Session's life."
           }
         },
         "required": [
@@ -15651,7 +15660,8 @@
           "deployment_id",
           "computers",
           "drives",
-          "providers"
+          "providers",
+          "reviewer_instructions"
         ],
         "properties": {
           "type": {
@@ -15749,6 +15759,13 @@
               "$ref": "#/components/schemas/SessionProviderSelector"
             },
             "description": "Engine only: provider_id to the credential the Session uses for that model provider."
+          },
+          "reviewer_instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Engine only. The reviewer_instructions the Session was created with, or null."
           }
         }
       },
@@ -19666,12 +19683,18 @@
           },
           "working_directory": {
             "type": "string",
-            "description": "Present for a new request."
+            "description": "The computer's working directory."
+          },
+          "networking": {
+            "$ref": "#/components/schemas/SessionComputerNetworking",
+            "description": "The computer's networking, which the Computer Controller enforces outside the sandbox: blocked allows only Engine's address."
           }
         },
         "required": [
           "request",
-          "bootstrap"
+          "bootstrap",
+          "working_directory",
+          "networking"
         ],
         "additionalProperties": false
       },
@@ -19785,6 +19808,18 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 256
+          },
+          "isolation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "sandboxed",
+              "permissive",
+              null
+            ],
+            "description": "sandboxed (default): a whole machine whose CLI confines each command in the machine's sandbox. permissive: a container whose CLI runs commands unconfined."
           },
           "credential": {
             "$ref": "#/components/schemas/InstanceCreateCredentialSpec"
@@ -19999,6 +20034,15 @@
         "properties": {
           "schema_version": {
             "const": 1
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "description": "The local MCP servers the CLI is configured with, when its ready named them."
           }
         },
         "required": [
@@ -20039,23 +20083,31 @@
           "kind": {
             "type": "string",
             "enum": [
-              "user",
-              "cloud"
+              "persistent",
+              "ephemeral"
             ]
+          },
+          "isolation": {
+            "type": "string",
+            "enum": [
+              "sandboxed",
+              "permissive"
+            ],
+            "description": "A persistent instance's isolation as registered; permissive for an ephemeral instance."
           },
           "computer_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "For a cloud instance, the computer whose claim created it; null for a user instance."
+            "description": "For an ephemeral instance, the computer whose claim created it; null for a persistent instance."
           },
           "name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Set for a user instance; null for a cloud instance."
+            "description": "Set for a persistent instance; null for an ephemeral instance."
           },
           "registration_state": {
             "type": "string",
@@ -20112,6 +20164,7 @@
         "required": [
           "id",
           "kind",
+          "isolation",
           "computer_id",
           "name",
           "registration_state",
@@ -20287,6 +20340,12 @@
           "managed_network": {
             "$ref": "#/components/schemas/InstanceManagedNetworkCapability"
           },
+          "isolation": {
+            "enum": [
+              "container_permissive"
+            ],
+            "description": "Present when the CLI runs in container mode; absent means sandboxed."
+          },
           "limits": {
             "$ref": "#/components/schemas/InstanceTransportLimits"
           }
@@ -20437,6 +20496,7 @@
         "required": [
           "id",
           "kind",
+          "isolation",
           "instance_id",
           "current_instance_id",
           "working_directory",
@@ -20457,9 +20517,18 @@
           "kind": {
             "type": "string",
             "enum": [
-              "cloud",
-              "user"
-            ]
+              "ephemeral",
+              "persistent"
+            ],
+            "description": "ephemeral for an entry without instance_id, persistent for one with it."
+          },
+          "isolation": {
+            "type": "string",
+            "enum": [
+              "sandboxed",
+              "permissive"
+            ],
+            "description": "sandboxed: the machine's own sandbox confines each command, and a command may ask to leave it. permissive: commands run unconfined on the machine; an ephemeral computer is always permissive, a persistent computer has its instance's isolation."
           },
           "instance_id": {
             "type": [
@@ -20491,7 +20560,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set on a user computer; null on a cloud computer."
+            "description": "Null on a persistent computer of a permissive instance; set on every other computer."
           },
           "drive_exclude": {
             "type": "array",
@@ -20630,20 +20699,43 @@
         }
       },
       "SessionComputerEntry": {
-        "description": "One computer entry. Unknown members and trailing data refused; null counts as absent. Repeated keys refused by the idempotency fingerprint.",
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/SessionComputerCloudEntry"
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One computer entry. Without instance_id it is an ephemeral computer: a sandbox that a Computer Controller of the Workspace starts on the computer's first use, owned by this Session alone. With instance_id it is a persistent computer on that registered instance, which other Sessions may use at the same time. Unknown members and trailing data refused; null counts as absent. Repeated keys refused by the idempotency fingerprint.",
+        "properties": {
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A registered, active persistent instance of the Workspace."
           },
-          {
-            "$ref": "#/components/schemas/SessionComputerUserEntry"
-          }
-        ],
-        "discriminator": {
-          "propertyName": "type",
-          "mapping": {
-            "cloud": "#/components/schemas/SessionComputerCloudEntry",
-            "user": "#/components/schemas/SessionComputerUserEntry"
+          "working_directory": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute path without U+0000. Required with instance_id; default /workspace without it."
+          },
+          "networking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionComputerNetworkingRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ephemeral: default unrestricted, passed to the Computer Controller that starts the sandbox. Persistent on a sandboxed instance: default blocked, enforced by the machine's sandbox. Refused on a persistent computer of a permissive instance, which enforces none."
+          },
+          "drive_exclude": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SessionComputerDriveExclude"
+            }
           }
         }
       },
@@ -20678,12 +20770,12 @@
             ]
           }
         },
-        "description": "A user computer's networking: blocked or unrestricted."
+        "description": "A computer's networking: blocked or unrestricted."
       },
       "SessionComputerNetworkingRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Type blocked (default) or unrestricted, checked after decode.",
+        "description": "Type blocked or unrestricted, checked after decode.",
         "properties": {
           "type": {
             "type": "string"
@@ -21148,88 +21240,6 @@
             "$ref": "#/components/schemas/SessionDocumentBlock"
           }
         ]
-      },
-      "SessionComputerCloudEntry": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type"
-        ],
-        "description": "A cloud computer, which a Controller of the Workspace starts on its first use. It has no instance and no networking: null counts as absent, any other value is refused.",
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "cloud"
-            ]
-          },
-          "instance_id": {
-            "type": "null"
-          },
-          "networking": {
-            "type": "null"
-          },
-          "working_directory": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Absolute path without U+0000; default /workspace."
-          },
-          "drive_exclude": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/SessionComputerDriveExclude"
-            }
-          }
-        }
-      },
-      "SessionComputerUserEntry": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "instance_id",
-          "working_directory"
-        ],
-        "description": "A computer on a registered user instance.",
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "user"
-            ]
-          },
-          "instance_id": {
-            "type": "string"
-          },
-          "working_directory": {
-            "type": "string",
-            "description": "Absolute path without U+0000."
-          },
-          "networking": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SessionComputerNetworkingRequest"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "drive_exclude": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/SessionComputerDriveExclude"
-            }
-          }
-        }
       },
       "ToolUseEvaluation": {
         "description": "How the permission of a tool call was decided. Absent on a call that was refused before any policy applied.",

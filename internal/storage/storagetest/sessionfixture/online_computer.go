@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-type UserComputer struct {
+type PersistentComputer struct {
 	ComputerID   string
 	InstanceID   string
 	ConnectionID string
@@ -22,11 +22,11 @@ const userComputerCapabilities = `{"session_preparation":true,"drives":{"mount":
 	"ordinary_tool_status_json_bytes":327680,"drive_sync_report_json_bytes":131072,"view_image_decoded_bytes":10485760,
 	"media_tool_status_json_bytes":14680064}}}`
 
-func SeedUserComputer(t testing.TB, db *sql.DB, workspaceID, sessionID, name, preparation string) UserComputer {
+func SeedPersistentComputer(t testing.TB, db *sql.DB, workspaceID, sessionID, name, preparation string) PersistentComputer {
 	t.Helper()
 	digest := sha256.Sum256([]byte(workspaceID + " " + sessionID + " " + name))
 	hexed := hex.EncodeToString(digest[:])
-	computer := UserComputer{ComputerID: "comp_" + hexed[:16], InstanceID: "inst_" + hexed[:16], ConnectionID: "conn_" + hexed[:32], BindingID: "bind_" + hexed[:16]}
+	computer := PersistentComputer{ComputerID: "comp_" + hexed[:16], InstanceID: "inst_" + hexed[:16], ConnectionID: "conn_" + hexed[:32], BindingID: "bind_" + hexed[:16]}
 	credential := "icred_" + hexed[:16]
 	var cwd sql.NullString
 	execution := "preparing"
@@ -37,7 +37,7 @@ func SeedUserComputer(t testing.TB, db *sql.DB, workspaceID, sessionID, name, pr
 		query string
 		args  []any
 	}{
-		{`INSERT INTO instances (workspace_id, id, kind, name, registration_state) VALUES ($1, $2, 'user', $3, 'active')`,
+		{`INSERT INTO instances (workspace_id, id, kind, isolation, name, registration_state) VALUES ($1, $2, 'persistent', 'sandboxed', $3, 'active')`,
 			[]any{workspaceID, computer.InstanceID, name + " of " + sessionID}},
 		{`INSERT INTO instance_credentials (workspace_id, instance_id, id, state, key_digest, expires_at, delivery)
 		  VALUES ($1, $2, $3, 'active', $4, clock_timestamp() + interval '1 hour', 'response')`,
@@ -47,9 +47,9 @@ func SeedUserComputer(t testing.TB, db *sql.DB, workspaceID, sessionID, name, pr
 		  VALUES ($1, $2, $3, $4, 'hub-1', clock_timestamp(), clock_timestamp() + interval '1 hour', 1,
 		    $5, $6, clock_timestamp(), 45000, 'linux', 'x86_64', '1.0.0', $7)`,
 			[]any{workspaceID, computer.InstanceID, computer.ConnectionID, credential, "msg_ready_" + hexed[:16], digest[:], userComputerCapabilities}},
-		{`INSERT INTO computers (workspace_id, session_id, id, kind, instance_id, current_instance_id, working_directory, cwd, networking, drive_exclude,
+		{`INSERT INTO computers (workspace_id, session_id, id, kind, isolation, instance_id, current_instance_id, working_directory, cwd, networking, drive_exclude,
 		    association_state, execution_state, connection_id, binding_id)
-		  VALUES ($1, $2, $3, 'user', $4, $4, '/home/dev/project', $5, '{}', '[]', 'attached', $6, $7, $8)`,
+		  VALUES ($1, $2, $3, 'persistent', 'sandboxed', $4, $4, '/home/dev/project', $5, '{"type":"blocked"}', '[]', 'attached', $6, $7, $8)`,
 			[]any{workspaceID, sessionID, computer.ComputerID, computer.InstanceID, cwd, execution, computer.ConnectionID, computer.BindingID}},
 		{`INSERT INTO computer_bindings (workspace_id, session_id, computer_id, binding_id, instance_id, connection_id, kind, state, prepare_message_id, cwd)
 		  VALUES ($1, $2, $3, $4, $5, $6, 'prepare', $7, $8, $9)`,
@@ -57,7 +57,7 @@ func SeedUserComputer(t testing.TB, db *sql.DB, workspaceID, sessionID, name, pr
 	}
 	for _, statement := range statements {
 		if _, err := db.ExecContext(context.Background(), statement.query, statement.args...); err != nil {
-			t.Fatalf("seed the user computer %s with %q: %v", name, statement.query, err)
+			t.Fatalf("seed the persistent computer %s with %q: %v", name, statement.query, err)
 		}
 	}
 	return computer

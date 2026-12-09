@@ -16,7 +16,7 @@ func TestADenialAsLargeAsAStoredResultMayBeIsTakenAndWrittenWholeAndOneOfAByteMo
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	calls := make([]providerReplyEvent, 3)
 	for i := range calls {
 		calls[i] = callOf("exec_command", map[string]any{"cmd": fmt.Sprintf("make target-%d", i), "computer_id": computers[0]})

@@ -385,7 +385,7 @@ func (s *storm) takesAReviewedCall(session *stormSession, use, tool string, inst
 		}
 		return true
 	}
-	if !session.reviewed || session.cloud {
+	if !session.reviewed || session.ephemeral {
 		return false
 	}
 	if !escalated {
@@ -832,13 +832,15 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 			continue
 		}
 		var explains []*relayedReview
+		var alike []string
 		for _, sent := range relayed[fmt.Sprintf("%s %d %s", arrived.session, arrived.commands, arrived.action)] {
+			alike = append(alike, fmt.Sprintf("%s taken=%t began %s closed %s", sent.request, taken[sent] != nil, sent.began.Sub(arrived.at), sent.closed.Sub(arrived.at)))
 			if taken[sent] == nil && !arrived.at.Before(sent.began.Add(-20*time.Millisecond)) && (sent.closed.IsZero() || !arrived.at.After(sent.closed.Add(20*time.Millisecond))) {
 				explains = append(explains, sent)
 			}
 		}
 		if len(explains) != 1 {
-			wrong("the reviewer's request %d at the provider is explained by %d reviewer requests of a Runtime; want one", arrived.sequence, len(explains))
+			wrong("the reviewer's request %d at the provider is explained by %d reviewer requests of a Runtime; want one (of its Session, commands and action a Runtime sent, with their times from its arrival: %q)", arrived.sequence, len(explains), alike)
 			continue
 		}
 		taken[explains[0]] = arrived

@@ -59,7 +59,7 @@ func Deregister(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instance
 		return Deregistration{}, err
 	}
 	for _, c := range computers {
-		if before.Kind == instance.KindUser {
+		if before.Kind == instance.KindPersistent {
 			_, err = computer.Detach(ctx, tx, ws, c.SessionID, c.ComputerID, true, now)
 		} else {
 			err = computer.RetireCurrentInstance(ctx, tx, ws, c.SessionID, c.ComputerID, now)

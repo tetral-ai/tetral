@@ -204,11 +204,11 @@ func (fakeSessionService) Delete(context.Context, workspace.ID, string) (*sessio
 }
 
 func (fakeSessionService) AddComputer(context.Context, workspace.ID, string, computer.Entry, session.Idempotency) (*computer.Object, error) {
-	return &computer.Object{ID: "comp_router", Kind: computer.KindCloud}, nil
+	return &computer.Object{ID: "comp_router", Kind: computer.KindEphemeral}, nil
 }
 
 func (fakeSessionService) GetComputer(context.Context, workspace.ID, string, string) (*computer.Object, error) {
-	return &computer.Object{ID: "comp_router", Kind: computer.KindCloud}, nil
+	return &computer.Object{ID: "comp_router", Kind: computer.KindEphemeral}, nil
 }
 
 func (fakeSessionService) RemoveComputer(context.Context, workspace.ID, string, string) (*computer.Object, error) {

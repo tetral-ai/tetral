@@ -14,8 +14,15 @@ pub struct MachineRow {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MachineKind {
-    Cloud,
-    User,
+    EphemeralSandbox,
+    PersistentMachine,
+    PersistentContainer,
+}
+
+impl MachineKind {
+    pub fn sandboxes_commands(self) -> bool {
+        self == MachineKind::PersistentMachine
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +40,7 @@ pub struct MachineTableParseFailure;
 struct WireRow {
     computer_id: String,
     kind: String,
+    isolation: String,
     working_directory: String,
     #[serde(default)]
     networking: Option<Value>,
@@ -125,9 +133,11 @@ pub fn apply_machine_message(table: &[MachineRow], message: &MachineMessage) -> 
 }
 
 fn machine_row(row: WireRow) -> Result<MachineRow, MachineTableParseFailure> {
-    let kind = match (row.kind.as_str(), &row.networking) {
-        ("cloud", None) => MachineKind::Cloud,
-        ("user", Some(networking)) if networking_type(networking).is_some() => MachineKind::User,
+    let networking = row.networking.as_ref().map(networking_type);
+    let kind = match (row.kind.as_str(), row.isolation.as_str(), networking) {
+        ("ephemeral", "permissive", Some(Some(_))) => MachineKind::EphemeralSandbox,
+        ("persistent", "sandboxed", Some(Some(_))) => MachineKind::PersistentMachine,
+        ("persistent", "permissive", None) => MachineKind::PersistentContainer,
         _ => return Err(MachineTableParseFailure),
     };
     Ok(MachineRow {

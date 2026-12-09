@@ -30,8 +30,10 @@ pub const NEIGHBOUR_THREAD: &str = "sthr_neighbour";
 pub const SESSION: &str = "sesn_tools";
 pub const THREAD: &str = "sthr_tools";
 pub const CHILD: &str = "sthr_child_1";
-pub const CLOUD: &str = "comp_cloud";
+pub const SANDBOX: &str = "comp_sandbox";
 pub const LAPTOP: &str = "comp_laptop";
+pub const BOX: &str = "comp_box";
+pub const BOX_DIRECTORY: &str = "/srv/app";
 pub const LAPTOP_DIRECTORY: &str = "/home/dev/project";
 pub const QUIET: Duration = Duration::from_secs(20);
 pub const MOMENT: Duration = Duration::from_millis(1);
@@ -40,16 +42,26 @@ pub const PATIENCE: Duration = Duration::from_secs(600);
 pub fn machine_table() -> Value {
     json!([
         {
-            "computerId": CLOUD,
-            "kind": "cloud",
+            "computerId": SANDBOX,
+            "kind": "ephemeral",
+            "isolation": "permissive",
             "workingDirectory": "/workspace",
+            "networking": {"type": "unrestricted"},
             "driveExclude": [],
         },
         {
             "computerId": LAPTOP,
-            "kind": "user",
+            "kind": "persistent",
+            "isolation": "sandboxed",
             "workingDirectory": LAPTOP_DIRECTORY,
             "networking": {"type": "blocked"},
+            "driveExclude": [],
+        },
+        {
+            "computerId": BOX,
+            "kind": "persistent",
+            "isolation": "permissive",
+            "workingDirectory": BOX_DIRECTORY,
             "driveExclude": [],
         },
     ])

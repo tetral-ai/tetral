@@ -14,10 +14,9 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-const DefaultCloudWorkingDirectory = "/workspace"
+const DefaultEphemeralWorkingDirectory = "/workspace"
 
 type Entry struct {
-	Kind             string
 	InstanceID       *string
 	WorkingDirectory *string
 	Networking       *string
@@ -26,6 +25,7 @@ type Entry struct {
 
 type Checked struct {
 	Kind             string
+	Isolation        string
 	InstanceID       string
 	WorkingDirectory string
 	Networking       json.RawMessage
@@ -36,23 +36,14 @@ func CheckEntries(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 	checked := make([]Checked, 0, len(entries))
 	named := map[string]bool{}
 	for _, entry := range entries {
-		result := Checked{Kind: entry.Kind}
-		switch entry.Kind {
-		case KindCloud:
-			if entry.InstanceID != nil {
-				return nil, &InvalidError{Message: "instance_id is not allowed on a cloud computer"}
-			}
-		case KindUser:
-			if entry.InstanceID == nil {
-				return nil, &InvalidError{Message: "instance_id is required on a user computer"}
-			}
-			if err := checkInstance(ctx, tx, ws, sessionID, *entry.InstanceID, named); err != nil {
+		result := Checked{Kind: KindEphemeral, Isolation: instance.IsolationPermissive}
+		if entry.InstanceID != nil {
+			isolation, err := checkInstance(ctx, tx, ws, sessionID, *entry.InstanceID, named)
+			if err != nil {
 				return nil, err
 			}
 			named[*entry.InstanceID] = true
-			result.InstanceID = *entry.InstanceID
-		default:
-			return nil, &InvalidError{Message: `type must be "cloud" or "user"`}
+			result.Kind, result.Isolation, result.InstanceID = KindPersistent, isolation, *entry.InstanceID
 		}
 		switch {
 		case entry.WorkingDirectory != nil:
@@ -60,21 +51,26 @@ func CheckEntries(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 				return nil, &InvalidError{Message: "working_directory must be an absolute path without U+0000"}
 			}
 			result.WorkingDirectory = *entry.WorkingDirectory
-		case result.Kind == KindCloud:
-			result.WorkingDirectory = DefaultCloudWorkingDirectory
+		case result.Kind == KindEphemeral:
+			result.WorkingDirectory = DefaultEphemeralWorkingDirectory
 		default:
-			return nil, &InvalidError{Message: "working_directory is required on a user computer"}
+			return nil, &InvalidError{Message: "working_directory is required on a computer of a registered instance"}
 		}
-		if result.Kind == KindCloud {
+		networking := NetworkingUnrestricted
+		switch {
+		case result.Kind == KindPersistent && result.Isolation == instance.IsolationPermissive:
 			if entry.Networking != nil {
-				return nil, &InvalidError{Message: "networking is not allowed on a cloud computer"}
+				return nil, &InvalidError{Message: "networking is not allowed on a computer of a permissive instance, which enforces none"}
 			}
-		} else {
-			networking := "blocked"
-			if entry.Networking != nil {
-				networking = *entry.Networking
-			}
-			if networking != "blocked" && networking != "unrestricted" {
+			networking = ""
+		case result.Kind == KindPersistent:
+			networking = NetworkingBlocked
+		}
+		if entry.Networking != nil {
+			networking = *entry.Networking
+		}
+		if networking != "" {
+			if networking != NetworkingBlocked && networking != NetworkingUnrestricted {
 				return nil, &InvalidError{Message: `networking type must be "blocked" or "unrestricted"`}
 			}
 			result.Networking = json.RawMessage(`{"type":"` + networking + `"}`)
@@ -89,29 +85,29 @@ func CheckEntries(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 	return checked, nil
 }
 
-func checkInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, instanceID string, named map[string]bool) error {
+func checkInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, instanceID string, named map[string]bool) (string, error) {
 	value, err := instance.KeyShareInstance(ctx, tx, ws, instanceID)
 	if errors.Is(err, instance.ErrNotFound) {
-		return &NotFoundError{Message: "instance not found"}
+		return "", &NotFoundError{Message: "instance not found"}
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	if value.Kind == instance.KindCloud || value.RegistrationState == instance.RegistrationDeregistered {
-		return &NotAttachableError{}
+	if value.Kind == instance.KindEphemeral || value.RegistrationState == instance.RegistrationDeregistered {
+		return "", &NotAttachableError{}
 	}
 	if named[instanceID] {
-		return &AlreadyAttachedError{}
+		return "", &AlreadyAttachedError{}
 	}
 	var attached bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM computers WHERE workspace_id=$1 AND session_id=$2 AND instance_id=$3
 		AND (association_state='attached' OR execution_state IN ('closing','unknown')))`, string(ws), sessionID, instanceID).Scan(&attached); err != nil {
-		return err
+		return "", err
 	}
 	if attached {
-		return &AlreadyAttachedError{}
+		return "", &AlreadyAttachedError{}
 	}
-	return nil
+	return value.Isolation, nil
 }
 
 func checkDriveExclude(entries []DriveExclude) ([]DriveExclude, error) {
@@ -144,13 +140,16 @@ func AddComputers(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 			return nil, nil, err
 		}
 		var instanceID, networking any
-		if computer.Kind == KindUser {
-			instanceID, networking = computer.InstanceID, string(computer.Networking)
+		if computer.Kind == KindPersistent {
+			instanceID = computer.InstanceID
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO computers (workspace_id,session_id,id,kind,instance_id,current_instance_id,
+		if computer.Networking != nil {
+			networking = string(computer.Networking)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO computers (workspace_id,session_id,id,kind,isolation,instance_id,current_instance_id,
 			working_directory,networking,drive_exclude,association_state,execution_state)
-			VALUES ($1,$2,$3,$4,$5,$5,$6,$7,$8,'attached','waiting')`,
-			string(ws), sessionID, computerID, computer.Kind, instanceID, computer.WorkingDirectory,
+			VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,'attached','waiting')`,
+			string(ws), sessionID, computerID, computer.Kind, computer.Isolation, instanceID, computer.WorkingDirectory,
 			networking, string(exclude)); err != nil {
 			return nil, nil, err
 		}

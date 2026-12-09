@@ -403,7 +403,7 @@ func TestACallInEachOfItsStatesOutlivesItsRuntimeAndGetsItsOneResult(t *testing.
 				}
 				agent := c.createAgentWithTools(v.key, "agent of "+standing.policy, standing.policy)
 				var computers []string
-				s.session, computers = c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": s.laptop.instance, "working_directory": "/home/dev/project"})
+				s.session, computers = c.createSessionOn(v.key, agent, map[string]any{"instance_id": s.laptop.instance, "working_directory": "/home/dev/project"})
 				s.on = computers[0]
 				standing.arrange(s)
 				s.reaches(standing.stored)
@@ -517,7 +517,7 @@ func TestAReplyCutAfterItsCallWasDeclaredIsAskedAgainWithTheCallsOneResult(t *te
 			c := v.c
 			laptop := c.connectMachine(v.key, "laptop")
 			agent := c.createAgentWithTools(v.key, "agent that may run", "always_allow")
-			session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+			session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 			input := map[string]any{"cmd": "make", "computer_id": computers[0]}
 			v.provider.expect(providerExpectation{ID: "calls", Contains: "do it", Route: "anthropic-messages", Answer: providerAnswer{
 				Kind: "reply", PauseAfterToolCalls: 1, Events: []providerReplyEvent{callOf("exec_command", input), {Type: "text", Text: "never sent"}},

@@ -144,7 +144,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		}
 		header := apiKey(key)
 		header.Set("Idempotency-Key", fmt.Sprint("computer-", notices))
-		added := done("add a computer", c.call(http.MethodPost, sessionPath+"/computers", header, map[string]any{"type": "cloud", "working_directory": "/srv"}), http.StatusCreated)
+		added := done("add a computer", c.call(http.MethodPost, sessionPath+"/computers", header, map[string]any{"working_directory": "/srv"}), http.StatusCreated)
 		computer, _ = added["id"].(string)
 		computers = append(computers, computer)
 	}
@@ -281,7 +281,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		t.Fatalf("after the Session's drive, computers and tools changed the model was told %q; want the first turn's %q", last.system, first.system)
 	}
 	told := slices.DeleteFunc(slices.Clone(last.history), func(line string) bool { return strings.HasPrefix(line, "assistant: ") })
-	addedLast := "user: Computer added: " + computers[1] + ": cloud computer, working directory /srv"
+	addedLast := "user: Computer added: " + computers[1] + ": ephemeral sandbox, working directory /srv, networking unrestricted; commands run unsandboxed"
 	place := slices.Index(told, addedLast)
 	if place < 0 {
 		t.Fatalf("the last turn asked the model with %q; want the computer added between the two messages told", last.history)
@@ -299,7 +299,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	}
 	if told, want := slices.Delete(told, removed, removed+1), []string{
 		"user: the first message",
-		"user: Computer added: " + computers[0] + ": cloud computer, working directory /srv",
+		"user: Computer added: " + computers[0] + ": ephemeral sandbox, working directory /srv, networking unrestricted; commands run unsandboxed",
 		"user: Computer removed: " + computers[0] + ". It is no longer available; do not use it.",
 		"user: Your drives changed. Access changed: $TETRAL_DRIVES/" + drive + " is now read-write.",
 		"user: a message before the change",

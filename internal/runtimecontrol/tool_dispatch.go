@@ -270,7 +270,7 @@ func AdmitToolCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission,
 		}
 	}
 	switch {
-	case !online && (computer.kind != computerKindCloud || reviewer):
+	case !online && (computer.kind != computerKindEphemeral || reviewer):
 		return admitted, settleNotExecutedTx(ctx, tx, a.Key, CodeComputerOffline, MessageComputerOffline)
 	case !online:
 		requestID, _, err := routing.EnsureRequest(ctx, tx, ws, a.Key.SessionID, a.ComputerID)
@@ -291,7 +291,7 @@ func AdmitToolCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission,
 		if err := insertDispatchTx(ctx, tx, record); err != nil {
 			return AdmissionOutcome{}, err
 		}
-		return admitted, releaseDispatchTx(ctx, tx, record, binding.id, connection)
+		return admitted, releaseDispatchTx(ctx, tx, record, binding.id, connection, computer.sandboxed)
 	case "failed":
 		issued, err = routing.PrepareAgain(ctx, tx, ws, a.Key.SessionID, a.ComputerID)
 	case "":
@@ -310,28 +310,29 @@ var errRouteChanged = errors.New("the computer's route changed during admission"
 
 func IsRouteChanged(err error) bool { return errors.Is(err, errRouteChanged) }
 
-const computerKindCloud = "cloud"
+const computerKindEphemeral = "ephemeral"
 
 type lockedComputer struct {
 	kind              string
+	sandboxed         bool
 	instanceID        string
 	currentInstanceID string
 }
 
 func lockComputerTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID string) (lockedComputer, bool, error) {
-	var kind, association string
+	var kind, isolation, association string
 	var instanceID, currentInstanceID sql.NullString
-	err := tx.QueryRow(ctx, `SELECT kind,association_state,instance_id,current_instance_id FROM computers
+	err := tx.QueryRow(ctx, `SELECT kind,isolation,association_state,instance_id,current_instance_id FROM computers
 		WHERE workspace_id=$1 AND session_id=$2 AND id=$3 FOR NO KEY UPDATE`, string(ws), sessionID, computerID).
-		Scan(&kind, &association, &instanceID, &currentInstanceID)
+		Scan(&kind, &isolation, &association, &instanceID, &currentInstanceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return lockedComputer{}, false, nil
 	}
 	if err != nil {
 		return lockedComputer{}, false, err
 	}
-	computer := lockedComputer{kind: kind, instanceID: instanceID.String, currentInstanceID: currentInstanceID.String}
-	if kind == computerKindCloud {
+	computer := lockedComputer{kind: kind, sandboxed: isolation == instance.IsolationSandboxed, instanceID: instanceID.String, currentInstanceID: currentInstanceID.String}
+	if kind == computerKindEphemeral {
 		computer.instanceID = currentInstanceID.String
 	}
 	return computer, association == "attached", nil
@@ -376,12 +377,12 @@ func setDispatchStateTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, state
 	return err
 }
 
-func releaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindingID string, connection instance.Connection) error {
+func releaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindingID string, connection instance.Connection, sandboxed bool) error {
 	payload, err := protocol.DecodeExecuteInstruction([]byte(d.PayloadJSON))
 	if err != nil {
 		return err
 	}
-	if message, err := capabilityGap(connection, payload); err != nil {
+	if message, err := capabilityGap(connection, payload, sandboxed); err != nil {
 		return err
 	} else if message != "" {
 		if err := setDispatchStateTx(ctx, tx, d, DispatchEnded); err != nil {
@@ -399,7 +400,7 @@ func releaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindin
 	return err
 }
 
-func capabilityGap(connection instance.Connection, payload protocol.ExecuteInstruction) (string, error) {
+func capabilityGap(connection instance.Connection, payload protocol.ExecuteInstruction, sandboxed bool) (string, error) {
 	if len(connection.Capabilities) == 0 {
 		return MessageToolMissing, nil
 	}
@@ -415,7 +416,11 @@ func capabilityGap(connection instance.Connection, payload protocol.ExecuteInstr
 	if err != nil {
 		return "", err
 	}
-	if !slices.Contains(tools.Value.SandboxPolicyVersions, 1) || !slices.Contains(tools.Value.NetworkModes, policy.Network.Mode) {
+	container := tools.Value.Isolation == protocol.IsolationContainerPermissive
+	if container && sandboxed {
+		return MessageSandboxNotProvided, nil
+	}
+	if !slices.Contains(tools.Value.SandboxPolicyVersions, 1) || !slices.Contains(tools.Value.NetworkModes, policy.Network.Mode) || container && !policy.Open() {
 		return MessagePolicyUnenforceable, nil
 	}
 	return "", nil
@@ -431,7 +436,8 @@ func AwaitPreparationTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, 
 }
 
 func ReleasePreparedTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, computerID, bindingID string, connection instance.Connection) error {
-	if _, _, err := lockComputerTx(ctx, tx, ws, sessionID, computerID); err != nil {
+	computer, _, err := lockComputerTx(ctx, tx, ws, sessionID, computerID)
+	if err != nil {
 		return err
 	}
 	waiting, err := queryDispatches(ctx, tx, `WHERE workspace_id=$1 AND connection_id=$2 AND computer_id=$3 AND state='waiting_preparation'
@@ -440,7 +446,7 @@ func ReleasePreparedTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, s
 		return err
 	}
 	for _, d := range waiting {
-		if err := releaseDispatchTx(ctx, tx, d, bindingID, connection); err != nil {
+		if err := releaseDispatchTx(ctx, tx, d, bindingID, connection, computer.sandboxed); err != nil {
 			return err
 		}
 	}

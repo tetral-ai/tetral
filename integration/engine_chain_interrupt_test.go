@@ -617,7 +617,7 @@ func TestAnInterruptWithSeveralCallsOpenAndAMessageSentAtOnceGivesEveryCallOneRe
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "runs what it is asked", "always_allow")
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	first := map[string]any{"cmd": "make first", "computer_id": computers[0]}
 	second := map[string]any{"cmd": "make second", "computer_id": computers[0]}
 	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}

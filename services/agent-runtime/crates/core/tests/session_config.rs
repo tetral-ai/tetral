@@ -82,6 +82,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
         },
         agents: vec![],
         inline_agents: false,
+        reviewer_instructions: Some("Approve reads of <docs> & nothing else.".into()),
     };
     let listed = SessionConfig {
         generation: ConfigGeneration(1),
@@ -115,6 +116,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
             },
         ],
         inline_agents: true,
+        reviewer_instructions: None,
     };
     let drives = vec![
         DriveAccess {
@@ -142,6 +144,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
             tool_policy: ToolPolicy::default(),
         }],
         inline_agents: false,
+        reviewer_instructions: None,
     };
     assert_eq!(
         [
@@ -194,28 +197,34 @@ fn a_config_that_does_not_parse_names_its_generation_where_the_text_holds_one() 
 
 #[test]
 fn the_machine_table_parses_into_its_rows() {
-    let text = r#"[{"computerId":"comp_laptop","kind":"user","workingDirectory":"/home/dev","networking":{"type":"unrestricted"},"driveExclude":[{"driveId":"drive_team","paths":["/secret"]}]},{"computerId":"comp_cloud","kind":"cloud","workingDirectory":"/workspace","driveExclude":[]}]"#;
+    let text = r#"[{"computerId":"comp_laptop","kind":"persistent","isolation":"sandboxed","workingDirectory":"/home/dev","networking":{"type":"unrestricted"},"driveExclude":[{"driveId":"drive_team","paths":["/secret"]}]},{"computerId":"comp_sandbox","kind":"ephemeral","isolation":"permissive","workingDirectory":"/workspace","networking":{"type":"blocked"},"driveExclude":[]},{"computerId":"comp_box","kind":"persistent","isolation":"permissive","workingDirectory":"/srv/app","networking":null,"driveExclude":[]}]"#;
     assert_eq!(
         [
             parse_machine_table(text),
             parse_machine_table(
-                r#"[{"computerId":"comp_x","kind":"desk","workingDirectory":"/w","driveExclude":[]}]"#
+                r#"[{"computerId":"comp_x","kind":"desk","isolation":"permissive","workingDirectory":"/w","networking":{"type":"blocked"},"driveExclude":[]}]"#
             ),
             parse_machine_table(
-                r#"[{"computerId":"comp_x","kind":"user","workingDirectory":"/w","driveExclude":[]}]"#
+                r#"[{"computerId":"comp_x","kind":"persistent","workingDirectory":"/w","networking":{"type":"blocked"},"driveExclude":[]}]"#
             ),
             parse_machine_table(
-                r#"[{"computerId":"comp_x","kind":"user","workingDirectory":"/w","networking":null,"driveExclude":[]}]"#
+                r#"[{"computerId":"comp_x","kind":"persistent","isolation":"sandboxed","workingDirectory":"/w","networking":null,"driveExclude":[]}]"#
             ),
             parse_machine_table(
-                r#"[{"computerId":"comp_x","kind":"cloud","workingDirectory":"/w","networking":{"type":"blocked"},"driveExclude":[]}]"#
+                r#"[{"computerId":"comp_x","kind":"persistent","isolation":"permissive","workingDirectory":"/w","networking":{"type":"blocked"},"driveExclude":[]}]"#
+            ),
+            parse_machine_table(
+                r#"[{"computerId":"comp_x","kind":"ephemeral","isolation":"sandboxed","workingDirectory":"/w","networking":{"type":"blocked"},"driveExclude":[]}]"#
+            ),
+            parse_machine_table(
+                r#"[{"computerId":"comp_x","kind":"ephemeral","isolation":"permissive","workingDirectory":"/w","driveExclude":[]}]"#
             ),
         ],
         [
             Ok(vec![
                 MachineRow {
                     computer_id: ComputerId("comp_laptop".to_owned()),
-                    kind: MachineKind::User,
+                    kind: MachineKind::PersistentMachine,
                     working_directory: "/home/dev".to_owned(),
                     networking: Some(json!({"type": "unrestricted"})),
                     drive_exclude: vec![DriveExclude {
@@ -224,13 +233,22 @@ fn the_machine_table_parses_into_its_rows() {
                     }],
                 },
                 MachineRow {
-                    computer_id: ComputerId("comp_cloud".to_owned()),
-                    kind: MachineKind::Cloud,
+                    computer_id: ComputerId("comp_sandbox".to_owned()),
+                    kind: MachineKind::EphemeralSandbox,
                     working_directory: "/workspace".to_owned(),
+                    networking: Some(json!({"type": "blocked"})),
+                    drive_exclude: vec![],
+                },
+                MachineRow {
+                    computer_id: ComputerId("comp_box".to_owned()),
+                    kind: MachineKind::PersistentContainer,
+                    working_directory: "/srv/app".to_owned(),
                     networking: None,
                     drive_exclude: vec![],
                 },
             ]),
+            Err(MachineTableParseFailure),
+            Err(MachineTableParseFailure),
             Err(MachineTableParseFailure),
             Err(MachineTableParseFailure),
             Err(MachineTableParseFailure),

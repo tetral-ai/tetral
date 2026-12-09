@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::ids::{ComputerId, ModelSessionId, TaskId};
-use crate::machine_table::{MachineKind, MachineRow};
+use crate::machine_table::MachineRow;
 use crate::ports::reviewer_port::{ReasonCode, Review, ReviewSubject};
 use crate::session_config::{PermissionPolicy, SessionConfig};
 use crate::thread::snapshot::ThreadRole;
@@ -193,14 +193,8 @@ fn judge_a_machine_call(input: &GateInput<'_>, tool: Tool) -> Judged {
     let Some(machine) = machine else {
         return within(policy, SandboxPolicy::OfItsTask);
     };
-    if !asks_escalation(object) {
+    if !asks_escalation(object) || !machine.kind.sandboxes_commands() {
         return within(policy, SandboxPolicy::of(machine, Escalation::Within));
-    }
-    if machine.kind == MachineKind::Cloud {
-        return refused(&format!(
-            "{} is a cloud computer; reject command — you cannot ask for escalated permissions on a cloud computer, where commands already write anywhere and the network follows its environment",
-            machine.computer_id.0
-        ));
     }
     let escalated = SandboxPolicy::of(machine, Escalation::Approved);
     match (policy, input.review) {

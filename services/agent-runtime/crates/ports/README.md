@@ -154,7 +154,9 @@ not readable, not valid UTF-8, empty or of white space only, or larger than
 `reviewer.prompt_file_fallback`, whose `error.code` names the cause
 (`missing`, `unreadable`, `not_utf8`, `empty`, `too_large`); the task writes
 at most one such record in a minute. With no file named, no task runs, every
-`read` answers the built-in policy, and nothing is recorded.
+`read` answers the built-in policy, and nothing is recorded. A review of a
+Session that has `reviewer_instructions` reads no policy: it judges by the
+Session's text.
 
 ## Deadlines of Agent Controller calls
 

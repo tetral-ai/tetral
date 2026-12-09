@@ -100,7 +100,7 @@ func (r *heldReview) reads(model, cmd string) string {
 	return use
 }
 
-func (r *heldReview) looksAt(computer sessionfixture.UserComputer) (string, string, sentInstruction) {
+func (r *heldReview) looksAt(computer sessionfixture.PersistentComputer) (string, string, sentInstruction) {
 	r.t.Helper()
 	use := r.reads("toolu_read", "git status")
 	task := r.admitted(readOnlyCommandFor(use, computer.ComputerID, "git status"))
@@ -127,7 +127,7 @@ var reviewerCuts = []reviewerCut{
 	}},
 	{name: "was admitted and waits for its computer's preparation", call: "cancelled allow",
 		result: "error text:The tool call was not executed: Tool execution was cancelled before it started.", place: func(review *heldReview) placedCall {
-			desktop := sessionfixture.SeedUserComputer(review.t, review.admin, "default", review.session, "desktop", "preparing")
+			desktop := sessionfixture.SeedPersistentComputer(review.t, review.admin, "default", review.session, "desktop", "preparing")
 			use, task, sent := review.looksAt(desktop)
 			if sent.State != "waiting_preparation" {
 				review.t.Fatalf("the instruction of a computer that is not prepared is %+v; want it to wait for the preparation", sent)

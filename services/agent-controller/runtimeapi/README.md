@@ -778,7 +778,7 @@ inputs of the open run).
   `computer_not_attached` and `stale`. An identical replay is `duplicate`; a
   different call under the same tool use is `AlreadyExists`; a top-level
   `computer_id`, `sandbox_permissions` or `justification` in the input, or an
-  invalid policy, is `InvalidArgument`. A user computer without an online
+  invalid policy, is `InvalidArgument`. A persistent computer without an online
   connection, and a reviewer thread's call to a computer without one, settle
   at once as not executed (`computer_offline`). Any database or routing
   failure is `Unavailable`: nothing was admitted or sent.

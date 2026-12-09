@@ -109,9 +109,18 @@ type reviewedCommands struct {
 
 func commandsUnderReview(t *testing.T, settings ...string) *reviewedCommands {
 	t.Helper()
+	return commandsJudgedBy(t, "", settings...)
+}
+
+func commandsJudgedBy(t *testing.T, policy string, settings ...string) *reviewedCommands {
+	t.Helper()
 	v := newRelayedConversation(t, settings...)
 	laptop := v.c.connectMachine(v.key, "laptop")
-	session, computers := v.c.createSessionOn(v.key, v.c.createAgentWithTools(v.key, "judged", "auto"), onTheLaptop(laptop))
+	request := map[string]any{"agent": v.c.createAgentWithTools(v.key, "judged", "auto"), "vault_ids": []any{}, "computers": []any{onTheLaptop(laptop)}}
+	if policy != "" {
+		request["reviewer_instructions"] = policy
+	}
+	session, computers := v.c.createSessionWith(v.key, request)
 	return &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
 }
 

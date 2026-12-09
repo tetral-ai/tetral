@@ -213,6 +213,18 @@ func instanceName(raw json.RawMessage) (string, error) {
 	return name, nil
 }
 
+func instanceIsolation(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return instance.IsolationSandboxed, nil
+	}
+	var isolation string
+	if raw[0] != '"' || json.Unmarshal(raw, &isolation) != nil ||
+		(isolation != instance.IsolationSandboxed && isolation != instance.IsolationPermissive) {
+		return "", &httpapi.ValidationError{Message: `isolation must be "sandboxed" or "permissive"`}
+	}
+	return isolation, nil
+}
+
 // requestedExpiry reads expires_at: absent is nil; present must be an
 // RFC 3339 time in UTC (ending in Z).
 func requestedExpiry(fields map[string]json.RawMessage) (*time.Time, error) {

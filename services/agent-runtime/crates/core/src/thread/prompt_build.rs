@@ -6,7 +6,7 @@ use crate::prompt::{
 use crate::session_config::{Access, DriveAccess, SessionConfig};
 use crate::tools::catalog::{Tool, Toolbox};
 
-pub(super) const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. A cloud computer's machine can be replaced; its local files and running commands are then gone. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
+pub(super) const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. An ephemeral sandbox belongs to this session and can be replaced; its local files and running commands are then gone. A persistent machine or container outlives this session. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
 
 const COMPUTERS_HEADING: &str = "Computers of this session:";
 const DRIVES_HEADING: &str = "Drives of this session:";
@@ -26,15 +26,21 @@ fn absent(paths: &[String]) -> String {
 
 pub(super) fn computer_line(row: &MachineRow, drives: &[DriveAccess]) -> String {
     let mut line = match row.kind {
-        MachineKind::Cloud => format!(
-            "{}: cloud computer, working directory {}",
-            row.computer_id.0, row.working_directory
-        ),
-        MachineKind::User => format!(
-            "{}: user computer, working directory {}, networking {}",
+        MachineKind::EphemeralSandbox => format!(
+            "{}: ephemeral sandbox, working directory {}, networking {}; commands run unsandboxed",
             row.computer_id.0,
             row.working_directory,
             row.networking_type()
+        ),
+        MachineKind::PersistentMachine => format!(
+            "{}: persistent machine, working directory {}, networking {}; commands run in a sandbox",
+            row.computer_id.0,
+            row.working_directory,
+            row.networking_type()
+        ),
+        MachineKind::PersistentContainer => format!(
+            "{}: persistent container, working directory {}; commands run unsandboxed",
+            row.computer_id.0, row.working_directory
         ),
     };
     for exclude in &row.drive_exclude {

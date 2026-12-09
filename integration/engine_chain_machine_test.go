@@ -37,9 +37,15 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 
 func (c *engineChain) connectMachineThatRuns(key, name string, tools ...string) *connectedMachine {
 	c.t.Helper()
+	instance, id, connectionKey := c.registerInstance(key, name, "sandboxed")
+	return c.connectMachineAs(name, instance, id, connectionKey, tools...)
+}
+
+func (c *engineChain) registerInstance(key, name, isolation string) (string, string, string) {
+	c.t.Helper()
 	header := apiKey(key)
 	header.Set("Idempotency-Key", "instance-"+name)
-	created := c.call(http.MethodPost, "/v1/instances", header, map[string]any{"name": name, "credential": map[string]any{}})
+	created := c.call(http.MethodPost, "/v1/instances", header, map[string]any{"name": name, "isolation": isolation, "credential": map[string]any{}})
 	if created.status != http.StatusCreated && created.status != http.StatusOK {
 		c.t.Fatalf("create the instance %s: %d %s", name, created.status, created.body)
 	}
@@ -47,7 +53,21 @@ func (c *engineChain) connectMachineThatRuns(key, name string, tools ...string) 
 	instance, _ := credential["instance_id"].(string)
 	id, _ := credential["id"].(string)
 	connectionKey, _ := credential["connection_key"].(string)
-	return c.connectMachineAs(name, instance, id, connectionKey, tools...)
+	return instance, id, connectionKey
+}
+
+func (c *engineChain) connectContainer(key, name string) *connectedMachine {
+	c.t.Helper()
+	instance, id, connectionKey := c.registerInstance(key, name, "permissive")
+	return c.connectContainerAs(name, instance, id, connectionKey)
+}
+
+func (c *engineChain) connectContainerAs(name, instance, credential, connectionKey string) *connectedMachine {
+	c.t.Helper()
+	return c.connectWith(name, instance, credential, connectionKey, protocol.ToolExecutionCapability{
+		Tools: []string{"exec_command", "edit", "view_image"}, Controls: []string{"stdin", "cancel"},
+		SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"direct"}, Isolation: protocol.IsolationContainerPermissive,
+	})
 }
 
 func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey string, tools ...string) *connectedMachine {
@@ -55,6 +75,14 @@ func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey
 	if len(tools) == 0 {
 		tools = []string{"exec_command", "edit", "view_image"}
 	}
+	return c.connectWith(name, instance, credential, connectionKey, protocol.ToolExecutionCapability{
+		Tools: tools, Controls: []string{"stdin", "cancel"},
+		SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"disabled", "direct"},
+	})
+}
+
+func (c *engineChain) connectWith(name, instance, credential, connectionKey string, execution protocol.ToolExecutionCapability) *connectedMachine {
+	c.t.Helper()
 	cli := enginetest.NewCLI(c.t)
 	cli.BaseURL = c.entry
 	cli.InstanceID = instance
@@ -63,10 +91,7 @@ func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256), noticed: map[string][]int64{},
 		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true},
-			ToolExecution: protocol.Some(protocol.ToolExecutionCapability{
-				Tools: tools, Controls: []string{"stdin", "cancel"},
-				SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"disabled", "direct"},
-			})})}
+			ToolExecution: protocol.Some(execution)})}
 	if err := m.machine.Connect(ctx); err != nil {
 		cancel()
 		c.t.Fatalf("connect the machine %s: %v", name, err)

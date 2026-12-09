@@ -217,32 +217,35 @@ func TestAnInterruptWhileTheReviewersCommandRunsCancelsItAndLeavesTheCommandUnde
 	r.nothingOfAReviewIsLeftOpen()
 }
 
-func TestAnEscalationOnACloudComputerIsRefusedBeforeAnyReviewAndWakesNoMachine(t *testing.T) {
+func TestAnEscalationOnAComputerWithoutASandboxRunsAsAnOpenCommandWithNoReview(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
-	session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, "judged", "auto"), map[string]any{"type": "cloud"})
+	box := c.connectContainer(v.key, "box")
+	session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, "judged", "auto"), map[string]any{}, map[string]any{"instance_id": box.instance, "working_directory": "/srv/app"})
 	r := &reviewedCommands{v: v, session: session, computer: computers[0]}
-	command := r.reviewed("sudo make")
-	refused := computers[0] + " is a cloud computer; reject command — you cannot ask for escalated permissions on a cloud computer, where commands already write anywhere and the network follows its environment"
-	r.asks("told", "is a cloud computer", providerReplyEvent{Type: "text", Text: "Stopped."})
-	r.replies("do it", command)
-	asked := v.provider.reached("told", "finished", 60*time.Second).asked(t)
+	inTheSandbox, inTheBox := r.reviewed("sudo make"), map[string]any{"cmd": "sudo make install", "computer_id": computers[1], "sandbox_permissions": "require_escalated", "justification": "needs root"}
+	r.asks("told", "installed", providerReplyEvent{Type: "text", Text: "Done."})
+	r.replies("do it", inTheSandbox, inTheBox)
+	claimed := c.claim(v.key, c.awaitInstanceRequest(v.key).id, "worker-1")
+	sandbox := c.connectContainerAs("sandbox", claimed.instance, claimed.credential, claimed.connectionKey)
+	uses := c.toolUses(v.key, session)
+	first := sandbox.nextTool(30 * time.Second)
+	sandbox.isSentTheOpenPolicy(first, uses[0], map[string]any{"cmd": "sudo make", "cwd": "/workspace", "on_wait_expiry": "detach"})
+	second := box.nextTool(30 * time.Second)
+	box.isSentTheOpenPolicy(second, uses[1], map[string]any{"cmd": "sudo make install", "cwd": "/srv/app", "on_wait_expiry": "detach"})
+	sandbox.ends(first, 0, "built\n", "")
+	box.ends(second, 0, "installed\n", "")
+	v.provider.reached("told", "finished", 60*time.Second)
 	c.awaitIdle(v.key, session, 1)
-	if got, want := timeless(asked.history), with(saidSoFar, "assistant: calls exec_command "+quoted(command), "user: result of exec_command failed "+quoted(refused)); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the request after the refusal asked the model with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	if machines := c.instanceRequests(v.key); len(machines) != 0 {
-		t.Fatalf("the refused escalation asked for the machines %v; want none", machines)
-	}
 	r.reviewerIsAsked(0)
 	r.hasTheRecords()
-	r.shows("at the end", with(readSoFar, "agent.tool_use exec_command deny", "agent.tool_result error "+refused, "span.model_request_end is_error=false",
-		"span.model_request_start", "agent.message Stopped.", "span.model_request_end is_error=false", "session.status_idle end_turn")...)
-	r.isJudged("null")
+	r.isJudged(judgedAllowed, judgedAllowed)
 	if threads := c.count("SELECT count(*) FROM session_threads WHERE session_id = $1", session); threads != 1 {
 		t.Fatalf("the Session has %d threads; want the main thread alone, no reviewer's", threads)
 	}
+	sandbox.wasSentNoOtherTool()
+	box.wasSentNoOtherTool()
 }
 
 func instructionsOf(t *testing.T, asked providerArrival) string {

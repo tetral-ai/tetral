@@ -7,6 +7,7 @@ use tetral_runtime_kernel::{StopSignal, Stopped};
 pub enum ReviewPolicy {
     BuiltIn,
     OfTheOperator(Arc<str>),
+    OfTheSession(Arc<str>),
 }
 
 pub trait ReviewPolicyPort: Clone + Send + Sync + 'static {

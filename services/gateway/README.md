@@ -416,8 +416,9 @@ it preserves the stated invariants and passes the named suites.
   paths, provider-error messages) has a fixed 64 KiB sanity bound that is sized
   to no payload. The one exception is the segment of the review instructions
   (`SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY`), bounded at 64 KiB plus
-  4 KiB (`MaxApprovalReviewInstructionsBytes`): it holds an operator's review
-  policy of at most 64 KiB, a blank line and the Runtime's material guide. A
+  4 KiB (`MaxApprovalReviewInstructionsBytes`): it holds a review policy of at
+  most 64 KiB (the operator's, or a Session's `reviewer_instructions`), a
+  blank line and the Runtime's material guide. A
   model variant is accepted only on a request of a reviewer thread
   (`approval_reviewer`, `approval_reviewer_compaction`), at most 128 bytes
   long; every other request that names one is refused with

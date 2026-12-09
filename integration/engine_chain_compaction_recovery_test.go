@@ -356,8 +356,8 @@ func TestABackgroundSummaryBesideACallOnAMachineAndACompactionAfterAComputerWasA
 		c.awaitIdle(v.key, session, 2)
 		between()
 		header := apiKey(v.key)
-		header.Set("Idempotency-Key", phase+"-cloud-computer")
-		answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/computers", header, map[string]any{"type": "cloud", "working_directory": "/srv"})
+		header.Set("Idempotency-Key", phase+"-ephemeral-computer")
+		answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/computers", header, map[string]any{"working_directory": "/srv"})
 		if answer.status != http.StatusCreated {
 			t.Fatalf("add a computer: %d %s", answer.status, answer.body)
 		}

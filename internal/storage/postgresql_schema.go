@@ -33,6 +33,7 @@ const (
 		vault_ids_json TEXT NOT NULL DEFAULT '[]',
 		provider_access_json TEXT NOT NULL DEFAULT '{}',
 		installed_tools_json TEXT NOT NULL DEFAULT '[]',
+		reviewer_instructions TEXT,
 		delete_cleanup_id TEXT,
 		delete_cleanup_finished_at TIMESTAMPTZ,
 		created_at TIMESTAMPTZ NOT NULL,
@@ -47,6 +48,7 @@ const (
 			FOREIGN KEY (workspace_id, agent_id, agent_version, agent_version_id) REFERENCES agent_versions(workspace_id, agent_id, version, id) ON DELETE RESTRICT,
 		CONSTRAINT sessions_status_shape CHECK (status IN ('idle', 'running', 'rescheduling', 'terminated')),
 		CONSTRAINT sessions_lifecycle_state_shape CHECK (lifecycle_state IN ('admitted', 'active', 'archiving', 'archived', 'deleted')),
+		CONSTRAINT sessions_reviewer_instructions_shape CHECK (octet_length(reviewer_instructions) BETWEEN 1 AND 65536),
 		CONSTRAINT sessions_config_generation_shape CHECK (config_generation > 0),
 		CONSTRAINT sessions_config_after_accept_order_shape CHECK (config_after_accept_order >= 0)
 	)`

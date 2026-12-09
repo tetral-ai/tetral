@@ -33,6 +33,7 @@ func numberIDs(value []byte, counted map[string]string) []byte {
 type publicComputer struct {
 	ID               string                  `json:"id"`
 	Kind             string                  `json:"kind"`
+	Isolation        string                  `json:"isolation"`
 	WorkingDirectory string                  `json:"working_directory"`
 	Networking       json.RawMessage         `json:"networking"`
 	DriveExclude     []computer.DriveExclude `json:"drive_exclude"`
@@ -71,15 +72,15 @@ func TestEachSessionsMachineTableCarriesItsOwnComputersFacts(t *testing.T) {
 		return append([]publicComputer{{ID: created.ID}}, created.Computers...)
 	}
 	first := create([]any{
-		map[string]any{"type": "user", "instance_id": laptop, "working_directory": "/Users/me/one", "drive_exclude": []any{map[string]any{"drive_id": "drive_team", "paths": []any{"datasets/", "tmp/"}}}},
-		map[string]any{"type": "cloud"},
+		map[string]any{"instance_id": laptop, "working_directory": "/Users/me/one", "drive_exclude": []any{map[string]any{"drive_id": "drive_team", "paths": []any{"datasets/", "tmp/"}}}},
+		map[string]any{},
 	})
-	second := create([]any{map[string]any{"type": "user", "instance_id": laptop, "working_directory": "/Users/me/two", "networking": map[string]any{"type": "unrestricted"}}})
+	second := create([]any{map[string]any{"instance_id": laptop, "working_directory": "/Users/me/two", "networking": map[string]any{"type": "unrestricted"}}})
 	firstID, secondID := first[0].ID, second[0].ID
 
 	header = apiKey(key)
-	header.Set("Idempotency-Key", "add-cloud")
-	answer := c.call(http.MethodPost, "/v1/sessions/"+secondID+"/computers", header, map[string]any{"type": "cloud", "working_directory": "/srv"})
+	header.Set("Idempotency-Key", "add-ephemeral")
+	answer := c.call(http.MethodPost, "/v1/sessions/"+secondID+"/computers", header, map[string]any{"working_directory": "/srv"})
 	var added publicComputer
 	if answer.status != http.StatusCreated || json.Unmarshal(answer.body, &added) != nil {
 		t.Fatalf("add = %d %s", answer.status, answer.body)
@@ -155,10 +156,9 @@ func TestEachSessionsMachineTableCarriesItsOwnComputersFacts(t *testing.T) {
 			if object.DriveExclude == nil {
 				object.DriveExclude = []computer.DriveExclude{}
 			}
-			if string(row["computerId"]) != `"`+object.ID+`"` || string(row["kind"]) != `"`+object.Kind+`"` ||
+			if string(row["computerId"]) != `"`+object.ID+`"` || string(row["kind"]) != `"`+object.Kind+`"` || string(row["isolation"]) != `"`+object.Isolation+`"` ||
 				string(row["workingDirectory"]) != `"`+object.WorkingDirectory+`"` || !reflect.DeepEqual(exclude, object.DriveExclude) || repositories ||
-				hasNetworking != (object.Kind == computer.KindUser) || (hasNetworking && !bytes.Equal(networking, object.Networking)) ||
-				(!hasNetworking && string(object.Networking) != "null") {
+				!hasNetworking || !bytes.Equal(networking, object.Networking) {
 				t.Fatalf("row %v disagrees with the public computer %+v", row, object)
 			}
 		}
@@ -175,10 +175,10 @@ func TestEachSessionsMachineTableCarriesItsOwnComputersFacts(t *testing.T) {
 		if err := json.Unmarshal(messages[i], &message); err != nil {
 			t.Fatal(err)
 		}
-		_, hasNetworking := message.Row["networking"]
 		_, repositories := message.Row["repositories"]
-		if message.Change != change || string(message.Row["computerId"]) != `"`+added.ID+`"` || string(message.Row["workingDirectory"]) != `"/srv"` || hasNetworking || repositories {
-			t.Fatalf("message %d = %s; want %s of the cloud computer %s without networking or repositories", i, messages[i], change, added.ID)
+		if message.Change != change || string(message.Row["computerId"]) != `"`+added.ID+`"` || string(message.Row["kind"]) != `"ephemeral"` || string(message.Row["isolation"]) != `"permissive"` ||
+			string(message.Row["workingDirectory"]) != `"/srv"` || string(message.Row["networking"]) != `{"type":"unrestricted"}` || repositories {
+			t.Fatalf("message %d = %s; want %s of the ephemeral computer %s at /srv with unrestricted networking and no repositories", i, messages[i], change, added.ID)
 		}
 	}
 
