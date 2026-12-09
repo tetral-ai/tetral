@@ -1286,7 +1286,20 @@ pub struct ToolExecutionCapability {
         skip_serializing_if = "Option::is_none"
     )]
     pub managed_network: Option<ManagedNetworkCapability>,
+    #[serde(
+        default,
+        deserialize_with = "field::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub isolation: Option<Isolation>,
     pub limits: TransportLimits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Isolation {
+    Sandboxed,
+    ContainerPermissive,
 }
 
 impl ToolExecutionCapability {
@@ -1297,6 +1310,11 @@ impl ToolExecutionCapability {
         rule(
             self.network_modes.contains(&NetworkMode::Managed) == self.managed_network.is_some(),
             "managed_network exactly when the managed network mode is declared",
+        )?;
+        rule(
+            self.isolation != Some(Isolation::ContainerPermissive)
+                || self.network_modes.0 == [NetworkMode::Direct],
+            "container_permissive declares only the direct network mode",
         )?;
         rule(
             !self.tools.is_empty() || local_mcp,

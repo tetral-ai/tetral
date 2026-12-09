@@ -92,7 +92,10 @@ Server:
   names once the connection is `online`, writes `credentials/credentials.json`
   atomically and only then resumes the stream with it; a fetch Engine
   refuses or answers without a valid credential, and a write that fails,
-  keep the current credential. From the first resume attempt with the new
+  keep the current credential. With memory-only credentials
+  (`Config::memory_credentials`, Linux container mode) nothing is written:
+  the new credential replaces the current one in memory and the stream
+  resumes as after a write. From the first resume attempt with the new
   credential until `connected` or the connection's end, neither owner
   starts a request, and a `401 credential_revoked` answer to a request sent
   with a credential being or already replaced is no refusal: the request

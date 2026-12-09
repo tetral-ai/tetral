@@ -67,7 +67,7 @@ func (c *engineChain) connectContainerAs(name, instance, credential, connectionK
 	c.t.Helper()
 	return c.connectWith(name, instance, credential, connectionKey, protocol.ToolExecutionCapability{
 		Tools: []string{"exec_command", "edit", "view_image"}, Controls: []string{"stdin", "cancel"},
-		SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"direct"}, Isolation: protocol.IsolationContainerPermissive,
+		SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"direct"}, Isolation: protocol.Some(protocol.IsolationContainerPermissive),
 	})
 }
 

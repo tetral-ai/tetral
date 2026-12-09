@@ -1,9 +1,3 @@
-//! A local server's process, `<driver> mcp`: spawned without a sandbox in a
-//! new process group, in the working directory it serves, with the App
-//! Server's environment less `TETRAL_HOME`. Its stdin and stdout are the MCP
-//! stdio transport; its stderr is read as it arrives and each chunk is
-//! recorded as its size, never its content.
-
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
@@ -23,10 +17,17 @@ pub(crate) struct Process {
 
 /// Spawns `<driver> mcp` in `cwd`, recording its stderr under `server`.
 pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io::Result<Process> {
-    let mut child = Command::new(driver)
-        .arg("mcp")
-        .current_dir(cwd)
-        .env_remove(state::paths::ROOT_VARIABLE)
+    let mut command = Command::new(driver);
+    command.arg("mcp").current_dir(cwd);
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"TETRAL_") {
+            command.env_remove(name);
+        }
+    }
+    unsafe {
+        command.pre_exec(close_inherited_descriptors);
+    }
+    let mut child = command
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -56,6 +57,38 @@ pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io:
         stdout,
         group,
     })
+}
+
+fn close_inherited_descriptors() -> std::io::Result<()> {
+    const FIRST: libc::c_int = 3;
+    #[cfg(target_os = "linux")]
+    {
+        let marked = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                FIRST as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            )
+        };
+        if marked == 0 {
+            return Ok(());
+        }
+    }
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let last = libc::c_int::try_from(limit.rlim_cur).unwrap_or(libc::c_int::MAX);
+    for descriptor in FIRST..last {
+        unsafe {
+            libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
+    Ok(())
 }
 
 impl Process {

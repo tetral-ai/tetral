@@ -102,8 +102,9 @@ that is no longer the binding's is discarded.
   termination procedure, and
   once each started task's processes are confirmed gone the owner tells the
   Connection owner (`ConnectionPort::tasks_gone`). A host process belongs to
-  the task whose reported namespace holds it
-  (`protocol::ports::TaskOwnership`, `tools`).
+  the task whose reported namespace holds it, or in Linux container mode
+  whose reported process group holds it (`ToolContext::tracking`,
+  `protocol::ports::TaskOwnership`, `tools`).
 - Owners follow the owner rules of `cli/README.md`. An owner reaches the
   Connection owner only through `protocol::ports::ConnectionPort` and hands
   its reports to `protocol::ports::ReportSink`. The tool instruction of a

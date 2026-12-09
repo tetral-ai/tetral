@@ -8,7 +8,7 @@
 
 use protocol::field::{ConstInt, Unique};
 use protocol::tool::{
-    Control, ExecutionTool, NetworkMode, ToolExecutionCapability, TransportLimits,
+    Control, ExecutionTool, Isolation, NetworkMode, ToolExecutionCapability, TransportLimits,
 };
 
 /// What the App Server's startup checks established.
@@ -19,6 +19,7 @@ pub struct StartupChecks {
     pub restricted_child: bool,
     /// `/bin/bash` or `/bin/sh` is executable, which `exec_command` runs.
     pub shell: bool,
+    pub container: bool,
 }
 
 /// The fragment that lists the tools `checks` allow, in the protocol's
@@ -41,8 +42,13 @@ pub fn fragment(checks: StartupChecks) -> ToolExecutionCapability {
         tools: Unique(tools),
         controls: Unique(controls),
         sandbox_policy_versions: Unique(vec![ConstInt]),
-        network_modes: Unique(vec![NetworkMode::Disabled, NetworkMode::Direct]),
+        network_modes: Unique(if checks.container {
+            vec![NetworkMode::Direct]
+        } else {
+            vec![NetworkMode::Disabled, NetworkMode::Direct]
+        }),
         managed_network: None,
+        isolation: checks.container.then_some(Isolation::ContainerPermissive),
         limits: TransportLimits::default(),
     }
 }
@@ -56,6 +62,7 @@ mod tests {
         let fragment = fragment(StartupChecks {
             restricted_child: false,
             shell: true,
+            container: false,
         });
         assert!(fragment.tools.is_empty());
         assert_eq!(fragment.controls, Unique(vec![Control::Cancel]));

@@ -116,6 +116,14 @@ enum ServerCommand {
         app: Option<String>,
         #[arg(long)]
         idle_exit: Option<String>,
+        #[arg(long)]
+        container: bool,
+        #[arg(long)]
+        credentials_from_stdin: bool,
+        #[arg(long)]
+        no_local_api: bool,
+        #[arg(long)]
+        tool_user: Option<String>,
     },
     Status {
         #[arg(long)]
@@ -239,6 +247,23 @@ pub fn run(arguments: Vec<OsString>) -> Result<Value, CommandError> {
                 "--idle-exit takes a positive integer followed by s, m or h",
             ));
         }
+        Command::Server {
+            command:
+                ServerCommand::Run {
+                    container,
+                    credentials_from_stdin,
+                    no_local_api,
+                    tool_user,
+                    ..
+                },
+        } => {
+            container_options(
+                *container,
+                *credentials_from_stdin,
+                *no_local_api,
+                tool_user.as_deref(),
+            )?;
+        }
         _ => {}
     }
     let observer = observe::install(
@@ -290,8 +315,32 @@ fn run_checked(
             diag::run(root, &output.expect("the arguments check took --output"))
         }
         Command::Server { command } => match command {
-            ServerCommand::Run { idle_exit, .. } => {
-                server::run(root, observer, idle_exit.as_deref().and_then(duration))
+            ServerCommand::Run {
+                idle_exit,
+                container,
+                credentials_from_stdin,
+                no_local_api,
+                tool_user,
+                ..
+            } => {
+                let container = container_options(
+                    container,
+                    credentials_from_stdin,
+                    no_local_api,
+                    tool_user.as_deref(),
+                )?
+                .map(|(run_as, local_api)| server::Container {
+                    app: app.to_owned(),
+                    credentials_from_stdin,
+                    local_api,
+                    run_as,
+                });
+                server::run(
+                    root,
+                    observer,
+                    idle_exit.as_deref().and_then(duration),
+                    container,
+                )
             }
             ServerCommand::Status { .. } => server::status(root),
             ServerCommand::Stop { .. } => server::stop(root),
@@ -310,6 +359,35 @@ fn run_checked(
             command: CacheCommand::Clean { .. },
         } => cache::clean(root),
     }
+}
+
+fn container_options(
+    container: bool,
+    credentials_from_stdin: bool,
+    no_local_api: bool,
+    tool_user: Option<&str>,
+) -> Result<Option<(Option<execution::isolation::RunAs>, bool)>, CommandError> {
+    if !container {
+        if credentials_from_stdin || no_local_api || tool_user.is_some() {
+            return Err(invalid_arguments(
+                "--credentials-from-stdin, --no-local-api and --tool-user go only with --container",
+            ));
+        }
+        return Ok(None);
+    }
+    if !cfg!(target_os = "linux") {
+        return Err(invalid_arguments("--container runs only on Linux"));
+    }
+    let run_as = tool_user
+        .map(execution::isolation::RunAs::parse)
+        .transpose()
+        .map_err(invalid_arguments)?;
+    if !credentials_from_stdin && run_as.is_none() {
+        return Err(invalid_arguments(
+            "--container needs --credentials-from-stdin or --tool-user, so that no tool can read the credential",
+        ));
+    }
+    Ok(Some((run_as, !no_local_api)))
 }
 
 /// `computer-use enable`'s `--driver`: present, valid UTF-8 and absolute.

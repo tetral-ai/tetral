@@ -48,50 +48,104 @@ pub struct Leader {
     pub namespace: u64,
 }
 
-/// Ends with SIGKILL the processes of the task whose record names `leader`
-/// and `namespace`, of which `leader` is alive or which still has
-/// processes. On Linux SIGKILL to the leader makes the kernel end its whole
-/// namespace; on macOS the group's members outlive the leader, so the
-/// signal goes to the group.
-pub fn kill_recorded(leader: u32, namespace: u64) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = leader;
-        macos::kill_group(namespace);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tracking {
+    Sandbox,
+    Group { user: u32 },
+}
+
+impl Tracking {
+    pub fn of_record(group_user: Option<u32>) -> Tracking {
+        group_user.map_or(Tracking::Sandbox, |user| Tracking::Group { user })
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = namespace;
-        if let Some(pid) = i32::try_from(leader)
+
+    pub fn record_user(self) -> Option<u32> {
+        match self {
+            Tracking::Sandbox => None,
+            Tracking::Group { user } => Some(user),
+        }
+    }
+
+    pub fn is_group(self) -> bool {
+        cfg!(target_os = "macos") || matches!(self, Tracking::Group { .. })
+    }
+
+    pub fn leader(self, launched: u32) -> Option<Leader> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Tracking::Group { .. } => linux::group_leader(launched),
+            _ => leader(launched),
+        }
+    }
+
+    pub fn empty(self, id: u64) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Tracking::Group { .. } => linux::group_empty(id),
+            _ => namespace_empty(id),
+        }
+    }
+
+    pub fn of(self, process: u32) -> Option<u64> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Tracking::Group { .. } => linux::group(process),
+            _ => namespace(process),
+        }
+    }
+
+    pub fn hold(self, process: u32, id: u64) -> Option<std::fs::File> {
+        match self {
+            Tracking::Sandbox => hold_namespace(process, id),
+            Tracking::Group { .. } => None,
+        }
+    }
+
+    pub fn kill_recorded(self, leader: u32, id: u64) {
+        let (target, group) = if self.is_group() {
+            (id, true)
+        } else {
+            (u64::from(leader), false)
+        };
+        let Some(target) = i32::try_from(target)
             .ok()
             .and_then(rustix::process::Pid::from_raw)
+        else {
+            return;
+        };
+        let signal = rustix::process::Signal::KILL;
+        let _ = if group {
+            rustix::process::kill_process_group(target, signal)
+        } else {
+            rustix::process::kill_process(target, signal)
+        };
+    }
+
+    pub fn not_the_tasks(self, leader: u32, recorded_start: u64, id: u64) -> bool {
+        #[cfg(target_os = "macos")]
         {
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            let _ = self;
+            macos::start_time(leader).is_some_and(|start| start != recorded_start)
+                || macos::group_has_another_user(id)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            match self {
+                Tracking::Sandbox => false,
+                Tracking::Group { user } => {
+                    let own = rustix::process::geteuid().as_raw();
+                    linux::start_time(leader).is_some_and(|start| start != recorded_start)
+                        || linux::group_has_another_user(id, &[user, own])
+                }
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = (self, leader, recorded_start, id);
+            false
         }
     }
 }
-
-/// Whether the processes that a record of this boot names cannot be the
-/// task's, so that its record is confirmed without a signal: on macOS a live
-/// process with the recorded leader's ID and another start time than
-/// `recorded_start`, or a process of another user in the recorded group
-/// (`macos.rs`); never on Linux.
-pub fn not_the_tasks(leader: u32, recorded_start: u64, namespace: u64) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::start_time(leader).is_some_and(|start| start != recorded_start)
-            || macos::group_has_another_user(namespace)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (leader, recorded_start, namespace);
-        false
-    }
-}
-
-/// Whether a recorded task whose leader has ended but whose processes
-/// remain must still be signalled: on macOS, where they outlive it.
-pub const MEMBERS_OUTLIVE_THE_LEADER: bool = cfg!(target_os = "macos");
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod none {

@@ -263,8 +263,9 @@ pub async fn run(
     let Started {
         ownership,
         configuration,
-        socket,
-        listener,
+        local_api,
+        isolation,
+        memory_credentials,
         capabilities,
         tetral,
         root,
@@ -272,7 +273,10 @@ pub async fn run(
         leftovers: (check, leftovers),
         mounting,
     } = started;
-    let socket_directory = socket.parent().unwrap_or(&socket).canonicalize()?;
+    let socket_directory = match &local_api {
+        Some((socket, _)) => socket.parent().unwrap_or(socket).canonicalize()?,
+        None => state::paths::socket_dir(),
+    };
     let state_root =
         state::paths::StateRoot::new(root.as_os_str()).expect("startup took this root's path");
     // Activity waits in the lifecycle task's mailbox until it starts below.
@@ -296,6 +300,7 @@ pub async fn run(
         tetral: tetral.clone(),
         cua_driver: mcp.recorded_driver(),
         drive_server_port: mounting.nfs_port(),
+        tracking: isolation.tracking(),
     };
     let cache_root = canonical_root.clone();
     // The drive syncs' context comes once the Connection owner provides
@@ -321,7 +326,7 @@ pub async fn run(
         },
         Supervisors {
             tetral,
-            isolation: execution::isolation::Isolation::new(),
+            isolation,
             bounds: execution::supervisor::Bounds::default(),
             boot_id: execution::process::boot_id(),
             activity: activity.clone(),
@@ -340,6 +345,7 @@ pub async fn run(
             expires_at: credentials.expires_at,
         },
         state_root: state_root.clone(),
+        memory_credentials,
         ready: ReadyFields {
             cli_version: SemVer::new(fixed.cli_version.as_str())
                 .expect("the package version is a semantic version"),
@@ -394,20 +400,23 @@ pub async fn run(
         mcp,
         cache: content_cache,
     };
-    let router = local_api::router(sources.clone());
     // The lifecycle task holds the listener before any request is served, so
     // a shutdown a handler sends always finds it.
-    let (handed_over, on_handed_over) = oneshot::channel::<()>();
-    let served = tokio::spawn(async move {
-        let _ = on_handed_over.await;
-        let _ = axum::serve(listener, router)
-            .with_graceful_shutdown(async move {
-                let _ = stopped.await;
-            })
-            .await;
+    let socket = local_api.map(|(socket, listener)| {
+        let router = local_api::router(sources.clone());
+        let (handed_over, on_handed_over) = oneshot::channel::<()>();
+        let served = tokio::spawn(async move {
+            let _ = on_handed_over.await;
+            let _ = axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = stopped.await;
+                })
+                .await;
+        });
+        lifecycle.serving(Listener { stop, served });
+        let _ = handed_over.send(());
+        socket
     });
-    lifecycle.serving(Listener { stop, served });
-    let _ = handed_over.send(());
     let triggered = lifecycle.clone();
     tokio::spawn(async move {
         tokio::select! {
@@ -416,13 +425,17 @@ pub async fn run(
         }
         triggered.shutdown();
     });
-    let touching = tokio::spawn(startup::keep_socket_fresh(
-        socket,
-        first_touch,
-        times.socket_touch_interval,
-    ));
+    let touching = socket.map(|socket| {
+        tokio::spawn(startup::keep_socket_fresh(
+            socket,
+            first_touch,
+            times.socket_touch_interval,
+        ))
+    });
     let deadline = finished.await.unwrap_or_else(|_| state::seams::now());
-    touching.abort();
+    if let Some(touching) = touching {
+        touching.abort();
+    }
     let status = local_api::status_snapshot(&sources, ServerState::Stopping);
     Ok(Ended {
         status,
@@ -470,6 +483,7 @@ mod tests {
                 expires_at: bootstrap.expires_at,
             },
             state_root: root.clone(),
+            memory_credentials: false,
             ready: ReadyFields {
                 cli_version: SemVer::new("0.1.0").unwrap(),
                 capabilities: serde_json::from_value(

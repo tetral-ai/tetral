@@ -128,8 +128,6 @@ impl TestDriver {
         seen
     }
 
-    /// What the process `pid` started with: `pid`, `cwd` and whether
-    /// `TETRAL_HOME` was set.
     pub fn started(&self, pid: u32) -> Value {
         self.record(pid)
             .into_iter()
@@ -256,7 +254,8 @@ pub fn online_with(
     let (name, value) = driver.environment();
     let server_run = Tetral::new(["server", "run", "--app", APP])
         .current_dir(directory.path())
-        .env(name, value);
+        .env(name, value)
+        .inherit_descriptor(crate::run::INHERITED_DESCRIPTOR);
     let machine = Machine::start_prepared(
         case,
         directory.path(),

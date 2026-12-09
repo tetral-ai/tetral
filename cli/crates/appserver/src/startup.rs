@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use execution::cleanup::{Check, Leftovers};
+use execution::isolation::{Isolation, RunAs};
+use protocol::bootstrap::Bootstrap;
 use protocol::connection::Capabilities;
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_NOW, UTIME_OMIT};
 
@@ -24,13 +26,36 @@ use crate::capabilities;
 use crate::configuration::{self, Configuration, ConfigurationError};
 use crate::lock::{self, LockError, RootLock};
 
+#[derive(Debug, Clone)]
+pub struct Container {
+    pub memory_credentials: Option<(Bootstrap, String)>,
+    pub local_api: bool,
+    pub run_as: Option<RunAs>,
+}
+
+pub fn protect_memory() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+        #[cfg(feature = "test-seams")]
+        if std::env::var_os(TEST_PTRACER_ANY_VARIABLE).is_some() {
+            rustix::process::set_ptracer(rustix::process::PTracer::Any)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-seams")]
+pub const TEST_PTRACER_ANY_VARIABLE: &str = "TETRAL_TEST_PTRACER_ANY";
+
 /// What a started App Server holds until it exits.
 #[derive(Debug)]
 pub struct Started {
     pub configuration: Configuration,
-    pub socket: PathBuf,
-    pub listener: UnixListener,
+    pub local_api: Option<(PathBuf, UnixListener)>,
     pub ownership: SocketOwnership,
+    pub isolation: Isolation,
+    pub memory_credentials: bool,
     pub capabilities: Capabilities,
     /// The running executable resolved once into its retained version directory.
     /// Capability checks, directory probes and tool launches share this path.
@@ -162,20 +187,69 @@ pub fn lock(root: &StateRoot) -> Result<RootLock, StartError> {
 /// of `execution/` read, only once both are valid, so that a start that
 /// fails on them leaves the root as it was; then `S` and the socket, bound
 /// with mode `0600` before it accepts a connection.
-pub fn serve(root: &StateRoot, lock: RootLock) -> Result<Started, StartError> {
-    let configuration = configuration::read(root)?;
+pub fn serve(
+    root: &StateRoot,
+    lock: RootLock,
+    container: Option<Container>,
+) -> Result<Started, StartError> {
+    let memory = container
+        .as_ref()
+        .and_then(|container| container.memory_credentials.as_ref());
+    let configuration = match memory {
+        Some((bootstrap, app)) => configuration::in_memory(root, bootstrap, app)?,
+        None => configuration::read(root)?,
+    };
+    let memory_credentials = memory.is_some();
     let tetral = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(StartError::Executable)?;
     let canonical_root =
         std::fs::canonicalize(root.path()).map_err(|error| IoFailure::new(root.path(), error))?;
-    let mounting = drive::mount::probe(&canonical_root, configuration.config.drives_enabled);
-    let capabilities = capabilities::assemble(&tetral, &mounting)?;
+    let run_as = container.as_ref().and_then(|container| container.run_as);
+    let isolation = match &container {
+        Some(_) => Isolation::container(run_as),
+        None => Isolation::new(),
+    };
+    let mounting = match run_as {
+        Some(_) => drive::mount::Mounting::Unavailable(
+            "tasks run as another user, whom the mount does not reach".to_owned(),
+        ),
+        None => drive::mount::probe(&canonical_root, configuration.config.drives_enabled),
+    };
+    let capabilities = capabilities::assemble(&tetral, &mounting, container.is_some())?;
     observe::STARTUP.config_loaded(state::seams::now());
     private::check_canonical_root_utf8(&canonical_root)?;
-    execution::store::clear_task_parent(&execution::store::task_parent(&canonical_root));
+    execution::store::clear_task_parent(
+        &execution::store::task_parent(&canonical_root),
+        run_as.is_some(),
+    );
     let leftovers = execution::cleanup::read(&canonical_root)?;
+    let mut ownership = SocketOwnership::new(lock);
+    let local_api = match container {
+        Some(Container {
+            local_api: false, ..
+        }) => None,
+        _ => Some(bind_socket(root, &mut ownership)?),
+    };
+    Ok(Started {
+        ownership,
+        configuration,
+        local_api,
+        isolation,
+        memory_credentials,
+        capabilities,
+        tetral,
+        root: root.path().to_path_buf(),
+        canonical_root,
+        leftovers,
+        mounting,
+    })
+}
 
+fn bind_socket(
+    root: &StateRoot,
+    ownership: &mut SocketOwnership,
+) -> Result<(PathBuf, UnixListener), StartError> {
     private::create_socket_dir()?;
     let socket = paths::socket_path(root)
         .map_err(|error| IoFailure::new(root.path(), error))?
@@ -185,24 +259,12 @@ pub fn serve(root: &StateRoot, lock: RootLock) -> Result<Started, StartError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(IoFailure::new(&socket, error).into()),
     }
-    let mut ownership = SocketOwnership::new(lock);
     let listener = UnixListener::bind(&socket).map_err(|error| IoFailure::new(&socket, error))?;
     ownership.socket = Some(socket.clone());
     state::seams::barrier_blocking("startup.socket_bound");
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
         .map_err(|error| IoFailure::new(&socket, error))?;
-    Ok(Started {
-        ownership,
-        configuration,
-        socket,
-        listener,
-        capabilities,
-        tetral,
-        root: root.path().to_path_buf(),
-        canonical_root,
-        leftovers,
-        mounting,
-    })
+    Ok((socket, listener))
 }
 
 /// How often the socket's modification time is set to the current time, so

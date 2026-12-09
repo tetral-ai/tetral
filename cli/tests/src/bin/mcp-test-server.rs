@@ -70,7 +70,23 @@ struct State {
     calls: u64,
 }
 
+fn inherited_descriptors() -> Value {
+    if !cfg!(target_os = "linux") {
+        return Value::Null;
+    }
+    let listing = PathBuf::from(format!("/proc/{}/fd", std::process::id()));
+    let mut descriptors: Vec<u64> = std::fs::read_dir(&listing)
+        .expect("the descriptor listing")
+        .flatten()
+        .filter(|entry| std::fs::read_link(entry.path()).ok().as_ref() != Some(&listing))
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .collect();
+    descriptors.sort_unstable();
+    json!(descriptors)
+}
+
 fn main() {
+    let descriptors = inherited_descriptors();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments != ["mcp"] && arguments != ["--version"] {
         std::process::exit(2);
@@ -130,7 +146,11 @@ fn main() {
         "started": {
             "pid": pid,
             "cwd": std::env::current_dir().ok(),
-            "tetral_home": std::env::var_os("TETRAL_HOME").is_some(),
+            "tetral_variables": std::env::vars_os()
+                .filter(|(name, _)| name.as_encoded_bytes().starts_with(b"TETRAL_"))
+                .map(|(name, _)| name.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            "descriptors": descriptors,
         }
     }));
     let control =

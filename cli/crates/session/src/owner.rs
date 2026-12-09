@@ -694,6 +694,7 @@ mod tests {
                 tetral: "/tetral".into(),
                 cua_driver: tokio::sync::watch::channel(None).1,
                 drive_server_port: None,
+                tracking: execution::process::Tracking::Sandbox,
             }),
             leftovers: Leftovers::none(),
             drives: crate::drives::no_drives(),

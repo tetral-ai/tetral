@@ -22,6 +22,8 @@ use rustix::fs::{Mode, OFlags};
 use sha2::{Digest, Sha256};
 use state::files::{self, IoFailure};
 
+use crate::isolation::RunAs;
+
 /// The random bytes of a task's name, written as twice as many lowercase
 /// hexadecimal characters.
 const TASK_NAME_BYTES: usize = 16;
@@ -46,6 +48,8 @@ const STDERR_LOG: &str = "stderr.log";
 
 /// The mode of `T`, of a task's directory and of its temporary directory.
 const DIRECTORY_MODE: u32 = 0o700;
+
+const SHARED_PARENT_MODE: u32 = 0o711;
 
 /// The mode of a task's logs.
 const LOG_MODE: Mode = Mode::from_raw_mode(0o600);
@@ -95,6 +99,7 @@ pub enum StorageFailure {
 pub struct TaskFiles {
     directory: PathBuf,
     temporary: PathBuf,
+    run_as: Option<RunAs>,
     pub stdout: Log,
     pub stderr: Log,
 }
@@ -113,7 +118,12 @@ impl TaskFiles {
             stderr: log(STDERR_LOG),
             directory,
             temporary,
+            run_as: None,
         }
+    }
+
+    pub fn handed_to(self, run_as: Option<RunAs>) -> TaskFiles {
+        TaskFiles { run_as, ..self }
     }
 
     pub fn temporary(&self) -> &Path {
@@ -137,8 +147,12 @@ impl TaskFiles {
             .map_err(|error| IoFailure::new(&log.path, error))?;
         }
         let parent = self.temporary.parent().unwrap_or(&self.temporary);
-        ensure_task_parent(parent)?;
+        ensure_task_parent(parent, self.run_as.is_some())?;
         new_directory(&self.temporary)?;
+        if let Some(run_as) = self.run_as {
+            std::os::unix::fs::lchown(&self.temporary, Some(run_as.uid), Some(run_as.gid))
+                .map_err(|error| IoFailure::new(&self.temporary, error))?;
+        }
         Ok(())
     }
 
@@ -164,14 +178,19 @@ impl TaskFiles {
 /// Creates a missing task-temporary parent before a restricted launch can
 /// mask it. Existing paths must pass the same private-directory check as
 /// task admission; never replace an unsafe file, directory or symlink.
-pub fn ensure_task_parent(parent: &Path) -> Result<(), StorageFailure> {
-    match DirBuilder::new().mode(DIRECTORY_MODE).create(parent) {
+pub fn ensure_task_parent(parent: &Path, shared: bool) -> Result<(), StorageFailure> {
+    let created = DirBuilder::new().mode(DIRECTORY_MODE).create(parent);
+    match created {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
             return Err(IoFailure::new(parent, error).into());
         }
+        Ok(()) if shared => {
+            fs::set_permissions(parent, fs::Permissions::from_mode(SHARED_PARENT_MODE))
+                .map_err(|error| IoFailure::new(parent, error))?;
+        }
         _ => {}
     }
-    if !is_private_directory(parent) {
+    if !is_task_parent(parent, shared) {
         return Err(StorageFailure::UnsafeParent(parent.to_path_buf()));
     }
     Ok(())
@@ -268,8 +287,8 @@ impl Log {
 /// group or others; leaves any other `T` untouched. At an App Server's start
 /// its entries are the temporary directories of an earlier process's tasks,
 /// which no task names any more.
-pub fn clear_task_parent(parent: &Path) {
-    if is_private_directory(parent) {
+pub fn clear_task_parent(parent: &Path, shared: bool) {
+    if is_task_parent(parent, shared) {
         remove_entries(parent);
     }
 }
@@ -302,11 +321,15 @@ fn new_directory(path: &Path) -> Result<(), IoFailure> {
         .map_err(|error| IoFailure::new(path, error))
 }
 
-fn is_private_directory(path: &Path) -> bool {
+fn is_task_parent(path: &Path, shared: bool) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| {
         metadata.is_dir()
             && metadata.uid() == rustix::process::geteuid().as_raw()
-            && metadata.mode() & 0o077 == 0
+            && if shared {
+                metadata.mode() & 0o777 == SHARED_PARENT_MODE
+            } else {
+                metadata.mode() & 0o077 == 0
+            }
     })
 }
 

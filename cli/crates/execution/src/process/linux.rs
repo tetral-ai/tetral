@@ -78,6 +78,47 @@ pub fn start_time(process: u32) -> Option<u64> {
         .map(|stat| stat.start_time)
 }
 
+pub fn group_leader(launched: u32) -> Option<Leader> {
+    Some(Leader {
+        pid: launched,
+        start_time: start_time(launched)?,
+        namespace: group(launched)?,
+    })
+}
+
+pub fn group(process: u32) -> Option<u64> {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(process).ok()?)?;
+    let group = rustix::process::getpgid(Some(pid)).ok()?;
+    u64::try_from(group.as_raw_nonzero().get()).ok()
+}
+
+pub fn group_empty(group: u64) -> bool {
+    processes().is_some_and(|mut processes| {
+        !processes
+            .any(|process| stat(process).is_some_and(|stat| !stat.exited && stat.group == group))
+    })
+}
+
+pub fn group_has_another_user(group: u64, users: &[u32]) -> bool {
+    processes().is_some_and(|mut processes| {
+        processes.any(|process| {
+            stat(process).is_some_and(|stat| !stat.exited && stat.group == group)
+                && effective_user(process).is_some_and(|user| !users.contains(&user))
+        })
+    })
+}
+
+fn effective_user(process: u32) -> Option<u32> {
+    let status = std::fs::read_to_string(format!("/proc/{process}/status")).ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
 /// The boot ID of the running system.
 pub fn boot_id() -> super::BootId {
     std::fs::read_to_string(BOOT_ID)
@@ -101,6 +142,7 @@ struct Stat {
     exited: bool,
     /// In clock ticks since the boot.
     start_time: u64,
+    group: u64,
 }
 
 /// The 3rd (state), 20th (threads) and 22nd (start time) fields of the
@@ -114,6 +156,7 @@ fn stat(process: u32) -> Option<Stat> {
     Some(Stat {
         exited: *fields.first()? == "Z" && *fields.get(17)? == "1",
         start_time: fields.get(19)?.parse().ok()?,
+        group: fields.get(2)?.parse().ok()?,
     })
 }
 

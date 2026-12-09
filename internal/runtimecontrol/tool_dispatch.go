@@ -416,7 +416,7 @@ func capabilityGap(connection instance.Connection, payload protocol.ExecuteInstr
 	if err != nil {
 		return "", err
 	}
-	container := tools.Value.Isolation == protocol.IsolationContainerPermissive
+	container := tools.Value.ContainerPermissive()
 	if container && sandboxed {
 		return MessageSandboxNotProvided, nil
 	}

@@ -29,6 +29,7 @@ pub struct ToolContext {
     pub tetral: PathBuf,
     pub cua_driver: tokio::sync::watch::Receiver<Option<PathBuf>>,
     pub drive_server_port: Option<u16>,
+    pub tracking: process::Tracking,
 }
 
 #[derive(Debug, Clone)]
@@ -652,7 +653,13 @@ impl<S: TaskStarter> SessionOwner<S> {
     }
 
     pub(crate) fn task_owner(&self, pid: u32, reply: TaskOwnerReply) {
-        let owner = process::namespace(pid).and_then(|namespace| {
+        let tracking = self
+            .preparation
+            .as_ref()
+            .map_or(process::Tracking::Sandbox, |preparation| {
+                preparation.shared.tools.tracking
+            });
+        let owner = tracking.of(pid).and_then(|namespace| {
             let record = self.record.as_ref()?;
             [record.current.as_ref(), record.unavailable.as_ref()]
                 .into_iter()

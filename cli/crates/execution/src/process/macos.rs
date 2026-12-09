@@ -166,13 +166,6 @@ fn owner(process: libc::pid_t) -> Option<libc::uid_t> {
     (written == size).then(|| unsafe { info.assume_init() }.pbsi_uid)
 }
 
-/// Ends every process of the group `group` with SIGKILL.
-pub fn kill_group(group: u64) {
-    if let Some(group) = pid(group) {
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-    }
-}
-
 fn pid(id: u64) -> Option<Pid> {
     i32::try_from(id).ok().and_then(Pid::from_raw)
 }

@@ -2107,7 +2107,7 @@ type ToolExecutionCapability struct {
 	SandboxPolicyVersions []int64
 	NetworkModes          []string                           // disabled, direct, managed
 	ManagedNetwork        Optional[ManagedNetworkCapability] // set exactly when NetworkModes holds managed
-	Isolation             string
+	Isolation             Optional[string]
 	Limits                TransportLimits
 }
 
@@ -2115,6 +2115,10 @@ const (
 	IsolationSandboxed           = "sandboxed"
 	IsolationContainerPermissive = "container_permissive"
 )
+
+func (c ToolExecutionCapability) ContainerPermissive() bool {
+	return c.Isolation.Set && c.Isolation.Value == IsolationContainerPermissive
+}
 
 func toolExecutionCapability(d *decoder, ptr string, v *value) ToolExecutionCapability {
 	o := d.object(ptr, v)
@@ -2130,11 +2134,8 @@ func toolExecutionCapability(d *decoder, ptr string, v *value) ToolExecutionCapa
 	} else {
 		o.absent("managed_network")
 	}
-	c.Isolation = IsolationSandboxed
-	if isolation := optional(o, "isolation", enum(IsolationSandboxed, IsolationContainerPermissive)); isolation.Set {
-		c.Isolation = isolation.Value
-	}
-	if c.Isolation == IsolationContainerPermissive && !d.failed() && !slices.Equal(c.NetworkModes, []string{"direct"}) {
+	c.Isolation = optional(o, "isolation", enum(IsolationSandboxed, IsolationContainerPermissive))
+	if c.ContainerPermissive() && !d.failed() && !slices.Equal(c.NetworkModes, []string{"direct"}) {
 		d.fail(ptr+"/network_modes", "a container_permissive CLI lists only the direct network mode")
 	}
 	c.Limits = required(o, "limits", transportLimitsTable)
@@ -2159,9 +2160,7 @@ func (c ToolExecutionCapability) encode(e *encoder) {
 	e.key("network_modes")
 	e.strings(c.NetworkModes)
 	optionalMember(e, "managed_network", c.ManagedNetwork, writeValue)
-	if c.Isolation == IsolationContainerPermissive {
-		e.stringMember("isolation", c.Isolation)
-	}
+	optionalMember(e, "isolation", c.Isolation, writeString)
 	e.valueMember("limits", c.Limits)
 	e.endObject()
 }

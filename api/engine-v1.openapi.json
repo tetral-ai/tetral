@@ -21049,9 +21049,10 @@
           },
           "isolation": {
             "enum": [
+              "sandboxed",
               "container_permissive"
             ],
-            "description": "Present when the CLI runs in container mode; absent means sandboxed."
+            "description": "How the CLI confines commands: `container_permissive` when it runs in container mode and confines none; absent means `sandboxed`."
           },
           "limits": {
             "$ref": "#/components/schemas/InstanceTransportLimits"

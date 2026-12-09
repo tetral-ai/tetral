@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use codex_protocol::models::{ManagedFileSystemPermissions, PermissionProfile};
 use codex_protocol::permissions::FileSystemPath;
-use protocol::tool::{ProtocolError, RejectionCode};
+use protocol::tool::{FilesystemAccess, ProtocolError, RejectionCode};
 use serde_json::Value;
 
 pub use translate::{DriveMount, SessionDrives, TranslationInputs, translate};
@@ -19,6 +19,7 @@ pub struct TaskPermissions {
     drives_directory: Option<PathBuf>,
     unix_sockets: UnixSockets,
     drive_server_port: Option<u16>,
+    open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,12 @@ impl TaskPermissions {
         inputs: &TranslationInputs,
     ) -> Result<TaskPermissions, PolicyRejection> {
         let policy = validate(policy)?;
+        let open = policy.network == Network::Direct
+            && policy.rules.get("/") == Some(&FilesystemAccess::ReadWrite)
+            && policy
+                .rules
+                .values()
+                .all(|access| *access == FilesystemAccess::ReadWrite);
         Ok(TaskPermissions {
             profile: translate(&policy, inputs)?,
             drives_directory: inputs
@@ -48,7 +55,12 @@ impl TaskPermissions {
                 own: inputs.task_temporary_directory.clone(),
             },
             drive_server_port: inputs.drive_server_port,
+            open,
         })
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     pub fn profile(&self) -> &PermissionProfile {
@@ -88,6 +100,7 @@ impl TaskPermissions {
             drives_directory: self.drives_directory.clone(),
             unix_sockets: self.unix_sockets.clone(),
             drive_server_port: self.drive_server_port,
+            open: self.open,
         }
     }
 }
