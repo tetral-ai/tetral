@@ -122,9 +122,7 @@ func ThreadModelRequestsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 	return requests, rows.Err()
 }
 
-func LatestEndedModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, completedOnly bool) (ModelRequestRow, bool, error) {
-	request, err := scanModelRequestRow(tx.QueryRow(ctx,
-		`SELECT `+modelRequestColumnsSQL+` FROM session_model_requests r
+const latestEndedModelRequestSQL = ` FROM session_model_requests r
 		  WHERE r.workspace_id = $1 AND r.session_id = $2 AND r.session_thread_id = $3
 		    AND r.request_kind IN ('agent_provider_request', 'approval_reviewer')
 		    AND r.state <> 'open' AND (NOT $4 OR r.state = 'completed')
@@ -133,12 +131,29 @@ func LatestEndedModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *age
 		         WHERE m.workspace_id = r.workspace_id AND m.session_id = r.session_id
 		           AND m.session_thread_id = r.session_thread_id AND m.kind = 'compaction'), 0)
 		  ORDER BY r.start_sequence DESC
-		  LIMIT 1`,
+		  LIMIT 1`
+
+func LatestEndedModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, completedOnly bool) (ModelRequestRow, bool, error) {
+	request, err := scanModelRequestRow(tx.QueryRow(ctx, `SELECT `+modelRequestColumnsSQL+latestEndedModelRequestSQL,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), completedOnly))
 	if dbconnect.IsNoRows(err) {
 		return ModelRequestRow{}, false, nil
 	}
 	return request, err == nil, err
+}
+
+func CurrentContextTokensTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (*int64, error) {
+	var tokens int64
+	err := tx.QueryRow(ctx,
+		`SELECT r.input_uncached_tokens + COALESCE(r.input_cache_read_tokens, 0) + COALESCE(r.input_cache_write_tokens, 0) + r.output_total_tokens`+latestEndedModelRequestSQL,
+		workspaceID, sessionID, threadID, true).Scan(&tokens)
+	if dbconnect.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tokens, nil
 }
 
 type ModelRequestStart struct {

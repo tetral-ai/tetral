@@ -103,6 +103,7 @@ type Thread struct {
 	ArchivedAt      *time.Time
 	UpdatedAt       time.Time
 	Usage           Usage
+	ContextTokens   *int64
 }
 
 type NotFoundError struct {

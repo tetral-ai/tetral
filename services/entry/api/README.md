@@ -330,6 +330,17 @@ Public thread APIs operate on threads with `visibility = public`; internal
 approval-reviewer threads are never returned. Thread status is one of `running`,
 `idle`, `rescheduling`, `terminated`.
 
+A thread's `current_context_tokens`, alike in its list item, its detail and
+its archive answer, is read from `session_model_requests` when the thread is
+read (`runtimecontrol.CurrentContextTokensTx`): the uncached input, cache read,
+cache write and output tokens of the thread's most recent `completed` model
+request, an ordinary request or an approval review, whose context reaches its
+latest compaction: the request a Runtime that loads the thread receives as its
+latest completed one (`runtimecontrol.LatestEndedModelRequestTx`). It is
+`null` before such a request and after a compaction until the next one
+completes; a tool result, and a request that fails or is interrupted, leave it
+as it was.
+
 | Archive target | Result |
 | --- | --- |
 | a thread that is not `idle` (`running` or `rescheduling`) | `409 invalid_request_error` `session thread must be idle to be archived` |

@@ -16998,7 +16998,8 @@
           "updated_at",
           "archived_at",
           "usage",
-          "stats"
+          "stats",
+          "current_context_tokens"
         ],
         "properties": {
           "type": {
@@ -17072,6 +17073,18 @@
           },
           "stats": {
             "type": "null"
+          },
+          "current_context_tokens": {
+            "description": "The measured total token use (uncached input, cache read, cache creation and output tokens, each once) of the thread's most recent completed model request since its latest compaction. Null before the first such request and after a compaction until the next one completes; a failed or interrupted request leaves it as it was.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
