@@ -830,14 +830,20 @@ old access.
   entry order while they fit, then adds each entry's paths in UTF-8 byte order,
   entry after entry in entry order, until the next path would not fit.
   `paths_total` always counts every abandoned change of its drive.
-- **Carrying entries over.** Until Engine acknowledges that report, the CLI
-  keeps its `lost_changes` entries in the state root outside every Session's
-  directory, where they survive an App Server restart and the deletion of the
-  Session's data. When the connection ends before that acknowledgement, the CLI
-  lists the kept entries in `lost_changes` of the ready of its next connection,
-  in the order it kept them, fitted into the 64 KiB limit by the same rule; an
-  entry that does not fit is dropped. It drops the kept entries once Engine
-  acknowledges that ready. No other report lists them again.
+- **Carrying entries over.** Before it drops an abandoned change, the CLI
+  records the abandonment with its entry in the Session's sync state, and then
+  keeps the entry in the state root outside every Session's directory until
+  Engine acknowledges that report. A kept entry survives an App Server restart
+  and the deletion of the Session's data only when the CLI could write it to
+  its state root. An entry whose write failed survives a restart in the
+  Session's sync state, and once that data is deleted it lasts only as long as
+  the CLI process. When the connection ends before that acknowledgement, or
+  the App Server starts again, the CLI lists the kept entries in
+  `lost_changes` of the ready of its next connection, an entry that both
+  places hold once, in the order it kept them, fitted into the 64 KiB limit by
+  the same rule; an entry that does not fit is dropped. It drops the kept
+  entries once Engine acknowledges that ready. No other report lists them
+  again.
 - **Engine.** `computer-hub` records at most one `drive_changes_lost_error` per
   (`request_message_id`, `drive_id`), in the transaction that stores the close
   or `session.drives` report or the ready that carries the entry, with the

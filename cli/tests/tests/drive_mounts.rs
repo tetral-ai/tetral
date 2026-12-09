@@ -117,7 +117,7 @@ fn a_sync_state_of_another_version_is_reported_once_and_other_sessions_mount() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "a Session whose sync-state.db holds user_version 3, prepared twice, and another Session, on an App Server whose fusermount3 writes a line to stdout and to stderr at every run; then a shutdown",
+        "a Session whose sync-state.db holds user_version 4, prepared twice, and another Session, on an App Server whose fusermount3 writes a line to stdout and to stderr at every run; then a shutdown",
     );
     let engine = one_credential_engine();
     let directory = tempfile::tempdir().unwrap();
@@ -149,7 +149,7 @@ fn a_sync_state_of_another_version_is_reported_once_and_other_sessions_mount() {
         ready[0]["body"]["capabilities"]["drives"],
         json!({"mount": true})
     );
-    let session = machine.root.join("sessions/sess_v3");
+    let session = machine.root.join("sessions/sess_v4");
     state::files::create_private_dirs(&session).unwrap();
     let database = session.join("sync-state.db");
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -160,16 +160,16 @@ fn a_sync_state_of_another_version_is_reported_once_and_other_sessions_mount() {
             .await;
     });
     let mut bytes = std::fs::read(&database).unwrap();
-    bytes[60..64].copy_from_slice(&3u32.to_be_bytes());
+    bytes[60..64].copy_from_slice(&4u32.to_be_bytes());
     std::fs::write(&database, &bytes).unwrap();
     let cwd = directory.path().join("work");
     std::fs::create_dir(&cwd).unwrap();
 
     let first = prepare(
         &engine,
-        &payload("sess_v3", "bind_a", &cwd, &["drive_a", "drive_b"]),
+        &payload("sess_v4", "bind_a", &cwd, &["drive_a", "drive_b"]),
     );
-    let refused = "sync state: version 3 is not supported".to_owned();
+    let refused = "sync state: version 4 is not supported".to_owned();
     assert_eq!(
         mount_failures(&engine, &first),
         [
@@ -183,7 +183,7 @@ fn a_sync_state_of_another_version_is_reported_once_and_other_sessions_mount() {
     new_connection(&engine, &machine);
     let second = prepare(
         &engine,
-        &payload("sess_v3", "bind_b", &cwd, &["drive_a", "drive_b"]),
+        &payload("sess_v4", "bind_b", &cwd, &["drive_a", "drive_b"]),
     );
     assert!(mount_failures(&engine, &second).is_empty());
     assert_eq!(

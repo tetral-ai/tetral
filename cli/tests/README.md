@@ -374,7 +374,13 @@ the isolated harness tests without starting the CLI.
   never accepted is listed by each next connection's ready until one is
   acknowledged, and a close sent then is answered without it; a close whose
   connection ends in its final upload leaves the change to the close sent on
-  the next connection.
+  the next connection; a kill once a removal's abandonment of 100 new files
+  and a deletion is recorded, and before they are dropped, gives the first
+  ready of the App Server started again the whole loss, 100 paths of 101,
+  which a ready left unacknowledged lists again; the Session prepared again
+  then sends no upload or commit of that drive, shows its files as the drive
+  holds them and commits its other drive's change, and once acknowledged no
+  ready lists the loss, after a kill neither.
 - `tests/drive_mount_points.rs`: after a kill of the App Server the next
   start mounts over a stale mount and over a mount point that holds a file,
   and reports a mount point replaced by a file as a mount failure in its

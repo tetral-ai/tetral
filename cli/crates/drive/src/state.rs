@@ -1,15 +1,3 @@
-//! A Session's sync state, `sessions/<session_id>/sync-state.db`: SQLite
-//! through `sqlx`, WAL journaling and `synchronous=FULL`, its schema version
-//! in `user_version`. The drive sync is its only reader and writer. Every
-//! write is one [`Write`] committed in one SQLite transaction, so a process
-//! killed at any instant leaves the state from before or after it; the
-//! in-memory copy that the mounts are answered from changes only after the
-//! commit.
-//!
-//! A database that SQLite cannot open or read, or whose `user_version` is
-//! unsupported, is left untouched and gives [`OpenError`]. Version 1 is
-//! migrated transactionally to version 2 when opened.
-
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -20,7 +8,7 @@ use sqlx::{Connection, Row, SqliteConnection};
 use protocol::field::Sha256;
 
 /// The schema version this CLI reads and writes.
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 
 /// The database's name under the Session's directory.
 pub const FILE_NAME: &str = "sync-state.db";
@@ -95,8 +83,20 @@ CREATE TABLE failure_notices (
     task_id TEXT,
     rejection TEXT NOT NULL
 );
-PRAGMA user_version = 2;
+CREATE TABLE abandoned_changes (
+    request_message_id TEXT NOT NULL,
+    drive_id TEXT NOT NULL,
+    entry TEXT NOT NULL,
+    covers INTEGER NOT NULL,
+    report INTEGER NOT NULL,
+    PRIMARY KEY (request_message_id, drive_id)
+);
+PRAGMA user_version = 3;
 ";
+
+const FAILURE_NOTICES: &str = "CREATE TABLE failure_notices (id INTEGER NOT NULL PRIMARY KEY, task_id TEXT, rejection TEXT NOT NULL);";
+
+const ABANDONED_CHANGES: &str = "CREATE TABLE abandoned_changes (request_message_id TEXT NOT NULL, drive_id TEXT NOT NULL, entry TEXT NOT NULL, covers INTEGER NOT NULL, report INTEGER NOT NULL, PRIMARY KEY (request_message_id, drive_id));";
 
 /// Why a sync state could not be opened; the mount checks fail each of the
 /// Session's drives with its text.
@@ -140,7 +140,7 @@ pub async fn content_references(path: &Path) -> Result<HashSet<Sha256>, OpenErro
             .fetch_one(&mut connection)
             .await
             .map_err(|error| OpenError::Unreadable(message(&error)))?;
-        if version != 1 && version != VERSION {
+        if !(1..=VERSION).contains(&version) {
             return Err(OpenError::Version(version));
         }
         let hashes: Vec<Option<String>> = sqlx::query_scalar(
@@ -255,6 +255,13 @@ pub struct FailureNotice {
     pub rejection: protocol::tool::DriveRejection,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbandonedChange {
+    pub entry: protocol::connection::LostChange,
+    pub covers: bool,
+    pub report: bool,
+}
+
 /// Every table, in memory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tables {
@@ -266,6 +273,7 @@ pub struct Tables {
     pub mount_errors: BTreeMap<String, String>,
     pub listing: BTreeMap<Key, ListingRow>,
     pub failure_notices: BTreeMap<i64, FailureNotice>,
+    pub abandoned_changes: BTreeMap<Key, AbandonedChange>,
 }
 
 /// What one transaction writes, applied in the order of its fields: each
@@ -304,6 +312,8 @@ pub struct Write {
     pub listing: Vec<ListingRow>,
     pub notices_removed: Vec<i64>,
     pub notices: Vec<FailureNotice>,
+    pub abandoned_removed: Vec<Key>,
+    pub abandoned: Vec<AbandonedChange>,
 }
 
 /// An open sync state and its in-memory copy.
@@ -326,7 +336,7 @@ impl SyncState {
             .fetch_one(&mut connection)
             .await
             .map_err(|error| OpenError::Unreadable(message(&error)))?;
-        if version != 1 && version != VERSION {
+        if !(1..=VERSION).contains(&version) {
             let _ = connection.close().await;
             return Err(OpenError::Version(version));
         }
@@ -340,10 +350,18 @@ impl SyncState {
             .await
             .map_err(unreadable)?;
         let tables = load(&mut connection, version).await.map_err(unreadable)?;
-        if version == 1 {
+        if version < VERSION {
+            let mut migration = String::new();
+            if version < 2 {
+                migration.push_str(FAILURE_NOTICES);
+            }
+            migration.push_str(ABANDONED_CHANGES);
+            migration.push_str("PRAGMA user_version = 3;");
             let mut transaction = connection.begin().await.map_err(unreadable)?;
-            sqlx::raw_sql("CREATE TABLE failure_notices (id INTEGER NOT NULL PRIMARY KEY, task_id TEXT, rejection TEXT NOT NULL); PRAGMA user_version = 2;")
-                .execute(&mut *transaction).await.map_err(unreadable)?;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(migration))
+                .execute(&mut *transaction)
+                .await
+                .map_err(unreadable)?;
             transaction.commit().await.map_err(unreadable)?;
         }
         Ok(SyncState { connection, tables })
@@ -548,6 +566,30 @@ impl SyncState {
             .execute(&mut *transaction)
             .await?;
         }
+        for (request_message_id, drive) in &write.abandoned_removed {
+            sqlx::query(
+                "DELETE FROM abandoned_changes WHERE request_message_id = ? AND drive_id = ?",
+            )
+            .bind(request_message_id)
+            .bind(drive)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        for abandoned in &write.abandoned {
+            let entry = serde_json::to_string(&abandoned.entry)
+                .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+            sqlx::query(
+                "INSERT OR REPLACE INTO abandoned_changes (request_message_id, drive_id, entry, \
+                 covers, report) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(abandoned.entry.request_message_id.as_str())
+            .bind(abandoned.entry.drive_id.as_str())
+            .bind(entry)
+            .bind(abandoned.covers)
+            .bind(abandoned.report)
+            .execute(&mut *transaction)
+            .await?;
+        }
         transaction.commit().await?;
         self.tables.apply(write);
         Ok(())
@@ -565,6 +607,12 @@ impl Tables {
         }
         for notice in write.notices {
             self.failure_notices.insert(notice.id, notice);
+        }
+        for key in write.abandoned_removed {
+            self.abandoned_changes.remove(&key);
+        }
+        for abandoned in write.abandoned {
+            self.abandoned_changes.insert(abandoned.key(), abandoned);
         }
         for key in write.files_removed {
             self.files.remove(&key);
@@ -627,6 +675,16 @@ pub(crate) fn diff(before: &Tables, after: &Tables) -> Write {
     for (id, notice) in &after.failure_notices {
         if before.failure_notices.get(id) != Some(notice) {
             write.notices.push(notice.clone());
+        }
+    }
+    for key in before.abandoned_changes.keys() {
+        if !after.abandoned_changes.contains_key(key) {
+            write.abandoned_removed.push(key.clone());
+        }
+    }
+    for (key, abandoned) in &after.abandoned_changes {
+        if before.abandoned_changes.get(key) != Some(abandoned) {
+            write.abandoned.push(abandoned.clone());
         }
     }
     for key in before.files.keys() {
@@ -789,7 +847,93 @@ async fn load(connection: &mut SqliteConnection, version: i64) -> Result<Tables,
             tables.failure_notices.insert(notice.id, notice);
         }
     }
+    if version >= 3 {
+        for abandoned in abandoned_rows(connection).await? {
+            tables.abandoned_changes.insert(abandoned.key(), abandoned);
+        }
+    }
     Ok(tables)
+}
+
+async fn abandoned_rows(
+    connection: &mut SqliteConnection,
+) -> Result<Vec<AbandonedChange>, sqlx::Error> {
+    sqlx::query("SELECT * FROM abandoned_changes")
+        .fetch_all(&mut *connection)
+        .await?
+        .iter()
+        .map(|row| {
+            let entry: String = row.try_get("entry")?;
+            Ok(AbandonedChange {
+                entry: serde_json::from_str(&entry)
+                    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
+                covers: row.try_get("covers")?,
+                report: row.try_get("report")?,
+            })
+        })
+        .collect()
+}
+
+impl AbandonedChange {
+    pub fn key(&self) -> Key {
+        (
+            self.entry.request_message_id.as_str().to_owned(),
+            self.entry.drive_id.as_str().to_owned(),
+        )
+    }
+}
+
+pub async fn unreported_losses(
+    path: &Path,
+) -> Result<Vec<protocol::connection::LostChange>, OpenError> {
+    let unreadable = |error: sqlx::Error| OpenError::Unreadable(message(&error));
+    let options = SqliteConnectOptions::new().filename(path).read_only(true);
+    let mut connection = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(unreadable)?;
+    let result = async {
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&mut connection)
+            .await
+            .map_err(unreadable)?;
+        if version != VERSION {
+            return Ok(Vec::new());
+        }
+        Ok(abandoned_rows(&mut connection)
+            .await
+            .map_err(unreadable)?
+            .into_iter()
+            .filter(|abandoned| abandoned.report)
+            .map(|abandoned| abandoned.entry)
+            .collect())
+    }
+    .await;
+    let _ = connection.close().await;
+    result
+}
+
+pub async fn losses_reported(path: &Path) -> Result<(), OpenError> {
+    let unreadable = |error: sqlx::Error| OpenError::Unreadable(message(&error));
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(false);
+    let mut connection = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(unreadable)?;
+    let result = async {
+        let mut transaction = connection.begin().await.map_err(unreadable)?;
+        sqlx::raw_sql(
+            "UPDATE abandoned_changes SET report = 0; \
+             DELETE FROM abandoned_changes WHERE covers = 0;",
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(unreadable)?;
+        transaction.commit().await.map_err(unreadable)
+    }
+    .await;
+    let _ = connection.close().await;
+    result
 }
 
 fn file_row(row: &SqliteRow) -> Result<FileRow, sqlx::Error> {

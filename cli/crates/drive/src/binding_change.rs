@@ -156,6 +156,23 @@ impl Owner {
             inflight_removed_drives: vec![drive.to_owned()],
             mount_errors_removed: vec![drive.to_owned()],
             listing_removed_drives: vec![drive.to_owned()],
+            abandoned_removed: tables
+                .abandoned_changes
+                .iter()
+                .filter(|(_, mark)| {
+                    mark.covers && !mark.report && mark.entry.drive_id.as_str() == drive
+                })
+                .map(|(key, _)| key.clone())
+                .collect(),
+            abandoned: tables
+                .abandoned_changes
+                .values()
+                .filter(|mark| mark.covers && mark.report && mark.entry.drive_id.as_str() == drive)
+                .map(|mark| crate::state::AbandonedChange {
+                    covers: false,
+                    ..mark.clone()
+                })
+                .collect(),
             ..Write::default()
         };
         if self.write(write).await.is_err() {

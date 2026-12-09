@@ -794,7 +794,7 @@ mod tests {
             _: Vec<protocol::connection::LostChange>,
             kept: protocol::ports::KeptReply,
         ) {
-            kept();
+            kept(true);
         }
         fn owner_idle(&self, _: &SafeId, received: u64) {
             self.idle.lock().unwrap().push(received);

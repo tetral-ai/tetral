@@ -963,7 +963,7 @@ impl protocol::ports::ConnectionPort for Kept {
         _: Vec<protocol::connection::LostChange>,
         kept: protocol::ports::KeptReply,
     ) {
-        kept();
+        kept(true);
     }
     fn owner_idle(&self, _: &SafeId, _: u64) {}
 }

@@ -293,7 +293,7 @@ pub trait ConnectionPort: Send + Sync {
     fn owner_idle(&self, session_id: &SafeId, received: u64);
 }
 
-pub type KeptReply = Box<dyn FnOnce() + Send>;
+pub type KeptReply = Box<dyn FnOnce(bool) + Send>;
 
 #[cfg(test)]
 mod tests {

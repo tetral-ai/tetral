@@ -314,6 +314,7 @@ async fn own(
     mut reports: mpsc::UnboundedReceiver<OutboxEvent>,
     status: tokio::sync::watch::Sender<ConnectionStatus>,
 ) {
+    owner.adopt_unreported_losses().await;
     owner.start();
     status.send_replace(owner.status());
     loop {
@@ -709,8 +710,8 @@ impl Owner {
             PortMessage::TaskEnded => self.task_pressure.ended(state::seams::now()),
             PortMessage::TaskRefused => self.task_pressure.refused(state::seams::now()),
             PortMessage::KeepLostChanges(entries, kept) => {
-                self.lost_changes.keep(entries);
-                (kept.0)();
+                let saved = self.lost_changes.keep(entries);
+                (kept.0)(saved);
             }
         }
     }
@@ -1284,6 +1285,31 @@ impl Owner {
         }
     }
 
+    async fn adopt_unreported_losses(&mut self) {
+        let losses = crate::lost_changes::unreported_losses(&self.state_root).await;
+        if losses.is_empty() {
+            return;
+        }
+        let entries = losses
+            .iter()
+            .flat_map(|(_, entries)| entries.iter().cloned())
+            .collect();
+        if self.lost_changes.keep(entries) {
+            for (path, _) in &losses {
+                let _ = drive::state::losses_reported(path).await;
+            }
+        }
+    }
+
+    fn losses_acknowledged(&self, acked: &[LostChange]) {
+        if acked.is_empty() {
+            return;
+        }
+        for sync in self.drive_syncs.values() {
+            sync.losses_acknowledged(acked.to_vec());
+        }
+    }
+
     fn drive_syncs_changed(&mut self, change: DriveSyncs) {
         match change {
             DriveSyncs::Added(session, sync) => {
@@ -1344,7 +1370,8 @@ impl Owner {
                     Stream::Waiting { .. } | Stream::Resuming(_) => None,
                 };
                 held.ledger.final_acked(&instruction, current);
-                self.lost_changes.report_acked(&instruction);
+                let acked = self.lost_changes.report_acked(&instruction);
+                self.losses_acknowledged(&acked);
                 state::seams::count("connection.final_acked");
                 Phase::Held(held)
             }
@@ -1487,6 +1514,7 @@ impl Owner {
                 self.last_error = None;
                 let staged = registration.staging.open();
                 self.lost_changes.ready_acked(&registration.lost_changes);
+                self.losses_acknowledged(&registration.lost_changes);
                 held_ref.registration = None;
                 self.mcp
                     .connection_online(held_ref.id.clone(), Arc::new(self.outbox.clone()));
@@ -2966,7 +2994,7 @@ mod tests {
         let (sent, kept) = std::sync::mpsc::channel();
         owner.port_message(PortMessage::KeepLostChanges(
             entries,
-            crate::sessions::Kept(Box::new(move || sent.send(()).unwrap())),
+            crate::sessions::Kept(Box::new(move |_| sent.send(()).unwrap())),
         ));
         kept.try_recv().expect("kept is answered");
     }
@@ -3145,7 +3173,7 @@ mod tests {
                     protocol::ports::ConnectionPort::keep_lost_changes(
                         &port,
                         vec![lost(&format!("close_{session}"), "drive_a")],
-                        Box::new(|| {}),
+                        Box::new(|_| {}),
                     );
                 })
             })

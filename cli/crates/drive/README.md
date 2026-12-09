@@ -34,8 +34,32 @@ Drives on this machine belong here, with two owners:
 - A drive sync is the only reader and writer of its Session's
   `sync-state.db`; it changes its in-memory copy only after the write that
   records the change has committed. A database SQLite cannot read, or of
-  an unsupported `user_version`, is left untouched. Version 1 migrates
-  transactionally to version 2, adding durable failure notices.
+  an unsupported `user_version`, is left untouched. Versions 1 and 2
+  migrate transactionally to version 3, adding durable failure notices
+  (version 2) and abandonment marks (version 3). The one other writer is the
+  Connection owner at the App Server's start, before any drive sync exists:
+  it reads every Session's marks that still hold the duty to report
+  (`state::unreported_losses`) and, once `lost-changes.json` holds their
+  entries, clears that duty in each of those databases
+  (`state::losses_reported`).
+- An abandonment is recorded before anything of it is dropped. A final
+  upload in abandon mode first writes one mark per drive of its entries to
+  `abandoned_changes`, in one transaction: the whole `lost_changes` entry
+  (the instruction's `message_id`, the drive, at most 100 sampled paths and
+  the count of all, held WRITEs included), `covers`, the duty to drop the
+  drive's pending changes and stored commit, and `report`, the duty to
+  report the entry. Only then are the entries handed to the Connection
+  owner, and once it answers, one transaction drops the covered drives'
+  pending changes and stored commits, restores their paths, clears `covers`
+  and, when the Connection owner saved the entries, deletes the marks. A
+  drive sync that opens drops, before it resumes any upload or commit,
+  everything a mark with `covers` names, so a process that ends between the
+  two transactions never sends an abandoned change. A mark whose entry could
+  not be saved keeps `report` until the Connection owner tells the drive
+  sync (`DriveSync::losses_acknowledged`) that a report or ready carrying
+  the entry was acknowledged; the removal of a drive's rows clears its
+  marks' `covers`. A late close of a Session with no open drive sync leaves
+  a covered drive's pending changes out of its entries.
 - A drive sync is the only writer of its Session's content files
   (`sessions/<session_id>/content/`), and of the bytes of the Mac's own
   AppleDouble files, which are no content (`sessions/<session_id>/metadata/`).
@@ -211,9 +235,13 @@ Drives on this machine belong here, with two owners:
   accepts `cache::Limits` for transfer capacities, the free-space floor,
   the capacity, the eviction interval, the time a read keeps its blob and
   the expiry; ordinary construction retains the public defaults.
-- `state.rs`: a Session's `sync-state.db` (`SyncState`): its creation, the
-  `user_version` check (`OpenError`), the seven tables, their in-memory copy
-  (`Tables`) and the writes (`Write`), each one SQLite transaction.
+- `state.rs`: a Session's `sync-state.db` (`SyncState`), SQLite through
+  `sqlx` with WAL journaling and `synchronous=FULL`: its creation, the
+  `user_version` check (`OpenError`), the eight tables, their in-memory copy
+  (`Tables`) and the writes (`Write`), each one SQLite transaction, so that a
+  process killed at any instant leaves the state from before or after it;
+  and the reading and clearing of the duty to report of the marks of a
+  database no drive sync has open (`unreported_losses`, `losses_reported`).
 - `transfer.rs`: `DriveTransfer`, its requests (`Request`, `ListFiles`,
   `ListChanges`, `Upload`, `Commit`, `Download`), `ContentSink`, `Ended`,
   the ways a request ends that callers act on (the client retries

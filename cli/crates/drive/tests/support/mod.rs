@@ -979,7 +979,7 @@ impl protocol::ports::ConnectionPort for Keeper {
         self.0.lock().unwrap().extend(entries);
         match self.1.lock().unwrap().as_mut() {
             Some(held) => held.push(kept),
-            None => kept(),
+            None => kept(true),
         }
     }
     fn owner_idle(&self, _: &SafeId, _: u64) {}
