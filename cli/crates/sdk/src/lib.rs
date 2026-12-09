@@ -146,9 +146,6 @@ impl Client {
         Ok(())
     }
 
-    /// `POST /v1/cache/clean`: deletes every blob of the content cache. It
-    /// returns on the `200`, after the deletion, so the call has no deadline
-    /// of its own.
     pub async fn cache_clean(&self) -> Result<CacheCleaned, Error> {
         self.call(Method::POST, "/v1/cache/clean", StatusCode::OK)
             .await

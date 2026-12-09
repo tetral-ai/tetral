@@ -1,5 +1,3 @@
-//! The cache's bound on its blobs' bytes, its protection of recent reads,
-//! its expiry and its cleaning, through real files and the owner's clock.
 mod support;
 use drive::cache::{EXPIRES_UNREAD, EXPIRY_INTERVAL, KEPT_AFTER_READ, LISTING_SPACING, Limits};
 use protocol::field::Sha256;
@@ -21,7 +19,6 @@ fn limits() -> Limits {
     }
 }
 
-/// A seeded generator, so that a failing sequence can be run again.
 struct Sequence(u64);
 
 impl Sequence {
@@ -33,7 +30,6 @@ impl Sequence {
     }
 }
 
-/// Each blob's name and size; a blob deleted while it is read is left out.
 fn blobs(root: &Path) -> HashMap<String, u64> {
     fs::read_dir(root.join("cache/blobs"))
         .unwrap()
@@ -45,7 +41,6 @@ fn blobs(root: &Path) -> HashMap<String, u64> {
         .collect()
 }
 
-/// Sets the blob's last read time to just past the protection of a read.
 fn read_long_ago(root: &Path, hash: &Sha256) {
     let blob = root.join("cache/blobs").join(hash.as_str());
     let before = SystemTime::now() - KEPT_AFTER_READ - Duration::from_secs(1);
@@ -64,9 +59,6 @@ async fn read_whole(cache: &drive::cache::ContentCache, hash: &Sha256, size: usi
     bytes
 }
 
-/// Moves the owner's clock past the listing spacing and its next eviction,
-/// then waits until its blobs hold at most the capacity or only blobs read
-/// within the protection.
 async fn evicted(root: &Path, clock: &TestClock, protected: &HashSet<String>) {
     clock.advance(LISTING_SPACING + Duration::from_secs(1));
     within("the eviction after the clock's move", || {
@@ -125,7 +117,6 @@ async fn concurrent_reads_keep_the_blobs_within_the_capacity_and_every_recent_re
                     "seed {seed:#x} round {round}: a blob read within the protection was deleted"
                 );
             }
-            // Some protections end before the next round.
             let ending: Vec<String> = protected
                 .iter()
                 .filter(|_| sequence.below(2) == 0)
@@ -165,8 +156,6 @@ async fn reads_within_the_protection_beyond_the_capacity_all_read_and_stay_until
         assert!(read_whole(&cache, hash, bytes.len()).await == *bytes);
         protected.insert(hash.as_str().to_owned());
     }
-    // One more blob, whose protection ends at once, shows when an eviction
-    // has run over the protected ones.
     let unprotected = b"read long ago".to_vec();
     let unprotected_hash = sha256(&unprotected);
     stub.serve(&unprotected_hash, &unprotected);
@@ -193,7 +182,6 @@ async fn reads_within_the_protection_beyond_the_capacity_all_read_and_stay_until
         "no protected blob was downloaded again"
     );
 
-    // The protections end oldest first: the first three reads are deleted.
     for (age, hash) in hashes.iter().enumerate() {
         let blob = root.path().join("cache/blobs").join(hash.as_str());
         let before = SystemTime::now() - KEPT_AFTER_READ - Duration::from_secs(100 - age as u64);

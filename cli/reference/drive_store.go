@@ -26,9 +26,8 @@ type drive struct {
 	// current is each path's current version, a deletion included while the
 	// drive keeps one. setCurrent keeps what follows it in step: folded is
 	// each current file's path by its case-folded form, below counts the
-	// current files under each directory by the directory's case-folded
-	// form, and usedBytes and usedFiles are the size and number of the
-	// current files.
+	// current files under each directory, and usedBytes and usedFiles are
+	// the size and number of the current files.
 	current              map[string]*driveVersion
 	folded               map[string]string
 	below                map[string]int

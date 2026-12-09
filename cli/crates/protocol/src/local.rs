@@ -106,8 +106,6 @@ pub struct ComputerUseRequest {
     pub driver: Nullable<String>,
 }
 
-/// `POST /v1/cache/clean`, also what `cache clean` prints: the blobs of
-/// `cache/blobs/` deleted and their bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CacheCleaned {
     pub blobs_removed: u64,

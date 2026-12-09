@@ -1,18 +1,3 @@
-//! The Content cache owner: the machine's one writer under
-//! `$TETRAL_HOME/cache/`. `cache/blobs/<sha256>` holds committed content
-//! only, each hash once however many Sessions and drives name it; content
-//! enters only when the whole of it hashes to its name. Downloads write into
-//! `cache/tmp/`, which the owner empties when it starts, and reach the disk
-//! before their rename into `cache/blobs/`. Opening a blob for a
-//! read sets its modification time, its last read time. While the state
-//! root's volume has less than [`FREE_SPACE_MIN`] free, or the blobs hold
-//! more than [`CAPACITY_MAX`] bytes, the blobs read longest ago are deleted,
-//! except those read within [`KEPT_AFTER_READ`], from a listing of the
-//! blobs made at most once per [`LISTING_SPACING`]; a blob unread for
-//! [`EXPIRES_UNREAD`] is deleted at the first listing after that, and the
-//! blobs are listed for it at least once per [`EXPIRY_INTERVAL`].
-//! [`clean`] deletes every blob.
-//!
 //! The owner also holds the App Server's transfer slots, the pressure points
 //! `tetral_downloads` and `tetral_uploads`: [`DOWNLOADS_MAX`] downloads run
 //! at once, the others wait in one queue for the machine, first come, first
@@ -46,16 +31,10 @@ pub const UPLOADS_MAX: usize = 8;
 /// The free space of the state root's volume that eviction keeps: 5 GiB.
 pub const FREE_SPACE_MIN: u64 = 5_368_709_120;
 
-/// The most bytes the blobs hold once those read within
-/// [`KEPT_AFTER_READ`] are left out: 10 GiB.
 pub const CAPACITY_MAX: u64 = 10_737_418_240;
 
-/// How long a blob stays unread before it is deleted, whatever the space:
-/// 7 days.
 pub const EXPIRES_UNREAD: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The longest time between two listings of the blobs for
-/// [`EXPIRES_UNREAD`].
 pub const EXPIRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// How often the free space is read besides after each added blob.
@@ -395,7 +374,6 @@ impl ContentCache {
         let _ = answer.await;
     }
 
-    /// Deletes every blob, those read within [`KEPT_AFTER_READ`] included.
     pub async fn clean(&self) -> io::Result<Cleaned> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Clean(reply));
@@ -583,12 +561,8 @@ struct Owner {
     download_series: Series,
     upload_series: Series,
     last_listing: Option<Duration>,
-    /// A listing is needed and waits for [`LISTING_SPACING`].
     listing_due: bool,
-    /// The bytes of the blobs: the last listing's sum, with every blob
-    /// stored or deleted since.
     total: u64,
-    /// When the blobs are next listed for [`EXPIRES_UNREAD`].
     next_expiry: Duration,
 }
 
@@ -922,18 +896,8 @@ impl Owner {
         self.last_listing.map(|last| last + LISTING_SPACING)
     }
 
-    /// Lists the blobs when the volume has less than [`FREE_SPACE_MIN`]
-    /// free, the blobs hold more than [`CAPACITY_MAX`] bytes or the expiry's
-    /// listing is due, and deletes, in ascending modification time, every
-    /// blob unread for [`EXPIRES_UNREAD`], then those last read more than
-    /// [`KEPT_AFTER_READ`] ago while the space is short or the bytes are
-    /// over. Within [`LISTING_SPACING`] of the last listing it only marks
-    /// the listing due.
     fn evict(&mut self) {
         let now = self.clock.now();
-        // A failed reading counts as enough space, so that a due listing
-        // does not wake the owner again at once; the next store or
-        // eviction tick reads the space again.
         let mut free = (self.free_space)().ok();
         let expiring = now >= self.next_expiry;
         if !self.short(free) && self.total <= self.limits.capacity && !expiring {
@@ -980,7 +944,6 @@ impl Owner {
         }
     }
 
-    /// Whether the free space `free` read is below [`FREE_SPACE_MIN`].
     fn short(&self, free: Option<u64>) -> bool {
         free.is_some_and(|free| free < self.limits.free_space)
     }
@@ -1050,8 +1013,6 @@ impl Owner {
 }
 
 /// Renames `path` to `blob`, or deletes it when `blob` exists.
-/// Renames `path` to `blob`, or deletes it when `blob` exists; whether it
-/// was renamed.
 fn store(path: &Path, blob: &Path) -> io::Result<bool> {
     if blob.exists() {
         fs::remove_file(path)?;
@@ -1061,15 +1022,12 @@ fn store(path: &Path, blob: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// What [`clean`] deleted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cleaned {
     pub blobs: u64,
     pub bytes: u64,
 }
 
-/// Deletes every blob of the state root `root`'s cache, for a root that no
-/// App Server owns; the App Server's own goes through [`ContentCache::clean`].
 pub fn clean(root: &Path) -> io::Result<Cleaned> {
     clean_blobs(&root.join("cache/blobs"))
 }

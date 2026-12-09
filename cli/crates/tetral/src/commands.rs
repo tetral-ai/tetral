@@ -70,7 +70,6 @@ enum Command {
         #[command(subcommand)]
         command: ComputerUseCommand,
     },
-    /// Empties the content cache.
     Cache {
         #[command(subcommand)]
         command: CacheCommand,

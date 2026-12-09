@@ -1,13 +1,3 @@
-//! The local API's routes. Each accepted connection is
-//! served in its own task, so any number of clients may connect, and a
-//! handler reads only what the owners report, never waiting for Engine or
-//! the filesystem, so local status stays available while Engine is
-//! unreachable. The exceptions are `POST /v1/computer-use`, which waits for
-//! the MCP manager to record the change and apply it, and
-//! `POST /v1/cache/clean`, which waits for the Content cache owner to delete
-//! the blobs. Unknown paths get `404` and known paths with another method
-//! `405`, both with an empty body.
-
 use std::path::{Path, PathBuf};
 
 use axum::body::Bytes;
@@ -37,8 +27,7 @@ pub struct FixedStatus {
 
 /// What the handlers read and reach: a status is read from the lifecycle
 /// task, the Connection owner, the records an earlier App Server left and
-/// the fixed fields; a computer-use change goes to the MCP manager and a
-/// cleaning to the Content cache owner.
+/// the fixed fields; a computer-use change goes to the MCP manager.
 #[derive(Clone)]
 pub struct Sources {
     pub lifecycle: Lifecycle,
@@ -186,8 +175,6 @@ async fn computer_use(State(sources): State<Sources>, body: Bytes) -> Response {
     failure(status, code, message).into_response()
 }
 
-/// Deletes every blob of the content cache: `200` with what was deleted,
-/// or `500` with `io_failed` when a blob could not be listed or deleted.
 async fn cache_clean(State(sources): State<Sources>) -> Response {
     match sources.cache.clean().await {
         Ok(cleaned) => (

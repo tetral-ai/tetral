@@ -1,8 +1,3 @@
-//! Layer 2. `tetral cache clean` against a real App Server, through its
-//! local API, and against a state root no App Server owns, after a kill:
-//! every cached content goes, a recent read included, and the next read
-//! downloads it again.
-
 use serde_json::json;
 use tetral_tests::drives::{self, DRIVE, DriveMachine, READ_WRITE, commit, sha256, write};
 use tetral_tests::machine::APP;
