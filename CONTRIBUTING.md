@@ -7,7 +7,8 @@ clear paper trail can merge; a 3-line change nobody can explain cannot.
 Read [AGENTS.md](AGENTS.md) first for the repository map, build and test
 commands, and where each service's contract lives. What follows is the
 pre-PR self-check, and it is tool-neutral: run it by hand, or have whatever
-coding agent you use run it. Claude Code also exposes it as `/pr-selfcheck`.
+coding agent you use run it. Claude Code also exposes it as `/pr-selfcheck`,
+and the check before a push as `/verify`.
 
 This procedure extracts the evidence of understanding. Run it before opening a
 PR and paste the filled answer sheet into the PR description. **If you cannot
@@ -26,9 +27,12 @@ need a database, and the whole-system tests of
 `go test` and `bun test` commands remain available for a single owning
 package.
 
+Before a push, run the check of
+[Before a push](docs/testing.md#before-a-push): the cheapest checks of what
+changed, the four processes once, and the record of what ran under `Tests`.
 See [docs/testing.md](docs/testing.md) for the test layers and each command.
-The repository holds no CI workflow at present, so the evidence of a change
-is what its author ran.
+On GitHub the workflows of [CI](docs/testing.md#ci) run the commands again;
+a red workflow is read, never run again in the hope it turns green.
 
 ## During the work, not after
 
@@ -90,4 +94,13 @@ the right heading.
 
 ## Tests
 - <claim> → <test name / file>, <pass counts>
+- verification: <each command run before the push, its counts and time>, or
+  `none` and the reason
+
+## Risk
+- <what could go wrong once merged, who would notice and how>
+
+## How to revert
+- <the revert of the merge commit is enough | what else must be undone: a
+  migration, stored data, a setting>
 ```

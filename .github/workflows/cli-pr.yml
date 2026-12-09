@@ -1,0 +1,71 @@
+name: cli-pr
+
+on:
+  pull_request:
+    paths:
+      - "cli/**"
+      - "protocol/**"
+      - "scripts/verify-cli.py"
+      - "scripts/install-bubblewrap.sh"
+      - "scripts/install-cargo-nextest.sh"
+      - ".github/workflows/cli-pr.yml"
+  push:
+    branches: [main]
+    paths:
+      - "cli/**"
+      - "protocol/**"
+      - "scripts/verify-cli.py"
+      - "scripts/install-bubblewrap.sh"
+      - "scripts/install-cargo-nextest.sh"
+      - ".github/workflows/cli-pr.yml"
+
+concurrency:
+  group: cli-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  CARGO_TERM_COLOR: never
+
+jobs:
+  verify:
+    name: ${{ matrix.profile }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, profile: functional }
+          - { os: ubuntu-24.04, profile: release }
+          - { os: ubuntu-24.04, profile: task-capacity }
+          - { os: ubuntu-24.04, profile: reference }
+          - { os: macos-15, profile: functional }
+          - { os: macos-15, profile: full-ledger }
+          - { os: macos-15, profile: release }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/reference/go.mod
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - run: ./scripts/install-cargo-nextest.sh
+      - if: matrix.profile == 'reference'
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+      - if: runner.os == 'Linux' && matrix.profile != 'reference'
+        name: Install bubblewrap and allow unprivileged user namespaces
+        run: |
+          ./scripts/install-bubblewrap.sh
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: python3 scripts/verify-cli.py ${{ matrix.profile }} --evidence-dir "$RUNNER_TEMP/cli-evidence"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-evidence-${{ matrix.os }}-${{ matrix.profile }}
+          path: ${{ runner.temp }}/cli-evidence
+          retention-days: 14
