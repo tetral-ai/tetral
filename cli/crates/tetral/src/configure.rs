@@ -1,16 +1,3 @@
-//! `tetral configure --from-stdin`: reads one bootstrap from stdin, creates a
-//! missing root and `run/`, and then, holding the state-root lock, removes
-//! the leftovers of interrupted replacements and replaces `credentials/credentials.json`
-//! and then `config.toml`.
-//!
-//! Each file is replaced atomically, `credentials/credentials.json` first, so a command
-//! killed or failing at any point leaves the old pair, the new pair, or the
-//! new credential beside the old configuration, which
-//! `appserver::configuration` refuses when the two name different
-//! `server_url` or `instance_id`. A failure under the lock also leaves the
-//! root, `run/` and the lock file, which is never unlinked, and does not
-//! restore the leftovers it removed.
-
 use std::io::Read;
 
 use appserver::lock::{self, LockError};
@@ -49,10 +36,6 @@ pub fn run(root: &StateRoot, stdin: impl Read) -> Result<Value, CommandError> {
     Ok(json!({}))
 }
 
-/// The steps under the lock. `reached` is called at each of the barriers
-/// `configure.locked`, `configure.credentials_replaced` and
-/// `configure.config_replaced`; a `false` answer stops the commit there, as
-/// if the process were killed.
 fn commit(
     root: &StateRoot,
     bootstrap: &Bootstrap,

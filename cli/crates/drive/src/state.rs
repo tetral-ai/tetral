@@ -7,10 +7,8 @@ use sqlx::{Connection, Row, SqliteConnection};
 
 use protocol::field::Sha256;
 
-/// The schema version this CLI reads and writes.
 pub const VERSION: i64 = 3;
 
-/// The database's name under the Session's directory.
 pub const FILE_NAME: &str = "sync-state.db";
 
 const SCHEMA: &str = "
@@ -98,13 +96,9 @@ const FAILURE_NOTICES: &str = "CREATE TABLE failure_notices (id INTEGER NOT NULL
 
 const ABANDONED_CHANGES: &str = "CREATE TABLE abandoned_changes (request_message_id TEXT NOT NULL, drive_id TEXT NOT NULL, entry TEXT NOT NULL, covers INTEGER NOT NULL, report INTEGER NOT NULL, PRIMARY KEY (request_message_id, drive_id));";
 
-/// Why a sync state could not be opened; the mount checks fail each of the
-/// Session's drives with its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
-    /// SQLite's message, such as `file is not a database`.
     Unreadable(String),
-    /// A `user_version` other than [`VERSION`].
     Version(i64),
 }
 
@@ -119,7 +113,6 @@ impl fmt::Display for OpenError {
     }
 }
 
-/// SQLite's own message of `error`.
 fn message(error: &sqlx::Error) -> String {
     match error {
         sqlx::Error::Database(database) => database.message().to_owned(),
@@ -127,9 +120,6 @@ fn message(error: &sqlx::Error) -> String {
     }
 }
 
-/// Reads every durable content reference without opening a DriveSync or
-/// changing the database's journaling settings. Session removal uses this
-/// for unopened Sessions too; an error means their references are unknown.
 pub async fn content_references(path: &Path) -> Result<HashSet<Sha256>, OpenError> {
     let options = SqliteConnectOptions::new().filename(path).read_only(true);
     let mut connection = SqliteConnection::connect_with(&options)
@@ -167,54 +157,44 @@ pub async fn content_references(path: &Path) -> Result<HashSet<Sha256>, OpenErro
     result
 }
 
-/// A key of a row of one drive: `(drive_id, path)`.
 pub type Key = (String, String);
 
-/// A row of `files`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRow {
     pub drive_id: String,
     pub path: String,
     pub file_id: i64,
-    /// `file`, `folder`, `symlink` or `special`.
     pub kind: String,
     pub present: bool,
     pub version_id: Option<String>,
     pub synced_sha256: Option<String>,
     pub synced_size: Option<i64>,
     pub synced_executable: Option<bool>,
-    /// `cache` or `session` for a present file.
     pub content: Option<String>,
     pub local_sha256: Option<String>,
     pub size: Option<i64>,
     pub executable: Option<bool>,
     pub mtime_ns: Option<i64>,
     pub ctime_ns: Option<i64>,
-    /// `drive` or `local` for a folder.
     pub origin: Option<String>,
     pub link_target: Option<String>,
-    /// `ignored`, `git_repository`, `symlink` or `special_file`.
     pub local_only: Option<String>,
 }
 
-/// A row of `pending_changes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingChange {
     pub drive_id: String,
     pub path: String,
-    /// `write` or `delete`.
     pub change: String,
     pub base_sha256: Option<String>,
     pub content_sha256: Option<String>,
     pub executable: Option<bool>,
     pub uploaded: bool,
-    /// Unix milliseconds.
     pub last_write_at: i64,
     pub task_id: Option<String>,
     pub fault_code: Option<String>,
 }
 
-/// A row of `drive_cursor`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cursor {
     pub drive_id: String,
@@ -223,7 +203,6 @@ pub struct Cursor {
     pub next_file_id: i64,
 }
 
-/// A row of `inflight_commits`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InflightChange {
     pub drive_id: String,
@@ -235,7 +214,6 @@ pub struct InflightChange {
     pub changed_during_flight: bool,
 }
 
-/// A row of `listing`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListingRow {
     pub drive_id: String,
@@ -246,8 +224,6 @@ pub struct ListingRow {
     pub executable: bool,
 }
 
-/// An asynchronous rejection, retained until its report is acknowledged.
-/// Its ID orders notices within this Session's persisted state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailureNotice {
     pub id: i64,
@@ -262,35 +238,18 @@ pub struct AbandonedChange {
     pub report: bool,
 }
 
-/// Every table, in memory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tables {
     pub files: BTreeMap<Key, FileRow>,
     pub pending_changes: BTreeMap<Key, PendingChange>,
     pub drive_cursor: BTreeMap<String, Cursor>,
     pub inflight_commits: BTreeMap<Key, InflightChange>,
-    /// The error text of each drive.
     pub mount_errors: BTreeMap<String, String>,
     pub listing: BTreeMap<Key, ListingRow>,
     pub failure_notices: BTreeMap<i64, FailureNotice>,
     pub abandoned_changes: BTreeMap<Key, AbandonedChange>,
 }
 
-/// What one transaction writes, applied in the order of its fields: each
-/// removal before the rows of its table are put. The writes of the drive
-/// sync are these:
-///
-/// 1. a pending change with the `files` rows it changes and, when a commit
-///    carrying the path is in flight, its `changed_during_flight`;
-/// 2. a finished first listing or relisting with the `drive_cursor` row,
-///    emptying that drive's `listing`;
-/// 3. one page of change records with the new `applied_seq`;
-/// 4. a commit's changes in `inflight_commits` before its first sending;
-/// 5. one commit answer, removing or replacing the mount's in-flight rows;
-/// 6. abandoned changes, or the removal of a drive's rows;
-/// 7. a `mount_errors` row written or deleted;
-/// 8. one page of a first listing or relisting into `listing`, the first
-///    page's write removing the drive's earlier `listing` rows.
 #[derive(Debug, Clone, Default)]
 pub struct Write {
     pub files_removed: Vec<Key>,
@@ -299,15 +258,11 @@ pub struct Write {
     pub pending: Vec<PendingChange>,
     pub cursor_removed: Vec<String>,
     pub cursor: Vec<Cursor>,
-    /// Every in-flight row of these drives.
     pub inflight_removed_drives: Vec<String>,
     pub inflight: Vec<InflightChange>,
-    /// The in-flight rows whose path changed after the commit was recorded.
     pub changed_during_flight: Vec<Key>,
     pub mount_errors_removed: Vec<String>,
-    /// `(drive_id, error)`.
     pub mount_errors: Vec<(String, String)>,
-    /// Every listing row of these drives.
     pub listing_removed_drives: Vec<String>,
     pub listing: Vec<ListingRow>,
     pub notices_removed: Vec<i64>,
@@ -316,15 +271,12 @@ pub struct Write {
     pub abandoned: Vec<AbandonedChange>,
 }
 
-/// An open sync state and its in-memory copy.
 pub struct SyncState {
     connection: SqliteConnection,
     tables: Tables,
 }
 
 impl SyncState {
-    /// Opens the existing database at `path`: its `user_version` is read
-    /// before anything else, then every table is loaded.
     pub async fn open(path: &Path) -> Result<SyncState, OpenError> {
         let options = SqliteConnectOptions::new()
             .filename(path)
@@ -367,10 +319,6 @@ impl SyncState {
         Ok(SyncState { connection, tables })
     }
 
-    /// Creates the database at `path`, which must not exist, then opens it.
-    /// The tables and `user_version` are made under another name and the
-    /// file is renamed into place, so that a process killed meanwhile
-    /// leaves no database at `path`.
     pub async fn create(path: &Path) -> Result<SyncState, OpenError> {
         let unreadable = |error: sqlx::Error| OpenError::Unreadable(message(&error));
         let new = new_path(path);
@@ -394,14 +342,10 @@ impl SyncState {
         Self::open(path).await
     }
 
-    /// The tables as the last committed write left them.
     pub fn tables(&self) -> &Tables {
         &self.tables
     }
 
-    /// Commits `write` in one SQLite transaction, then applies it to the
-    /// in-memory copy; on an error neither changes. Each attempt counts the
-    /// seam counter `sync_state.write`.
     pub async fn apply(&mut self, write: Write) -> Result<(), sqlx::Error> {
         state::seams::count("sync_state.write");
         let mut transaction = self.connection.begin().await?;
@@ -662,9 +606,6 @@ impl Tables {
     }
 }
 
-/// The write that turns `before` into `after` for the rows of `files`,
-/// `pending_changes`, `drive_cursor` and `inflight_commits`; a drive whose
-/// in-flight rows differ has them all replaced.
 pub(crate) fn diff(before: &Tables, after: &Tables) -> Write {
     let mut write = Write::default();
     for id in before.failure_notices.keys() {

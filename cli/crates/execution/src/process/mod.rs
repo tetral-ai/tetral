@@ -1,14 +1,3 @@
-//! A task's processes as the operating system shows them. On Linux they
-//! are the processes of the task's PID namespace, whose first process the
-//! task's record names by its ID and start time, so that no later process
-//! with a reused ID is taken for it, and whose namespace is held open until
-//! its processes are confirmed gone, so that no later namespace with a
-//! reused inode is taken for it (`hold_namespace`). On macOS they are the
-//! process group that the launched process leads, and the group's ID stands
-//! where Linux has the namespace's inode (`macos.rs`). Where no isolation
-//! runs a task, there are none. A process that has exited and waits to be
-//! reaped is gone: no check here counts it, whoever its parent is.
-
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -24,8 +13,6 @@ pub use macos::{
     boot_id, hold_namespace, leader, namespace, namespace_empty, namespace_leader, start_time,
 };
 
-/// The running system's boot ID, or the error that kept it from being read
-/// as the `error.os_code` and the cause of the record that names it.
 pub type BootId = Result<String, (i32, String)>;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -36,15 +23,10 @@ fn unread_boot_id(error: &std::io::Error) -> (i32, String) {
     )
 }
 
-/// The first of a task's processes inside its sandbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Leader {
     pub pid: u32,
-    /// Its start time: clock ticks since the boot on Linux, microseconds
-    /// since the epoch on macOS.
     pub start_time: u64,
-    /// The inode of its PID namespace on Linux; its process group's ID on
-    /// macOS.
     pub namespace: u64,
 }
 

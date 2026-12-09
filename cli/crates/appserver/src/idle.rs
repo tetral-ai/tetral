@@ -9,18 +9,12 @@ use tokio::sync::mpsc;
 
 use crate::lifecycle::Lifecycle;
 
-/// How long the upload before an idle exit may run.
 pub const UPLOAD_WAIT: Duration = Duration::from_secs(30);
 
-/// The test seam barrier between the start of the upload before an idle
-/// exit and the wait for its end.
 const UPLOADING: &str = "idle.uploading";
 
-/// The test seam counter of each reading of the clock by the timer and each
-/// message it handled.
 const CHECKED: &str = "idle.checked";
 
-/// What the Connection owner and the Task supervisors report.
 #[derive(Debug)]
 pub(crate) enum Activity {
     Arrived(Duration),
@@ -62,7 +56,6 @@ impl ActivitySink for Lifecycle {
     }
 }
 
-/// The idle start and the running `exec_command` commands and MCP calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Timer {
     limit: Duration,
@@ -85,14 +78,11 @@ impl Timer {
         self.start = self.start.max(at);
     }
 
-    /// When the exit begins, unless a command, MCP call or preparation runs.
     fn due(&self) -> Option<Duration> {
         (self.running == 0 && self.preparing == 0).then(|| self.start + self.limit)
     }
 }
 
-/// Waits until `due`, reading the clock as the test seam counter
-/// `idle.checked`; for ever without one.
 pub(crate) async fn sleep_until(due: Option<Duration>) {
     match due {
         Some(due) => state::seams::sleep_until_counted(due, CHECKED).await,
@@ -100,7 +90,6 @@ pub(crate) async fn sleep_until(due: Option<Duration>) {
     }
 }
 
-/// The idle exit as the lifecycle task holds it.
 pub(crate) struct IdleExit {
     timer: Timer,
     connection: Connection,
@@ -110,14 +99,12 @@ pub(crate) struct IdleExit {
     #[cfg(test)]
     collection_gate: Option<mpsc::UnboundedSender<tokio::sync::oneshot::Sender<()>>>,
     round: u64,
-    /// The keepers of the upload before the exit, while it runs.
     uploading: Option<Vec<FinalKeeper>>,
     uploaded: mpsc::UnboundedSender<u64>,
     ended: mpsc::UnboundedReceiver<u64>,
 }
 
 impl IdleExit {
-    /// An exit after `limit`, counted from `start`.
     pub fn new(
         limit: Duration,
         start: Duration,
@@ -146,14 +133,10 @@ impl IdleExit {
         }
     }
 
-    /// When the exit begins: never while its upload, a command, an MCP call
-    /// or a preparation runs.
     pub fn due(&self) -> Option<Duration> {
         self.timer.due().filter(|_| self.uploading.is_none())
     }
 
-    /// Waits for the end of an upload before the exit: true for the upload
-    /// still running, after which the shutdown starts.
     pub async fn uploaded(&mut self) -> bool {
         let round = self.ended.recv().await;
         let current = round == Some(self.round) && self.uploading.is_some();
@@ -199,9 +182,6 @@ impl IdleExit {
         state::seams::count(CHECKED);
     }
 
-    /// Begins the exit: the final upload in keep mode of every drive with a
-    /// pending change, in every Session, and a task that tells the round's
-    /// end once each has ended.
     pub async fn begin(&mut self) {
         let end = self.clock.now() + self.upload_wait;
         #[cfg(test)]
@@ -276,23 +256,18 @@ mod tests {
 
     #[test]
     fn the_exit_is_due_a_duration_after_the_last_activity_and_never_while_a_command_runs() {
-        // With no activity, not at 59 seconds but at 60.
         assert_eq!(timer().due(), Some(MINUTE));
 
-        // A tool.stdin at 50 seconds moves it to 110.
         let mut stdin = timer();
         stdin.arrived(secs(50));
         assert_eq!(stdin.due(), Some(secs(110)));
 
-        // A background command running past 60 seconds holds it until 60
-        // seconds after its exit.
         let mut background = timer();
         background.started();
         assert_eq!(background.due(), None);
         background.exited(secs(90));
         assert_eq!(background.due(), Some(secs(150)));
 
-        // An arrival older than the idle start moves nothing.
         background.arrived(secs(10));
         assert_eq!(background.due(), Some(secs(150)));
     }

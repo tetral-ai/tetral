@@ -1,10 +1,3 @@
-//! A server's latest state and its tool-list reports on the online
-//! connection. Per server, at most one report is in flight and, behind it,
-//! only the newest unsent one. A report gets its `seq` when it goes in
-//! flight: `1` for the server's first report on the connection and one more
-//! than its previous one after that. The next report goes in flight after
-//! the outbox's outcome for the one in flight.
-
 use std::sync::Arc;
 
 use protocol::connection::{McpListError, McpListErrorCode, McpServerInfo, McpTool, McpTools};
@@ -12,7 +5,6 @@ use protocol::field::{List, Nullable, PositiveInt, Text};
 use protocol::id::Id;
 use protocol::ports::{ReportAdmissionError, ReportId, ReportListener, ReportSink, Submission};
 
-/// A server's latest state.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Latest {
     List {
@@ -26,8 +18,6 @@ pub(crate) enum Latest {
 }
 
 impl Latest {
-    /// The failure that replaces a list whose report is over its byte or
-    /// value limit, as `refused` says.
     fn over_limit(refused: ReportAdmissionError) -> Latest {
         let message = if refused == ReportAdmissionError::ReportTooComplex {
             format!(
@@ -66,7 +56,6 @@ impl Latest {
     }
 }
 
-/// One server's reports on one online connection.
 pub(crate) struct Queue {
     pub connection_id: Id,
     server: String,
@@ -95,9 +84,6 @@ impl Queue {
         }
     }
 
-    /// Reports `latest`, now or after the report in flight. Gives the state
-    /// that replaces the latest when its report is over its byte or value
-    /// limit.
     pub fn push(&mut self, latest: Latest) -> Option<Latest> {
         if self.in_flight.is_some() {
             self.unsent = Some(latest);
@@ -106,8 +92,6 @@ impl Queue {
         self.send(latest)
     }
 
-    /// The outbox's outcome for `report`. Gives the state that replaces the
-    /// latest when the next report is over its byte or value limit.
     pub fn outcome(&mut self, report: ReportId) -> Option<Latest> {
         if self.in_flight != Some(report) {
             return None;
@@ -138,7 +122,6 @@ impl Queue {
                 }
                 Some(failure)
             }
-            // Reserved admission ends the connection instead.
             Err(ReportAdmissionError::ResourceExhausted) => None,
         }
     }
@@ -163,8 +146,6 @@ mod tests {
 
     use super::*;
 
-    /// Admits each tool list but answers one whose tool is named `over`
-    /// with `refusal`, as the outbox answers a report over a limit.
     struct Sink {
         refusal: ReportAdmissionError,
         sent: Mutex<Vec<Value>>,
@@ -214,10 +195,6 @@ mod tests {
         }
     }
 
-    /// A list refused over its byte or value limit goes as one failure under
-    /// the list's `seq`; while that failure is in flight only the newest
-    /// list waits, and goes next under the following `seq`; the next
-    /// connection's reports start again at `seq` 1.
     #[test]
     fn a_list_over_a_limit_goes_as_one_failure_under_its_seq() {
         for (refusal, message) in [

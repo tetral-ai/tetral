@@ -12,7 +12,6 @@ use tetral_tests::tasks::{
     WAIT_CHECKED, millis, policy, process_running,
 };
 
-/// What a report says of its task.
 fn summary(report: &Value) -> Value {
     let envelope = &report["result"];
     let result = &envelope["result"];
@@ -29,7 +28,6 @@ fn summary(report: &Value) -> Value {
     })
 }
 
-/// The summary of a report whose command never ran.
 fn not_run(error: &str) -> Value {
     json!({
         "phase": "terminal", "report_seq": 1, "status": "error", "error": error,
@@ -37,7 +35,6 @@ fn not_run(error: &str) -> Value {
     })
 }
 
-/// The summary of a command that exited 0 with `stdout`.
 fn exited(stdout: &str) -> Value {
     json!({
         "phase": "terminal", "report_seq": 1, "status": "success", "error": null,
@@ -45,7 +42,6 @@ fn exited(stdout: &str) -> Value {
     })
 }
 
-/// The `message_id` of the `running` report of `task_id`.
 fn running_message_id(engine: &ReferenceServer, task_id: &str) -> Value {
     engine
         .received("tool-status")
@@ -57,8 +53,6 @@ fn running_message_id(engine: &ReferenceServer, task_id: &str) -> Value {
         .unwrap()
 }
 
-/// Every instruction the reference control server issued, on any
-/// connection.
 fn issued(engine: &ReferenceServer) -> Vec<Value> {
     engine.state()["connections"]
         .as_array()
@@ -358,8 +352,6 @@ fn a_detached_command_reports_terminal_at_its_exit_without_a_read_or_the_running
     let mut expected = exited("done\n");
     expected["report_seq"] = json!(2);
     assert_eq!(summary(&terminal), expected, "{terminal:#}");
-    // The running report's answer is still delayed: its attempt ends at
-    // the stall limit and it is sent again, after the terminal report.
     seams.wait_for_count("outbox.answered", answered + 1);
     seams.advance(seconds(10.0));
     seams.wait_for_count("outbox.answered", answered + 2);
@@ -447,7 +439,6 @@ fn a_missing_working_directory_is_cwd_not_found_without_a_fallback_or_a_rerun() 
         policy(&tasks.project, "direct"),
     );
     seams.wait_until_waiting(LAUNCH, 1);
-    // The launch has mounted an empty `.git` in the directory.
     fs::remove_dir_all(&tasks.project).unwrap();
     seams.release(LAUNCH);
     let removed = tasks.terminal("task_removed");
@@ -459,8 +450,6 @@ fn a_missing_working_directory_is_cwd_not_found_without_a_fallback_or_a_rerun() 
     assert_eq!(summary(&tasks.terminal("task_after")), exited("ok\n"));
     assert!(!tasks.project.join("ran.log").exists());
 
-    // The failure reaches the supervisor only after it has seen the end of
-    // both output pipes and the sandbox's exit.
     seams.hold(LAUNCH_STATUS);
     seams.hold(EXIT_OBSERVED);
     let ended = seams.count(OUTPUT_ENDED);
@@ -474,7 +463,6 @@ fn a_missing_working_directory_is_cwd_not_found_without_a_fallback_or_a_rerun() 
     seams.wait_until_waiting(EXIT_OBSERVED, 1);
     let reading = seams.waiting(LAUNCH_STATUS);
     seams.release(EXIT_OBSERVED);
-    // Having seen the exit, the supervisor reads the launch-status pipe again.
     seams.wait_until_waiting(LAUNCH_STATUS, reading + 1);
     seams.release(LAUNCH_STATUS);
     let late = tasks.terminal("task_late");
@@ -543,11 +531,6 @@ fn a_file_as_working_directory_is_cwd_not_directory() {
     case.pass();
 }
 
-/// A command's last output and a background process that keeps its pipes:
-/// cases that only an operating system where a process can outlive the
-/// shell decides. On Linux the end of the task's PID namespace closes every
-/// holder of the pipes before the exit is observed, so the drain after the
-/// exit has nothing left to read there.
 #[cfg(target_os = "macos")]
 mod pipes_past_the_exit {
     use std::sync::Arc;
@@ -561,8 +544,6 @@ mod pipes_past_the_exit {
 
     use super::{exited, summary};
 
-    /// Threads that keep every CPU busy until dropped, so that the App Server
-    /// is often descheduled between a command's last write and its exit.
     struct CpuSpinners {
         stop: Arc<AtomicBool>,
         threads: Vec<thread::JoinHandle<()>>,
@@ -674,8 +655,6 @@ fn the_app_servers_death_ends_its_running_tasks() {
         policy(&tasks.project, "disabled"),
     );
     wait_until("sleep 1203 running", || process_running(&["sleep", "1203"]));
-    // On Linux the sandbox ends with the App Server. On macOS no signal
-    // reaches the task then; the next start ends its process group.
     let mut gone_after = None;
     tasks.kill_and_restart(|_| {
         let killed = Instant::now();
@@ -720,8 +699,6 @@ fn a_terminal_reports_metrics_measured_between_its_phases_on_the_controlled_cloc
         metrics["wall_time_ms"].as_i64().unwrap() >= phases
     };
 
-    // The exit is observed only after the clock has moved, however long
-    // the real second of the sleep takes.
     machine.seams.hold(EXIT_OBSERVED);
     let checked = machine.seams.count(WAIT_CHECKED);
     tasks.execute(
@@ -816,7 +793,6 @@ fn a_tasks_reports_and_records_carry_its_instructions_trace_context_and_an_unusa
         ),
         ("task_short", "0123456789", Value::Null),
     ] {
-        // A log that cannot be written gives the task a record of its own.
         seams.hold(LAUNCH);
         let message_id = tasks.execute_with(
             SESSION,
@@ -882,7 +858,6 @@ fn a_tasks_reports_and_records_carry_its_instructions_trace_context_and_an_unusa
         fs::read_to_string(tasks.project.join("runs")).unwrap(),
         "run\nrun\nrun\n"
     );
-    // The second and third close use the saved result, but their own trace.
     for trace in [
         Some(prepare_trace),
         Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
@@ -915,9 +890,6 @@ fn a_tasks_reports_and_records_carry_its_instructions_trace_context_and_an_unusa
     case.pass();
 }
 
-/// Breaks the machine's stream, waits for its resume, and writes the
-/// instruction `message_id` again on the resumed stream, which the CLI must
-/// take as the instruction it already has.
 fn resend_after_resume(tasks: &TaskMachine, message_id: &str) {
     let machine = tasks.machine();
     let streams = tasks.engine.state()["connections"][0]["streams"].clone();
@@ -936,8 +908,6 @@ fn resend_after_resume(tasks: &TaskMachine, message_id: &str) {
         "send",
         json!({"instance_id": INSTANCE, "resend": message_id}),
     );
-    // Events are handled in stream order: once the event after the resent
-    // instruction has its protocol error, the instruction has been taken.
     send_invalid(&tasks.engine, "not json");
     wait_for_received(&tasks.engine, "protocol-error", 1);
     assert_eq!(

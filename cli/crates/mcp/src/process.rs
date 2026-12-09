@@ -7,7 +7,6 @@ use rustix::process::{Pid, Signal};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
-/// A spawned process with its transport pipes.
 pub(crate) struct Process {
     pub child: Child,
     pub stdin: ChildStdin,
@@ -98,10 +97,6 @@ impl Process {
     }
 }
 
-/// Stops the process whose group is `group` and whose leader is `child`:
-/// SIGTERM to the group and, when any member remains `grace` later on the
-/// seam clock, SIGKILL to the group. Returns once the leader is reaped and
-/// no member remains unsignalled by SIGKILL.
 pub(crate) async fn stop(child: &mut Child, group: Pid, grace: Duration) {
     let deadline = state::seams::now() + grace;
     let _ = rustix::process::kill_process_group(group, Signal::TERM);
@@ -122,19 +117,11 @@ pub(crate) async fn stop(child: &mut Child, group: Pid, grace: Duration) {
     let _ = child.wait().await;
 }
 
-/// Whether any process of `group` remains that has not exited. On macOS
-/// `kill` signals no member that has exited.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn group_remains(group: Pid) -> bool {
     rustix::process::test_kill_process_group(group).is_ok()
 }
 
-/// Whether any process of `group` remains that has not exited. `kill` still
-/// signals a member that has exited and waits to be reaped, so `/proc` is
-/// read: such a member's state is `Z` with one thread, the 3rd and 20th
-/// fields of its stat line as proc(5) numbers them, the 5th its group, read
-/// after the command's name, which ends at the line's last `)`. When `/proc`
-/// cannot be read, the group remains.
 #[cfg(target_os = "linux")]
 pub(crate) fn group_remains(group: Pid) -> bool {
     let group = group.as_raw_nonzero().get().to_string();
@@ -162,7 +149,6 @@ pub(crate) fn group_remains(group: Pid) -> bool {
         })
 }
 
-/// How a process ended: `exit code <n>` or `signal <n>`.
 pub(crate) fn describe(status: ExitStatus) -> String {
     match (status.code(), status.signal()) {
         (Some(code), _) => format!("exit code {code}"),
@@ -187,7 +173,6 @@ mod tests {
             .unwrap();
         let group = Pid::from_child(&child);
         let running = group_remains(group);
-        // SIGKILL; the member is reaped only after the checks.
         child.kill().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while group_remains(group) && Instant::now() < deadline {
@@ -211,7 +196,6 @@ mod tests {
 
         const STACK: usize = 64 * 1024;
 
-        /// Waits up to ten seconds for `done`, failing with `what`.
         fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
             let deadline = Instant::now() + Duration::from_secs(10);
             while !done() {
@@ -220,20 +204,12 @@ mod tests {
             }
         }
 
-        /// What the member needs: the pipe end it waits on and the stack of
-        /// the thread it starts.
         struct Plan {
             reader: libc::c_int,
             stack: *mut libc::c_void,
         }
 
-        /// A member that leads its own group, starts a second thread, waits
-        /// for a byte, then ends its own thread only, so that it reads `Z`
-        /// while the second runs. Only async-signal-safe calls follow the
-        /// clone of a threaded process.
         extern "C" fn member(plan: *mut libc::c_void) -> libc::c_int {
-            // SAFETY: `plan` points at the parent's `Plan`, copied with its
-            // memory into this process; the thread's stack lies in that copy.
             unsafe {
                 let plan = &*plan.cast::<Plan>();
                 let thread = libc::CLONE_VM
@@ -256,24 +232,19 @@ mod tests {
 
         extern "C" fn second(_: *mut libc::c_void) -> libc::c_int {
             loop {
-                // SAFETY: no argument; it returns only after a signal handler.
                 unsafe { libc::pause() };
             }
         }
 
-        /// The highest 16-byte aligned address of `stack`, where a downward
-        /// stack starts.
         fn top(stack: &mut [u8]) -> *mut libc::c_void {
             let end = stack.as_mut_ptr_range().end as usize;
             (end & !15) as *mut libc::c_void
         }
 
-        /// The member, killed and reaped when the case ends.
         struct Member(libc::pid_t);
 
         impl Drop for Member {
             fn drop(&mut self) {
-                // SAFETY: the process is this one's child, not yet reaped.
                 unsafe {
                     libc::kill(self.0, libc::SIGKILL);
                     libc::waitpid(self.0, std::ptr::null_mut(), 0);
@@ -296,7 +267,6 @@ mod tests {
                 reader: reader.as_raw_fd(),
                 stack: top(thread),
             };
-            // SAFETY: `member` runs on its own stack in a copy of this memory.
             let pid = unsafe {
                 libc::clone(
                     member,

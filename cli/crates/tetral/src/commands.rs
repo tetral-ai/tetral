@@ -27,7 +27,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Installs the bootstrap read from stdin.
     Configure {
         #[arg(long)]
         from_stdin: bool,
@@ -48,12 +47,10 @@ enum Command {
     },
     Status,
     Stop,
-    /// Writes a diagnostic bundle.
     Diag {
         #[arg(long)]
         output: Option<std::path::PathBuf>,
     },
-    /// Enables drives on this machine.
     Drives {
         #[command(subcommand)]
         command: DrivesCommand,
@@ -93,7 +90,6 @@ enum CacheCommand {
     Clean,
 }
 
-/// `<duration>`: a positive integer followed by `s`, `m` or `h`.
 pub(crate) fn duration(text: &str) -> Option<Duration> {
     let (count, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
     let seconds: u64 = match unit {
@@ -109,8 +105,6 @@ pub(crate) fn duration(text: &str) -> Option<Duration> {
     count.checked_mul(seconds).map(Duration::from_secs)
 }
 
-/// `tetral --version` alone, which runs before any check and reads no
-/// environment variable and no file.
 pub fn is_version(arguments: &[OsString]) -> bool {
     arguments.len() == 2 && arguments[1] == "--version"
 }
@@ -195,9 +189,6 @@ pub fn run(arguments: Vec<OsString>) -> Result<Value, CommandError> {
     result
 }
 
-/// The clock of the observer's flushes, each reading of it reported as the
-/// test seam counter `flush.clock`: the first one of a flush fixes its
-/// deadline.
 fn flush_clock() -> Duration {
     let now = state::seams::now();
     state::seams::count("flush.clock");

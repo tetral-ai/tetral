@@ -16,53 +16,33 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference/wire"
 )
 
-// drive is one drive of the store: what `protocol/README.md`, "Drive
-// transfer", says a drive holds, and nothing the contract leaves to Engine.
 type drive struct {
-	id string
-	// seq is the seq of the latest commit that made a version, 0 before
-	// the first.
-	seq int64
-	// current is each path's current version, a deletion included while the
-	// drive keeps one. setCurrent keeps what follows it in step: folded is
-	// each current file's path by its case-folded form, below counts the
-	// current files under each directory, and usedBytes and usedFiles are
-	// the size and number of the current files.
+	id                   string
+	seq                  int64
 	current              map[string]*driveVersion
 	folded               map[string]string
 	below                map[string]int
 	usedBytes, usedFiles int64
 	versions             map[string]*driveVersion
-	// records are the change records still listed, in (seq, index) order.
-	records []wire.ChangeRecord
-	// expired is the newest record that ageing removed.
-	expired *wire.ChangeRecord
-	// contents is the content the drive holds, uploaded or committed, by
-	// its hash.
-	contents map[string]driveContent
-	// maxBytes and maxFiles are the drive's own limits, nil for none.
-	maxBytes, maxFiles *int64
+	records              []wire.ChangeRecord
+	expired              *wire.ChangeRecord
+	contents             map[string]driveContent
+	maxBytes, maxFiles   *int64
 }
 
-// driveVersion is one version of a path: a file's content or a deletion.
 type driveVersion struct {
-	id   string
-	path string
-	// sha256 is empty for a deletion.
+	id         string
+	path       string
 	sha256     string
 	size       int64
 	executable bool
 	writer     wire.DriveWriter
-	// removed is set once the drive no longer keeps the version.
-	removed bool
-	// made orders the drive's versions as they were made.
-	made int
+	removed    bool
+	made       int
 }
 
 func (version *driveVersion) isFile() bool { return version != nil && version.sha256 != "" }
 
-// driveContent is content a drive holds: its bytes, or for generated content
-// its size and the seed its bytes follow from.
 type driveContent struct {
 	size      int64
 	data      []byte
@@ -70,14 +50,10 @@ type driveContent struct {
 	seed      string
 }
 
-// reader reads count bytes of the content from first.
 func (content driveContent) reader(first, count int64) io.Reader {
 	if !content.generated {
 		return bytes.NewReader(content.data[first : first+count])
 	}
-	// AES in counter mode gives bytes that depend on their offset, so that a
-	// range served from the wrong offset changes the content's hash, and that
-	// any range is made without the bytes before it.
 	key := sha256.Sum256([]byte(content.seed))
 	block, _ := aes.NewCipher(key[:])
 	var counter [aes.BlockSize]byte
@@ -104,7 +80,6 @@ func (source *keystream) Read(buffer []byte) (int, error) {
 	return int(count), nil
 }
 
-// generatedContent is size bytes that follow from seed, with their hash.
 func generatedContent(size int64, seed string) (driveContent, string) {
 	content := driveContent{size: size, generated: true, seed: seed}
 	digest := sha256.New()
@@ -112,7 +87,6 @@ func generatedContent(size int64, seed string) (driveContent, string) {
 	return content, hex.EncodeToString(digest.Sum(nil))
 }
 
-// driveOf is the drive with id, made empty when first named.
 func (server *Server) driveOf(id string) *drive {
 	found := server.drives[id]
 	if found == nil {
@@ -125,7 +99,6 @@ func (server *Server) driveOf(id string) *drive {
 	return found
 }
 
-// files are the drive's current files in UTF-8 byte order of their paths.
 func (target *drive) files() []*driveVersion {
 	var listed []*driveVersion
 	for _, path := range slices.Sorted(maps.Keys(target.current)) {
@@ -136,7 +109,6 @@ func (target *drive) files() []*driveVersion {
 	return listed
 }
 
-// directories are the directories above path, nearest last.
 func directories(path string) []string {
 	var above []string
 	for index, char := range []byte(path) {
@@ -147,8 +119,6 @@ func directories(path string) []string {
 	return above
 }
 
-// setCurrent makes version the current version of path; nil leaves the
-// drive without a version of the path.
 func (target *drive) setCurrent(path string, version *driveVersion) {
 	if previous := target.current[path]; previous.isFile() {
 		delete(target.folded, wire.CaseFolded(path))
@@ -173,7 +143,6 @@ func (target *drive) setCurrent(path string, version *driveVersion) {
 	}
 }
 
-// keeps says whether a kept version of the drive names the content.
 func (target *drive) keeps(sha256 string) bool {
 	for _, version := range target.versions {
 		if version.sha256 == sha256 && !version.removed {
@@ -183,8 +152,6 @@ func (target *drive) keeps(sha256 string) bool {
 	return false
 }
 
-// pathRule gives the drive path rule a new file at path would break, or "".
-// A rule names no path, since a path may be longer than a rule may be.
 func (target *drive) pathRule(path string) string {
 	if err := wire.CheckDrivePath(path); err != nil {
 		return "the path is not a drive path: " + err.Error()
@@ -203,9 +170,6 @@ func (target *drive) pathRule(path string) string {
 	return ""
 }
 
-// limitRule gives the drive limit that a write of size bytes at path would
-// raise usage beyond, or "". A write that raises neither bytes nor files
-// breaks none, also while usage is above a lowered limit.
 func (target *drive) limitRule(path string, size int64) string {
 	bytes, files := target.usedBytes, target.usedFiles
 	previous := target.current[path]
@@ -222,18 +186,14 @@ func (target *drive) limitRule(path string, size int64) string {
 	return ""
 }
 
-// pendingCommit collects the versions one commit makes; they become visible
-// together under one seq when it ends.
 type pendingCommit struct {
-	server *Server
-	target *drive
-	writer wire.DriveWriter
-	made   []*driveVersion
-	// operations holds each made version's operation, in the same order.
+	server     *Server
+	target     *drive
+	writer     wire.DriveWriter
+	made       []*driveVersion
 	operations []string
 }
 
-// put makes path's new version, a deletion when sha256 is empty.
 func (commit *pendingCommit) put(path, sha256 string, executable bool) *driveVersion {
 	target := commit.target
 	operation := "deleted"
@@ -252,8 +212,6 @@ func (commit *pendingCommit) put(path, sha256 string, executable bool) *driveVer
 	return version
 }
 
-// end appends the commit's change records under one new seq and sends the
-// drive's notice; a commit that made no version takes no seq.
 func (commit *pendingCommit) end() wire.Nullable[int64] {
 	target := commit.target
 	if len(commit.made) == 0 {
@@ -275,8 +233,6 @@ func (commit *pendingCommit) end() wire.Nullable[int64] {
 	return wire.NonNull(target.seq)
 }
 
-// currentVersion is a rejection's `current`: the path's current version,
-// absent when the drive keeps none.
 func currentVersion(version *driveVersion) wire.Opt[wire.CurrentVersion] {
 	if version == nil {
 		return wire.Opt[wire.CurrentVersion]{}
@@ -306,8 +262,6 @@ func accepted(version *driveVersion) wire.CommitResult {
 	return wire.CommitResult{Result: result}
 }
 
-// decide decides one change of a machine's commit by the first rule of
-// "Commit", "Decision", b, that matches.
 func (commit *pendingCommit) decide(change wire.CommitChange) wire.CommitResult {
 	target := commit.target
 	switch change := change.Change.(type) {
@@ -339,10 +293,6 @@ func (commit *pendingCommit) decide(change wire.CommitChange) wire.CommitResult 
 	panic("a commit change that is neither a write nor a delete")
 }
 
-// commitMachine runs a machine's commit: the content check, then every
-// deletion and then every write, each group in request order, and the results
-// in request order. With content missing nothing is applied and missing
-// lists the hashes.
 func (server *Server) commitMachine(target *drive, writer wire.DriveWriter, changes []wire.CommitChange) (response wire.CommitResponse, missing []wire.Sha256) {
 	for _, change := range changes {
 		if write, isWrite := change.Change.(*wire.WriteChange); isWrite {
@@ -367,9 +317,6 @@ func (server *Server) commitMachine(target *drive, writer wire.DriveWriter, chan
 	return response, nil
 }
 
-// uploadBudget is the workspace's upload budget: it holds at most perMinute
-// bytes, starts full and refills continuously at perMinute bytes every 60
-// seconds.
 type uploadBudget struct {
 	perMinute int64
 	level     float64
@@ -377,15 +324,10 @@ type uploadBudget struct {
 }
 
 const (
-	// DefaultUploadBudget is the budget's bytes per minute until the
-	// drive_budget control sets another amount.
-	DefaultUploadBudget = 500_000_000
-	// uploadBudgetMinCount is the least an upload counts.
+	DefaultUploadBudget  = 500_000_000
 	uploadBudgetMinCount = 65_536
 )
 
-// take takes an upload of contentLength bytes from the budget at now, or
-// gives the whole seconds until the budget holds its count.
 func (budget *uploadBudget) take(contentLength int64, now time.Time) (retryAfter int64) {
 	perSecond := float64(budget.perMinute) / 60
 	budget.level = min(float64(budget.perMinute), budget.level+now.Sub(budget.at).Seconds()*perSecond)
@@ -402,8 +344,6 @@ func (budget *uploadBudget) take(contentLength int64, now time.Time) (retryAfter
 	return max(seconds, 1)
 }
 
-// notifyDrive writes the drive's notice with its current seq on every
-// connection that takes it.
 func (server *Server) notifyDrive(target *drive) {
 	for _, conn := range server.connections {
 		if conn.stream != nil && conn.noticed(target.id) {
@@ -418,9 +358,6 @@ func (server *Server) sendNotice(conn *connection, target *drive) {
 	}
 }
 
-// noticed says whether the connection takes the notices of a drive: its
-// ready declared drive mounting, and a prepared or closing binding of it
-// holds the drive.
 func (conn *connection) noticed(driveID string) bool {
 	if conn.ended || !conn.readyAccepted || !conn.mountsDrives {
 		return false
@@ -433,9 +370,6 @@ func (conn *connection) noticed(driveID string) bool {
 	return false
 }
 
-// startNotices writes, on a stream that starts, one notice for each drive
-// with a commit that the connection takes notices of, in the order of their
-// drive IDs.
 func (server *Server) startNotices(conn *connection) {
 	for _, id := range slices.Sorted(maps.Keys(server.drives)) {
 		if target := server.drives[id]; target.seq > 0 && conn.noticed(id) {
@@ -444,21 +378,13 @@ func (server *Server) startNotices(conn *connection) {
 	}
 }
 
-// driveSet is the drives and access one session.prepare or session.drives
-// sent to a binding.
 type driveSet struct {
 	messageID string
 	drives    []wire.DriveBinding
 }
 
-// usable says whether the binding is prepared or closing: its prepared
-// report is stored and its closed report is not.
 func (bound *binding) usable() bool { return bound.prepared && !bound.closed }
 
-// access says whether the binding's drive set holds the drive, with
-// read_write access when write is set. The set is what the binding was last
-// sent, and what it was sent before each session.drives whose applied
-// report is not stored.
 func (bound *binding) access(driveID string, write bool) bool {
 	for _, set := range bound.sets {
 		for _, held := range set.drives {
@@ -470,8 +396,6 @@ func (bound *binding) access(driveID string, write bool) bool {
 	return false
 }
 
-// applied drops, once the applied report of a session.drives is stored, the
-// drive sets sent before it.
 func (bound *binding) applied(messageID string) {
 	for index, set := range bound.sets {
 		if set.messageID == messageID {
@@ -481,9 +405,6 @@ func (bound *binding) applied(messageID string) {
 	}
 }
 
-// fail records a request or a message that the server does not implement
-// or cannot make within the contract; the state control lists them, and a
-// test that finds one fails.
 func (server *Server) fail(reason string) {
 	server.failures = append(server.failures, reason)
 }

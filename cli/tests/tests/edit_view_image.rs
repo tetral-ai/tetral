@@ -9,11 +9,8 @@ use tetral_tests::machine::INSTANCE;
 use tetral_tests::socket_directory;
 use tetral_tests::tasks::{BINDING, SESSION, TaskMachine, policy};
 
-/// The barrier at which a file tool's child waits after its start.
 const FILE_TOOL_STARTED: &str = "file_tool.started";
 
-/// Issues `tool` with `input` as `task_id` of the prepared binding under
-/// `policy` and gives its `message_id`.
 fn call(tasks: &TaskMachine, task_id: &str, tool: &str, input: Value, policy: Value) -> String {
     let issued = tasks.engine.control(
         "execute",
@@ -26,15 +23,12 @@ fn call(tasks: &TaskMachine, task_id: &str, tool: &str, input: Value, policy: Va
     issued["message_id"].as_str().unwrap().to_owned()
 }
 
-/// The error of the `rejected` report of `task_id`, which decodes with the
-/// protocol's types.
 fn rejection(tasks: &TaskMachine, task_id: &str) -> Value {
     let report = tasks.report(task_id, "rejected");
     decoded(&report);
     report["error"].clone()
 }
 
-/// Checks that `report` decodes with the protocol's types.
 fn decoded(report: &Value) {
     let bytes = serde_json::to_vec(report).unwrap();
     if let Err(error) = protocol::decode::<ToolStatus>(&bytes) {
@@ -42,9 +36,6 @@ fn decoded(report: &Value) {
     }
 }
 
-/// What the only report of `task_id`, a `terminal` one of `tool` with
-/// `report_seq` 1 that decodes with the protocol's types, says: its status,
-/// error and inner result.
 fn outcome(tasks: &TaskMachine, task_id: &str, tool: &str) -> Value {
     let report = tasks.terminal(task_id);
     decoded(&report);
@@ -81,7 +72,6 @@ fn failure(kind: &str, message: &str, path: Option<&Path>) -> Value {
     json!({"status": "error", "error": error, "result": {}})
 }
 
-/// The names of the entries of `directory`.
 fn entries(directory: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(directory)
         .unwrap()
@@ -440,7 +430,6 @@ fn ordinary_state_is_readable_but_protected_from_edits_and_private_state_is_deni
     case.pass();
 }
 
-/// The input of `tool` for `path`: an `edit` of `old` to `new`.
 fn file_input(tool: &str, path: Value) -> Value {
     match tool {
         "edit" => json!({"path": path, "old_string": "old", "new_string": "new"}),
@@ -589,10 +578,8 @@ fn a_cancel_of_an_edit_whose_child_has_started_ends_it_cancelled_after_the_start
     case.pass();
 }
 
-/// A PNG that an encoder wrote, of 33×17 pixels.
 const PNG: &[u8] = include_bytes!("../../crates/protocol/tests/images/image.png");
 
-/// The CRC-32 that a PNG chunk ends with.
 fn crc32(bytes: &[u8]) -> u32 {
     let table: Vec<u32> = (0..256u32)
         .map(|byte| {
@@ -616,7 +603,6 @@ fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     [&length[..], &body, &crc32(&body).to_be_bytes()].concat()
 }
 
-/// The signature and `IHDR` of a PNG of `width`×`height` 8-bit gray pixels.
 fn png_header(width: u32, height: u32) -> Vec<u8> {
     let mut header = width.to_be_bytes().to_vec();
     header.extend_from_slice(&height.to_be_bytes());
@@ -624,8 +610,6 @@ fn png_header(width: u32, height: u32) -> Vec<u8> {
     [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &header)].concat()
 }
 
-/// The `IDAT` of black pixels, `height` rows of `width`, in a zlib stream of
-/// stored blocks.
 fn png_pixels(width: u32, height: u32) -> Vec<u8> {
     let raw = vec![0u8; height as usize * (1 + width as usize)];
     let mut stream = vec![0x78, 0x01];
@@ -645,8 +629,6 @@ fn png_pixels(width: u32, height: u32) -> Vec<u8> {
     chunk(b"IDAT", &stream)
 }
 
-/// A whole PNG of black pixels, padded to `size` bytes with a private
-/// ancillary chunk when `size` is given.
 fn png(width: u32, height: u32, size: Option<usize>) -> Vec<u8> {
     let header = png_header(width, height);
     let pixels = png_pixels(width, height);
@@ -715,8 +697,6 @@ fn an_image_at_the_acceptance_limits_is_viewed_whole_and_one_past_any_limit_is_t
         view("task_wide", "wide.png", &wide),
         refusal(&wide, 8_001, 10, &path("wide.png"))
     );
-    // Refused from its header, it needs no pixels: 188 × 188 = 35,344
-    // patches.
     let patches = [png_header(6_000, 6_000), chunk(b"IEND", &[])].concat();
     assert_eq!(
         view("task_patches", "patches.png", &patches),

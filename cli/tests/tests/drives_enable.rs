@@ -1,13 +1,3 @@
-//! `tetral drives enable`: it fails with `server_running` while an App
-//! Server owns the root. On Linux it otherwise succeeds with `{}` and
-//! changes nothing. On a Mac it mounts its test drive at
-//! `run/drives-enable` and reads its one file: an allowed read records
-//! `drives_enabled = true`; a denied read, a signal while the read waits
-//! and a `mount` that fails each record nothing; no run leaves the mount,
-//! and a signal leaves no child of its test read.
-//! The failing `mount`'s output reaches neither the command's stdout nor
-//! its stderr.
-
 use serde_json::json;
 use tetral_tests::machine::{CREDENTIAL, INSTANCE, KEY, Machine, bootstrap, one_credential_engine};
 use tetral_tests::run::Tetral;
@@ -185,7 +175,6 @@ fn held_read_cancellation(name: &str, signal: rustix::process::Signal) {
     let mounted = |point: &Path| drive::mount_macos::listed(point).unwrap();
     let enable = |root: &Path| Tetral::new(["drives", "enable"]).home(root);
     let config = |root: &Path| std::fs::read_to_string(root.join("config.toml")).unwrap();
-    // The command lines of the test reads of this mount, alive or not reaped.
     let check_reads = |point: &Path| -> Vec<String> {
         let listed = std::process::Command::new("/bin/ps")
             .args(["-axww", "-o", "command="])
@@ -198,8 +187,6 @@ fn held_read_cancellation(name: &str, signal: rustix::process::Signal) {
             .map(str::to_owned)
             .collect()
     };
-    // The command owns its NFS listener. Reaping this child also closes
-    // that listener; always detach its exact test mount, even on a failure.
     struct HeldRead {
         child: Option<tetral_tests::run::RunningChild>,
         point: PathBuf,
@@ -235,7 +222,6 @@ fn held_read_cancellation(name: &str, signal: rustix::process::Signal) {
         child: Some(
             enable(&root)
                 .env(CHECK_READ, "never")
-                // The drive test server writes this file on entering its held READ.
                 .env("TETRAL_TEST_CHECK_READ_ENTERED", &entered)
                 .spawn(),
         ),

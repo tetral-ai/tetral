@@ -1,8 +1,3 @@
-# `cargo deny check advisories licenses sources`, run in this directory,
-# checks every dependency of the workspace against the RustSec advisories,
-# the licence list below and the sources below. No AGPL licence enters the
-# list, and about.toml accepts the same licences.
-
 [advisories]
 yanked = "deny"
 ignore = [
@@ -51,9 +46,6 @@ allow = [
     "Zlib",
 ]
 
-# crates.io and the Codex crates' Git sources only: Codex itself and the Git
-# dependencies that its pinned tag uses (UPSTREAM.md). Any other registry or
-# Git source fails the check.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

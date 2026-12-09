@@ -1,8 +1,3 @@
-//! Layer 2. `tetral run --idle-exit` with a drive, on the real App Server
-//! against the reference control server and through a real mount: what the
-//! exit does with a file written after the last command, with its upload
-//! passing and held.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -13,8 +8,6 @@ use tetral_tests::tasks::SESSION;
 
 const SECOND: Duration = Duration::from_secs(1);
 
-/// A machine started with `--idle-exit 1m` whose last command has ended and
-/// into whose drive a process outside the CLI then wrote `name`.
 fn idle_with_a_file(case: &mut tetral_tests::record::Case, name: &str, text: &str) -> DriveMachine {
     let machine =
         DriveMachine::start_with_arguments(case, &["--idle-exit", "1m"], &[(DRIVE, READ_WRITE)]);
@@ -23,9 +16,6 @@ fn idle_with_a_file(case: &mut tetral_tests::record::Case, name: &str, text: &st
     machine
 }
 
-/// Moves the App Server's clock to the 59th second after its last command,
-/// finds it running with no final upload begun, and moves it to the 60th,
-/// at which the exit's final upload begins.
 fn pass_the_idle_minute(machine: &DriveMachine) {
     let seams = &machine.machine().seams;
     let final_uploads = seams.count(FINAL_UPLOAD);
@@ -64,8 +54,6 @@ fn an_idle_exit_commits_a_file_written_after_the_last_command_before_it_exits() 
     );
     case.observe("the App Server ran through the 59th second after its last command and exited 0 after the 60th, with idle.txt committed in one commit before the exit");
 
-    // An exit before the commit's answer would leave the commit to be sent
-    // again by the next start.
     machine.start_again();
     let issued = machine.prepare_with(
         SESSION,
@@ -140,7 +128,6 @@ fn an_idle_exit_leaves_a_file_whose_upload_is_held_to_the_next_start() {
     );
     let report = machine.session_report(&issued);
     assert_eq!(report["status"], "prepared", "{report}");
-    // The change was kept, not lost: nothing reports it.
     for ready in machine.engine.received("ready") {
         assert!(ready["body"].get("lost_changes").is_none(), "{ready}");
     }

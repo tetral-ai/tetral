@@ -1,5 +1,3 @@
-//! Real Connection and DriveSync owners with SQLite, controlled transfer replies
-//! and a private monotonic clock for App Server composition tests.
 use connection::Connection;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -272,7 +270,6 @@ impl Fixture {
                 .await
                 .unwrap();
             assert_eq!(bytes, CONTENT);
-            // Independent SQLite reader and physical content remain after timeout.
             let persisted = SyncState::open(
                 &self
                     .root

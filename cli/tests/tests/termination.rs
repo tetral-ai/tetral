@@ -13,12 +13,8 @@ use tetral_tests::tasks::{
     policy, process_running, recorded_processes_remain, setsid_sleep,
 };
 
-/// The test seam barrier before a record an earlier App Server left is
-/// deleted as confirmed.
 const CONFIRMED: &str = "cleanup.confirmed";
 
-/// Starts `cmd` as `task_id`, detached after 250 ms, under `direct`, and
-/// gives its `running` report.
 fn detached(tasks: &TaskMachine, task_id: &str, cmd: &str) -> Value {
     let checked = tasks.machine().seams.count(WAIT_CHECKED);
     tasks.execute(
@@ -31,9 +27,6 @@ fn detached(tasks: &TaskMachine, task_id: &str, cmd: &str) -> Value {
     tasks.report(task_id, "running")
 }
 
-/// [`detached`] for a `cmd` that sets a trap and then writes to stderr: it
-/// returns once that output has been read, so a signal sent after it finds
-/// the trap set. One sent before would end the shell instead.
 fn trapped(tasks: &TaskMachine, task_id: &str, cmd: &str) -> Value {
     let output = tasks.machine().seams.count(OUTPUT_READ);
     let running = detached(tasks, task_id, cmd);
@@ -44,8 +37,6 @@ fn trapped(tasks: &TaskMachine, task_id: &str, cmd: &str) -> Value {
     running
 }
 
-/// Issues `session.prepare` of `session`'s `binding` at the project and
-/// gives the report that answers it: its `status` and error code.
 fn prepared(tasks: &TaskMachine, session: &str, binding: &str) -> Value {
     let issued = tasks.prepare(session, binding, &tasks.project, None);
     let mut outcome = Value::Null;
@@ -66,8 +57,6 @@ fn prepared(tasks: &TaskMachine, session: &str, binding: &str) -> Value {
     outcome
 }
 
-/// Waits until the App Server has handled every instruction routed to
-/// `session`'s owner before: the reply to a read of a task it never had.
 fn handled(tasks: &TaskMachine, session: &str, binding: &str) {
     let issued = tasks.engine.control(
         "stdin",
@@ -80,8 +69,6 @@ fn handled(tasks: &TaskMachine, session: &str, binding: &str) {
     assert_eq!(reply["error"]["code"], "task_not_found");
 }
 
-/// Moves the App Server's clock by `step` and waits for the next check of
-/// an ended task's processes.
 fn next_check(tasks: &TaskMachine, step: Duration) {
     let seams = &tasks.machine().seams;
     let checked = seams.count(GONE_CHECKED);
@@ -89,19 +76,13 @@ fn next_check(tasks: &TaskMachine, step: Duration) {
     seams.wait_for_count(GONE_CHECKED, checked + 1);
 }
 
-/// Moves the App Server's clock to 1 ms before the termination procedure's
-/// next step, due 2 seconds after the clock's last move, and waits until the
-/// step's timer has read that time twice.
 fn just_before_the_next_step(tasks: &TaskMachine) {
     let seams = &tasks.machine().seams;
     seams.advance(millis(1_999));
     let checked = seams.count(ENDING_CHECKED);
-    // The first count may be of a reading from before the move.
     seams.wait_for_count(ENDING_CHECKED, checked + 3);
 }
 
-/// Whether the reference control server has accepted a `terminal` report of
-/// `task_id`.
 fn has_terminal(tasks: &TaskMachine, task_id: &str) -> bool {
     tasks
         .reports(task_id)
@@ -109,9 +90,6 @@ fn has_terminal(tasks: &TaskMachine, task_id: &str) -> bool {
         .any(|report| report["phase"] == "terminal")
 }
 
-/// Prepares `session`'s `binding` again, after each `cleanup_pending` once
-/// the next check of the earlier task's processes has run, until the
-/// Session prepares; gives the outcome.
 fn prepared_once_gone(tasks: &TaskMachine, session: &str, binding: &str) -> Value {
     let pending = json!(["failed", "cleanup_pending"]);
     let mut outcome = prepared(tasks, session, binding);
@@ -141,7 +119,6 @@ fn a_cancel_gives_the_command_its_grace_to_run_its_term_trap_and_exit() {
     );
     let cancel = tasks.cancel("task_trap", json!({}));
     assert_eq!(tasks.reply(&cancel)["result"]["result"]["cancelled"], true);
-    // The clock never moves: the exit comes within the grace.
     let terminal = tasks.terminal("task_trap");
     let result = &terminal["result"]["result"];
     assert_eq!(
@@ -154,8 +131,6 @@ fn a_cancel_gives_the_command_its_grace_to_run_its_term_trap_and_exit() {
         json!([0, null, true, "after\n"]),
         "{terminal:#}"
     );
-    // The sandbox's first process passes SIGTERM on to the command's process
-    // group and to the shell itself, so the trap runs once or twice.
     let marks = fs::read_to_string(tasks.project.join("m")).unwrap();
     assert!(
         !marks.is_empty() && marks.lines().all(|line| line == "t"),
@@ -183,8 +158,6 @@ fn a_cancelled_task_whose_exit_is_never_observed_reports_no_exit_four_seconds_af
     );
     let cancel = tasks.cancel("task_unobserved", json!({}));
     assert_eq!(tasks.reply(&cancel)["result"]["result"]["cancelled"], true);
-    // The SIGKILL at the end of the grace ends the process, whose exit then
-    // waits at the barrier.
     seams.advance(seconds(2.0));
     seams.wait_until_waiting(EXIT_OBSERVED, 1);
     just_before_the_next_step(&tasks);
@@ -224,7 +197,6 @@ fn a_shutdown_ends_a_running_task_through_its_term_trap_and_the_app_server_exits
     let issued = Instant::now();
     let shutdown = request(&tasks.machine().app_server.socket, "POST", "/v1/shutdown").unwrap();
     assert_eq!(shutdown.status, 202);
-    // The clock never moves: the command exits at SIGTERM, within its grace.
     let (run, _) = tasks.exited();
     let took = issued.elapsed();
     assert!(run.status.success(), "{}", run.exit());
@@ -267,8 +239,6 @@ fn a_connections_end_while_the_availability_check_is_held_discards_the_task_befo
     seams.wait_until_waiting(AVAILABILITY_CHECK, 1);
     tasks.end_connection();
     tasks.reconnect(seconds(1.2));
-    // Discarded at the connection's end, the task keeps no Session
-    // `cleanup_pending` while its check is still held.
     assert_eq!(
         prepared(&tasks, SESSION, "bind_new"),
         json!(["prepared", null])
@@ -306,10 +276,6 @@ fn a_connections_end_discards_its_staged_tasks_and_kills_its_running_ones_at_onc
             setsid_sleep(1202, "setsid.pid")
         ),
     );
-    // On macOS the child that called setsid leaves the task's process
-    // group, so it is not one of the task's processes and keeps running
-    // until the case ends it. On Linux its recorded ID is one inside the
-    // task's PID namespace.
     let left_the_group = cfg!(target_os = "macos");
     let pid_file = tasks.project.join("setsid.pid");
     wait_until("both children running", || {
@@ -390,7 +356,6 @@ fn a_resume_during_a_task_keeps_it_running_also_one_40_seconds_after_the_last_gr
         .engine
         .control("break_stream", json!({ "instance_id": INSTANCE }));
     machine.wait_for("resuming");
-    // Issued while the machine has no stream, it comes with the next one.
     tasks.execute(
         "task_queued",
         json!({"cmd": "echo queued"}),
@@ -399,8 +364,6 @@ fn a_resume_during_a_task_keeps_it_running_also_one_40_seconds_after_the_last_gr
     seams.advance(seconds(1.2));
     let status = machine.wait_for("online");
     assert_eq!(status["connection_id"], connection);
-    // A resumed stream's first heartbeat comes right after `connected`; its
-    // grant may land after `online`, and is not the advance's.
     seams.wait_for_count("connection.granted", granted + 1);
     let queued = tasks.terminal("task_queued");
     assert_eq!(
@@ -408,9 +371,6 @@ fn a_resume_during_a_task_keeps_it_running_also_one_40_seconds_after_the_last_gr
         "{queued}"
     );
 
-    // The last grant comes at the start of the advance; 30 seconds after
-    // it a break, and a resume whose connected event comes 40 seconds after
-    // it, 5 seconds before the deadline it set.
     tasks.advance(seconds(15.0));
     let grants = seams.count("connection.granted");
     seams.advance(seconds(15.0));
@@ -481,8 +441,6 @@ fn a_running_task_ends_at_the_connections_deadline_after_a_withheld_resume_or_a_
     wait_until("the task's process gone", || {
         !process_running(&["sleep", "1211"])
     });
-    // The withheld resume's timeout and the connection's end each doubled
-    // the backoff.
     let fresh = tasks.reconnect(seconds(4.8));
     assert_ne!(fresh, connection);
     assert!(!tasks.project.join("m").exists());
@@ -521,7 +479,6 @@ fn an_old_connections_waiter_and_late_output_change_nothing_of_the_new_one() {
     let seams = &machine.seams;
     seams.hold(EXIT_OBSERVED);
     detached(&tasks, "task_old", "while :; do printf x; sleep 0.01; done");
-    // A write's reply waits its whole wait while output keeps coming.
     let waiting = seams.count(REPLY_WAITING);
     let write = tasks.stdin(
         "task_old",
@@ -530,9 +487,6 @@ fn an_old_connections_waiter_and_late_output_change_nothing_of_the_new_one() {
     seams.wait_for_count(REPLY_WAITING, waiting + 1);
     let old = machine.status()["connection_id"].clone();
     tasks.end_connection();
-    // The SIGKILL at the connection's end ends the processes; the exit waits
-    // at the barrier, so the task's ending lasts the 2-second wait after the
-    // SIGKILL and its waiting reply is still open on the next connection.
     seams.wait_until_waiting(EXIT_OBSERVED, 1);
     let new = tasks.reconnect(seconds(1.2));
     assert_eq!(
@@ -540,9 +494,6 @@ fn an_old_connections_waiter_and_late_output_change_nothing_of_the_new_one() {
         json!(["prepared", null])
     );
     let checked = seams.count(WAIT_CHECKED);
-    // The wait ends on the test's clock, so the clock moves only once the
-    // other task's "other" is read. The old task's output has ended, so that
-    // read is the next one.
     seams.wait_for_count(OUTPUT_ENDED, 2);
     let output = seams.count(OUTPUT_READ);
     tasks.execute_with(
@@ -565,7 +516,6 @@ fn an_old_connections_waiter_and_late_output_change_nothing_of_the_new_one() {
     let gone = seams.count(GONE_CHECKED);
     seams.advance(millis(600));
     seams.wait_for_count(GONE_CHECKED, gone + 1);
-    // The barrier holds every task's exit; the old task's ending is over.
     seams.release(EXIT_OBSERVED);
     assert_eq!(
         prepared_once_gone(&tasks, SESSION, "bind_new"),
@@ -665,8 +615,6 @@ fn an_app_server_killed_before_a_tasks_record_leaves_neither_its_command_nor_a_r
     assert!(!process_running(&["sleep", "1203"]));
     assert!(listing(&records).is_empty());
     assert!(tasks.machine().status()["last_error"].is_null());
-    // On Linux the sandbox ends with the App Server, so only macOS shows
-    // that the entry itself exits at its start pipe's end.
     case.observe(if cfg!(target_os = "macos") {
         "while the supervisor was held, the entry waited and no sleep 1203 ran; after the SIGKILL the entry exited without running it, and the next start found no record, last_error null"
     } else {
@@ -748,9 +696,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
     wait_until("the task's record", || listing(&records).len() == 1);
     let written: Value = serde_json::from_slice(&fs::read(&listing(&records)[0]).unwrap()).unwrap();
     assert_eq!(written["session_id"], SESSION);
-    // The Linux check of a leftover record rests on the recorded process
-    // being the first one of the task's PID namespace, not the sandbox's
-    // launcher outside it.
     #[cfg(target_os = "linux")]
     {
         let status = fs::read_to_string(format!("/proc/{}/status", written["pid"])).unwrap();
@@ -759,10 +704,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
         assert_eq!(innermost, Some("1"), "{ids:?}");
     }
     tasks.machine().seams.hold(CONFIRMED);
-    // Only the command, among the recorded processes, appends to the
-    // marker. On Linux they end with the App Server, before the next start,
-    // whose SIGKILL would end them too; on macOS no signal reaches them
-    // until the next start's SIGKILL.
     let recorded = written["pid_namespace"].as_u64().unwrap();
     let marker = tasks.project.join("marker");
     let marker_length = || fs::metadata(&marker).map_or(0, |metadata| metadata.len());
@@ -793,8 +734,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
         json!(["failed", "cleanup_pending"])
     );
     tasks.machine().seams.release(CONFIRMED);
-    // The recorded process may still be dying at the first check, which
-    // then signals it and checks again a second later.
     wait_until("last_error cleared", || {
         let cleared = tasks.machine().status()["last_error"].is_null();
         if !cleared {
@@ -860,8 +799,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
     case.observe("the record was confirmed at the start: last_error null, the record and the Session's task directory gone, the Session prepared, and the named process still running");
     case.pass();
 
-    // On Linux nothing holds a recorded PID namespace open once its App
-    // Server is gone, so a later namespace can take its inode.
     #[cfg(target_os = "linux")]
     {
         drop(outside);
@@ -919,9 +856,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
         case.observe("the record was confirmed at the start although a running process is in a PID namespace with the recorded inode: last_error null, the record gone, the Session prepared, and the sleep still running");
         case.pass();
 
-        // A recorded first process that still runs is what keeps its record,
-        // so the start has to end it. A task's own processes end with their
-        // App Server, so the test starts this one itself.
         drop(unrelated);
         drop(tasks);
         let mut case = record.case(
@@ -958,9 +892,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
             )
             .unwrap();
         });
-        // The bwrap the test started exits once the namespace's first
-        // process, its child, is gone. The record is checked again only
-        // after the clock moves.
         wait_until("the recorded first process ended", || {
             left.0.try_wait().unwrap().is_some()
         });
@@ -986,7 +917,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
         case.pass();
     }
 
-    // On macOS a group's members outlive its leader.
     #[cfg(target_os = "macos")]
     {
         drop(outside);
@@ -1118,8 +1048,6 @@ fn records_an_app_server_killed_with_sigkill_leaves_are_confirmed_at_the_next_st
     }
 }
 
-/// A root-owned process that leads its own process group, other than the
-/// system's first processes.
 #[cfg(target_os = "macos")]
 fn root_group_leader() -> u32 {
     let listing = std::process::Command::new("/bin/ps")
@@ -1139,8 +1067,6 @@ fn root_group_leader() -> u32 {
         .expect("a root-owned process group leader")
 }
 
-/// A process that a case starts outside the App Server, killed and reaped
-/// when the case ends, a failed assertion included.
 struct Outside(std::process::Child);
 
 impl Drop for Outside {
@@ -1150,8 +1076,6 @@ impl Drop for Outside {
     }
 }
 
-/// A process group that a case starts outside the App Server, killed when
-/// the case ends, a failed assertion included.
 #[cfg(target_os = "macos")]
 struct OutsideGroup(u32);
 
@@ -1170,7 +1094,6 @@ fn listing(directory: &Path) -> Vec<std::path::PathBuf> {
         .unwrap_or_default()
 }
 
-/// Tasks whose read waits on a FUSE mount that never answers.
 #[cfg(target_os = "linux")]
 mod reads_blocked_on_a_mount {
     use std::ffi::OsStr;
@@ -1208,9 +1131,6 @@ mod reads_blocked_on_a_mount {
             &fuser::Config::default(),
         )
         .unwrap();
-        // cat holds no pipe of the task: a process left after SIGKILL that holds
-        // one keeps the report until the wait after SIGKILL ends, and the kernel
-        // may leave cat blocked in the read with all its descriptors open.
         detached(
             &tasks,
             "task_blocked",
@@ -1225,8 +1145,6 @@ mod reads_blocked_on_a_mount {
         assert!(process_running(&["sleep", "1241"]));
         assert!(!has_terminal(&tasks, "task_blocked"));
         tasks.machine().seams.advance(millis(1));
-        // The cancel came 250 ms after the start, so duration_ms 2,250 places the
-        // exit at the SIGKILL.
         let terminal = tasks.terminal("task_blocked");
         let result = &terminal["result"]["result"];
         assert_eq!(
@@ -1278,8 +1196,6 @@ mod reads_blocked_on_a_mount {
         let checked = tasks.machine().seams.count(GONE_CHECKED);
         tasks.end_connection();
         tasks.reconnect(seconds(1.2));
-        // The kill's wait passes with the blocked child still in the task's
-        // namespace.
         tasks.machine().seams.advance(seconds(1.0));
         tasks
             .machine()
@@ -1316,9 +1232,6 @@ mod reads_blocked_on_a_mount {
         case.pass();
     }
 
-    /// A FUSE file system with one file `f` whose reads are answered only once
-    /// [`release`] is called; meanwhile the reading process waits in the kernel
-    /// and no signal ends it.
     struct Unanswered {
         released: Arc<(Mutex<bool>, Condvar)>,
         reads: Arc<AtomicUsize>,
@@ -1397,8 +1310,6 @@ mod reads_blocked_on_a_mount {
     }
 }
 
-/// A task whose read waits on an NFS hard mount whose server does not
-/// answer it.
 #[cfg(target_os = "macos")]
 mod reads_blocked_on_an_nfs_mount {
     use std::sync::Arc;
@@ -1446,8 +1357,6 @@ mod reads_blocked_on_an_nfs_mount {
         let checked = tasks.machine().seams.count(GONE_CHECKED);
         tasks.end_connection();
         tasks.reconnect(seconds(1.2));
-        // macOS ends the NFS wait of a killed thread, so the group is gone
-        // when the kill's wait passes.
         tasks.machine().seams.advance(seconds(1.0));
         tasks
             .machine()
@@ -1475,7 +1384,6 @@ mod reads_blocked_on_an_nfs_mount {
         case.pass();
     }
 
-    /// Force-unmounts the test mount when the test ends.
     struct Mounted(std::path::PathBuf);
 
     impl Drop for Mounted {
@@ -1488,8 +1396,6 @@ mod reads_blocked_on_an_nfs_mount {
     const FILE: fileid3 = 2;
     const CONTENT: &[u8] = b"answered\n";
 
-    /// A read-only NFS file system with one file `f`, served from a thread
-    /// of its own, whose reads are answered only once `release` is set.
     struct Unanswered {
         released: watch::Receiver<bool>,
         reads: Arc<AtomicUsize>,

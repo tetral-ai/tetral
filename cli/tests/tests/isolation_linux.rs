@@ -1,10 +1,3 @@
-//! Real restricted processes on Linux. Each case runs commands through the
-//! isolation's availability check and launch, as the task supervisor does,
-//! by starting `tetral` as its isolation harness, or as tool calls of a
-//! running App Server, which meet its own state root, control socket, task
-//! directories and configuration, and observes from outside every sandbox
-//! what the commands could reach.
-
 #![cfg(target_os = "linux")]
 
 use std::fs;
@@ -230,7 +223,6 @@ fn a_disabled_task_leaves_the_connection_its_heartbeats_and_a_direct_tasks_conne
     case.pass();
 }
 
-/// A directory holding only an executable `bwrap` script with `body`.
 fn fake_bwrap(directory: &Path, body: &str) -> PathBuf {
     fs::create_dir_all(directory).unwrap();
     let bwrap = directory.join("bwrap");
@@ -239,9 +231,6 @@ fn fake_bwrap(directory: &Path, body: &str) -> PathBuf {
     directory.to_path_buf()
 }
 
-/// One way of offering a `bwrap` to the isolation: the `tetral` build, the
-/// App Server's `PATH`, the bytes of a `bwrap` beside `tetral`, and the
-/// command's own `PATH`, applied only at the isolated command exec.
 #[derive(Clone)]
 struct Offer<'a> {
     name: &'a str,
@@ -254,36 +243,25 @@ struct Offer<'a> {
 
 #[derive(Clone, Copy)]
 enum Expected<'a> {
-    /// The command runs and writes its marker; a planted `bwrap` that
-    /// comes later on `PATH` never runs.
     Runs { ignored: Option<&'a Path> },
-    /// The check rejects the call `sandbox_unavailable` and nothing starts;
-    /// for a planted `bwrap`, the message names it and it never runs.
     Unavailable { planted: Option<&'a Path> },
 }
 
-/// The marker that a planted `bwrap` writes when it runs.
 fn ran_marker(planted: &Path) -> PathBuf {
     planted.with_file_name("ran")
 }
 
-/// How an offer's command is started: by the isolation harness, or as a
-/// `tool.execute` of an App Server run from the offer's `tetral` with its
-/// `PATH`, the command's `PATH` in the call's `env`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Via {
     Harness,
     ToolExecute,
 }
 
-/// Checks `offer` by the harness and as a `tool.execute`.
 fn check_offer_both_ways(case: &mut Case, offer: Offer) {
     check_offer(case, offer.clone(), Via::Harness);
     check_offer(case, offer, Via::ToolExecute);
 }
 
-/// Runs a command that writes a marker through `offer` `via` the harness or
-/// a call, and checks what it expects.
 fn check_offer(case: &mut Case, offer: Offer, via: Via) {
     let Offer {
         name,
@@ -348,8 +326,6 @@ fn check_offer(case: &mut Case, offer: Offer, via: Via) {
     }
 }
 
-/// [`check_offer`] as a `tool.execute` of an App Server run from the
-/// world's `tetral` with `path` as its `PATH`.
 fn check_offered_call(
     case: &mut Case,
     world: &World,
@@ -432,9 +408,6 @@ fn each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_i
     let no_namespaces =
         b"#!/bin/sh\necho 'bwrap: No permissions to create a new namespace' >&2\nexit 1\n".to_vec();
 
-    // A copy of the host's bwrap that the test user owns, in a PATH directory
-    // ahead of the system one that the call's profile cannot write, as an
-    // earlier call with a broader grant could have left it there.
     let planted_directory = scratch.join("planted");
     fs::create_dir_all(&planted_directory).unwrap();
     let copy = planted_directory.join("bwrap-copy");
@@ -450,8 +423,6 @@ fn each_bwrap_offer_runs_the_command_rejects_the_call_or_has_the_helper_refuse_i
     );
     let planted_path = format!("{}:{SYSTEM_PATH}", planted_directory.display());
     let planted_last = format!("{SYSTEM_PATH}:{}", planted_directory.display());
-    // A symbolic link to the host's bwrap: root owns the file, but the test
-    // user can replace the link.
     let link_directory = scratch.join("link");
     fs::create_dir_all(&link_directory).unwrap();
     let link = link_directory.join("bwrap");
@@ -603,7 +574,6 @@ fn the_bundled_bwrap_with_its_digest_runs_tools_where_no_system_bwrap_exists() {
     fs::write(&bwrap, &bytes).unwrap();
     fs::set_permissions(&bwrap, fs::Permissions::from_mode(0o755)).unwrap();
 
-    // The App Server's PATH and the commands' hold the tools but no bwrap.
     let tools = world.base.join("tools");
     fs::create_dir_all(&tools).unwrap();
     for tool in ["bash", "cat", "cp", "mv", "python3"] {
@@ -612,7 +582,6 @@ fn the_bundled_bwrap_with_its_digest_runs_tools_where_no_system_bwrap_exists() {
     }
     let path = tools.to_str().unwrap();
     let p = &world.project;
-    // Outside every grant, and removed even when a probe wrongly writes it.
     let outside = tempfile::TempPath::try_from_path(format!(
         "/tmp/tetral-isolation-probe-{}-bundled",
         std::process::id()

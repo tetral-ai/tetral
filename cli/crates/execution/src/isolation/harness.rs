@@ -1,15 +1,3 @@
-//! A test entry of `tetral` built with `test-seams`: one command run through
-//! the admission of its policy, the availability check and the launch, as a
-//! task supervisor runs them, so that cross-process tests can start real
-//! restricted processes through this path.
-//!
-//! Its request is one JSON object: `policy`, the translation inputs other
-//! than the trusted programs, which it finds as admission does
-//! (`state_root`, `socket_directory`, `task_directories`,
-//! `task_temporary_directory`, `drives` and `drive_server_port`), `cwd`,
-//! `argv` and `env`. Its answer is one JSON line: `{"rejected": {code, message}}`,
-//! `{"spawn_error": message}` or `{"exit_code", "stdout", "stderr"}`.
-
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -20,14 +8,12 @@ use serde_json::{Value, json};
 use super::{Command, Isolation, LaunchError};
 use crate::policy::{DriveMount, SessionDrives, TaskPermissions, TranslationInputs};
 
-/// The `argv[0]` file name that selects this entry.
 pub const PROGRAM: &str = "tetral-isolation-harness";
 
 pub fn is_harness(argv0: &OsStr) -> bool {
     Path::new(argv0).file_name() == Some(OsStr::new(PROGRAM))
 }
 
-/// The answer line to the request `input`, with its newline.
 pub fn answer(input: &[u8]) -> String {
     let answer = match serde_json::from_slice(input) {
         Ok(request) => run(&request),
@@ -126,7 +112,6 @@ async fn run_request(request: &Value) -> Value {
         Err(LaunchError::Rejected(rejection)) => return rejected(rejection),
         Err(LaunchError::Spawn(error)) => return json!({"spawn_error": error.to_string()}),
     };
-    // No record to wait for.
     if let Some(start) = process.start.take()
         && let Err(error) = start.release()
     {

@@ -1,13 +1,8 @@
-//! The command's result: exactly one compact JSON object and a newline on
-//! stdout, `{}` or the command's object on success, or
-//! `{"error": {"code", "message"}}` with exit status 1.
-
 use std::io::Write;
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-/// The failure codes the commands write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     InvalidArguments,
@@ -47,8 +42,6 @@ impl Code {
     }
 }
 
-/// A failed command. Its message is fixed text, a code, a path or an
-/// operating-system error, never a value from the bootstrap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandError {
     pub code: Code,
@@ -64,7 +57,6 @@ impl CommandError {
     }
 }
 
-/// `tetral --version`'s object.
 pub fn version() -> Value {
     json!({ "cli_version": env!("CARGO_PKG_VERSION") })
 }

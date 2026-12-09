@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 
 use crate::lifecycle::Lifecycle;
 
-/// The status fields that do not change while the App Server runs.
 #[derive(Debug, Clone)]
 pub struct FixedStatus {
     pub instance_id: Id,
@@ -40,15 +39,12 @@ pub fn router(sources: Sources) -> Router {
         .with_state(sources)
 }
 
-/// The status as of now. A blocked connection keeps its actionable error;
-/// otherwise unconfirmed processes take precedence over connection errors.
 pub async fn current_status(sources: &Sources) -> Status {
     let server_state = sources.lifecycle.server_state().await;
     let connection = sources.connection.status().await;
     assemble_status(sources, server_state, connection)
 }
 
-/// A final status read never queues a new owner request after shutdown.
 pub fn status_snapshot(sources: &Sources, server_state: protocol::local::ServerState) -> Status {
     assemble_status(sources, server_state, sources.connection.status_snapshot())
 }
@@ -102,8 +98,6 @@ async fn sessions(State(sources): State<Sources>) -> Json<Sessions> {
     })
 }
 
-/// The local metrics in the Prometheus text format 0.0.4, with the startup
-/// phases of `observe::STARTUP` once a ready was accepted.
 async fn metrics() -> ([(header::HeaderName, &'static str); 1], String) {
     if let Some(phases) = observe::STARTUP.accepted_phases() {
         let registry = observe::registry();

@@ -1,10 +1,3 @@
-//! Final uploads: the end at the end time however late it started, what
-//! abandoning removes and restores, a commit answered before the end and
-//! the rejections it reports, the end once every covered change is decided,
-//! keep mode, a released one, the ends given while it waits for its flush,
-//! and the result waits a Session removal ends, of its own drives only, at
-//! its start and for a sync point that reaches the owner while it runs.
-
 use super::support;
 
 use std::sync::Arc;
@@ -43,8 +36,6 @@ async fn ended(mut upload: FinalUpload) -> Vec<LostChange> {
         .expect("the final upload ends within 10 s")
 }
 
-/// A Session whose drive lists `f` and whose seeded `g` has an uploaded
-/// write; the commit of `g` is held.
 async fn with_held_commit(env: &mut Env) -> (Session, Call) {
     env.stub.list("f", "old");
     let session = env
@@ -62,7 +53,6 @@ async fn at_the_end_time_held_changes_are_abandoned_and_their_paths_take_the_dri
     session.write("f", "new", 1).await;
     let content = session.directory.join("content").join(support::DRIVE);
     assert!(std::fs::read_dir(&content).unwrap().count() > 0);
-    // The tasks exit 20 seconds after the close was admitted.
     env.advance(Duration::from_secs(20)).await;
     let keeper = Arc::new(Keeper::default());
     let upload = start(&session, Duration::from_secs(30), abandon(&keeper));
@@ -71,12 +61,9 @@ async fn at_the_end_time_held_changes_are_abandoned_and_their_paths_take_the_dri
 
     env.advance(Duration::from_secs(9)).await;
     assert!(keeper.0.lock().unwrap().is_empty());
-    // Nothing is removed until lost-changes.json holds the entries.
     *keeper.1.lock().unwrap() = Some(Vec::new());
     env.advance(Duration::from_secs(1)).await;
     support::eventually(|| !keeper.0.lock().unwrap().is_empty()).await;
-    // The keeper owns the completion callback: the Drive owner cannot
-    // pass this boundary and remove bytes until that callback is released.
     assert_eq!(keeper.1.lock().unwrap().as_ref().unwrap().len(), 1);
     assert!(std::fs::read_dir(&content).unwrap().count() > 0);
     for kept in keeper.1.lock().unwrap().take().unwrap() {
@@ -109,7 +96,6 @@ async fn at_the_end_time_held_changes_are_abandoned_and_their_paths_take_the_dri
     assert!(!tables.files.contains_key(&key("g")));
     assert_eq!(std::fs::read_dir(&content).unwrap().count(), 0);
     assert_eq!(session.read("f").await.unwrap(), "old");
-    // Nothing of the drive is uploaded again.
     let before = session.sync.inspect().await;
     session.write("f", "newer", 2).await;
     session.task_exited(2);
@@ -118,7 +104,6 @@ async fn at_the_end_time_held_changes_are_abandoned_and_their_paths_take_the_dri
         (after.upload_requests, after.commit_requests),
         (before.upload_requests, before.commit_requests)
     );
-    // Until it is mounted again.
     session.sync.mounted(session.drive.clone(), Vec::new());
     session.caught_up().await;
     session.write("f", "newest", 3).await;
@@ -128,9 +113,6 @@ async fn at_the_end_time_held_changes_are_abandoned_and_their_paths_take_the_dri
 
 #[tokio::test]
 async fn a_commit_answered_before_the_end_counts_though_its_copies_are_not_yet_verified() {
-    // Abandoning loses nothing the answer decided; in keep mode a rewrite
-    // made after the answer stays pending, unlisted in the result that
-    // covered the answered write.
     for keep in [false, true] {
         let mut env = Env::new();
         let session = env.session("sess_a", Write::default(), true).await;
@@ -140,8 +122,6 @@ async fn a_commit_answered_before_the_end_counts_though_its_copies_are_not_yet_v
         let commit = env.call().await;
         let hold = env.cache.verifications.hold();
         commit.accepted();
-        // The answer's arrival, sent before the verification began, reaches
-        // the owner before the rewrite and the final upload do.
         support::eventually(|| env.cache.verifications.held() == 1).await;
         if keep {
             session.write("a", "two", 2).await;
@@ -234,10 +214,8 @@ async fn keep_mode_leaves_the_changes_pending_and_keeps_no_entry() {
     let pending = session.tables().await.pending_changes;
     assert!(pending.contains_key(&key("f")) && pending.contains_key(&key("g")));
 
-    // The connection ends during an abandoning one: it ends at once, kept.
     let keeper = Arc::new(Keeper::default());
     let upload = start(&session, Duration::from_secs(60), abandon(&keeper));
-    // The saved commit may be resent before the upload receives its slot.
     let mut resent = Vec::new();
     let put = loop {
         let call = env.call().await;
@@ -261,8 +239,6 @@ async fn keep_mode_leaves_the_changes_pending_and_keeps_no_entry() {
     }
     assert_eq!(session.tables().await.pending_changes.len(), 2);
 
-    // The next connection sends the cancelled commit again, unchanged,
-    // although `g` was removed since.
     session.remove("g", 2).await;
     session.sync.binding_current(drive::transfer::Binding {
         connection_id: Id::new("conn_b").unwrap(),
@@ -288,7 +264,6 @@ async fn a_released_final_upload_ends_at_once_and_cancels_nothing() {
     let put = env.call().await;
     upload.keeper().release();
     assert!(ended(upload).await.is_empty());
-    // Its end time passing cancels nothing either.
     env.advance(Duration::from_secs(30)).await;
     session.caught_up().await;
     let (Call::Upload { answer: put, .. }, Call::Commit { answer: held, .. }) = (put, commit)
@@ -453,15 +428,12 @@ async fn a_sync_point_that_reaches_the_owner_during_a_session_removal_ends_that_
     }
 }
 
-/// An end given to an abandoning final upload.
 #[derive(Clone, Copy, Debug)]
 enum End {
     Keep,
     Release,
 }
 
-/// What a final upload covers at its start: nothing; `f` and `g` pending
-/// with the commit of `g` held; those with the end time passed too.
 #[derive(Clone, Copy, PartialEq)]
 enum Work {
     Nothing,
@@ -469,31 +441,19 @@ enum Work {
     Due,
 }
 
-/// When the ends are given: during the flush, or once the start reached
-/// the owner.
 #[derive(Clone, Copy, PartialEq)]
 enum When {
     During,
     After,
 }
 
-/// How a final upload ended.
 #[derive(Debug, PartialEq)]
 enum Outcome {
-    /// Its uploads and commits cancelled, its changes pending.
     Kept,
-    /// Nothing cancelled.
     Released,
-    /// Its changes abandoned and named.
     Abandoned,
 }
 
-/// The ends given while a final upload waits for its flush reach the owner
-/// with its start and apply in their order before it can end by itself:
-/// with nothing covered, with held work covered and with its end time
-/// already passed, without the clock moving. The first end decides; one
-/// given after the start goes the ordinary way; with no end it abandons at
-/// its end time. A kept or released drive uploads a later write.
 #[tokio::test]
 async fn the_ends_given_during_the_flush_apply_right_after_the_start() {
     use End::{Keep, Release};
@@ -548,7 +508,6 @@ async fn the_ends_given_during_the_flush_apply_right_after_the_start() {
         );
         if when == After || ends.is_empty() {
             let _ = flushed.send(());
-            // The start reached the owner once the upload of `f` goes.
             assert_eq!(env.call().await.sha256(), support::sha256(b"new"), "{name}");
         }
         for end in ends {
@@ -576,7 +535,6 @@ async fn the_ends_given_during_the_flush_apply_right_after_the_start() {
         }
         assert!(keeper.0.lock().unwrap().is_empty(), "{name}");
         assert_eq!(pending, if held { 2 } else { 0 }, "{name}");
-        // A drive kept or released is still synced.
         session.write("h", "later", 9).await;
         session.task_exited(9);
         loop {

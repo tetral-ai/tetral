@@ -39,7 +39,6 @@ pub fn protect_memory() -> std::io::Result<()> {
 #[cfg(feature = "test-seams")]
 pub const TEST_PTRACER_ANY_VARIABLE: &str = "TETRAL_TEST_PTRACER_ANY";
 
-/// What a started App Server holds until it exits.
 #[derive(Debug)]
 pub struct Started {
     pub configuration: Configuration,
@@ -48,22 +47,13 @@ pub struct Started {
     pub isolation: Isolation,
     pub memory_credentials: bool,
     pub capabilities: Capabilities,
-    /// The running executable resolved once into its retained version directory.
-    /// Capability checks, directory probes and tool launches share this path.
     pub tetral: PathBuf,
-    /// The state root as `TETRAL_HOME` gives it.
     pub root: PathBuf,
-    /// The state root's canonical path.
     pub canonical_root: PathBuf,
-    /// The records an earlier App Server left, read before the first
-    /// connection, and which Sessions they keep `cleanup_pending`.
     pub leftovers: (Check, Leftovers),
-    /// Whether drives can be mounted, from the FUSE probe at start.
     pub mounting: drive::mount::Mounting,
 }
 
-/// Owns the socket name for exactly as long as its root lock is held.
-/// The listener must be closed before this value is dropped.
 #[derive(Debug)]
 pub struct SocketOwnership {
     socket: Option<PathBuf>,
@@ -92,7 +82,6 @@ impl Drop for SocketOwnership {
                 error.message = observe::Cause::system(&error.to_string())
             );
         }
-        // The lock field is dropped only after this cleanup returns.
         state::seams::barrier_blocking("shutdown.socket_removed");
     }
 }
@@ -123,14 +112,8 @@ impl From<CheckError> for StartError {
     }
 }
 
-/// The highest soft limit of open descriptors that the start asks for:
-/// macOS refuses a soft limit above its `OPEN_MAX`, 10,240, whatever the hard
-/// limit.
 pub const DESCRIPTOR_LIMIT: u64 = 10_240;
 
-/// Raises this process's soft limit of open descriptors to its hard limit, at
-/// most [`DESCRIPTOR_LIMIT`], and never lowers it. Tool processes inherit the
-/// raised limit.
 pub fn raise_descriptor_limit() -> std::io::Result<()> {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let limit = getrlimit(Resource::Nofile);
@@ -150,10 +133,6 @@ pub fn raise_descriptor_limit() -> std::io::Result<()> {
     .map_err(std::io::Error::from)
 }
 
-/// Creates a missing `run/`, takes the lock without waiting and removes the
-/// temporary files of interrupted replacements, then prepares/migrates the
-/// stable credential directory before admission. A root that does not exist
-/// holds no configuration, so the start fails without creating it.
 pub fn lock(root: &StateRoot) -> Result<RootLock, StartError> {
     if let Err(error) = std::fs::symlink_metadata(root.path()) {
         return Err(if error.kind() == std::io::ErrorKind::NotFound {
@@ -173,11 +152,6 @@ pub fn lock(root: &StateRoot) -> Result<RootLock, StartError> {
     Ok(lock)
 }
 
-/// The steps after the lock: the configuration and the capabilities;
-/// `T` emptied of its tasks' temporary directories and the records
-/// of `execution/` read, only once both are valid, so that a start that
-/// fails on them leaves the root as it was; then `S` and the socket, bound
-/// with mode `0600` before it accepts a connection.
 pub fn serve(
     root: &StateRoot,
     lock: RootLock,
@@ -263,15 +237,8 @@ fn bind_socket(
     Ok((socket, listener))
 }
 
-/// How often the socket's modification time is set to the current time, so
-/// that age-based cleanup of `/tmp` never removes the socket of a running App
-/// Server.
 pub const SOCKET_TOUCH_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// Sets the socket's modification time to now at `first` and then one
-/// interval of the seam clock after each, counting each as the test seam
-/// counter `socket.touched` only once the next one is scheduled, so that a
-/// harness that advances the clock on seeing the count reaches the next.
 pub(crate) async fn keep_socket_fresh(socket: PathBuf, first: Duration, interval: Duration) {
     let mut next = first;
     loop {
@@ -317,8 +284,6 @@ mod tests {
         let _records = tracing::subscriber::set_default(tracing_subscriber::registry().with(
             observe::RecordLayer::new(observe::Level::Warn, sinks.clone()),
         ));
-        // A directory where the socket was: unlinking it fails with an error
-        // other than NotFound.
         let socket = home.path().join("socket");
         std::fs::create_dir(&socket).unwrap();
         let fault = std::fs::remove_file(&socket).unwrap_err();
@@ -348,7 +313,6 @@ mod tests {
             ),
             "{record}"
         );
-        // The lock is released after the cleanup.
         lock::acquire(&root).unwrap();
     }
 }

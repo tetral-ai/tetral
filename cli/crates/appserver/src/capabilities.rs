@@ -10,13 +10,9 @@ use state::config::{McpServer, McpServerName};
 
 use crate::startup::StartError;
 
-/// The variable whose value a `test-seams` build advertises as its ready's
-/// `tool_execution`.
 #[cfg(feature = "test-seams")]
 pub const TEST_TOOL_EXECUTION_VARIABLE: &str = "TETRAL_TEST_TOOL_EXECUTION";
 
-/// The capabilities, or a start error when a `test-seams` build is given a
-/// value that is not a `tool_execution` fragment.
 pub fn assemble(
     tetral: &Path,
     mounting: &Mounting,
@@ -45,8 +41,6 @@ pub fn assemble(
     })
 }
 
-/// The startup checks of tool execution: the running `tetral`, which every
-/// tool's restricted child runs, and a shell for `exec_command`.
 fn startup_checks(tetral: &Path, container: bool) -> StartupChecks {
     StartupChecks {
         restricted_child: executable(tetral),
@@ -57,7 +51,6 @@ fn startup_checks(tetral: &Path, container: bool) -> StartupChecks {
     }
 }
 
-/// Whether `path` resolves to a regular file that this process may execute.
 fn executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
         && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
@@ -74,8 +67,6 @@ fn test_tool_execution() -> Result<Option<protocol::tool::ToolExecutionCapabilit
             "{TEST_TOOL_EXECUTION_VARIABLE} is not a tool_execution fragment: {reason}"
         ))
     };
-    // One JSON value, so that the wrapping below cannot add members. The
-    // fragment is checked beside `local_mcp`, as every ready carries it.
     serde_json::from_slice::<serde::de::IgnoredAny>(value)
         .map_err(|error| invalid(error.to_string()))?;
     let extension = [
@@ -117,7 +108,6 @@ mod tests {
             encoded["local_mcp"],
             serde_json::json!({"schema_version": 1, "servers": []})
         );
-        // A ready carrying it passes the protocol's checks.
         let fixtures: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../protocol/connection-v1.fixtures.json"

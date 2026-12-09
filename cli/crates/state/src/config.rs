@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use crate::files::{self, IoFailure};
 use crate::paths::{self, StateRoot};
 
-/// The largest `config.toml` read; a larger one does not follow the format.
 pub const CONFIG_MAX_BYTES: usize = 65_536;
 
 pub const MCP_SERVER_NAME_MAX_BYTES: usize = 64;
@@ -164,12 +163,10 @@ pub enum ConfigError {
     Format { path: PathBuf },
 }
 
-/// Reads the root's `config.toml`; `None` when it does not exist.
 pub fn read(root: &StateRoot) -> Result<Option<Config>, ConfigError> {
     read_with_limit(root, CONFIG_MAX_BYTES)
 }
 
-/// `read` with another size limit, for tests.
 pub fn read_with_limit(root: &StateRoot, max_bytes: usize) -> Result<Option<Config>, ConfigError> {
     let path = root.join(paths::CONFIG);
     let Some(bytes) = files::read_bounded(&path, max_bytes)? else {
@@ -189,7 +186,6 @@ fn parse(path: &Path, bytes: &[u8], max_bytes: usize) -> Result<Config, ConfigEr
     toml::from_str(text).map_err(|_| format())
 }
 
-/// A complete configuration encoded and checked before any credential is replaced.
 pub struct EncodedConfig(String);
 
 #[derive(Debug, thiserror::Error)]
@@ -211,7 +207,6 @@ impl Config {
 }
 
 impl EncodedConfig {
-    /// Writes exactly the bytes checked by `Config::encode`.
     pub fn replace(&self, root: &StateRoot) -> Result<(), IoFailure> {
         files::replace(&root.join(paths::CONFIG), self.0.as_bytes())
     }

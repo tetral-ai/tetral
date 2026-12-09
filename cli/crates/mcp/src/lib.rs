@@ -34,18 +34,14 @@ use crate::server::{End, Opened, Opening, Stop};
 use crate::tool_lists::{Latest, Queue};
 use crate::transport::{RawAnswer, TransportEvent};
 
-/// What the manager runs with.
 #[derive(Debug, Clone)]
 pub struct ManagerConfig {
     pub servers: BTreeMap<McpServerName, McpServer>,
-    /// The `clientInfo.version` of every `initialize`.
     pub cli_version: String,
     pub limits: Limits,
-    /// Told when each call starts and ends, for task pressure and optional idle exit.
     pub activity: Arc<dyn protocol::ports::ActivitySink>,
 }
 
-/// The handle on the MCP manager task.
 #[derive(Debug, Clone)]
 pub struct McpManager {
     mailbox: mpsc::UnboundedSender<Message>,
@@ -127,12 +123,10 @@ pub(crate) enum Message {
         reports: Arc<dyn ReportSink>,
     },
     ConnectionEnded(Id),
-    /// The connection `key` completed `initialize`.
     Opened {
         key: u64,
         opened: Opened,
     },
-    /// The connection `key` ended; its process is stopped.
     Ended {
         key: u64,
         end: End,
@@ -171,7 +165,6 @@ pub(crate) struct Server {
     pub(crate) key: Option<u64>,
     pub(crate) open: Option<Opened>,
     listing: Option<Listing>,
-    /// A `notifications/tools/list_changed` came during the listing.
     again: bool,
     latest: Option<Latest>,
     first_pending: bool,
@@ -179,7 +172,6 @@ pub(crate) struct Server {
     pub(crate) waiting: Vec<CallKey>,
 }
 
-/// A connection's task, until its end arrives.
 struct Connection {
     stop: Stop,
     stopping: bool,
@@ -193,13 +185,9 @@ pub(crate) struct Manager {
     next_tag: u64,
     pub(crate) servers: BTreeMap<String, Server>,
     connections: HashMap<u64, Connection>,
-    /// The shutdown's waiters, once it began.
     shutdown: Option<Vec<oneshot::Sender<()>>>,
-    /// The calls of the bindings, until their binding is released.
     calls: HashMap<CallKey, call::Entry>,
-    /// The sent calls by the tag of their `tools/call`.
     tagged: HashMap<u64, CallKey>,
-    /// The time bound of each written call, with its tag.
     deadlines: BTreeSet<(Duration, u64)>,
 }
 
@@ -490,8 +478,6 @@ impl Manager {
         }
     }
 
-    /// The listing ended with `latest`; one more runs when a notification
-    /// came during it.
     fn listing_ended(&mut self, name: &str, latest: Latest) {
         state::seams::count("mcp.listed");
         let Some(server) = self.servers.get_mut(name) else {
@@ -548,7 +534,6 @@ impl Server {
     }
 }
 
-/// Sends `tools/list` tagged `tag`, with `cursor` when it is not the first.
 fn list_tools(peer: &Peer<RoleClient>, tag: u64, cursor: Option<String>) {
     let peer = peer.clone();
     tokio::spawn(async move {
@@ -559,8 +544,6 @@ fn list_tools(peer: &Peer<RoleClient>, tag: u64, cursor: Option<String>) {
         meta.insert(transport::TAG_KEY.to_owned(), tag.into());
         let mut options = PeerRequestOptions::default();
         options.meta = Some(RequestMetaObject(MetaObject(meta)));
-        // The answer comes as the tag's raw answer; a request that cannot be
-        // written ends with its connection.
         let _ = peer.send_request_with_option(request, options).await;
     });
 }

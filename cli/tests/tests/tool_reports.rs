@@ -9,8 +9,6 @@ use tetral_tests::machine::{
 use tetral_tests::socket_directory;
 use tetral_tests::tasks::{BINDING, HEARTBEAT_INTERVAL, SESSION, TaskMachine, policy};
 
-/// Past the first and the second wait of a report's retry backoff: 1 and 2
-/// seconds, each with at most 20% of jitter.
 const PAST_RETRY: [f64; 2] = [1.5, 2.5];
 
 #[test]
@@ -35,8 +33,6 @@ fn an_ack_naming_another_report_or_without_accepted_releases_nothing_and_the_rep
             json!({ "endpoint": "tool-status", "action": action }),
         );
     }
-    // A Session this machine never prepared has no binding, so the
-    // instruction is rejected and the rejection is the one report.
     let issued = engine.control(
         "execute",
         json!({
@@ -96,12 +92,8 @@ fn an_ack_naming_another_report_or_without_accepted_releases_nothing_and_the_rep
     case.pass();
 }
 
-/// How fast the reference control server reads a throttled report: 65,536
-/// bytes for each second of its clock.
 const THROTTLE_BYTES_PER_SECOND: u64 = 65_536;
 
-/// A JPEG that an encoder wrote, made `size` bytes by comment segments
-/// after its APP0 segment, which ends at byte 20.
 fn jpeg(size: usize) -> Vec<u8> {
     let image = include_bytes!("../../crates/protocol/tests/images/baseline.jpg");
     let (head, tail) = image.split_at(20);
@@ -117,7 +109,6 @@ fn jpeg(size: usize) -> Vec<u8> {
     [padded, tail.to_vec()].concat()
 }
 
-/// Issues a `view_image` of `path` as `task_id` of the prepared binding.
 fn view_image(tasks: &TaskMachine, task_id: &str, path: &str) {
     tasks.engine.control(
         "execute",
@@ -130,7 +121,6 @@ fn view_image(tasks: &TaskMachine, task_id: &str, path: &str) {
     );
 }
 
-/// The accepted report of `task_id`, if any.
 fn accepted(tasks: &TaskMachine, task_id: &str) -> Option<Value> {
     tasks
         .engine
@@ -140,7 +130,6 @@ fn accepted(tasks: &TaskMachine, task_id: &str) -> Option<Value> {
         .find(|body| body["task_id"] == task_id)
 }
 
-/// The requests that carried the report `message_id`.
 fn sends(tasks: &TaskMachine, message_id: &Value) -> Vec<Value> {
     tasks
         .engine
@@ -192,9 +181,6 @@ fn a_throttled_media_report_completes_past_ten_seconds_and_one_without_an_answer
             read_at_heartbeat = read();
         }
         seams.advance(Duration::from_secs(1));
-        // The upload reads its acknowledged bytes from its socket apart from
-        // the clock, so the clock moves on only once it has read them at
-        // this time.
         let checked = seams.count("outbox.upload_checked");
         wait_until("the upload's reading of its socket", || {
             seams.count("outbox.upload_checked") >= checked + 2
@@ -208,7 +194,6 @@ fn a_throttled_media_report_completes_past_ten_seconds_and_one_without_an_answer
     }
     let report = accepted(&tasks, "task_throttled").unwrap();
     let size = serde_json::to_vec(&report).unwrap().len();
-    // Its total is 10 seconds for each 65,536 bytes started: 160 seconds.
     assert!((983_041..=1_048_576).contains(&size), "{size}");
     assert_eq!(report["result"]["status"], "success");
     assert!(elapsed > Duration::from_secs(10), "{elapsed:?}");
@@ -231,8 +216,6 @@ fn a_throttled_media_report_completes_past_ten_seconds_and_one_without_an_answer
         view_image(&tasks, task, "large.jpg");
         wait_until("the withheld report", || accepted(&tasks, task).is_some());
         let message_id = accepted(&tasks, task).unwrap()["message_id"].clone();
-        // The answer's wait starts once the App Server has seen every byte of
-        // the body acknowledged, which it reads apart from the clock.
         seams.wait_for_count("outbox.sent", sent + 1);
         seams.advance(stalled);
         if released == 1 {

@@ -33,7 +33,6 @@ fn configure(root: &Path, stdin: impl Into<Vec<u8>>) -> Tetral {
         .stdin(stdin)
 }
 
-/// A root that a first `configure` installed.
 fn configured_root(case: &mut Case, directory: &Path) -> PathBuf {
     let root = directory.join("root");
     let run = configure(&root, bytes(&bootstrap("tetral_ck_first"))).run();
@@ -50,7 +49,6 @@ fn mode(path: &Path) -> u32 {
     fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
 }
 
-/// Runs a command that must fail with `code` and leave `root` unchanged.
 fn fails_and_changes_nothing(
     case: &mut Case,
     root: &Path,
@@ -148,8 +146,6 @@ fn refused_arguments_input_and_root_paths_fail_and_change_nothing() {
         bootstrap[member] = value;
         bytes(&bootstrap)
     };
-    // A valid bootstrap of 65,536 bytes and one space, which a reader that
-    // stops at the limit would accept.
     let mut padded = bootstrap("tetral_ck_second");
     padded["padding"] = json!("");
     let fill = 65_536 - bytes(&padded).len();
@@ -370,7 +366,6 @@ fn an_unsafe_socket_directory_is_refused_and_changes_nothing() {
 fn version_needs_no_root_and_touches_nothing() {
     let record = tetral_tests::record!();
     let mut case = record.case("tetral --version writes the version and touches nothing");
-    // The test package's version is the workspace's, the version of cli/Cargo.toml.
     let expected = format!("{{\"cli_version\":\"{}\"}}\n", env!("CARGO_PKG_VERSION"));
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("missing");
@@ -734,7 +729,6 @@ fn no_key_reaches_the_output_or_the_argument_list() {
     case.pass();
 }
 
-/// The argument list of a running process, as the operating system shows it.
 fn argument_list(pid: u32) -> String {
     if cfg!(target_os = "linux") {
         let raw = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
@@ -748,8 +742,6 @@ fn argument_list(pid: u32) -> String {
     }
 }
 
-/// A reference control server that knows each `(instance, credential, key,
-/// state)`.
 fn engine(credentials: &[(&str, &str, &str, &str)]) -> ReferenceServer {
     let credentials: Vec<Value> = credentials
         .iter()
@@ -788,8 +780,6 @@ fn server_run(root: &Path, seams: &Seams) -> Tetral {
     Tetral::new(["run"]).home(root).seams(seams)
 }
 
-/// Waits until the App Server's connection is in `state` and gives the
-/// status then.
 fn wait_for_state(app_server: &AppServer, state: &str) -> Value {
     let mut seen = Value::Null;
     wait_until(&format!("connection_state {state}"), || {
@@ -914,7 +904,6 @@ fn configure_beside_an_online_app_server_changes_nothing_and_its_credential_is_u
         &run.exit(),
     );
     assert_eq!(run.object(), json!({}), "{}", run.exit());
-    // The killed App Server's connection ends at its lease.
     engine.advance(Duration::from_secs(46));
     let app_server = AppServer::start(server_run(&root, &seams), &root);
     case.command("tetral run", "running");

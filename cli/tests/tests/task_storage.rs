@@ -12,7 +12,6 @@ fn stdout(report: &Value) -> &Value {
     &report["result"]["result"]["stdout"]
 }
 
-/// The links of the App Server's descriptors that name a PID namespace.
 #[cfg(target_os = "linux")]
 fn namespace_descriptors(app_server: u32) -> Vec<String> {
     fs::read_dir(format!("/proc/{app_server}/fd"))
@@ -63,7 +62,6 @@ fn output_beyond_what_a_stream_keeps_completes_with_its_head_and_tail_cut_on_cha
         policy(&tasks.project, "disabled"),
     );
     let characters = tasks.terminal("task_characters");
-    // 25,600 bytes end inside the 8,534th character: each part keeps 8,533.
     let half = "€".repeat(8_533);
     assert_eq!(
         stdout(&characters),
@@ -125,7 +123,6 @@ fn a_task_whose_files_cannot_be_created_never_starts_and_a_failing_log_leaves_it
     assert!(!tasks.project.join("ran").exists());
 
     seams.hold(LAUNCH);
-    // More output than one read of the pipe takes.
     tasks.execute(
         "task_unlogged",
         json!({"cmd": r"head -c 200000 /dev/zero | tr '\0' a; printf complete-output"}),
@@ -204,9 +201,6 @@ accepted, _ = listener.accept(); client.sendall(b"ping"); print(" socket", accep
     wait_until("the owner's output in its log", || {
         fs::read_to_string(&log).is_ok_and(|text| text == "secret socket ping\n")
     });
-    // The owner reads the log's path from `own`, renamed into place whole,
-    // and then the whole log before it prints it: what it prints is appended
-    // to that log.
     fs::write(tasks.project.join("own.part"), log.to_str().unwrap()).unwrap();
     fs::rename(tasks.project.join("own.part"), tasks.project.join("own")).unwrap();
     wait_until("the owner's read of its own log", || {
@@ -314,10 +308,6 @@ fn after_the_app_server_dies_during_a_task_its_next_start_empties_t() {
     case.pass();
 }
 
-/// One failure path with a marker in every content source it touches: the
-/// command's line, its environment, and its standard output and error. The
-/// App Server runs at `DEBUG`, the level that writes every record the
-/// catalogue declares.
 #[test]
 fn a_failing_command_whose_logs_cannot_be_written_leaves_no_marker_in_any_record_at_debug() {
     let _socket_dir = socket_directory::isolated();

@@ -1,17 +1,11 @@
-//! Layer 2. The real App Server on a machine that cannot mount drives,
-//! against the reference control server: what it tells the server and a
-//! Session's commands, and what a start on which it can mount changes.
-
 use serde_json::{Value, json};
 use tetral_tests::drives::{DRIVE, DriveMachine, READ_WRITE, commit, in_drive, outcome, write};
 use tetral_tests::machine::wait_for_received;
 
 const OTHER: &str = "drive_b";
 
-/// The Session that binds the two drives.
 const SESSION: &str = "sess_drives";
 
-/// The `(drive_id, error)` of each of a `prepared` report's mount failures.
 fn mount_failures(report: &Value) -> Vec<(String, String)> {
     assert_eq!(report["status"], "prepared", "{report}");
     report["drive_mount_failures"]

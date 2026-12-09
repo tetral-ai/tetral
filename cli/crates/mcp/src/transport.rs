@@ -11,15 +11,11 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::http;
 
-/// The `_meta` member under which the manager tags a request.
 pub(crate) const TAG_KEY: &str = "tetral-cli/request";
 
-/// A server's answer to a request, as received.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RawAnswer {
-    /// The `result` member.
     Result(Value),
-    /// The `error` member.
     Error(Value),
 }
 
@@ -32,15 +28,8 @@ pub(crate) enum Closed {
 
 #[derive(Debug)]
 pub(crate) enum TransportEvent {
-    /// The answer to the tagged request.
-    Answer {
-        tag: u64,
-        answer: RawAnswer,
-    },
-    Written {
-        tag: u64,
-    },
-    /// The server sent `notifications/tools/list_changed`.
+    Answer { tag: u64, answer: RawAnswer },
+    Written { tag: u64 },
     ListChanged,
 }
 
@@ -78,14 +67,10 @@ impl LinkStop {
 
 enum Purpose {
     Initialize,
-    /// A request rmcp sent with the manager's tag.
     Tag(u64),
-    /// A request the manager wrote itself under its tag.
     Own(u64),
 }
 
-/// A request written, by its ID as compact JSON, whose answer the reader
-/// takes apart from rmcp.
 struct Registration {
     id: String,
     purpose: Purpose,
@@ -94,11 +79,9 @@ struct Registration {
 pub(crate) struct Outgoing {
     pub line: Vec<u8>,
     pub done: Option<oneshot::Sender<std::io::Result<()>>>,
-    /// The tag of the manager's request the line holds.
     pub written: Option<u64>,
 }
 
-/// Writes the manager's own messages on a connection, in order with rmcp's.
 #[derive(Clone)]
 pub(crate) struct Writer {
     lines: mpsc::UnboundedSender<Outgoing>,
@@ -106,14 +89,10 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    /// The ID of the manager's request tagged `tag`.
     pub fn id(tag: u64) -> Value {
         Value::String(format!("tetral-{tag}"))
     }
 
-    /// Writes the request `method` with `params` under the ID of `tag`; its
-    /// answer and the moment it is written come back as events of `tag`. A
-    /// connection that is closing writes nothing.
     pub fn request(&self, tag: u64, method: &str, params: Value) {
         let id = Writer::id(tag);
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
@@ -124,7 +103,6 @@ impl Writer {
         self.queue(&message, Some(tag));
     }
 
-    /// Writes the notification `method` with `params`.
     pub fn notify(&self, method: &str, params: Value) {
         self.queue(
             &json!({ "jsonrpc": "2.0", "method": method, "params": params }),
@@ -249,8 +227,6 @@ pub(crate) fn closed() -> std::io::Error {
     )
 }
 
-/// The line written for `item`, a request without `params._meta`, and its
-/// registration.
 fn prepare(
     item: &TxJsonRpcMessage<RoleClient>,
 ) -> std::io::Result<(Vec<u8>, Option<Registration>)> {
@@ -359,9 +335,6 @@ async fn read_lines(
     }
 }
 
-/// Reads one line into `line`, without its line ending, reading no further
-/// once it holds more than `limit` bytes. A last line without a line ending
-/// is a message.
 async fn read_line(stdout: &mut BufReader<ChildStdout>, line: &mut Vec<u8>, limit: usize) -> Line {
     loop {
         let Ok(available) = stdout.fill_buf().await else {
@@ -391,7 +364,6 @@ async fn read_line(stdout: &mut BufReader<ChildStdout>, line: &mut Vec<u8>, limi
                 let read = available.len();
                 line.extend_from_slice(available);
                 stdout.consume(read);
-                // One byte more may still be the `\r` of a line ending.
                 if line.len() > limit + 1 {
                     return Line::TooLarge;
                 }
@@ -421,8 +393,6 @@ impl Reader {
         }
     }
 
-    /// Hands a registered request's raw answer on and gives what rmcp gets,
-    /// nothing for a request of the manager's own.
     fn answered(&mut self, mut message: Map<String, Value>) -> Option<Value> {
         let id = message.get("id").map(Value::to_string).unwrap_or_default();
         let Some(purpose) = self.requests.remove(&id) else {
@@ -455,13 +425,11 @@ impl Reader {
     }
 }
 
-/// `notifications/tools/list_changed`: that method and no `id`.
 fn is_list_changed(message: &Map<String, Value>) -> bool {
     !message.contains_key("id")
         && message.get("method").and_then(Value::as_str) == Some("notifications/tools/list_changed")
 }
 
-/// A message with an `id` and a `result` or an `error`, and no `method`.
 fn is_answer(message: &Map<String, Value>) -> bool {
     message.contains_key("id")
         && !message.contains_key("method")

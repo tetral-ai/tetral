@@ -16,19 +16,15 @@ use state::paths::StateRoot;
 use state::private::{self, CheckError};
 use tokio::net::UnixStream;
 
-/// The largest response body the client reads.
 pub const RESPONSE_MAX_BYTES: usize = 1_048_576;
-/// The shared time budget of one local request or diagnostic pair.
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// No App Server serves the root: its socket is missing or refuses.
     #[error("no App Server owns the state root")]
     NotRunning,
     #[error("the App Server did not answer within five seconds")]
     NotResponding,
-    /// An answer other than the endpoint's success status.
     #[error("the App Server answered {status}")]
     Http { status: StatusCode, body: Vec<u8> },
     #[error("the App Server's answer does not decode: {0}")]
@@ -41,7 +37,6 @@ pub enum Error {
 #[serde(deny_unknown_fields)]
 struct Empty {}
 
-/// The client of one state root's App Server.
 #[derive(Debug, Clone)]
 pub struct Client {
     socket: PathBuf,
@@ -50,8 +45,6 @@ pub struct Client {
 }
 
 impl Client {
-    /// The client of the App Server that owns `root`, after the checks that
-    /// `S` and the socket belong to the current user alone.
     pub fn new(root: &StateRoot) -> Result<Client, Error> {
         Client::with_response_limit(root, RESPONSE_MAX_BYTES)
     }
@@ -60,8 +53,6 @@ impl Client {
         Self::from_checked_socket(private::check_socket(root), response_limit)
     }
 
-    /// Uses the harness's explicit socket parent without changing the
-    /// process environment or bypassing the normal path and permission rules.
     #[cfg(feature = "test-seams")]
     pub fn with_test_socket_context(
         root: &StateRoot,
@@ -96,8 +87,6 @@ impl Client {
             .await
     }
 
-    /// `GET /v1/status`, then `GET /v1/metrics` as text, both within one
-    /// five-second deadline.
     pub async fn status_and_metrics(&self) -> Result<(Status, String), Error> {
         let deadline = state::seams::now() + self.response_timeout;
         let calls = async {
@@ -121,8 +110,6 @@ impl Client {
         self.call(Method::GET, "/v1/sessions", StatusCode::OK).await
     }
 
-    /// Starts the App Server's shutdown; it returns on the `202` with the
-    /// body `{}`, before the App Server has exited.
     pub async fn shutdown(&self) -> Result<(), Error> {
         let Empty {} = self
             .call_with_deadline(Method::POST, "/v1/shutdown", StatusCode::ACCEPTED)
@@ -135,7 +122,6 @@ impl Client {
             .await
     }
 
-    /// One deadline covers connecting, HTTP exchange and the complete body.
     async fn call_with_deadline<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -175,8 +161,6 @@ impl Client {
         serde_json::from_slice(&body).map_err(|error| Error::Decode(error.to_string()))
     }
 
-    /// The body of the answer to `method` `path` without a body, which must
-    /// be `success`.
     async fn fetch(
         &self,
         method: Method,
@@ -230,7 +214,6 @@ fn io_error(error: hyper::Error) -> Error {
     Error::Io(io::Error::other(error))
 }
 
-/// Cancellation and completed requests both end the HTTP connection driver.
 struct ConnectionTask(tokio::task::JoinHandle<Result<(), hyper::Error>>);
 
 impl Drop for ConnectionTask {
@@ -275,7 +258,6 @@ mod tests {
     async fn explicit_socket_context_reaches_only_its_parent_and_keeps_permission_checks() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
-        // The temporary directory of macOS is too long for a socket parent.
         let parent = tempfile::tempdir_in("/tmp").unwrap();
         let elsewhere = tempfile::tempdir_in("/tmp").unwrap();
         let context = state::paths::TestSocketContext::new(parent.path()).unwrap();
@@ -332,7 +314,6 @@ mod tests {
                 }
                 ready.send(()).unwrap();
                 let mut byte = [0];
-                // Cancellation must close the spawned HTTP driver too.
                 assert_eq!(stream.read(&mut byte).await.unwrap(), 0);
             });
             let client = Client {

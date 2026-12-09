@@ -1,6 +1,3 @@
-//! The Session binding owners' task starter: one Task supervisor for each
-//! admitted task.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,16 +8,12 @@ use execution::supervisor::{self, Bounds, Context, SupervisorMailbox, TaskListen
 use protocol::ports::{ActivitySink, ReportSink};
 use session::{TaskStart, TaskStarter};
 
-/// What every supervisor of this App Server is started with.
 #[derive(Clone)]
 pub struct Supervisors {
-    /// The running `tetral`, canonical.
     pub tetral: PathBuf,
     pub isolation: Isolation,
     pub bounds: Bounds,
-    /// The running system's boot ID, read at the start.
     pub boot_id: execution::process::BootId,
-    /// Told of each `exec_command` command's start and exit.
     pub activity: Arc<dyn ActivitySink>,
 }
 

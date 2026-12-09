@@ -19,12 +19,6 @@ use session::probe_child;
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().collect();
     let argv0 = arguments.first().map(Path::new);
-    // A sandboxed command runs this executable under this name, before any
-    // argument of it is parsed. The walk covers a `bwrap` planted after the
-    // availability check, before Codex's lookup could choose it. The inner
-    // stage, which `bwrap` starts inside the sandbox, looks up no `bwrap`, and
-    // its root, a directory of the user, would make every candidate look
-    // replaceable.
     if argv0.and_then(Path::file_name)
         == Some(OsStr::new(
             codex_sandboxing::landlock::CODEX_LINUX_SANDBOX_ARG0,
@@ -76,7 +70,6 @@ fn main() -> ExitCode {
     output::write(commands::run(arguments))
 }
 
-/// The directory probe: one input on stdin, one line on stdout.
 fn probe() -> ExitCode {
     let input = probe_child::read_input(std::io::stdin(), probe_child::INPUT_MAX_BYTES);
     let line = probe_child::run(&input);
@@ -87,8 +80,6 @@ fn probe() -> ExitCode {
     }
 }
 
-/// The isolation's test entry: one request on stdin, one answer line on
-/// stdout.
 #[cfg(feature = "test-seams")]
 fn isolation_harness() -> ExitCode {
     use std::io::Read;

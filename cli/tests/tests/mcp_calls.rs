@@ -14,18 +14,12 @@ use tetral_tests::tasks::{BINDING, LEDGER_ROOM, SESSION, TaskMachine, WAIT_CHECK
 
 const TEST_SERVER: &str = env!("CARGO_BIN_EXE_mcp-test-server");
 
-/// The barrier between the start of the upload before an idle exit and the
-/// wait for its end.
 const IDLE_UPLOADING: &str = "idle.uploading";
 
-/// The counter of each reading of the clock by the idle timer and each
-/// message it handled.
 const IDLE_CHECKED: &str = "idle.checked";
 
-/// The counter of each report upload whose body the server has taken whole.
 const OUTBOX_SENT: &str = "outbox.sent";
 
-/// The test server's scenario with one listed tool and `calls`.
 fn scenario(calls: Value) -> Value {
     json!({ "pages": [page(None, vec![tool("click")], None)], "calls": calls })
 }
@@ -98,12 +92,10 @@ impl Calls {
     }
 }
 
-/// A terminal report's status and error.
 fn ended(report: &Value) -> Value {
     json!([report["result"]["status"], report["result"]["error"]])
 }
 
-/// The error of a `cancelled` terminal report.
 fn cancelled(sent: bool) -> Value {
     let message = if sent {
         "cancelled after the call was sent"
@@ -113,7 +105,6 @@ fn cancelled(sent: bool) -> Value {
     json!(["error", {"kind": "cancelled", "message": message, "detail": {"sent": sent}}])
 }
 
-/// A rejected report's code and message.
 fn rejected(report: &Value) -> Value {
     json!([
         report["phase"],
@@ -122,7 +113,6 @@ fn rejected(report: &Value) -> Value {
     ])
 }
 
-/// A `cancel` reply's `cancelled` and `was_running`.
 fn cancel_reply(reply: &Value) -> Value {
     let result = &reply["result"]["result"];
     json!([
@@ -139,8 +129,6 @@ fn unix_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// Issues `tool.cancel` of `task_id` of `session`'s binding `binding` and
-/// gives its `message_id`.
 fn cancel_in(tasks: &TaskMachine, session: &str, binding: &str, task_id: &str) -> String {
     let issued = tasks.engine.control(
         "cancel",
@@ -152,7 +140,6 @@ fn cancel_in(tasks: &TaskMachine, session: &str, binding: &str, task_id: &str) -
     issued["message_id"].as_str().unwrap().to_owned()
 }
 
-/// Waits for the accepted `session-status` report `status` of `binding`.
 fn session_report(tasks: &TaskMachine, binding: &str, status: &str) -> Value {
     let mut found = Value::Null;
     wait_until(&format!("the {status} report of {binding}"), || match tasks
@@ -171,7 +158,6 @@ fn session_report(tasks: &TaskMachine, binding: &str, status: &str) -> Value {
     found
 }
 
-/// Public pressure series, read through the same Unix API as an updater.
 fn pressure(tasks: &TaskMachine, active: u64, queued: u64) -> String {
     let mut text = String::new();
     wait_until(
@@ -351,7 +337,6 @@ fn a_first_calls_timeout_starts_at_write_after_delayed_initialize() {
     seams.advance_within(seconds(5.0), "mcp.start_checked");
     open_server(&calls.server, pid);
     let sent = calls.call_received(pid, 1);
-    // This fresh manager has no other call deadline: the counter proves Written was handled.
     seams.wait_for_count("mcp.call_checked", 1);
     tasks.advance(seconds(295.0));
     let checked = seams.count("mcp.call_checked");
@@ -522,7 +507,6 @@ fn admission_refuses_bad_arguments_a_server_not_running_and_a_full_ledger_before
     );
     let calls = Calls::start(&mut case, json!({"click": {"result": {"content": []}}}));
     let tasks = &calls.tasks;
-    // `{"a":"<n letters>"}` is n + 8 bytes of compact JSON.
     let of_bytes = |bytes: usize| json!({"a": "x".repeat(bytes - 8)});
     tasks.mcp_call("task_at_limit", "click", of_bytes(65_536));
     assert_eq!(
@@ -577,7 +561,6 @@ fn admission_refuses_bad_arguments_a_server_not_running_and_a_full_ledger_before
         "{report:#}"
     );
 
-    // Every earlier instruction's entry is freed by its final ACK.
     tasks.answers_settled();
     tasks.fill_ledger(LEDGER_ROOM);
     let issued = tasks.mcp_call("task_exhausted", "click", json!({}));
@@ -708,8 +691,6 @@ fn a_cancel_reaches_the_server_at_once_a_late_answer_is_dropped_and_an_unanswere
     wait_until("the late answer written", || {
         calls.server.answered(pid).contains(&slow["id"])
     });
-    // The connection's answers are read in order: once the next call's
-    // report is in, the late answer has been read.
     tasks.mcp_call("task_quick", "quick", json!({}));
     assert_eq!(tasks.terminal("task_quick")["result"]["status"], "success");
     let after = tasks.cancel("task_quick", json!({}));
@@ -840,8 +821,6 @@ fn errors_and_results_keep_what_the_server_answered_within_the_error_bounds() {
     case.pass();
 }
 
-/// The text block that replaces a refused image of `bytes` bytes and
-/// `width` by `height` pixels.
 fn omitted(bytes: u64, width: u32, height: u32) -> Value {
     json!({"type": "text", "text": format!(
         "Image omitted: it is {bytes} bytes and {width}x{height} pixels, larger than the supported models accept (at most 7500000 bytes, 8000 pixels per side and 30000 patches of 32x32 pixels)."
@@ -852,8 +831,6 @@ fn image(data: &str) -> Value {
     json!({"type": "image", "data": data, "mimeType": "image/png"})
 }
 
-/// The compact JSON size of a success envelope whose content is one text
-/// block of no letters, as an App Server whose clock stands still makes it.
 fn empty_text_envelope_bytes() -> usize {
     serde_json::to_string(&json!({
         "schema_version": 1, "tool": "mcp", "status": "success", "truncated": false, "error": null,
@@ -864,8 +841,6 @@ fn empty_text_envelope_bytes() -> usize {
     .len()
 }
 
-/// The text block that, after `images` image blocks as [`image`] makes
-/// them, brings a success envelope without its media to `bytes`.
 fn filling(images: usize, bytes: usize) -> Value {
     let image_bytes = serde_json::to_string(&image("")).unwrap().len() + 1;
     let letters = bytes - empty_text_envelope_bytes() - images * image_bytes;
@@ -883,8 +858,6 @@ fn media_are_measured_decoded_refused_images_are_replaced_and_invalid_base64_is_
     let blob = json!({"type": "resource", "resource": {
         "uri": "file:///data.bin", "mimeType": "application/octet-stream", "blob": "$bytes:10"}});
     let result = |content: Vec<Value>| json!({"result": {"content": content}});
-    // Build the actual wire input independently, including a refused image that
-    // would exceed the decoded-media budget if it were incorrectly retained.
     let png = |width: u32, height: u32, size: usize| {
         use base64::Engine;
         let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
@@ -999,8 +972,6 @@ fn media_are_measured_decoded_refused_images_are_replaced_and_invalid_base64_is_
             "result over a size limit: 10485761 media bytes (limit 10485760), {envelope} envelope bytes (limit 262144), {report} report bytes (limit 14680064)"
         )
     );
-    // The report is its envelope, its media strings of 13,981,016
-    // characters and its other members.
     assert_eq!(envelope, 262_144, "{detail}");
     assert!(
         report > 13_981_016 + envelope && report < 13_981_016 + envelope + 2_000,
@@ -1052,8 +1023,6 @@ fn media_are_measured_decoded_refused_images_are_replaced_and_invalid_base64_is_
     case.pass();
 }
 
-/// The bodies of the `tool-status` reports in `state`, the reference control
-/// server's state.
 fn tool_reports(state: &Value) -> impl Iterator<Item = &Value> {
     state["received"]
         .as_array()
@@ -1089,24 +1058,18 @@ fn a_result_over_the_free_report_budget_ends_only_its_call_resource_exhausted() 
     );
     tasks.wait_for_start(checked);
 
-    // Each report is about 13,982,000 bytes: 18 leave less than one free of
-    // the 260,046,848 ordinary bytes, and none fits the 8,388,608 reserved.
     let answered = tasks.answers_settled();
     answer_fault(
         &tasks.engine,
         json!({"endpoint": "tool-status", "action": "withhold", "count": 19}),
     );
     let sent = seams.count(OUTBOX_SENT);
-    // Each upload is waited for on its own: building and sending a report of
-    // this size takes seconds in a debug build.
     for call in 0..18 {
         tasks.mcp_call(&format!("task_large_{call}"), "large", json!({}));
         seams.wait_for_count(OUTBOX_SENT, sent + call + 1);
     }
     tasks.mcp_call("task_over", "large", json!({}));
     seams.wait_for_count(OUTBOX_SENT, sent + 19);
-    // Each read of the server's state carries every report body it took, so
-    // the reports are read in place.
     let mut state = Value::Null;
     wait_until("the 19th call's report", || {
         state = tasks.engine.state();
@@ -1149,7 +1112,6 @@ fn a_result_over_the_free_report_budget_ends_only_its_call_resource_exhausted() 
 
     tasks.release_answers();
     std::fs::write(tasks.project.join("stop"), "").unwrap();
-    // The 19 released answers, then the answer to the command's report.
     seams.wait_for_count("outbox.answered", answered + 20);
     let state = tasks.engine.state();
     let waiting = tool_reports(&state)
@@ -1208,7 +1170,6 @@ fn a_resume_a_resent_call_and_a_changed_call_never_repeat_it_and_an_ended_connec
     );
     tasks.answers_settled();
     assert_eq!(calls.every_call(), 1);
-    // Besides the conflict's rejection, which names the same task.
     let answering: Vec<Value> = tasks
         .reports("task_held")
         .into_iter()

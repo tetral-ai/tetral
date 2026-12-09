@@ -1,31 +1,3 @@
-//! The final upload of some of a Session's drives, at a close, a
-//! `session.drives` or before an idle exit. It covers every pending change
-//! of those drives, tries their faults again, starts every upload not
-//! started and makes every covered change due. It ends once each covered
-//! change is accepted, rejected or faulted, or at its end time, and then
-//! cancels every upload and commit of those drives.
-//!
-//! In abandon mode every change of those drives still pending, one
-//! recorded after the start included, is then abandoned: its `lost_changes`
-//! entries go to the Connection owner, and once they are written its
-//! pending row and the drive's stored commit go in one transaction, its
-//! path taking the drive's version, and its content file is removed after
-//! it; nothing of those drives is uploaded or committed until they are
-//! mounted again. On a Mac a WRITE to one of those drives that the NFS
-//! server still holds is named with them, and answers `NFS3ERR_IO` and
-//! changes nothing when its download ends. In keep mode the changes stay
-//! pending; a stored commit is sent again when the binding becomes current
-//! on a new connection, or at the next start.
-//! A released final upload ends at once and cancels nothing: its uploads
-//! and commits go on as ordinary ones.
-//!
-//! On a Mac it starts once the client's cache of the drives' mounts is
-//! flushed and the NFS server has answered the WRITEs to them it received
-//! before the flush began, at its end time when those have not ended by
-//! then, or at once when its caller ends it during them. Ends its caller
-//! gave during the flush reach the owner with the start and apply, in their
-//! order, right after it, before the final upload can end by itself.
-
 use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -41,30 +13,21 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use crate::state::{AbandonedChange, Key};
 use crate::sync::{DriveSync, Message, Owner, now_ns};
 
-/// What a final upload is asked for.
 pub struct FinalUploadRequest {
-    /// Session removal ends result upload waits for these drives. Binding
-    /// changes and idle exit preserve their ordinary result waits.
     pub session_close: bool,
     pub drives: Vec<Id>,
-    /// Its end time, on the drive sync's clock.
     pub end: Duration,
     pub mode: FinalMode,
 }
 
-/// What happens to the changes no commit answer decided by the end.
 pub enum FinalMode {
-    /// They are abandoned and named in entries for the `session.close` or
-    /// `session.drives` of `request_message_id`, which `connection` keeps.
     Abandon {
         request_message_id: Id,
         connection: Arc<dyn ConnectionPort>,
     },
-    /// They stay pending.
     Keep,
 }
 
-/// A final upload in progress.
 pub struct FinalUpload {
     id: u64,
     mailbox: mpsc::UnboundedSender<Message>,
@@ -72,26 +35,20 @@ pub struct FinalUpload {
     lost_changes: oneshot::Receiver<Vec<LostChange>>,
 }
 
-/// What ends a final upload at once, in keep mode or released, apart from
-/// its end.
 pub struct FinalKeeper {
     id: u64,
     mailbox: mpsc::UnboundedSender<Message>,
     flushing: Flushing,
 }
 
-/// An end a keeper gives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FinalEnd {
     Keep,
     Release,
 }
 
-/// The flush of the drives' mounts a final upload waits for.
 pub(crate) type Flush = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// While a final upload waits for its flush, the keepers' ends, which
-/// stop the wait and reach the owner with the start.
 #[derive(Clone, Default)]
 struct Flushing {
     ends: Arc<std::sync::Mutex<Option<Vec<FinalEnd>>>>,
@@ -107,13 +64,10 @@ impl Flushing {
 }
 
 impl FinalKeeper {
-    /// Ends it at once in keep mode, as the connection's end does.
     pub fn keep_now(&self) {
         self.end(FinalEnd::Keep);
     }
 
-    /// Ends it at once without cancelling anything; its uploads and commits
-    /// go on as ordinary ones, as when a tool call ends an idle exit.
     pub fn release(&self) {
         self.end(FinalEnd::Release);
     }
@@ -136,7 +90,6 @@ impl FinalKeeper {
 }
 
 impl FinalUpload {
-    /// Ends it at once in keep mode, as the connection's end does.
     pub fn keep_now(&self) {
         self.keeper().keep_now();
     }
@@ -149,16 +102,12 @@ impl FinalUpload {
         }
     }
 
-    /// Waits for its end: the `lost_changes` entries it kept, unfitted, in
-    /// `drive_id` order; none in keep mode.
     pub async fn ended(&mut self) -> Vec<LostChange> {
         (&mut self.lost_changes).await.unwrap_or_default()
     }
 }
 
 impl DriveSync {
-    /// Starts a final upload of `request.drives`, which reaches the owner
-    /// after the flush of their mounts, at its end, or at a keeper's end.
     pub fn final_upload(&self, request: FinalUploadRequest) -> FinalUpload {
         let drives = request
             .drives
@@ -169,7 +118,6 @@ impl DriveSync {
         self.final_upload_after(request, flush)
     }
 
-    /// [`DriveSync::final_upload`] once `flush`, when there is one, ends.
     pub(crate) fn final_upload_after(
         &self,
         request: FinalUploadRequest,
@@ -193,8 +141,6 @@ impl DriveSync {
                         () = flush => {}
                         () = flushing.ended.notified() => {}
                     }
-                    // Under the lock, an end goes either with the start or
-                    // to the mailbox after it.
                     let mut ends = flushing.ends();
                     let _ = mailbox.send(Message::FinalUpload {
                         id,
@@ -214,7 +160,6 @@ impl DriveSync {
     }
 }
 
-/// A final upload as its owner holds it.
 pub(crate) struct Final {
     session_close: bool,
     drives: BTreeSet<String>,
@@ -268,7 +213,6 @@ impl Owner {
             self.release_sync_waits(&request.drives).await;
         }
         self.changes_ready().await;
-        // The first end takes effect; the ones after it find nothing.
         for end in ends {
             match end {
                 FinalEnd::Keep => self.final_keep(id).await,
@@ -277,7 +221,6 @@ impl Owner {
         }
     }
 
-    /// The drives of the Session removal's final uploads in progress.
     pub(crate) fn closing_drives(&self) -> Vec<Id> {
         self.final_uploads
             .values()
@@ -287,7 +230,6 @@ impl Owner {
             .collect()
     }
 
-    /// The final upload `id` ends now in keep mode.
     pub(crate) async fn final_keep(&mut self, id: u64) {
         if let Some(upload) = self.final_uploads.get_mut(&id) {
             upload.mode = FinalMode::Keep;
@@ -295,16 +237,12 @@ impl Owner {
         }
     }
 
-    /// The final upload `id` ends now and leaves its uploads and commits
-    /// running.
     pub(crate) fn final_release(&mut self, id: u64) {
         if let Some(upload) = self.final_uploads.remove(&id) {
             let _ = upload.reply.send(Vec::new());
         }
     }
 
-    /// Ends every final upload whose covered changes are decided or whose
-    /// end time passed.
     pub(crate) async fn final_uploads_progress(&mut self) {
         let now = self.clock.now();
         let pending = &self.state.tables().pending_changes;
@@ -326,14 +264,10 @@ impl Owner {
         }
     }
 
-    /// The earliest end time of a final upload in progress.
     pub(crate) fn final_wake(&self) -> Option<Duration> {
         self.final_uploads.values().map(|upload| upload.end).min()
     }
 
-    /// Cancels every upload and commit of the drives, then abandons or keeps
-    /// what no commit answer decided. A commit whose `200` arrived counts as
-    /// answered: only the verification of its copies is cut short.
     async fn end_final(&mut self, id: u64) {
         let Some(upload) = self.final_uploads.remove(&id) else {
             return;
@@ -377,9 +311,6 @@ impl Owner {
         self.sync_points_progress().await;
     }
 
-    /// On a Mac, refuses the WRITEs to `drives` that the NFS server holds
-    /// unanswered ([`crate::nfs::Server::refuse_unanswered`]); the paths
-    /// they write.
     fn refuse_held_writes(&self, drives: &BTreeSet<String>) -> Vec<Key> {
         #[cfg(target_os = "macos")]
         if let crate::mount::Mounting::Nfs(server) = &self.mounting {
@@ -399,9 +330,6 @@ impl Owner {
         Vec::new()
     }
 
-    /// Abandons every pending change of the covered drives, one recorded
-    /// after the start included, and on a Mac every WRITE to them the NFS
-    /// server holds, once the Connection owner has kept their entries.
     async fn abandon(
         &mut self,
         upload: &Final,

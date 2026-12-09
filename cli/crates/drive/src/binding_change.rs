@@ -1,19 +1,3 @@
-//! A `session.drives` handled on the Session's drive sync, against the
-//! binding's current drive set:
-//!
-//! 1. the final upload of every removed drive and every drive whose access
-//!    changed, under the old access, ending 30 seconds after this step
-//!    began;
-//! 2. every removed drive detached, its rows deleted from every table in
-//!    one transaction and its content folder deleted;
-//! 3. and 4. every drive whose access changed detached, then the mount
-//!    check of the new set, which mounts each added drive and each of those
-//!    again with the new access;
-//! 5. the new set becomes the one the checks before commands mount.
-//!
-//! The connection's end during step 1 ends the final upload at once in
-//! keep mode and stops the handling: nothing changes.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::Arc;
@@ -29,33 +13,22 @@ use crate::mount::{Bound, Failure};
 use crate::state::Write;
 use crate::sync::{DriveSync, Message, Owner};
 
-/// How long the final upload of a `session.drives` may run.
 pub const FINAL_UPLOAD_WAIT: Duration = Duration::from_secs(30);
 
-/// What a `session.drives` changes.
 pub struct BindingChange {
-    /// The binding's drive set before it.
     pub old: Vec<Bound>,
-    /// Its `drives`, with this computer's excluded paths of each.
     pub new: Vec<Bound>,
-    /// The `session.drives` message, which its entries name.
     pub request_message_id: Id,
-    /// The Connection owner, which keeps the entries.
     pub connection: Arc<dyn ConnectionPort>,
 }
 
-/// What the `applied` report of a handled `session.drives` lists.
 #[derive(Debug, Default)]
 pub struct Applied {
-    /// The new mount failures of this handling.
     pub failures: Vec<Failure>,
-    /// The entries of the changes it abandoned, unfitted.
     pub lost_changes: Vec<LostChange>,
 }
 
 impl DriveSync {
-    /// Handles `change`; `None` when `stop` ended step 1, which then left
-    /// everything as it was.
     pub async fn change_binding(
         &self,
         change: BindingChange,
@@ -126,7 +99,6 @@ impl DriveSync {
         })
     }
 
-    /// Detaches `drive` and deletes its rows and content folder.
     async fn remove_drive(&self, drive: &str) {
         let (reply, removed) = oneshot::channel();
         self.send(Message::RemoveDrive {
@@ -138,8 +110,6 @@ impl DriveSync {
 }
 
 impl Owner {
-    /// Step 2 for `drive`: its mount detached, its rows deleted in one
-    /// transaction, then its content folder.
     pub(crate) async fn remove_drive(&mut self, drive: &str) {
         self.detach(drive);
         let tables = self.state.tables();

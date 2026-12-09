@@ -1,7 +1,3 @@
-//! Layer 2. The changes of a Session's drives that the real App Server
-//! gives up, against the reference control server and through real mounts:
-//! what its reports list as lost, and what it does with the Session's data.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -20,7 +16,6 @@ const OTHER: &str = "drive_b";
 
 const SECOND: Duration = Duration::from_secs(1);
 
-/// Issues the close of the prepared binding and gives its `message_id`.
 fn close(machine: &DriveMachine) -> String {
     let issued = machine.engine.control(
         "close",
@@ -32,7 +27,6 @@ fn close(machine: &DriveMachine) -> String {
     issued["message_id"].as_str().unwrap().to_owned()
 }
 
-/// How many requests of `endpoint` the server holds.
 fn held(machine: &DriveMachine, endpoint: &str) -> usize {
     machine.engine.state()["held"].as_array().map_or(0, |held| {
         held.iter()
@@ -41,7 +35,6 @@ fn held(machine: &DriveMachine, endpoint: &str) -> usize {
     })
 }
 
-/// The `lost_changes` of the latest ready the server accepted.
 fn ready_lost_changes(machine: &DriveMachine) -> Value {
     let readies = machine.engine.received("ready");
     readies.last().expect("a ready")["body"]
@@ -50,10 +43,6 @@ fn ready_lost_changes(machine: &DriveMachine) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// A machine whose Session binds `drives`, the first with a file `f` that
-/// the machine has rewritten outside any command while the server holds the
-/// upload of the new content and, with `report_held`, the next Session
-/// report.
 fn with_a_held_change(
     case: &mut tetral_tests::record::Case,
     drives: &[&str],
@@ -80,11 +69,6 @@ fn with_a_held_change(
     machine
 }
 
-/// Lets the grant of a connection the App Server has given up end and moves
-/// the App Server's clock until its next connection is online. The delay
-/// before an attempt doubles from one second while no heartbeat is
-/// confirmed, and one that begins after a move of the clock counts from the
-/// moved clock: the clock moves by the first delay at a time.
 fn online_again(machine: &DriveMachine) {
     machine.engine.advance(Duration::from_secs(46));
     for _ in 0..10 {
@@ -101,8 +85,6 @@ fn online_again(machine: &DriveMachine) {
     panic!("no attempt within 12 seconds of the App Server's clock");
 }
 
-/// What a report or a ready lists for the lost change of `f` under
-/// `message_id`.
 fn lost_f(message_id: &str) -> Value {
     json!([{
         "request_message_id": message_id, "drive_id": DRIVE,
@@ -110,9 +92,6 @@ fn lost_f(message_id: &str) -> Value {
     }])
 }
 
-/// Sends the Session's close on the current connection, which holds no
-/// binding of it, and gives the `closed` report once the Session's data is
-/// deleted. The drive must still hold its one version of `f`.
 fn closed_late(machine: &DriveMachine) -> Value {
     let late = close(machine);
     let report = machine.session_report(&late);
@@ -132,15 +111,12 @@ fn closed_late(machine: &DriveMachine) -> Value {
     report
 }
 
-/// Moves the App Server's clock through the 30 seconds of a final upload
-/// that has begun, a second at a time.
 fn pass_the_final_upload(machine: &DriveMachine) {
     for _ in 0..30 {
         machine.step(SECOND);
     }
 }
 
-/// The Session reports the server accepted in answer to `message_id`.
 fn answers(machine: &DriveMachine, message_id: &str) -> Vec<Value> {
     machine
         .engine
@@ -151,11 +127,6 @@ fn answers(machine: &DriveMachine, message_id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Runs `write` on the mount of each of a Session's two drives, outside any
-/// command, so that the App Server, whose clock stands, uploads nothing;
-/// kills the App Server, starts it again and sends the Session's close on
-/// the new connection, which holds no binding of the Session. Gives the
-/// machine, the accepted `closed` report and the size of its request.
 fn late_closed(
     case: &mut tetral_tests::record::Case,
     write: impl Fn(&Path),
@@ -190,8 +161,6 @@ fn late_closed(
     (machine, report, bytes)
 }
 
-/// The report's `lost_changes` entry of `drive`, which must be its only one
-/// and name the close.
 fn lost<'a>(report: &'a Value, drive: &str) -> &'a Value {
     let entries: Vec<&Value> = report["lost_changes"]
         .as_array()
@@ -260,8 +229,6 @@ fn a_late_closes_report_of_long_lost_paths_fits_in_64_kib() {
         .map(|index| format!("{directory}{index:02}{name}"))
         .collect();
     let (_machine, report, bytes) = late_closed(&mut case, |mount| {
-        // A Mac takes paths of at most 1,024 bytes: the directory and the
-        // files are made by paths relative to the mount and to it.
         let made = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!(
@@ -295,7 +262,6 @@ fn a_late_closes_report_of_long_lost_paths_fits_in_64_kib() {
         "{report}"
     );
     assert_ne!(entries[0]["drive_id"], entries[1]["drive_id"]);
-    // One more path would add its quoted text and a comma.
     let next = u64::try_from(paths[listed.len()].len()).unwrap() + 3;
     assert!(
         bytes <= 65_536 && bytes + next > 65_536,
@@ -330,13 +296,10 @@ fn a_close_reports_thirty_seconds_after_it_with_the_change_whose_upload_never_en
         250,
     );
     machine.wait_for_start(checked);
-    // The close's signal comes once the trap is set: one before would end the shell.
     seams.wait_for_count(OUTPUT_READ, output + 1);
     seams.advance(Duration::from_millis(250));
     machine.report(&ignoring, "running");
 
-    // Written outside any command, with the clock short of the two seconds
-    // after which the App Server uploads such a write.
     let mount = machine.mount(DRIVE);
     std::fs::write(mount.join("held.txt"), "new").unwrap();
     std::fs::write(mount.join("taken.txt"), "mine").unwrap();
@@ -356,9 +319,6 @@ fn a_close_reports_thirty_seconds_after_it_with_the_change_whose_upload_never_en
     wait_until("the close admitted", || {
         state_of(machine.machine(), SESSION) == "closing"
     });
-    // The command ignores its signal and is killed two seconds later; the
-    // final upload begins once it is gone. Each step waits until the
-    // termination's timer or the check of the ended task has read the time.
     let mut passed = 0;
     while seams.count(FINAL_UPLOAD) == final_uploads {
         assert!(
@@ -524,9 +484,6 @@ fn a_closes_lost_change_is_listed_by_each_ready_until_one_is_acknowledged() {
         lost_f(&closing)
     ));
 
-    // The ready's ACK has 45 seconds from the connection's start; without
-    // it the App Server gives the connection up and makes another once the
-    // server's grant of this one has ended.
     machine.machine().wait_for("registering");
     seams.advance(Duration::from_secs(45));
     machine.machine().wait_for("disconnected");

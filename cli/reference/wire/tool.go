@@ -8,8 +8,6 @@ import (
 	"unicode"
 )
 
-// Byte limits of the tool messages, which a ready declares as
-// TransportLimits.
 const (
 	MetadataJSONBytes           = 65_536
 	ToolInputJSONBytes          = 4_194_304
@@ -27,11 +25,8 @@ const (
 	DriveSyncListedMax          = 100
 )
 
-// toolSchemaVersion is the `schema_version` of a result envelope.
 const toolSchemaVersion = 1
 
-// SandboxPolicy is the permissions of one call. It is closed at every level,
-// so a misspelled member is refused rather than read as a grant.
 type SandboxPolicy struct {
 	_             Closed
 	SchemaVersion int64            `json:"schema_version" wire:"const=1"`
@@ -58,8 +53,6 @@ func (access *FilesystemAccess) check() error {
 	return oneOf(string(*access), "deny", "read", "read_write")
 }
 
-// NetworkPolicy is one of NetworkDisabled, NetworkDirect and NetworkManaged,
-// named by the member `mode`.
 type NetworkPolicy struct{ Mode networkMode }
 
 type networkMode interface{ variant }
@@ -111,7 +104,6 @@ type PortRange struct {
 	To   int64 `json:"to" wire:"min=1,max=65535"`
 }
 
-// NetworkDestination is a host name or a CIDR block.
 type NetworkDestination struct {
 	_     Closed
 	Kind  string   `json:"kind"`
@@ -126,13 +118,11 @@ type Transport string
 
 func (transport *Transport) check() error { return oneOf(string(*transport), "tcp", "udp") }
 
-// VisibleLimits are the visible-output limits an instruction asks for.
 type VisibleLimits struct {
 	VisibleBytes Maybe[int64] `json:"visible_bytes,omitzero"`
 	VisibleLines Maybe[int64] `json:"visible_lines,omitzero"`
 }
 
-// ToolInput is the input of one tool: ExecInput, EditInput or ViewImageInput.
 type ToolInput interface{ variant }
 
 type ExecInput struct {
@@ -145,8 +135,6 @@ type ExecInput struct {
 	TaskID         Maybe[ID]                `json:"task_id,omitzero"`
 }
 
-// Command is an exec_command command: text with a character that is not
-// white space.
 type Command string
 
 func (command *Command) check() error {
@@ -162,7 +150,6 @@ type OnWaitExpiry string
 
 func (expiry *OnWaitExpiry) check() error { return oneOf(string(*expiry), "", "kill", "detach") }
 
-// ToolPath is a path a tool input names: nonempty, without U+0000.
 type ToolPath = ID
 
 type EditInput struct {
@@ -180,8 +167,6 @@ func (*ExecInput) variantName() string      { return "exec_command" }
 func (*EditInput) variantName() string      { return "edit" }
 func (*ViewImageInput) variantName() string { return "view_image" }
 
-// ExecutePayload is a tool.execute's payload: one tool call with its input
-// and its permissions.
 type ExecutePayload struct {
 	SessionID      ID
 	BindingID      ID
@@ -258,8 +243,6 @@ type CancelPayload struct {
 	Limits         Opt[VisibleLimits] `json:"limits,omitzero"`
 }
 
-// MCPCallPayload is an mcp.call's payload. Engine never sends it permissions
-// or limits.
 type MCPCallPayload struct {
 	SessionID      ID       `json:"session_id"`
 	BindingID      ID       `json:"binding_id"`
@@ -272,7 +255,6 @@ type MCPCallPayload struct {
 	Limits         Absent   `json:"limits,omitzero"`
 }
 
-// toolInstructionLimit is the encoded size limit of a tool instruction type.
 func toolInstructionLimit(kind string) (int, bool) {
 	switch kind {
 	case "tool.execute":
@@ -325,8 +307,6 @@ func (mime *ImageMime) check() error {
 	return oneOf(string(*mime), "image/png", "image/jpeg", "image/gif", "image/webp")
 }
 
-// MCPResult is an MCP tools/call result as the CLI forwards it, without
-// `_meta`.
 type MCPResult struct {
 	Content           []Object    `json:"content"`
 	StructuredContent Opt[Object] `json:"structuredContent,omitzero"`
@@ -341,7 +321,6 @@ type ToolError struct {
 	Detail  Opt[Object] `json:"detail,omitzero"`
 }
 
-// checkMCPError holds an mcp result's error kind to the detail it requires.
 func (toolError *ToolError) checkMCPError() error {
 	detail := toolError.Detail.Value
 	integer := func(name string, minimum int64) bool {
@@ -376,9 +355,6 @@ type Metrics struct {
 	SyncMs      int64 `json:"sync_ms" wire:"min=0"`
 }
 
-// HelperEnvelope is the result envelope of one tool call. Result holds an
-// *ExecResult, *EditResult, *MediaResult or *MCPResult where the tool,
-// status and truncated name one, and the object as read otherwise.
 type HelperEnvelope struct {
 	Tool      string
 	Status    string
@@ -469,7 +445,6 @@ func (envelope HelperEnvelope) MarshalJSON() ([]byte, error) {
 	return json.Marshal(fields)
 }
 
-// ProtocolError is a report's error, its code one of the report's codes.
 type ProtocolError struct {
 	Code    NonEmpty `json:"code"`
 	Message string   `json:"message"`
@@ -483,7 +458,6 @@ var (
 	protocolErrorCodes = []string{"message_conflict", "invalid_message"}
 )
 
-// ReportHeader is the identities every tool-status report carries.
 type ReportHeader struct {
 	ProtocolVersion  int64 `json:"protocol_version" wire:"const=1"`
 	ConnectionID     ID    `json:"connection_id"`
@@ -495,9 +469,6 @@ type ReportHeader struct {
 	RequestMessageID ID    `json:"request_message_id"`
 }
 
-// ToolStatus is a tool-status report. An execution report has Phase
-// `running` or `terminal` with ReportSeq and Result, or `rejected` with
-// Error; a control report has no phase and a Result, an Error or both.
 type ToolStatus struct {
 	ReportHeader
 	Kind      string              `json:"kind"`
@@ -548,8 +519,6 @@ func (report *ToolStatus) check() error {
 	return oneOf(report.Kind, "execution", "control")
 }
 
-// DriveSyncReport is the drive outcome of a sync point that no tool-status
-// report carries.
 type DriveSyncReport struct {
 	ProtocolVersion int64            `json:"protocol_version" wire:"const=1"`
 	ConnectionID    ID               `json:"connection_id"`
@@ -562,8 +531,6 @@ type DriveSyncReport struct {
 
 func (DriveSyncReport) MaxBytes() int { return DriveSyncReportJSONBytes }
 
-// DriveSyncOutcome is what one sync point did to the drives; each list holds
-// at most 100 entries, and its `_total` counts all of them when more exist.
 type DriveSyncOutcome struct {
 	_                Closed
 	Committed        int64                    `json:"committed" wire:"min=0"`
@@ -631,8 +598,6 @@ type DriveMountFailure struct {
 	Error   NonEmpty `json:"error"`
 }
 
-// DriveWriter is who wrote a drive version: one of APIActor, UserActor,
-// ServiceAccountActor and SessionActor, named by the member `type`.
 type DriveWriter struct{ Actor driveActor }
 
 type driveActor interface{ variant }
@@ -693,8 +658,6 @@ func (report *ProtocolErrorReport) check() error {
 	return want(slices.Contains(protocolErrorCodes, string(report.Error.Code)), "a protocol error code")
 }
 
-// TransportLimits are the byte limits a ready declares, each fixed to its
-// value.
 type TransportLimits struct {
 	_                           Closed
 	MetadataJSONBytes           int64 `json:"metadata_json_bytes" wire:"const=65536"`
@@ -717,7 +680,6 @@ type ManagedNetworkCapability struct {
 	Listen     bool        `json:"listen"`
 }
 
-// ToolExecutionCapability is the `tool_execution` fragment of a ready.
 type ToolExecutionCapability struct {
 	SchemaVersion         int64                         `json:"schema_version" wire:"const=1"`
 	Tools                 []ExecutionTool               `json:"tools" wire:"unique"`
@@ -765,9 +727,6 @@ func (capability *ToolExecutionCapability) check() error {
 		"container_permissive declares only the direct network mode")
 }
 
-// checkDeclarations holds a ready or a ReadyExtension to declaring tools,
-// local MCP or both, each with the controls it needs; localMCP is whether it
-// declares local MCP.
 func (capability *ToolExecutionCapability) checkDeclarations(localMCP bool) error {
 	if err := rule(len(capability.Tools) > 0 || localMCP, "tool_execution without tools or local_mcp"); err != nil {
 		return err
@@ -788,7 +747,6 @@ type LocalMCPCapability struct {
 	Servers       Opt[[]NonEmpty] `json:"servers,omitzero" wire:"unique"`
 }
 
-// ReadyExtension is the tool execution part of a ready's capabilities.
 type ReadyExtension struct {
 	ToolExecution ToolExecutionCapability `json:"tool_execution"`
 	LocalMCP      Opt[LocalMCPCapability] `json:"local_mcp,omitzero"`

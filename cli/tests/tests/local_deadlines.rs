@@ -1,6 +1,3 @@
-//! Local command deadlines against an ordinary Unix HTTP peer. No sandbox
-//! or signal delivery is involved; the controlled clock advances each call.
-
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -87,9 +84,6 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     received.send(()).unwrap();
                     if completes {
                         completion.recv_timeout(WAIT_LIMIT).unwrap();
-                        // A shortened deadline may already have closed the connection.
-                        // The command result below, not a peer-side write panic, owns
-                        // that failure's diagnosis.
                         if !partial_body {
                             let _ = stream.write_all(headers.as_bytes());
                         }
@@ -107,10 +101,6 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                 if completes {
                     seams.advance(Duration::from_millis(4_900));
                     let observed = seams.count(DEADLINE_CHECKED);
-                    // One count can have been in flight before the clock moved;
-                    // another is sent before the timeout branch returns. Three
-                    // further checks prove a post-advance timer iteration continued.
-                    // Also observe exit so an early timeout fails promptly.
                     wait_until("the client to process the advanced clock or exit", || {
                         seams.count(DEADLINE_CHECKED) >= observed + 3
                             || call.try_wait().unwrap().is_some()
@@ -210,7 +200,6 @@ fn diagnostic_status_and_metrics_share_the_original_five_second_deadline() {
             complete.send(()).unwrap();
             assert_eq!(ready.recv_timeout(WAIT_LIMIT).unwrap(), "/v1/metrics");
         }
-        // The second HTTP request gets only the remaining original budget.
         seams.advance(Duration::from_millis(if silent_status {
             4_900
         } else {

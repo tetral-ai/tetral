@@ -1,48 +1,3 @@
-//! The Task supervisor owns a task's execution from admission through process
-//! disappearance, report outcomes and file cleanup. It then transfers the
-//! existing mailbox to [`FinishedTask`], which retains only counters, exit and
-//! write facts for late controls until the Session binding forgets the task. A task
-//! is `staged` until the binding owner starts it ([`SupervisorMessage::Start`]);
-//! it is then `starting` while its supervisor checks the isolation, creates
-//! the task's files and launches the command; `running` from the command's
-//! actual start, while the supervisor reads both pipes into the task's
-//! capture and writes its stdin; `ended` once the shell's exit has been
-//! observed, or given up on, and the `terminal` report has been handed to the
-//! outbox. Once the processes are gone and every report is acknowledged or
-//! dropped, cleanup is attempted and the full supervisor is released; cleanup
-//! failures are logged without retaining execution for a retry. It answers the task's
-//! `tool.cancel` at receipt in every state, and its `tool.stdin` in every
-//! state but `staged` and the availability check that begins `starting`,
-//! during which that `tool.stdin` waits and the task's other messages are
-//! still read: a cancel or the binding's close prevents the start and makes
-//! the task's `terminal` report at once, and the connection's end discards
-//! the task without one. Each waiting reply is a timer and a waiter of the
-//! supervisor, which meanwhile keeps reading output and handling the exit
-//! and other controls. Every wait reads the seam clock.
-//! With a Session drive sync (`DriveSyncPort`), an `exec_command` or
-//! `view_image` runs the drive check after the availability check, still
-//! `starting`, and leaves the drives it found unmounted out of the task's
-//! permissions; each execution report and each newly built `tool.stdin`
-//! reply runs its sync point before it is frozen, and carries its
-//! `drive_sync`. While a `running` report's sync point runs, output, the
-//! controls and the command's end go on being handled.
-//! A file tool's task runs its child instead of a command
-//! ([`crate::file_tools`]): `running` from the spawn, its `terminal` report
-//! is made once the child's result is received, or once its child is gone
-//! without one, and a cancel ends the child through the termination
-//! procedure.
-//!
-//! When the task's child reports its start on descriptor 3, or, without
-//! that report, while the task is being ended, the supervisor finds the
-//! task's first process inside its sandbox, writes the task's record
-//! ([`cleanup::Record`]) and tells its binding owner the task's PID
-//! namespace. After the `terminal` report the task's
-//! processes are checked every [`cleanup::CHECK_INTERVAL`] until they are
-//! confirmed gone; only then do the record and, once every report has its
-//! outcome, the task's files go. A connection's end discards a staged task
-//! without a report and ends a running one with SIGKILL at once; the App
-//! Server's shutdown ends it through the termination procedure.
-
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::os::fd::OwnedFd;
@@ -84,139 +39,82 @@ use crate::store::{Log, TaskFiles};
 use crate::terminate::{self, Termination};
 use protocol::report::{Body, Correlation, ErrorBounds, Report, TASK_NOT_FOUND, bounded};
 
-/// How long the pipes are still read after the shell's exit, while a
-/// process it left holds them open.
 pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 
-/// The most bytes that one read of an output pipe takes.
 const READ_CHUNK_BYTES: usize = 65_536;
 
-/// The most bytes of the launch-status pipe that the supervisor keeps: one
-/// failure object of the launcher entry.
 pub const LAUNCH_STATUS_MAX_BYTES: usize = 65_536;
 
-/// The most bytes that one read of the launch-status pipe takes.
 const LAUNCH_STATUS_READ_BYTES: usize = 4_096;
 
-/// The test seam counter of each reading of the clock by the initial wait
-/// of a command that has started.
 const WAIT_CHECKED: &str = "task.wait_checked";
 
-/// The test seam counter of each reply that starts to wait.
 const REPLY_WAITING: &str = "task.reply_waiting";
 
-/// The test seam counter of each reading of the clock by the timer of the
-/// waiting replies of a running task.
 const REPLY_CHECKED: &str = "task.reply_checked";
 
-/// The test seam counter of each read of output, counted once its bytes are
-/// in the capture and before any reply they end.
 const OUTPUT_READ: &str = "task.output_read";
 
-/// The test seam counter of each write that starts on the pipe, counted
-/// once its deadline is set.
 const WRITE_STARTED: &str = "task.write_started";
 
-/// The test seam counter of each check of an ended task's processes,
-/// counted once its result is applied.
 const GONE_CHECKED: &str = "task.gone_checked";
 
-/// The test seam counter of each reading of the clock by the timer of the
-/// termination procedure's next step.
 const ENDING_CHECKED: &str = "task.ending_checked";
 
-/// The test seam barrier that holds the supervisor's observation of the
-/// launched process's exit, so that a test can end a task whose exit is
-/// never seen.
 const EXIT_OBSERVED: &str = "task.exit_observed";
 
-/// The test seam barrier that holds the supervisor between the entry's ready
-/// newline and the task's record, so that a test can end the App Server
-/// while no record exists.
 const RECORD: &str = "task.record";
 
-/// The test seam barrier that holds each read of the launch-status pipe
-/// before the command's start, so that a test can have a launch failure
-/// arrive after the exit and the end of both output pipes.
 const LAUNCH_STATUS: &str = "task.launch_status";
 
-/// The test seam counter of each end of an output pipe.
 const OUTPUT_ENDED: &str = "task.output_ended";
 
-/// The test seam barrier that holds the availability check before it runs,
-/// so that a test can control a task while its start is undecided.
 const AVAILABILITY_CHECK: &str = "task.availability_check";
 
-/// The message of every failure to start other than a directory's.
 const NOT_STARTED: &str = "process could not start";
 
-/// The message of a command whose start did not come within its initial
-/// wait.
 const NOT_STARTED_IN_WAIT: &str = "process did not start within the wait";
 
 const STDIN_CLOSED: &str = "task stdin is closed or not accepting input";
 
-/// The wait of a sync point for a result whose command has exited and for
-/// an `edit` result; a `running` result's sync point waits for no content.
 pub const SYNC_WAIT: Duration = Duration::from_secs(30);
 
-/// One admitted task, as its supervisor starts it, without its tool's input.
 pub struct TaskSpec {
     pub connection_id: Id,
     pub correlation: Correlation,
     pub permissions: TaskPermissions,
     pub limits: Visible,
-    /// The binding's canonical working directory.
     pub cwd: PathBuf,
     pub files: TaskFiles,
     pub traceparent: Option<String>,
-    /// When the instruction was received, on the seam clock.
     pub received: Duration,
-    /// Where the task's record goes ([`cleanup::record_path`]).
     pub record: PathBuf,
     pub listener: Arc<dyn TaskListener>,
-    /// The Session's drive sync, when the Session has one: the check before
-    /// an `exec_command` or `view_image` starts, `TETRAL_DRIVES`, and the
-    /// sync point before each result.
     pub drive_sync: Option<Arc<dyn DriveSyncPort>>,
 }
 
-/// What a supervisor tells its task's binding owner about the task's
-/// processes.
 pub trait TaskListener: Send + Sync {
-    /// The task's first process inside its sandbox exists, in the PID
-    /// namespace whose inode is `namespace`.
     fn started(&self, namespace: u64);
-    /// The task's processes are confirmed gone, or it never had any.
     fn gone(&self);
-    /// The task's start was rejected, so its instruction was not admitted:
-    /// the registration is withdrawn.
     fn withdrawn(&self);
 }
 
-/// What every supervisor of an App Server shares.
 #[derive(Clone)]
 pub struct Context {
-    /// The running `tetral`, canonical.
     pub tetral: PathBuf,
     pub isolation: Isolation,
     pub reports: Arc<dyn ReportSink>,
     pub bounds: Bounds,
-    /// The running system's boot ID, which each record carries; without it
-    /// no record can be written, so no command runs.
     pub boot_id: process::BootId,
-    /// Told of each `exec_command` command's start and exit.
     pub activity: Arc<dyn ActivitySink>,
 }
 
-/// The waits and sizes of a supervisor, each a constant but for tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
     pub output_drain: Duration,
     pub sync_wait: Duration,
     pub termination: terminate::Steps,
     pub stdin_write: Duration,
-    /// How often an ended task's processes are checked until they are gone.
     pub gone_check: Duration,
     pub launch_status_max_bytes: usize,
 }
@@ -235,42 +133,24 @@ impl Default for Bounds {
 }
 
 pub enum SupervisorMessage {
-    /// The binding's drives as a staged task starts, which a
-    /// `session.drives` handled while it waited may have changed; sent just
-    /// before [`SupervisorMessage::Start`].
     Drives(Box<TaskDrives>),
-    /// The binding owner starts the staged task.
     Start,
-    /// An admitted `tool.stdin` of the task.
     Stdin(Box<Control<StdinPayload>>),
-    /// An admitted `tool.cancel` of the task.
     Cancel(Box<Control<CancelPayload>>),
-    /// The task's binding closes: a staged task never starts, and a running
-    /// one ends as at a cancel.
     Prevent,
-    /// An identical `tool.execute` with this `message_id` joined the task:
-    /// the task's final report, its `terminal` or `rejected`, ends it too.
     Joined(Id),
-    /// The outbox's outcome of one of the task's reports.
     Outcome(ReportId, ReportOutcome),
-    /// The task's connection ended.
     ConnectionEnded,
-    /// The App Server shuts down.
     Shutdown,
 }
 
-/// A staged task's permissions translated with the binding's drives at its
-/// start, and the Session's drive sync then.
 pub struct TaskDrives {
     pub permissions: TaskPermissions,
     pub drive_sync: Option<Arc<dyn DriveSyncPort>>,
 }
 
-/// A control of the task, admitted by its binding owner on the task's
-/// connection.
 pub struct Control<P> {
     pub connection_id: Id,
-    /// The control's own identities, which its reply answers.
     pub correlation: Correlation,
     pub traceparent: Option<String>,
     pub payload: P,
@@ -278,8 +158,6 @@ pub struct Control<P> {
 
 pub type SupervisorMailbox = mpsc::UnboundedSender<SupervisorMessage>;
 
-/// Posts report outcomes to a supervisor without keeping its mailbox open:
-/// a supervisor ends once its binding owner drops the task's mailbox.
 struct Listener(mpsc::WeakUnboundedSender<SupervisorMessage>);
 
 impl ReportListener for Listener {
@@ -290,9 +168,6 @@ impl ReportListener for Listener {
     }
 }
 
-/// Starts the supervisor of the admitted task `spec` with the input of its
-/// tool, `staged` until its mailbox gets [`SupervisorMessage::Start`]; it
-/// runs inside its instruction's span.
 pub fn spawn(spec: TaskSpec, tool: ToolInput, context: Context) -> SupervisorMailbox {
     let trace = spec.traceparent.as_deref().and_then(TraceContext::parse);
     let correlation = &spec.correlation;
@@ -317,77 +192,46 @@ pub fn spawn(spec: TaskSpec, tool: ToolInput, context: Context) -> SupervisorMai
 
 struct Supervisor {
     spec: TaskSpec,
-    /// The tool's input, until the task is cleaned.
     tool: Option<ToolInput>,
     context: Context,
     listener: Arc<Listener>,
     messages: mpsc::UnboundedReceiver<SupervisorMessage>,
-    /// The reports whose outcome the cleanup waits for.
     awaited: HashSet<ReportId>,
-    /// The `report_seq` of the task's last execution report.
     report_seq: i64,
-    /// When the task left admission and its binding's staging queue.
     left_queue: Option<Duration>,
-    /// The launched command, until its supervision ends.
     process: Option<Process>,
     spawned: Duration,
-    /// The command's actual start.
     start: Option<Duration>,
     out: Stream,
     err: Stream,
-    /// The command's stdin, until it closes for good.
     stdin: Option<ChildStdin>,
-    /// The `tool.stdin` that arrived before the start was decided.
     held: Vec<Control<StdinPayload>>,
-    /// The instructions that joined the task.
     joined: Vec<Id>,
-    /// The task's final report, once submitted.
     final_report: Option<ReportId>,
     report_exhausted: bool,
-    /// A compact terminal error, submitted only after all processes are gone.
     pending_failure: Option<Body>,
-    /// The start was rejected and the registration withdrawn.
     withdrawn: bool,
     ending: Option<(Termination, Expiry)>,
-    /// The shell's exit facts and when they were observed.
     exit: Option<(ExitFacts, Duration)>,
-    /// What the `terminal` report said, once it was made.
     ended: Option<State>,
-    /// The streams' counters once the task is cleaned.
     kept: (StreamSnapshot, StreamSnapshot),
     cancelled: bool,
     records: WriteRecords,
-    /// The writes that wait for the one being written.
     writes: VecDeque<Control<StdinPayload>>,
     writing: Option<Writing>,
     waiters: Vec<Waiter>,
-    /// Connection end, shutdown or report-capacity exhaustion stopped writes.
     stopped: bool,
-    /// The App Server's shutdown has begun: the end of the connection that
-    /// it brings ends the task through the termination procedure, with its
-    /// grace.
     shutting_down: bool,
-    /// The task's first process inside its sandbox, once seen.
     leader: Option<Leader>,
-    /// Whether the task's record is written.
     recorded: bool,
-    /// The record could not be written at the entry's ready newline, so its
-    /// command never ran.
     record_failed: bool,
-    /// The leader's PID namespace, held open until the task's processes are
-    /// confirmed gone ([`process::hold_namespace`]).
     _namespace: Option<std::fs::File>,
-    /// Whether the task's processes are confirmed gone.
     gone: bool,
-    /// When they were last checked.
     checked: Duration,
-    /// How long the drive check before the start took.
     drive_wait: Duration,
-    /// A `view_image`'s `drive_sync`, from its drive check.
     image_drive_sync: Option<DriveSyncOutcome>,
 }
 
-/// What a task runs.
 enum Work {
     Exec(ExecCall),
     File(FileCall),
@@ -403,14 +247,10 @@ impl Work {
     }
 }
 
-/// The availability check while it runs.
 type Checking = Pin<Box<dyn Future<Output = Result<Available, PolicyRejection>> + Send>>;
 
-/// A report's sync point: its `drive_sync`, and how long it took.
 type Synced = Pin<Box<dyn Future<Output = (Option<DriveSyncOutcome>, Duration)> + Send>>;
 
-/// A `running` report whose sync point has not answered yet: its outcome
-/// and output windows as of the wait's end.
 struct PendingRunning {
     outcome: Outcome,
     stdout: Window,
@@ -418,47 +258,31 @@ struct PendingRunning {
     synced: Synced,
 }
 
-/// Why a task did not reach `running`.
 enum Start {
-    /// The check or the transform refused the call; no process started.
     Rejected(PolicyRejection),
-    /// The start failed; the `terminal` report carries this error.
     Failed(ToolError),
 }
 
-/// Why the supervisor ended a running command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Expiry {
-    /// The initial wait ended before the command's start.
     NotStarted,
-    /// The initial wait ended under `kill`.
     Wait,
-    /// A detached command's lifetime passed.
     Lifetime,
-    /// A running result could not enter the retained-report budget.
     ReportCapacity,
-    /// A `tool.cancel`.
     Cancel,
-    /// The task's connection ended.
     ConnectionEnded,
-    /// The App Server shuts down.
     Shutdown,
-    /// The shell exited, which on macOS leaves the other processes of its
-    /// process group running.
     Exited,
 }
 
-/// A task as a reply reports it.
 #[derive(Debug, Clone, Default)]
 struct State {
-    /// Whether the task has ended; its exit facts are then final.
     ended: bool,
     exit: ExitFacts,
     timed_out: bool,
     duration: Duration,
 }
 
-/// The write being written, with the bytes written so far.
 struct Writing {
     control: Control<StdinPayload>,
     write_seq: i64,
@@ -468,22 +292,15 @@ struct Writing {
     deadline: Duration,
 }
 
-/// A reply that waits.
 struct Waiter {
     control: Control<StdinPayload>,
     deadline: Duration,
-    /// `None` for a read, which also ends at new output; a write's bytes.
     written: Option<u64>,
 }
 
-/// How the time before the start ended.
 enum Staged {
-    /// The availability check ended with this result.
     Started(Result<Available, PolicyRejection>),
-    /// A cancel or the binding's close prevented the start.
     Cancelled,
-    /// The binding owner forgot the task, its connection ended or the App
-    /// Server shuts down: it ends without a report.
     Discarded,
 }
 
@@ -547,8 +364,6 @@ impl Supervisor {
             Staged::Cancelled => None,
             Staged::Started(checked) => Some(checked),
         };
-        // The held `tool.stdin` are handled once the start is decided: with
-        // the launched task, or as of a task that has ended.
         match checked {
             None => self.release_held(),
             Some(Err(rejection)) => self.reject(rejection),
@@ -580,10 +395,6 @@ impl Supervisor {
         }
     }
 
-    /// `staged`, then the availability check: the task's `tool.stdin` wait
-    /// and its messages are read, until the check ends, a cancel or the
-    /// binding's close prevents the start, or the task is discarded. A
-    /// check that a message overtakes is dropped, its probes with it.
     async fn staged(&mut self) -> Staged {
         enum Step {
             Message(Option<SupervisorMessage>),
@@ -660,8 +471,6 @@ impl Supervisor {
         }
     }
 
-    /// The drive check of an `exec_command` or `view_image` of a Session
-    /// with a drive sync; an `edit` has none.
     fn drive_check(&self) -> Option<DriveCheckAnswer> {
         let view_image = match self.input() {
             ToolInput::ExecCommand(_) => false,
@@ -675,9 +484,6 @@ impl Supervisor {
         }))
     }
 
-    /// Leaves the mount points of `unmounted` drives out of the task's
-    /// permissions, so that its isolation never names a drive that is not
-    /// there.
     fn leave_out(&mut self, unmounted: &[Id]) {
         let Some(drives) = self
             .spec
@@ -696,8 +502,6 @@ impl Supervisor {
         }
     }
 
-    /// The availability check of the task, borrowing nothing of the
-    /// supervisor, which reads its messages while it runs.
     fn availability(&self) -> Checking {
         let isolation = self.context.isolation;
         let permissions = self.spec.permissions.clone();
@@ -709,10 +513,6 @@ impl Supervisor {
         })
     }
 
-    /// The `rejected` report of a call that the availability check or the
-    /// transform refused; no process of the task started. The registration
-    /// is withdrawn, so each control of the task, held or later, gets
-    /// `task_not_found` as one of a task never admitted.
     fn reject(&mut self, rejection: PolicyRejection) {
         self.submit(
             self.spec.correlation.clone(),
@@ -734,9 +534,6 @@ impl Supervisor {
         }
     }
 
-    /// Checks ended processes until they are confirmed gone, then attempts
-    /// file cleanup once every report has its outcome. Ownership of the same
-    /// mailbox passes to the minimal finished task; this supervisor ends.
     async fn settle(mut self) {
         let mut open = true;
         self.check_gone();
@@ -799,9 +596,6 @@ impl Supervisor {
         self.clean();
     }
 
-    /// On macOS the shell's exit leaves the other processes of its process
-    /// group running, so the termination procedure ends them, unless one is
-    /// already under way.
     fn end_the_group_after_exit(&mut self, pid: u32) {
         if self.tracking().is_group() && self.ending.is_none() {
             self.ending = Some((
@@ -811,9 +605,6 @@ impl Supervisor {
         }
     }
 
-    /// When the termination's SIGKILL is due after the run has ended while
-    /// processes of the task's group may remain, which only macOS leaves
-    /// after the shell's exit.
     fn group_step_due(&self) -> Option<Duration> {
         match self.ending {
             Some((termination, _))
@@ -833,10 +624,6 @@ impl Supervisor {
         }
     }
 
-    /// Confirms the task's processes gone when no process is in its PID
-    /// namespace on Linux, or in its process group on macOS; a task whose
-    /// namespace or group was never seen is gone once its launched process
-    /// is reaped.
     fn check_gone(&mut self) {
         self.checked = state::seams::now();
         let gone = match self.leader {
@@ -864,10 +651,6 @@ impl Supervisor {
         self.spec.listener.gone();
     }
 
-    /// Notes the task's first process inside its sandbox once it exists:
-    /// writes the task's record and tells the binding owner its namespace.
-    /// Gives whether the record is written, or nothing while that process
-    /// is not found.
     fn find_leader(&mut self, pid: u32) -> Option<bool> {
         if self.leader.is_some() {
             return Some(self.recorded);
@@ -910,10 +693,6 @@ impl Supervisor {
         );
     }
 
-    /// At the entry's ready newline: writes the task's record, then the
-    /// start pipe's byte, whose moment is the task's actual start. A task
-    /// already being ended gets no byte, nor does one whose record cannot be
-    /// written; its entry then exits without running anything.
     async fn let_start(&mut self, pid: u32) {
         let Some(start) = self
             .process
@@ -943,8 +722,6 @@ impl Supervisor {
         }
     }
 
-    /// Removes the task's files and lets go of its output, keeping only the
-    /// streams' counters for a repeated write's reply.
     fn clean(&mut self) {
         for (part, result) in self.spec.files.remove() {
             if let Err(error) = result {
@@ -971,17 +748,12 @@ impl Supervisor {
         self.tool = None;
     }
 
-    /// The tool's input, which only the start and the reports of a task
-    /// that never ran read, all before the cleanup.
     fn input(&self) -> &ToolInput {
         self.tool
             .as_ref()
             .expect("the input is kept until the cleanup")
     }
 
-    /// The rest of `starting`, after the availability check: the task's
-    /// files, the environment and the launch; gives the work and the
-    /// launch-status pipe.
     async fn launch(
         &mut self,
         available: &Available,
@@ -1051,9 +823,6 @@ impl Supervisor {
         Ok((work, status))
     }
 
-    /// The `terminal` report of a command that never started: `status:
-    /// error`, null exit facts and empty streams; of a file tool, its
-    /// error.
     async fn report_start_failure(&mut self, error: ToolError) {
         if let Some(call) = FileCall::of(self.input()) {
             self.report_file(crate::child::failed(call.tool(), error), Duration::ZERO)
@@ -1070,11 +839,6 @@ impl Supervisor {
         });
     }
 
-    /// From the spawn, through the command's start on the launch-status
-    /// pipe and `running`, until the `terminal` report. A sandbox that ends
-    /// with neither the start nor a failure on the pipe ended before the
-    /// launcher entry ran, as an error of Codex's sandbox stages ends it:
-    /// its exit status and output are the command's result.
     async fn running(&mut self, call: ExecCall, status: Receiver) {
         let bounds = self.context.bounds;
         let tracking = self.tracking();
@@ -1084,13 +848,9 @@ impl Supervisor {
         let wait_ends = self.spawned + call.wait;
         let mut waited = false;
         let mut forgotten = false;
-        // The `running` report waits for its sync point while the task's
-        // output, controls and ending go on.
         let mut pending: Option<PendingRunning> = None;
         self.next_write();
         loop {
-            // A launch failure is written before the sandbox exits, but may
-            // be read after its exit and the end of both output pipes.
             if self.exit.is_some() && !self.out.is_open() && !self.err.is_open() && status.is_none()
             {
                 break;
@@ -1101,8 +861,6 @@ impl Supervisor {
             let ending_due = self
                 .ending
                 .map_or(Duration::MAX, |(termination, _)| termination.due());
-            // After SIGKILL the pipes are read only until the wait for the
-            // exit ends, so that no report comes later than that.
             let drain_ends = self.exit.as_ref().map_or(Duration::MAX, |(_, at)| {
                 let drained = *at + bounds.output_drain;
                 match self.ending {
@@ -1144,7 +902,6 @@ impl Supervisor {
                             self.let_start(pid).await;
                             if self.start.is_some() {
                                 self.context.activity.exec_started();
-                                // The exit may have been observed first.
                                 self.exec_exited();
                             }
                             bytes = rest;
@@ -1284,12 +1041,6 @@ impl Supervisor {
         self.ended = Some(state);
     }
 
-    /// From the spawn of a file tool's child until its `terminal` report:
-    /// the request goes to the child's stdin and its result is read from
-    /// its stdout, while cancels and the ends of the connection are
-    /// handled. A result that is all there before a cancel is handled
-    /// stands; a cancel ends the child through the termination procedure,
-    /// and its call then ends `cancelled`.
     async fn file_running(&mut self, call: FileCall, status: Receiver) {
         let bounds = self.context.bounds;
         let (pid, mut pipes) = {
@@ -1355,8 +1106,6 @@ impl Supervisor {
                     Some(SupervisorMessage::ConnectionEnded) => self.stop(pid, Expiry::ConnectionEnded),
                     Some(SupervisorMessage::Shutdown) => self.stop(pid, Expiry::Shutdown),
                     Some(SupervisorMessage::Prevent) => self.binding_closed(pid),
-                    // The binding owner refuses a `tool.stdin` of a file
-                    // tool's task.
                     Some(
                         SupervisorMessage::Stdin(_)
                         | SupervisorMessage::Drives(_)
@@ -1379,10 +1128,6 @@ impl Supervisor {
         self.report_file(envelope, run).await;
     }
 
-    /// Hands a file tool's `terminal` report, with its `metrics` for work
-    /// that ran for `run`, to the outbox; the task has then ended. An
-    /// `edit` result's `drive_sync` comes from its sync point, a
-    /// `view_image` result's from its drive check.
     async fn report_file(&mut self, mut envelope: HelperEnvelope, run: Duration) {
         let mut metrics = self.metrics(run);
         envelope.drive_sync = match envelope.tool {
@@ -1416,7 +1161,6 @@ impl Supervisor {
         });
     }
 
-    /// The task as a reply reports it now.
     fn state(&self) -> State {
         if let Some(ended) = &self.ended {
             return ended.clone();
@@ -1440,8 +1184,6 @@ impl Supervisor {
         }
     }
 
-    /// The `running` report at the end of a `detach` initial wait, from both
-    /// streams' windows.
     #[cfg(test)]
     async fn report_running(&mut self, start: Duration) {
         let mut running = self.running_report(start);
@@ -1449,7 +1191,6 @@ impl Supervisor {
         self.report_running_synced(running, answered);
     }
 
-    /// The `running` report as of now, its sync point started.
     fn running_report(&mut self, start: Duration) -> PendingRunning {
         let (stdout, stderr) = (
             self.out.capture.take_window(),
@@ -1481,8 +1222,6 @@ impl Supervisor {
         self.report_synced(ReportPhase::Running, outcome, &stdout, &stderr, answered);
     }
 
-    /// An `exec_command` result with empty streams, no duration and the
-    /// metrics of a command that never ran.
     fn outcome(&self, status: HelperStatus, error: Option<ToolError>, exit: ExitFacts) -> Outcome {
         Outcome {
             tool: HelperTool::ExecCommand,
@@ -1502,8 +1241,6 @@ impl Supervisor {
         }
     }
 
-    /// The sync point of the task's next execution report, with how long it
-    /// took; none without a drive sync.
     fn sync_point(
         &self,
         first: bool,
@@ -1533,9 +1270,6 @@ impl Supervisor {
         }
     }
 
-    /// Result synchronization must not hide the disappearance of a process.
-    /// The report still waits for its own answer; lifecycle confirmation can
-    /// advance close and its final upload independently.
     async fn await_while_reaping<T>(&mut self, answer: impl Future<Output = T>) -> T {
         tokio::pin!(answer);
         self.check_gone();
@@ -1552,8 +1286,6 @@ impl Supervisor {
         }
     }
 
-    /// Runs the report's sync point, renders both streams with the task's
-    /// limits into `outcome`, fits the report and hands it to the outbox.
     async fn report(
         &mut self,
         phase: ReportPhase,
@@ -1570,8 +1302,6 @@ impl Supervisor {
         self.report_synced(phase, outcome, stdout, stderr, answered);
     }
 
-    /// Fits the report with its sync point's answer and hands it to the
-    /// outbox.
     fn report_synced(
         &mut self,
         phase: ReportPhase,
@@ -1616,8 +1346,6 @@ impl Supervisor {
         );
     }
 
-    /// Hands a report to the outbox; the cleanup waits for its outcome. The
-    /// task's final report also ends the instructions that joined it.
     fn submit(
         &mut self,
         correlation: Correlation,
@@ -1625,8 +1353,6 @@ impl Supervisor {
         traceparent: Option<String>,
         body: Body,
     ) {
-        // Control errors and rejected admissions are already compact. Ordinary
-        // results must not consume the reserve before their owner handles failure.
         if matches!(body, Body::Rejected(_) | Body::Control { result: None, .. }) {
             self.submit_reserved(correlation, connection_id.clone(), traceparent, body);
             return;
@@ -1660,8 +1386,6 @@ impl Supervisor {
         match self.context.reports.try_submit(submission) {
             Ok(id) => self.track(id, terminal),
             Err(_) if running => {
-                // Admission failed before publication. The eventual terminal
-                // error is the first report and must still have sequence 1.
                 self.report_seq -= 1;
                 self.report_exhausted = true;
                 let pid = self.process.as_ref().map_or(0, |process| process.pid);
@@ -1714,7 +1438,6 @@ impl Supervisor {
         self.awaited.insert(id);
     }
 
-    /// An identical `tool.execute` joined the task.
     fn join(&mut self, instruction: Id) {
         match self.final_report {
             Some(report) => self.context.reports.add_final(report, instruction),
@@ -1722,7 +1445,6 @@ impl Supervisor {
         }
     }
 
-    /// The metrics of a report built now, for a command that ran for `run`.
     fn metrics(&self, run: Duration) -> Metrics {
         let now = state::seams::now();
         let left_queue = self.left_queue.unwrap_or(now);
@@ -1735,22 +1457,18 @@ impl Supervisor {
         }
     }
 
-    /// An `exec_command` whose command started has exited, at the exit's
-    /// time.
     fn exec_exited(&self) {
         if let (Some(_), Some((_, at))) = (self.start, &self.exit) {
             self.context.activity.exec_exited(*at);
         }
     }
 
-    /// The shell's exit has been observed: every waiting reply is made.
     fn exited(&mut self) {
         for waiter in std::mem::take(&mut self.waiters) {
             self.reply_waiter(waiter);
         }
     }
 
-    /// New output ends every waiting read.
     fn output_arrived(&mut self) {
         state::seams::count(OUTPUT_READ);
         let (reads, writes) = std::mem::take(&mut self.waiters)
@@ -1781,8 +1499,6 @@ impl Supervisor {
         }
     }
 
-    /// A `tool.stdin`: a read replies at once when a window holds output or
-    /// the task has ended, else waits; a write joins the task's writes.
     fn stdin(&mut self, control: Control<StdinPayload>) {
         match Request::of(&control.payload) {
             Request::Read { wait } => {
@@ -1814,8 +1530,6 @@ impl Supervisor {
         state::seams::count(REPLY_WAITING);
     }
 
-    /// Handles the queued writes in arrival order until one has to be
-    /// written to the pipe.
     fn next_write(&mut self) {
         while self.writing.is_none() {
             let Some(control) = self.writes.pop_front() else {
@@ -1875,7 +1589,6 @@ impl Supervisor {
         }
     }
 
-    /// What one write to the pipe gave.
     fn wrote(&mut self, written: std::io::Result<usize>) {
         let Some(writing) = &mut self.writing else {
             return;
@@ -1897,15 +1610,11 @@ impl Supervisor {
         }
     }
 
-    /// A write that failed or timed out: the task's stdin closes for good
-    /// and the write ends `stdin_closed` with the bytes written so far.
     fn write_failed(&mut self) {
         self.stdin = None;
         self.write_interrupted();
     }
 
-    /// Ends the write in progress `stdin_closed` with the bytes written so
-    /// far.
     fn write_interrupted(&mut self) {
         let Some(writing) = self.writing.take() else {
             return;
@@ -1921,8 +1630,6 @@ impl Supervisor {
         self.next_write();
     }
 
-    /// A `tool.cancel`, recorded and answered at once; whether it found the
-    /// task staged, whose `terminal` report the caller then makes.
     #[must_use]
     fn cancel(&mut self, control: Control<CancelPayload>) -> bool {
         let state = self.state();
@@ -1952,8 +1659,6 @@ impl Supervisor {
         if receipt == Receipt::Staged {
             return true;
         }
-        // Writes stop, but the command's stdin stays open: its end of file
-        // would let the command exit before the termination ends it.
         if receipt.was_running() {
             self.write_interrupted();
         }
@@ -1967,9 +1672,6 @@ impl Supervisor {
         false
     }
 
-    /// The task's binding closes while it runs: as at a cancel, writes stop
-    /// and the termination begins, and its `terminal` report says
-    /// `cancelled`.
     fn binding_closed(&mut self, pid: u32) {
         if self.exit.is_some() || self.ending.is_some() {
             return;
@@ -1982,11 +1684,6 @@ impl Supervisor {
         ));
     }
 
-    /// Connection end, App Server shutdown or report-capacity exhaustion:
-    /// writes stop as at a cancel, and termination ends the task, at a
-    /// connection's end with SIGKILL at once, also one already in its grace.
-    /// Once the shutdown has begun, the end of the connection that it brings
-    /// counts as the shutdown.
     fn stop(&mut self, pid: u32, expiry: Expiry) {
         let expiry = match expiry {
             Expiry::ConnectionEnded if self.shutting_down => Expiry::Shutdown,
@@ -2015,8 +1712,6 @@ impl Supervisor {
         };
     }
 
-    /// The `terminal` report of a task cancelled, or whose binding closed,
-    /// before it started.
     async fn report_cancelled_staged(&mut self) {
         if let Some(call) = FileCall::of(self.input()) {
             self.report_file(call.cancelled(false), Duration::ZERO)
@@ -2036,7 +1731,6 @@ impl Supervisor {
         self.next_write();
     }
 
-    /// A reply's result for `tool`, with the task's state and empty streams.
     fn reply_outcome(&self, tool: HelperTool, status: HelperStatus, state: &State) -> Outcome {
         Outcome {
             tool,
@@ -2064,8 +1758,6 @@ impl Supervisor {
         self.reply_window(&waiter.control, waiter.written);
     }
 
-    /// A `stdin` reply with both streams' windows: `running` while the task
-    /// runs, `success` with its exit facts once it has ended.
     fn reply_window(&mut self, control: &Control<StdinPayload>, written: Option<u64>) {
         let state = self.state();
         let status = if state.ended {
@@ -2090,9 +1782,6 @@ impl Supervisor {
         );
     }
 
-    /// A write that ended `stdin_closed`: the result, with the bytes
-    /// written, and the error when bytes were written or the task has
-    /// ended; otherwise only the error.
     fn reply_closed(&mut self, control: &Control<StdinPayload>, written: u64) {
         let state = self.state();
         if written == 0 && !state.ended {
@@ -2117,8 +1806,6 @@ impl Supervisor {
         );
     }
 
-    /// A write repeated with its recorded content: a new reply with the
-    /// recorded outcome and the task's current state, reading no output.
     fn reply_repeat(&mut self, control: &Control<StdinPayload>, record: stdin::WriteRecord) {
         let state = self.state();
         let closed = record.error == Some(ControlErrorCode::StdinClosed);
@@ -2163,8 +1850,6 @@ impl Supervisor {
         );
     }
 
-    /// Renders both streams with the control's limits into `outcome`, fits
-    /// the reply and hands it to the outbox.
     fn reply<P>(
         &mut self,
         control: &Control<P>,
@@ -2191,8 +1876,6 @@ impl Supervisor {
         );
     }
 
-    /// A newly built `tool.stdin` reply: with a drive sync, it is frozen
-    /// once its sync point answers, while the supervisor goes on.
     fn reply_synced(
         &mut self,
         control: &Control<StdinPayload>,
@@ -2229,8 +1912,6 @@ impl Supervisor {
     }
 }
 
-/// A control reply of `outcome`, its streams rendered with `limits` and
-/// fitted.
 fn control_report(
     correlation: Correlation,
     connection_id: &Id,
@@ -2265,12 +1946,10 @@ fn control_report(
     report
 }
 
-/// What a `tool.stdin` reply waiting for its sync point is sent with.
 struct SyncedReply {
     sync_wait: Duration,
     reports: Arc<dyn ReportSink>,
     port: Arc<dyn DriveSyncPort>,
-    /// Whether the task had ended when the reply was built.
     ended: bool,
     control: Control<()>,
     task_id: Id,
@@ -2278,9 +1957,6 @@ struct SyncedReply {
     error: Option<ProtocolError<ControlErrorCode>>,
 }
 
-/// Runs the reply's sync point, then fits the reply with its `drive_sync`
-/// and hands it to the outbox, as a compact error when it does not fit the
-/// report budget.
 fn spawn_synced_reply(
     reply: SyncedReply,
     mut outcome: Outcome,
@@ -2317,8 +1993,6 @@ fn spawn_synced_reply(
     );
 }
 
-/// Hands a control reply to the outbox; one that does not fit the report
-/// budget goes as its compact error, which the reserve takes.
 fn send_reply<P>(reports: &dyn ReportSink, control: &Control<P>, body: Body, reserved: bool) {
     let fallback = capacity_error(&body);
     let submission = |body| {
@@ -2339,7 +2013,6 @@ fn send_reply<P>(reports: &dyn ReportSink, control: &Control<P>, body: Body, res
 
 const REPORT_CAPACITY_MESSAGE: &str = "the result could not be retained because the local report budget is exhausted; the tool may have performed work";
 
-/// Retains only facts already observed, never the rejected output body.
 fn capacity_error(body: &Body) -> Body {
     match body {
         Body::Result {
@@ -2403,8 +2076,6 @@ fn stream_counters(stream: &StreamSnapshot) -> StreamSnapshot {
     }
 }
 
-/// The protocol record that outlives execution. It owns no process, task
-/// specification, sandbox policy, output buffer or execution tracing span.
 struct FinishedTask {
     sync_wait: Duration,
     messages: mpsc::UnboundedReceiver<SupervisorMessage>,
@@ -2445,15 +2116,11 @@ impl FinishedTask {
                         let mut outcome = self.outcome(HelperTool::Cancel, HelperStatus::Success);
                         outcome.cancelled = Some(false);
                         outcome.was_running = Some(false);
-                        // Cleared cumulative output has the same empty counters
-                        // that the old cleaned supervisor returned for cancel.
                         outcome.stdout = exec::empty_stream();
                         outcome.stderr = exec::empty_stream();
                         self.reply(&control, outcome, None);
                     }
                 }
-                // Joined final reports are already gone. No terminal message
-                // can restart execution or reconstruct an acknowledged body.
                 SupervisorMessage::Drives(_)
                 | SupervisorMessage::Start
                 | SupervisorMessage::Prevent
@@ -2585,7 +2252,6 @@ fn closed_error() -> ProtocolError<ControlErrorCode> {
     }
 }
 
-/// Streams that a reply reports by their counters alone.
 struct Counters(StreamSnapshot);
 
 impl StreamOutput for Counters {
@@ -2594,8 +2260,6 @@ impl StreamOutput for Counters {
     }
 }
 
-/// The error of a start of `work` that failed for `message`: a command's
-/// `exec_spawn_failed`, a file tool's `helper_failure`.
 fn start_error(work: &Work, message: &str) -> ToolError {
     let kind = match work {
         Work::Exec(_) => "exec_spawn_failed",
@@ -2604,9 +2268,6 @@ fn start_error(work: &Work, message: &str) -> ToolError {
     exec::tool_error(kind, message, None)
 }
 
-/// The error of the failure object that the launcher entry wrote on the
-/// launch-status pipe: a directory error as given, any other
-/// `exec_spawn_failed`.
 fn launch_failure(bytes: &[u8]) -> ToolError {
     let reported: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
     match reported["kind"].as_str() {
@@ -2621,8 +2282,6 @@ fn launch_failure(bytes: &[u8]) -> ToolError {
     }
 }
 
-/// The initial wait until `ends`, counted on [`WAIT_CHECKED`] once the
-/// command has `started`.
 async fn initial_wait(ends: Duration, started: bool) {
     if started {
         state::seams::sleep_until_counted(ends, WAIT_CHECKED).await;
@@ -2642,8 +2301,6 @@ async fn wait_child(process: Option<&mut Process>) -> std::io::Result<std::proce
     }
 }
 
-/// One write to the task's stdin of what is left of the write in progress.
-/// A write that another branch overtakes has written nothing.
 async fn write_some(
     stdin: &mut Option<ChildStdin>,
     writing: Option<&Writing>,
@@ -2658,8 +2315,6 @@ async fn write_some(
     }
 }
 
-/// [`read_some`] of the launch-status pipe, held at [`LAUNCH_STATUS`]
-/// until the command has `started`.
 async fn read_status(pipe: Option<&mut Receiver>, started: bool) -> Option<Vec<u8>> {
     if pipe.is_some() && !started {
         state::seams::barrier(LAUNCH_STATUS).await;
@@ -2667,7 +2322,6 @@ async fn read_status(pipe: Option<&mut Receiver>, started: bool) -> Option<Vec<u
     read_some(pipe).await
 }
 
-/// The next bytes of `pipe`, or `None` at its end.
 async fn read_some(pipe: Option<&mut Receiver>) -> Option<Vec<u8>> {
     let Some(pipe) = pipe else {
         return std::future::pending().await;
@@ -2679,13 +2333,10 @@ async fn read_some(pipe: Option<&mut Receiver>) -> Option<Vec<u8>> {
     }
 }
 
-/// One of the command's output pipes, read into its capture and its log.
 struct Stream {
     reader: Option<Box<dyn AsyncRead + Unpin + Send>>,
     capture: StreamCapture,
-    /// The read buffer, held only while the pipe is open.
     buffer: Vec<u8>,
-    /// Whether a write of its log failed; the log is then left alone.
     log_failed: bool,
 }
 
@@ -2699,7 +2350,6 @@ impl Stream {
         }
     }
 
-    /// Reads `reader` from now on, when the command has the pipe.
     fn open<R: AsyncRead + Unpin + Send + 'static>(&mut self, reader: Option<R>) {
         if let Some(reader) = reader {
             self.reader = Some(Box::new(reader));
@@ -2718,8 +2368,6 @@ impl Stream {
         }
     }
 
-    /// Keeps what a read gave, telling whether it gave bytes; the pipe's
-    /// end, or an error, closes it.
     fn take(&mut self, read: std::io::Result<usize>, log: &mut Log) -> bool {
         match read {
             Ok(0) | Err(_) => {
@@ -2889,9 +2537,6 @@ mod tests {
         (mailbox, reports, gone, witness)
     }
 
-    // The shell confirms that it is executing, then blocks on its own stdin.
-    // It has no descendants and lives in a dedicated process group. kill_on_drop
-    // bounds cleanup even if an assertion or a mutation's watchdog fails.
     async fn live_command(supervisor: &mut Supervisor) -> tokio::process::ChildStdin {
         use std::process::Stdio;
         let mut child = tokio::process::Command::new("/bin/sh")
@@ -2924,10 +2569,6 @@ mod tests {
         release
     }
 
-    /// A drive sync that records each sync point and answers with one
-    /// committed write, and a download for a `running` result; and records
-    /// each check, answered once `release` has a permit, with one unmounted
-    /// drive for a `view_image`.
     #[derive(Debug)]
     struct Points {
         points: std::sync::Mutex<Vec<DriveSyncPoint>>,
@@ -3179,7 +2820,6 @@ mod tests {
         let input = |tool: &str, input: serde_json::Value| -> ToolInput {
             serde_json::from_value(json!({"tool": tool, "input": input})).unwrap()
         };
-        // An exec_command waits for its held check, which a cancel ends.
         for cancel in [false, true] {
             let (mut supervisor, mailbox, mut reports, _gone, _) =
                 staged_supervisor(root.path(), false);
@@ -3220,8 +2860,6 @@ mod tests {
             }
         }
 
-        // A view_image's result carries its check's answer, from no sync
-        // point.
         let (mut supervisor, mailbox, mut reports, _gone, _) =
             staged_supervisor(root.path(), false);
         let points = Arc::new(Points::default());
@@ -3243,7 +2881,6 @@ mod tests {
         assert!(points.checks.lock().unwrap()[0].view_image);
         assert!(points.points.lock().unwrap().is_empty());
 
-        // An edit has no check.
         let (mut supervisor, mailbox, _reports, _gone, _) = staged_supervisor(root.path(), false);
         let points = Arc::new(Points::default());
         supervisor.spec.drive_sync = Some(points.clone());
@@ -3264,7 +2901,6 @@ mod tests {
             staged_supervisor(root.path(), true);
         let _release = live_command(&mut supervisor).await;
         let pid = supervisor.process.as_ref().unwrap().pid;
-        // The command has started and its initial wait has expired under detach.
         let mut call = match Work::of(supervisor.input(), root.path()) {
             Work::Exec(call) => call,
             _ => unreachable!(),
@@ -3327,8 +2963,6 @@ mod tests {
         let (mut supervisor, mailbox, mut reports, mut gone, _) =
             staged_supervisor(root.path(), true);
         let mut release = live_command(&mut supervisor).await;
-        // Model the running loop having ended its bounded wait for exit with
-        // a pending capacity error. The child is deliberately still alive.
         supervisor.report_exhausted = true;
         supervisor
             .report_start_failure(exec::tool_error("resource_exhausted", "full", None))
@@ -3340,8 +2974,6 @@ mod tests {
             std::task::Poll::Ready(())
         })
         .await;
-        // The single poll ran check_gone and the pending-report branch. This
-        // is an ordering observation, not a guess about task scheduling.
         assert!(gone.try_recv().is_err());
         assert!(
             reports.try_recv().is_err(),
@@ -3561,8 +3193,6 @@ mod tests {
                 }
             }
         }
-        // Cleanup keeps the old precedence: even a conflicting write
-        // is unavailable, unless its exact original content was recorded.
         for (request, sequence, chars) in [("conflict", 1, "other"), ("new", 3, "new input")] {
             mailbox
                 .send(SupervisorMessage::Stdin(Box::new(recorded_write(
@@ -3656,8 +3286,6 @@ mod tests {
         ));
         let _recording = tracing::subscriber::set_default(subscriber);
         let root = tempfile::tempdir().unwrap();
-        // An ordinary file in place of the temporary parent makes removal
-        // fail with ENOTDIR on every user, without special permissions.
         std::fs::write(root.path().join("temporary"), b"retained obstruction").unwrap();
         std::fs::create_dir(root.path().join("task")).unwrap();
         std::fs::write(root.path().join("task/stdout.log"), b"task output").unwrap();

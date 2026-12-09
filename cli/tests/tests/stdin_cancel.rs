@@ -11,11 +11,6 @@ use tetral_tests::tasks::{
     policy,
 };
 
-/// The bytes a new pipe of this user holds before a write to it would
-/// block, as the task's stdin pipe made just before does: Linux gives a
-/// user's new pipes 8 KiB instead of 64 KiB once the user's pipes hold
-/// `fs.pipe-user-pages-soft` pages. Two writes of the most a write takes
-/// fill it.
 fn pipe_holds() -> usize {
     let (_reader, mut writer) = std::io::pipe().unwrap();
     let flags = rustix::fs::fcntl_getfl(&writer).unwrap();
@@ -32,7 +27,6 @@ fn pipe_holds() -> usize {
     held
 }
 
-/// What a control reply says.
 fn summary(reply: &Value) -> Value {
     let envelope = &reply["result"];
     let result = &envelope["result"];
@@ -47,8 +41,6 @@ fn summary(reply: &Value) -> Value {
     })
 }
 
-/// A reply of a task still running, with `stdout` and, for a write,
-/// `written_bytes`.
 fn running(stdout: &str, written_bytes: Value) -> Value {
     json!({
         "error": null, "tool": "stdin", "status": "running", "exit_code": null,
@@ -56,14 +48,10 @@ fn running(stdout: &str, written_bytes: Value) -> Value {
     })
 }
 
-/// Starts `cmd` under `detach` with a wait of 250 ms, moves the clock to
-/// its `running` report and gives that report.
 fn detached(tasks: &TaskMachine, task: &str, cmd: &str, lifetime_ms: u64) -> Value {
     detached_after_output(tasks, task, cmd, lifetime_ms, 0)
 }
 
-/// [`detached`], with the clock moved only after `reads` reads of the
-/// command's output, so that the `running` report holds that output.
 fn detached_after_output(
     tasks: &TaskMachine,
     task: &str,
@@ -85,8 +73,6 @@ fn detached_after_output(
     tasks.report(task, "running")
 }
 
-/// Issues a `tool.stdin`, waits until its reply waits, and gives its
-/// `message_id`.
 fn waiting(tasks: &TaskMachine, task: &str, members: Value) -> String {
     let seams = &tasks.machine().seams;
     let waiting = seams.count(REPLY_WAITING);
@@ -95,8 +81,6 @@ fn waiting(tasks: &TaskMachine, task: &str, members: Value) -> String {
     message_id
 }
 
-/// Moves the clock by `step` and waits until the timer of the task's
-/// waiting replies has read the new time.
 fn advance_reply_timer(tasks: &TaskMachine, step: Duration) {
     let seams = &tasks.machine().seams;
     seams.advance(step);
@@ -104,15 +88,12 @@ fn advance_reply_timer(tasks: &TaskMachine, step: Duration) {
     seams.wait_for_count(REPLY_CHECKED, checked + 2);
 }
 
-/// A write of `chars` as `write_seq`, its 250-millisecond wait moved past,
-/// and its reply.
 fn write(tasks: &TaskMachine, task: &str, write_seq: i64, chars: &str) -> Value {
     let message_id = waiting(tasks, task, json!({"chars": chars, "write_seq": write_seq}));
     tasks.machine().seams.advance(millis(250));
     tasks.reply(&message_id)
 }
 
-/// The SHA-256 of each `tool-status` request that carried `message_id`.
 fn sent_bodies(tasks: &TaskMachine, message_id: &Value) -> Vec<Value> {
     tasks
         .engine
@@ -123,10 +104,6 @@ fn sent_bodies(tasks: &TaskMachine, message_id: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Once the outbox has applied the answer to the attempt of the report
-/// `message_id` that followed `answered` answers, moves the clock past the
-/// first wait of its retry backoff (1 second with at most 20% of jitter)
-/// and gives the SHA-256 of each send of the report.
 fn sent_again(tasks: &TaskMachine, answered: u64, message_id: &Value) -> Vec<Value> {
     let seams = &tasks.machine().seams;
     seams.wait_for_count("outbox.answered", answered + 1);
@@ -233,7 +210,6 @@ fn failed_controls_leave_the_task_and_its_reports_unchanged() {
         tasks.reply(&unsupported)["error"]["code"],
         "unsupported_control"
     );
-    // The edit's own report, so that the fault below meets the read's reply.
     tasks.terminal("task_edit");
 
     let answered = tasks.answers_settled();
@@ -247,8 +223,6 @@ fn failed_controls_leave_the_task_and_its_reports_unchanged() {
     let bodies = sent_again(&tasks, answered, &read["message_id"]);
     assert!(bodies.iter().all(|body| *body == bodies[0]), "{bodies:?}");
 
-    // Writes reach f in order, so f holding z after x alone shows that the
-    // conflicting write wrote nothing.
     assert_eq!(
         summary(&write(&tasks, "task_cat", 2, "z\n")),
         running("", json!(2))
@@ -345,8 +319,6 @@ fn a_cancel_replies_with_the_cumulative_output_and_repeated_cancels_join_one_ter
         json!({"text": "ab\n[... 2 bytes truncated ...]\nef", "total_bytes": 6, "total_lines": 0, "returned_bytes": 4, "truncated": true}),
         "{first:#}"
     );
-    // The second cancel joins the termination that the first began, whose
-    // SIGKILL comes 2 seconds after the first.
     tasks.advance(seconds(1.0));
     assert_eq!(
         cancelled(&cancel(json!({}))),
@@ -394,7 +366,6 @@ fn reads_and_writes_wait_as_long_as_their_bounds_and_never_extend_the_task() {
         1_800_000,
     );
 
-    // The best of three, since the time includes both servers' scheduling.
     let mut elapsed = Duration::MAX;
     for _ in 0..3 {
         let issued = Instant::now();
@@ -415,8 +386,6 @@ fn reads_and_writes_wait_as_long_as_their_bounds_and_never_extend_the_task() {
         running("out\n", Value::Null)
     );
 
-    // The task started 250 ms before these waits, so a reply's duration_ms
-    // tells the time it was made.
     let ended = waiting(&tasks, "task_out", json!({"chars": ""}));
     advance_reply_timer(&tasks, millis(4_999));
     seams.advance(millis(1));
@@ -443,9 +412,6 @@ fn reads_and_writes_wait_as_long_as_their_bounds_and_never_extend_the_task() {
     assert_eq!(summary(&clamped), running("", json!(1)));
     assert_eq!(clamped["result"]["result"]["duration_ms"], 35_500);
 
-    // The running report comes 250 ms after the start; three reads of 250 ms
-    // reach the lifetime's end, where the third one's reply races the
-    // termination.
     detached(&tasks, "task_short", "sleep 120", 1_000);
     for read in 0..3 {
         let message_id = waiting(&tasks, "task_short", json!({"chars": "", "wait_ms": 250}));
@@ -499,8 +465,6 @@ fn a_lost_read_reply_returns_the_same_output_and_the_next_read_the_next_window()
     let bodies = sent_again(&tasks, answered, &lost["message_id"]);
     assert!(bodies.iter().all(|body| *body == bodies[0]), "{bodies:?}");
 
-    // C is in the window before the read: the read's 5,000 ms wait, which
-    // the clock never reaches, does not delay its reply.
     let output = seams.count(OUTPUT_READ);
     fs::write(tasks.project.join("c"), "").unwrap();
     seams.wait_for_count(OUTPUT_READ, output + 1);
@@ -528,8 +492,6 @@ fn a_reply_and_the_terminal_report_of_an_exit_during_its_wait_are_acknowledged_a
         "while [ ! -e go ]; do sleep 0.05; done; exit 3",
         1_800_000,
     );
-    // The read's reply and the terminal report are uploaded concurrently, so
-    // both ACKs are withheld and only the terminal report's goes out.
     answer_fault(
         &tasks.engine,
         json!({"endpoint": "tool-status", "count": 2, "action": "withhold"}),
@@ -548,7 +510,6 @@ fn a_reply_and_the_terminal_report_of_an_exit_during_its_wait_are_acknowledged_a
         json!({"action": "release", "message_id": terminal["message_id"].as_str().unwrap()}),
     );
     seams.wait_for_count("outbox.answered", answered + 1);
-    // The server accepted the reply and holds its ACK; the CLI has none.
     let reply = tasks.reply(&read);
     assert_eq!(
         json!([
@@ -609,8 +570,6 @@ fn write_replies_take_the_window_of_their_wait_within_their_limits() {
         "while IFS= read -r line; do printf got:; while [ ! -e \"$line\" ]; do sleep 0.05; done; printf '%s\\n' \"$line\"; done",
         1_800_000,
     );
-    // A write of `line` whose output, `got:` and then `line` once the file
-    // `line` exists, has been read in two parts while its reply waits.
     let written = |write_seq: i64, line: &str, limits: Value| {
         let output = seams.count(OUTPUT_READ);
         let message_id = waiting(
@@ -746,8 +705,6 @@ fn writes_sent_together_are_written_in_write_seq_order() {
         );
     }
     seams.wait_for_count(REPLY_WAITING, waiting_count + 2);
-    // The pipe is full: write 3 blocks, and 4 and 5 wait behind it, as the
-    // read handled after them shows.
     let started = seams.count(WRITE_STARTED);
     let queued: Vec<String> = (3..=5)
         .map(|write_seq| {
@@ -867,7 +824,6 @@ fn u_0003_interrupts_the_commands_process_group_and_the_shell_goes_on() {
     );
     let directory = tempfile::tempdir().unwrap();
     let tasks = TaskMachine::start(&mut case, directory.path());
-    // The signal is sent once the trap is set: one before would end the shell.
     detached_after_output(
         &tasks,
         "task_trap",
@@ -883,8 +839,6 @@ fn u_0003_interrupts_the_commands_process_group_and_the_shell_goes_on() {
         elapsed < Duration::from_secs(1),
         "the terminal report after {elapsed:?}"
     );
-    // The sandbox's first process passes SIGINT on to the command's process
-    // group and to the shell itself, so the trap runs once or twice.
     let marks = fs::read_to_string(tasks.project.join("m")).unwrap();
     assert!(
         !marks.is_empty() && marks.lines().all(|line| line == "i"),

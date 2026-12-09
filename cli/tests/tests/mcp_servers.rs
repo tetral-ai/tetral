@@ -32,8 +32,6 @@ fn test_server_info() -> Value {
     json!({ "name": "mcp-test-server", "title": null, "version": "1.0.0" })
 }
 
-/// Ends the current connection with a connection-ending `disconnect` and
-/// waits for the next one to be online.
 fn new_connection(engine: &ReferenceServer, machine: &Machine) {
     let connection = machine.status()["connection_id"].clone();
     send(
@@ -130,7 +128,6 @@ fn tool_list_reports_follow_list_changes_an_exit_and_new_connections() {
     case.pass();
 }
 
-/// The first report of a server whose `tools/list` answers are `pages`.
 fn first_report(case: &mut Case, pages: Vec<Value>) -> (Value, Setup) {
     let setup = configured(case, json!({ "pages": pages }));
     let report = wait_for_reports(&setup.engine, 1)[0].clone();
@@ -141,13 +138,10 @@ fn list_failed(message: &str) -> Value {
     json!({ "code": "mcp_list_failed", "message": message })
 }
 
-/// `count` tools named `t0`, `t1`, ...
 fn tools(count: usize) -> Vec<Value> {
     (0..count).map(|index| tool(&format!("t{index}"))).collect()
 }
 
-/// One tool whose report, the first on `connection_id`, is exactly `bytes`
-/// bytes of compact JSON.
 fn tool_of_report_bytes(connection_id: &str, bytes: usize) -> Value {
     let report = |tool: &Value| {
         json!({
@@ -162,7 +156,6 @@ fn tool_of_report_bytes(connection_id: &str, bytes: usize) -> Value {
     big
 }
 
-/// The size of each `mcp-tools` body the reference control server read.
 fn body_sizes(engine: &ReferenceServer) -> Vec<u64> {
     engine
         .requests("mcp-tools")
@@ -344,8 +337,6 @@ fn a_listing_reports_every_page_and_fails_at_each_bound() {
             pid,
             json!({ "send": { "jsonrpc": "2.0", "method": "notifications/tools/list_changed" } }),
         );
-        // The first listing found no page; the second lists the tool, and a
-        // refused report's failure goes with the same `seq`.
         let report = wait_for_reports(&setup.engine, 2)[1].clone();
         assert_eq!(report["seq"], 2, "{report:#}");
         let sizes = body_sizes(&setup.engine);
@@ -394,11 +385,8 @@ fn a_listing_reports_every_page_and_fails_at_each_bound() {
     case.pass();
 }
 
-/// How fast the reference control server reads a throttled tool-list
-/// report: 4,194,304 bytes in 60 seconds of its clock.
 const THROTTLE_BYTES_PER_SECOND: u64 = 69_906;
 
-/// Lists `tool` on the running test server `pid`.
 fn list_changed_to(server: &TestServer, pid: u32, tool: Value) {
     server.control(pid, json!({ "pages": [page(None, vec![tool], None)] }));
     server.control(
@@ -418,7 +406,6 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
     let setup = configured(&mut case, json!({ "pages": [] }));
     let seams = &setup.machine.seams;
     let engine = &setup.engine;
-    // The first listing finds no page and reports a failure.
     wait_for_reports(engine, 1);
     seams.wait_for_count("outbox.answered", 1);
     let connection_id = setup.machine.status()["connection_id"].clone();
@@ -461,9 +448,6 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
             read_at_heartbeats.push(read(0));
         }
         seams.advance(Duration::from_secs(1));
-        // The upload reads its acknowledged bytes from its socket apart from
-        // the clock, so the clock moves on only once it has read them at
-        // this time.
         let checked = seams.count("outbox.upload_checked");
         wait_until("the upload's reading of its socket", || {
             seams.count("outbox.upload_checked") >= checked + 2
@@ -478,7 +462,6 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
     assert_eq!(names(&report), ["big"]);
     assert_eq!(elapsed, Duration::from_secs(60));
     assert_eq!(body_sizes(engine), [body_sizes(engine)[0], size as u64]);
-    // The heartbeats at 15, 30 and 45 seconds came while the body was read.
     assert_eq!(read_at_heartbeats.len(), 4);
     assert!(
         read_at_heartbeats[..3]
@@ -504,9 +487,6 @@ fn a_large_report_completes_on_progress_and_a_stalled_one_is_sent_again() {
     let answered = seams.count("outbox.answered");
     list_changed_to(&setup.server, pid, stalled);
     wait_until("the stalled read", || read(1).is_some());
-    // The reference control server's clock stays still, so it reads nothing
-    // and the upload stops progressing once the socket's buffers are full,
-    // well within 20 of its readings.
     seams.wait_for_more("outbox.upload_checked", 20);
     seams.advance(Duration::from_secs(10));
     seams.wait_for_count("outbox.answered", answered + 1);
@@ -788,7 +768,6 @@ fn only_the_newest_list_waits_behind_a_report_in_flight() {
     let second = wait_for_reports(&setup.engine, 2)[1].clone();
     assert_eq!(second["seq"], 2);
     assert_eq!(names(&second), ["v3"]);
-    // The second report's ACK leaves nothing queued.
     wait_until("the second report's answer", || {
         setup
             .engine

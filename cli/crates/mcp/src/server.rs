@@ -1,10 +1,3 @@
-//! The server's own messages on the connection are handled here: `ping`
-//! gets an empty result and every other request the JSON-RPC error
-//! `-32601`; `notifications/message` is recorded as its level and the size
-//! of its `data`, never its content; every other notification that reaches
-//! rmcp is ignored (`notifications/tools/list_changed` reaches the manager
-//! from the transport).
-
 use std::sync::Arc;
 
 use protocol::connection::McpServerInfo;
@@ -26,9 +19,7 @@ use crate::limits::Limits;
 use crate::process::{self, Process};
 use crate::transport::{self, Closed, Ends, Events, Link, RawAnswer, Writer};
 
-/// What a new connection needs.
 pub(crate) struct Opening {
-    /// The manager's name for the connection, which its messages carry.
     pub key: u64,
     pub server: String,
     pub spec: McpServer,
@@ -37,14 +28,12 @@ pub(crate) struct Opening {
     pub mailbox: mpsc::UnboundedSender<Message>,
 }
 
-/// An open connection, as the manager uses it.
 pub(crate) struct Opened {
     pub peer: Peer<RoleClient>,
     pub server_info: McpServerInfo,
     pub writer: Writer,
 }
 
-/// Why a connection did not open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StartFailure {
     Spawn(String),
@@ -70,13 +59,11 @@ impl StartFailure {
     }
 }
 
-/// How a connection ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
     StartFailed(StartFailure),
     Exited(String),
     MessageTooLarge,
-    /// The manager stopped it.
     Stopped,
 }
 
@@ -87,7 +74,6 @@ pub(crate) fn message_too_large() -> String {
     )
 }
 
-/// Asks the connection's task to stop its process and close.
 pub(crate) struct Stop(Option<oneshot::Sender<()>>);
 
 impl Stop {
@@ -98,7 +84,6 @@ impl Stop {
     }
 }
 
-/// Starts the connection's task.
 pub(crate) fn open(opening: Opening) -> Stop {
     let (stop, stopped) = oneshot::channel();
     tokio::spawn(run(opening, stopped));
@@ -233,8 +218,6 @@ async fn exited(child: Option<&mut Child>) -> String {
     }
 }
 
-/// How a process ended once its output did: its exit status when it exits
-/// within `grace`, otherwise that it closed its output.
 async fn closed_output(child: Option<&mut Child>, grace: std::time::Duration) -> String {
     let Some(child) = child else {
         return "the server closed the connection".to_owned();
@@ -284,8 +267,6 @@ async fn start_failure(
     }
 }
 
-/// The client's `initialize`: protocol version `2025-06-18`, no
-/// capabilities, and `clientInfo` `{name: "tetral-cli", version}`.
 fn client_info(cli_version: &str) -> ClientConfig {
     ClientConfig::new(
         ClientCapabilities::default(),
@@ -306,8 +287,6 @@ fn server_info(result: &ServerPeerInfo) -> McpServerInfo {
     }
 }
 
-/// The client side of a connection: answers the server's requests and takes
-/// its notifications.
 struct Handler {
     server: String,
     info: ClientConfig,
@@ -335,8 +314,6 @@ impl Service<RoleClient> for Handler {
         _: NotificationContext<RoleClient>,
     ) -> Result<(), ErrorData> {
         if let ServerNotification::LoggingMessageNotification(message) = notification {
-            // Read through the wire form: rmcp marks its typed members
-            // deprecated, and only the level and the size are kept.
             let params = serde_json::to_value(&message.params).unwrap_or_default();
             let bytes = params
                 .get("data")
@@ -362,7 +339,6 @@ impl Service<RoleClient> for Handler {
     }
 }
 
-/// A `notifications/message` level, one of the eight of MCP.
 #[derive(Debug, Clone, Copy)]
 struct Level(&'static str);
 

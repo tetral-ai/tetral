@@ -10,21 +10,17 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference/wire"
 )
 
-// toolListKey names one row of tool lists: an instance's local server.
 type toolListKey struct {
 	instanceID string
 	server     string
 }
 
-// toolList is the row of one instance's local server: the report that
-// last replaced it.
 type toolList struct {
 	connectionID string
 	seq          int64
 	body         json.RawMessage
 }
 
-// ToolListState is a row of tool lists in the state.
 type ToolListState struct {
 	InstanceID   string          `json:"instance_id"`
 	Server       string          `json:"server"`
@@ -33,12 +29,6 @@ type ToolListState struct {
 	Report       json.RawMessage `json:"report"`
 }
 
-// mcpTools accepts a local server's tool-list report from the instance's
-// live connection: a body over 4,194,304 bytes is `413 request_too_large`,
-// one that fails the schema or names a tool twice `400 invalid_message`.
-// The report replaces its row when the row is absent or came from another
-// connection, or when its `seq` is higher than the row's; otherwise it is
-// acknowledged and changes nothing.
 func (server *Server) mcpTools(w http.ResponseWriter, request *http.Request) {
 	server.serve(w, request, endpoint{
 		name: "mcp-tools", maxBytes: wire.ToolListMaxBytes, replayable: true,
@@ -58,7 +48,6 @@ func (server *Server) mcpTools(w http.ResponseWriter, request *http.Request) {
 	})
 }
 
-// toolListStates is every row of tool lists, by instance and server.
 func (server *Server) keepToolLists(instanceID string, localMCP wire.Opt[wire.LocalMCPCapability]) {
 	kept := map[string]bool{}
 	if localMCP.Set {
@@ -90,9 +79,6 @@ func (server *Server) toolListStates() []ToolListState {
 	return rows
 }
 
-// mcpMedia is the media strings of an `mcp` result: every `data` of an
-// `image` or `audio` block and every `blob` of a `resource` block in its
-// `content`.
 func mcpMedia(result *wire.MCPResult) []string {
 	var media []string
 	for _, block := range result.Content {
@@ -111,9 +97,6 @@ func mcpMedia(result *wire.MCPResult) []string {
 	return media
 }
 
-// mcpMediaRefusal decodes an `mcp` result's media strings strictly, as
-// Engine does when it stores them: each in the standard alphabet with
-// padding and no line break, together at most `ViewImageDecodedBytes`.
 func mcpMediaRefusal(result *wire.MCPResult) *refusal {
 	decoded := 0
 	for _, text := range mcpMedia(result) {

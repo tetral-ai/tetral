@@ -1,9 +1,3 @@
-//! The owner also holds the App Server's transfer slots, the pressure points
-//! `tetral_downloads` and `tetral_uploads`: [`DOWNLOADS_MAX`] downloads run
-//! at once, the others wait in one queue for the machine, first come, first
-//! served; [`UPLOADS_MAX`] uploads hold a slot at once, and a freed upload
-//! slot goes to the oldest waiting request of the next Session in turn.
-
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -24,11 +18,9 @@ use crate::transfer::{
     Binding, BindingWatch, ContentSink, Download, DriveTransfer, Ended, Request,
 };
 
-/// The downloads and the uploads that run at once on the App Server.
 pub const DOWNLOADS_MAX: usize = 8;
 pub const UPLOADS_MAX: usize = 8;
 
-/// The free space of the state root's volume that eviction keeps: 5 GiB.
 pub const FREE_SPACE_MIN: u64 = 5_368_709_120;
 
 pub const CAPACITY_MAX: u64 = 10_737_418_240;
@@ -37,21 +29,12 @@ pub const EXPIRES_UNREAD: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub const EXPIRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// How often the free space is read besides after each added blob.
 pub const EVICTION_INTERVAL: Duration = Duration::from_secs(10);
 
-/// The least time between two listings of the blobs while space is short.
-/// Each listing reads every blob's modification time; a mount read file by
-/// file stores a download after another, and a listing after each costs the
-/// number of blobs times the number of files read.
 pub const LISTING_SPACING: Duration = Duration::from_secs(1);
 
-/// How long a read keeps its blob from eviction. A Mac mount's reads hold
-/// no descriptor between them, so a blob deleted while a file is read would
-/// be downloaded again for its next read.
 pub const KEPT_AFTER_READ: Duration = Duration::from_secs(60);
 
-/// Construction-time cache and transfer limits. Production uses the defaults.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub downloads: usize,
@@ -77,10 +60,8 @@ impl Default for Limits {
     }
 }
 
-/// The bytes of the state root's volume that are free.
 pub type FreeSpace = Arc<dyn Fn() -> io::Result<u64> + Send + Sync>;
 
-/// `statvfs` of `root`: `f_bavail` × `f_frsize`.
 pub fn volume_free_space(root: PathBuf) -> FreeSpace {
     Arc::new(move || {
         let stat = rustix::fs::statvfs(&root)?;
@@ -88,17 +69,13 @@ pub fn volume_free_space(root: PathBuf) -> FreeSpace {
     })
 }
 
-/// What the Content cache owner is built with.
 pub struct CacheConfig {
-    /// The state root, under which `cache/` lies.
     pub root: PathBuf,
     pub transfer: Arc<dyn DriveTransfer>,
     pub clock: Clock,
     pub free_space: FreeSpace,
 }
 
-/// A download a drive sync's read needs: the content of `sha256`, `size`
-/// bytes, of `drive_id`, with the binding the drive sync holds.
 #[derive(Clone)]
 pub struct Needed {
     pub session_id: SafeId,
@@ -108,7 +85,6 @@ pub struct Needed {
     pub binding: BindingWatch,
 }
 
-/// A handle on the Content cache owner.
 #[derive(Clone)]
 pub struct ContentCache {
     mailbox: mpsc::UnboundedSender<Message>,
@@ -117,21 +93,15 @@ pub struct ContentCache {
     pub(crate) verifications: Arc<HeldVerifications>,
 }
 
-/// Verifications that a drive test holds at their start, to order them after
-/// another event.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct HeldVerifications {
-    /// Whether verifications are held, and how many are held now.
     state: std::sync::Mutex<(bool, usize)>,
     released: std::sync::Condvar,
 }
 
 #[cfg(test)]
 impl HeldVerifications {
-    /// Holds verifications until the returned guard drops, a failed
-    /// assertion's unwind included, so that no held thread keeps the test's
-    /// runtime from shutting down.
     pub(crate) fn hold(self: &Arc<Self>) -> Hold {
         self.state.lock().unwrap().0 = true;
         Hold(Arc::clone(self))
@@ -167,8 +137,6 @@ impl Drop for Hold {
     }
 }
 
-/// An immutable private copy whose bytes were checked against the accepted
-/// hash and size. Dropping an unused or cancelled result removes its scratch.
 pub(crate) type VerifiedCopies =
     HashMap<String, Result<VerifiedFile, (&'static str, observe::Cause)>>;
 
@@ -239,12 +207,10 @@ enum Message {
 }
 
 impl ContentCache {
-    /// Empties `cache/tmp/` and starts the owner.
     pub fn spawn(config: CacheConfig) -> io::Result<ContentCache> {
         Self::spawn_with_limits(config, Limits::default())
     }
 
-    /// Starts the owner with construction overrides for behavioral tests.
     pub fn spawn_with_limits(config: CacheConfig, limits: Limits) -> io::Result<ContentCache> {
         let tmp = config.root.join("cache/tmp");
         let blobs = config.root.join("cache/blobs");
@@ -283,23 +249,16 @@ impl ContentCache {
         })
     }
 
-    /// The blob of `needed`, opened for reading, downloaded first when the
-    /// cache lacks it; `EIO` when the download fails or brings other bytes.
-    /// The read takes its place among the downloads when this is called.
     pub fn read(&self, needed: Needed) -> impl Future<Output = io::Result<File>> + use<> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Read { needed, reply });
         async move { answer.await.unwrap_or_else(|_| Err(eio())) }
     }
 
-    /// A held descriptor served another read. Touch only an existing blob;
-    /// eviction of its name does not invalidate the descriptor.
     pub(crate) fn accessed(&self, sha256: Sha256) {
         self.send(Message::Accessed(sha256));
     }
 
-    /// The received bytes of each download that `session_id`'s reads wait
-    /// for, a waiting download's 0 included.
     pub async fn downloading(&self, session_id: &SafeId) -> Vec<(Sha256, u64)> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Progress {
@@ -309,15 +268,10 @@ impl ContentCache {
         answer.await.unwrap_or_default()
     }
 
-    /// Drops queued and suspended downloads and cancels active attempts when
-    /// the Session's local state is removed.
     pub fn forget_session(&self, session: SafeId) {
         self.send(Message::ForgetSession(session));
     }
 
-    /// Copies and verifies a source on the caller's blocking worker. The
-    /// immutable result can cross the mailbox without relying on a mutable
-    /// Session pathname remaining unchanged after verification.
     pub(crate) fn verify_copy(
         &self,
         source: &Path,
@@ -358,16 +312,12 @@ impl ContentCache {
         Ok(verified)
     }
 
-    /// Publishes an already verified, immutable copy or removes a duplicate.
-    /// This owner wait performs no hashing or network work.
     pub(crate) async fn adopt(&self, verified: VerifiedFile) -> io::Result<()> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Adopt { verified, reply });
         answer.await.unwrap_or_else(|_| Err(eio()))
     }
 
-    /// Deletes every blob whose hash is not in `named`, the hashes that the
-    /// remaining Sessions' files name.
     pub async fn remove_unnamed(&self, named: HashSet<Sha256>) {
         let (reply, answer) = oneshot::channel();
         self.send(Message::RemoveUnnamed { named, reply });
@@ -380,7 +330,6 @@ impl ContentCache {
         answer.await.unwrap_or_else(|_| Err(eio()))
     }
 
-    /// Asks for an upload slot; the reply is its grant.
     pub fn upload_slot(&self, session_id: SafeId, upload_id: u64) -> oneshot::Receiver<()> {
         let (reply, grant) = oneshot::channel();
         self.send(Message::UploadSlot {
@@ -391,8 +340,6 @@ impl ContentCache {
         grant
     }
 
-    /// Gives up a waiting request; a request already granted keeps its slot
-    /// until [`ContentCache::upload_slot_free`].
     pub fn upload_slot_withdraw(&self, session_id: SafeId, upload_id: u64) {
         self.send(Message::UploadSlotWithdraw {
             session_id,
@@ -400,8 +347,6 @@ impl ContentCache {
         });
     }
 
-    /// Withdraws a Session's entire waiting queue before cancelling its
-    /// running workers, whose drops may immediately return granted slots.
     pub fn upload_slots_withdraw(&self, session: SafeId) {
         self.send(Message::UploadSlotsWithdraw(session));
     }
@@ -413,7 +358,6 @@ impl ContentCache {
         });
     }
 
-    /// An upload was answered `429 rate_limited`.
     pub fn upload_rate_limited(&self) {
         self.send(Message::RateLimited);
     }
@@ -427,11 +371,8 @@ fn eio() -> io::Error {
     io::Error::from(rustix::io::Errno::IO)
 }
 
-/// One download in progress for a drive sync and hash, and the reads that
-/// wait for it.
 struct Running {
     waiting: Vec<oneshot::Sender<io::Result<File>>>,
-    /// The download until it takes a slot.
     pending: Option<Needed>,
     since: Duration,
     received: Arc<AtomicU64>,
@@ -503,7 +444,6 @@ impl Series {
     }
 }
 
-/// The upload slots: the granted ones and each Session's waiting requests.
 #[derive(Default)]
 struct Uploads {
     granted: HashSet<(SafeId, u64)>,
@@ -512,8 +452,6 @@ struct Uploads {
 }
 
 impl Uploads {
-    /// The oldest request of the first Session with one that follows the
-    /// Session granted last, or of the first Session when none follows.
     fn next(&mut self) -> Option<(SafeId, u64, Duration, oneshot::Sender<()>)> {
         let session = match &self.last_granted {
             Some(last) => self
@@ -553,7 +491,6 @@ struct Owner {
     free_space: FreeSpace,
     mailbox: mpsc::UnboundedSender<Message>,
     downloads: HashMap<(SafeId, Sha256), Running>,
-    /// The downloads that wait for a slot, in the order they started.
     downloads_waiting: VecDeque<(SafeId, Sha256)>,
     downloads_running: usize,
     next_download: u64,
@@ -699,7 +636,6 @@ impl Owner {
         self.blobs.join(sha256.as_str())
     }
 
-    /// Opens the blob of `sha256` for a read, which sets its last read time.
     fn open(&self, sha256: &Sha256) -> io::Result<File> {
         let file = File::open(self.blob(sha256))?;
         file.set_modified(SystemTime::now())?;
@@ -781,7 +717,6 @@ impl Owner {
         self.start_downloads();
     }
 
-    /// Gives each free download slot to the download that waited longest.
     fn start_downloads(&mut self) {
         let now = self.clock.now();
         while self.downloads_running < self.limits.downloads
@@ -851,7 +786,6 @@ impl Owner {
                 self.downloads.insert(key, running);
             }
             outcome => {
-                // Publish and open every descriptor before eviction can unlink it.
                 let (stored, mut failure) = match outcome {
                     DownloadOutcome::Verified(sink) => match self.store(&sink.path, &key.1) {
                         Ok(()) => (true, None),
@@ -881,8 +815,6 @@ impl Owner {
         self.start_downloads();
     }
 
-    /// Renames `path` to the blob of `sha256`, or deletes it when that blob
-    /// is already stored.
     fn store(&mut self, path: &Path, sha256: &Sha256) -> io::Result<()> {
         let size = fs::metadata(path)?.len();
         if store(path, &self.blob(sha256))? {
@@ -891,7 +823,6 @@ impl Owner {
         Ok(())
     }
 
-    /// The earliest time of the next listing of the blobs.
     fn next_listing(&self) -> Option<Duration> {
         self.last_listing.map(|last| last + LISTING_SPACING)
     }
@@ -983,7 +914,6 @@ impl Owner {
         {
             self.uploads.last_granted = Some(session_id.clone());
             self.upload_series.granted(now.saturating_sub(since), now);
-            // A request whose asker is gone takes no slot.
             if reply.send(()).is_ok() {
                 self.uploads.granted.insert((session_id, upload_id));
             }
@@ -1012,7 +942,6 @@ impl Owner {
     }
 }
 
-/// Renames `path` to `blob`, or deletes it when `blob` exists.
 fn store(path: &Path, blob: &Path) -> io::Result<bool> {
     if blob.exists() {
         fs::remove_file(path)?;
@@ -1048,7 +977,6 @@ fn clean_blobs(blobs: &Path) -> io::Result<Cleaned> {
     Ok(cleaned)
 }
 
-/// One download's work, apart from the owner.
 struct DownloadTask {
     transfer: Arc<dyn DriveTransfer>,
     tmp: PathBuf,
@@ -1058,12 +986,9 @@ struct DownloadTask {
 enum DownloadOutcome {
     Verified(Hashing),
     Suspended(Hashing, Option<Binding>),
-    /// With the code and the cause of a failure that is recorded.
     Failed(Option<(&'static str, observe::Cause)>),
 }
 
-/// Reads have no instruction trace. Their actual transfer still identifies
-/// the Session, Drive and binding whose authority it used.
 fn download_span(needed: &Needed) -> tracing::Span {
     use observe::Identity;
     let binding = needed.binding.borrow();
@@ -1092,8 +1017,6 @@ fn cause(error: &io::Error) -> observe::Cause {
     observe::Cause::system(&error.to_string())
 }
 
-/// A dropped sender with a retained value is used by standalone cache users.
-/// Session removal explicitly cancels its downloads through `forget_session`.
 async fn unbound(mut binding: BindingWatch) {
     loop {
         if binding.borrow_and_update().is_none() {
@@ -1178,14 +1101,11 @@ impl DownloadTask {
     }
 }
 
-/// The file of a download, hashed while it is written.
 struct Hashing {
     file: File,
     path: PathBuf,
     digest: sha2::Sha256,
     received: Arc<AtomicU64>,
-    /// The error of the last write that failed: the transfer carries only
-    /// its kind, and the download's record takes it from here.
     failed: Option<io::Error>,
 }
 

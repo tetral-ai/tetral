@@ -1,6 +1,3 @@
-//! Local MCP calls: an `mcp.call` from the checks that follow its binding's
-//! own to its one final report.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,7 +19,6 @@ use crate::server::Opened;
 use crate::transport::{RawAnswer, Writer};
 use crate::{Manager, McpManager, Message};
 
-/// A call by its connection, binding and `task_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CallKey {
     pub connection_id: Id,
@@ -39,28 +35,21 @@ impl CallKey {
     }
 }
 
-/// A binding by its connection and `binding_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BindingKey {
     pub connection_id: Id,
     pub binding_id: Id,
 }
 
-/// An `mcp.call` its binding's owner admitted through checks 1 to 3.
 pub struct Call {
     pub connection_id: Id,
     pub correlation: Correlation,
     pub payload: McpCallPayload,
-    /// Whether the replay ledger recorded the call.
     pub recorded: bool,
     pub traceparent: Option<String>,
-    /// When the instruction was received, on the seam clock.
     pub received: Duration,
-    /// It waits for its binding's ACK, until [`Calls::start`].
     pub staged: bool,
     pub reports: Arc<dyn ReportSink>,
-    /// Runs when check 4 or 5 rejects the call, so that its `task_id` names
-    /// no task.
     pub withdrawn: Box<dyn FnOnce() + Send>,
 }
 
@@ -74,8 +63,6 @@ impl Call {
     }
 }
 
-/// A `tool.cancel` of a call, admitted on the call's connection: the
-/// identities its reply answers.
 pub struct Cancel {
     pub correlation: Correlation,
     pub traceparent: Option<String>,
@@ -83,28 +70,20 @@ pub struct Cancel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
-    /// The binding closes: each call ends `cancelled`.
     Closed,
-    /// Its Engine connection ended: no report.
     ConnectionEnded,
 }
 
 pub type Released = Box<dyn FnOnce() + Send>;
 
-/// The calls of the bindings, as their owners hand them to the MCP manager.
 pub trait Calls: Send + Sync + std::fmt::Debug {
     fn call(&self, call: Call);
-    /// The staged call's binding is `prepared`.
     fn start(&self, call: CallKey);
-    /// An identical `mcp.call` with this `message_id` joined the call: its
-    /// final report ends that instruction too.
     fn join(&self, call: CallKey, message_id: Id);
     fn cancel(&self, call: CallKey, cancel: Cancel);
     fn release(&self, binding: BindingKey, release: Release, released: Released);
 }
 
-/// Takes no call, for an App Server part that runs without the MCP
-/// manager: a release runs at once.
 #[derive(Debug, Clone, Copy)]
 pub struct NoCalls;
 
@@ -148,13 +127,8 @@ impl Calls for McpManager {
     }
 }
 
-/// The message of an `invalid_input` rejection for `arguments`.
 pub const ARGUMENTS_INVALID: &str = "arguments must be a JSON object of at most 65536 bytes";
 
-/// Check 3 of an `mcp.call`, the instruction `data`: `arguments` a JSON
-/// object of at most 65,536 bytes as written, then every other rule of its
-/// payload and its size budgets. Gives the payload, or the message of its
-/// `invalid_input` rejection.
 pub fn check(data: &str) -> Result<McpCallPayload, String> {
     let error = match protocol::decode::<Downstream>(data.as_bytes()) {
         Ok(Downstream {
@@ -173,21 +147,17 @@ pub fn check(data: &str) -> Result<McpCallPayload, String> {
     Err(format!("invalid mcp.call: {error}"))
 }
 
-/// A call the manager holds, from its handing over until its binding is
-/// released.
 pub(crate) struct Entry {
     connection_id: Id,
     correlation: Correlation,
     server: String,
     tool: String,
-    /// Until its `tools/call` is written.
     arguments: Option<Object>,
     recorded: bool,
     traceparent: Option<String>,
     received: Duration,
     reports: Arc<dyn ReportSink>,
     withdrawn: Option<Box<dyn FnOnce() + Send>>,
-    /// The `message_id`s of the identical calls that joined it.
     joined: Vec<Id>,
     left_queue: Option<Duration>,
     pub state: State,
@@ -196,8 +166,6 @@ pub(crate) struct Entry {
 pub(crate) enum State {
     Staged,
     Opening,
-    /// Its `tools/call`, tagged `tag`, is queued on the connection `key`,
-    /// and written at `written`.
     Sent {
         tag: u64,
         key: u64,
@@ -211,12 +179,8 @@ pub(crate) enum State {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ended {
-    /// Its answer, its timeout or its connection's end.
     Finished,
-    Cancelled {
-        sent: bool,
-    },
-    /// Check 4 or 5.
+    Cancelled { sent: bool },
     Rejected,
 }
 
@@ -226,12 +190,10 @@ impl State {
     }
 }
 
-/// How a call that has not ended ends.
 enum Outcome {
     Result(Box<McpResult>),
     Error(ToolError),
     Rejected(RejectionCode, String),
-    /// A connection's end, with nothing to report.
     Silent,
 }
 
@@ -304,7 +266,6 @@ impl Manager {
         }
     }
 
-    /// Check 5, then the call's `tools/call` on the open connection `key`.
     pub(crate) fn write(&mut self, call: &CallKey, key: u64, writer: &Writer) {
         let Some(entry) = self
             .calls
@@ -339,7 +300,6 @@ impl Manager {
         self.tagged.insert(tag, call.clone());
     }
 
-    /// The `tools/call` tagged `tag` is written: its time bound starts.
     pub(crate) fn written(&mut self, tag: u64) {
         let Some(entry) = self
             .tagged
@@ -357,7 +317,6 @@ impl Manager {
         }
     }
 
-    /// Whether `tag` is a call's; its answer then ends the call.
     pub(crate) fn call_answered(&mut self, tag: u64, answer: RawAnswer) -> bool {
         let Some(call) = self.tagged.get(&tag).cloned() else {
             return false;
@@ -375,12 +334,10 @@ impl Manager {
         true
     }
 
-    /// The earliest time bound of a sent call.
     pub(crate) fn call_deadline(&self) -> Option<Duration> {
         self.deadlines.first().map(|(deadline, _)| *deadline)
     }
 
-    /// Ends each sent call whose time bound has come.
     pub(crate) fn calls_timed_out(&mut self) {
         let now = state::seams::now();
         while let Some(&(deadline, tag)) = self.deadlines.first() {
@@ -413,7 +370,6 @@ impl Manager {
         }
     }
 
-    /// A `tool.cancel` of the call: the cancellation table, then its reply.
     pub(crate) fn cancel(&mut self, key: &CallKey, cancel: Cancel) {
         let Some(entry) = self.calls.get(key) else {
             return;
@@ -449,9 +405,6 @@ impl Manager {
         reports.submit(submission);
     }
 
-    /// Ends a call that has not ended as `tool.cancel` does: a sent one
-    /// gets `notifications/cancelled`. Reports `cancelled` when `report`;
-    /// gives whether it was sent.
     fn cancelled(&mut self, key: &CallKey, report: bool) -> bool {
         let Some(entry) = self.calls.get(key) else {
             return false;
@@ -478,7 +431,6 @@ impl Manager {
         sent
     }
 
-    /// Sends `notifications/cancelled` for the sent call with `reason`.
     fn notify_cancelled(&self, key: &CallKey, reason: &str) {
         let Some(State::Sent {
             tag,
@@ -501,8 +453,6 @@ impl Manager {
         }
     }
 
-    /// Ends every call that has not ended and that `matches`, as
-    /// `tool.cancel` does, reporting when `report`.
     pub(crate) fn cancel_calls(&mut self, matches: impl Fn(&CallKey) -> bool, report: bool) {
         let keys: Vec<CallKey> = self
             .calls
@@ -539,8 +489,6 @@ impl Manager {
         }
     }
 
-    /// Ends the call with `outcome`: its final report, unless the outcome is
-    /// silent, and its withdrawal when rejected.
     fn end(&mut self, key: &CallKey, outcome: Outcome) {
         let Some(entry) = self.calls.get_mut(key) else {
             return;
@@ -559,7 +507,6 @@ impl Manager {
         let now = state::seams::now();
         self.config.activity.mcp_call_ended(now);
         let metrics = entry.metrics(written, now);
-        // A tool report carries its encoded bytes; a rejection carries none.
         let (body, report_bytes, how) = match outcome {
             Outcome::Silent => {
                 self.calls.remove(key);
@@ -603,9 +550,6 @@ impl Manager {
         };
         let report = match report_bytes {
             None => entry.reports.submit(submission(body)),
-            // A tool report takes only ordinary capacity: one that does not
-            // fit gives way to a small error that the reserve admits, so a
-            // full budget ends this call, never the connection.
             Some(report_bytes) => entry
                 .reports
                 .try_submit(submission(body))
@@ -638,7 +582,6 @@ impl Entry {
     }
 }
 
-/// `body` and the encoded bytes of its report on `connection_id`.
 fn measured(correlation: &Correlation, connection_id: &Id, body: Body) -> (Body, usize) {
     let report = Report {
         correlation: correlation.clone(),
@@ -648,9 +591,6 @@ fn measured(correlation: &Correlation, connection_id: &Id, body: Body) -> (Body,
     (report.body, bytes)
 }
 
-/// The body of a `success` report of the call `correlation` names on
-/// `connection_id`, or of the error its media or sizes give, with the
-/// encoded bytes of its report.
 fn success(
     correlation: &Correlation,
     connection_id: &Id,
@@ -781,13 +721,8 @@ fn exited() -> Outcome {
     ))
 }
 
-/// The scalar values an `mcp_error` keeps of its message when no smaller
-/// `detail` fits.
 const FALLBACK_SCALARS: usize = 64;
 
-/// A JSON-RPC error answer: `mcp_error` with `detail` `{code, message,
-/// data?}`, bounded as every error is; when no rebuilt `detail` fits, its
-/// `detail` keeps `code` and the message's first scalar values.
 fn mcp_error(error: Value) -> Outcome {
     let code = error.get("code").and_then(Value::as_i64);
     let message = error.get("message").and_then(Value::as_str);
@@ -819,9 +754,6 @@ fn mcp_error(error: Value) -> Outcome {
     Outcome::Error(bounded)
 }
 
-/// The answer's `result` as an MCP `2025-06-18` `CallToolResult`, without
-/// its top-level `_meta` and with its other members as sent; or its first
-/// violation.
 fn call_tool_result(result: Value) -> Result<McpResult, String> {
     let Value::Object(mut result) = result else {
         return Err("the result is not an object".to_owned());
@@ -856,7 +788,6 @@ fn call_tool_result(result: Value) -> Result<McpResult, String> {
     })
 }
 
-/// A content block of one of the five types with its members of that type.
 fn valid_block(block: &Object) -> bool {
     let string = |object: &Object, name: &str| object.get(name).is_some_and(Value::is_string);
     match block.get("type").and_then(Value::as_str) {
@@ -873,7 +804,6 @@ fn valid_block(block: &Object) -> bool {
     }
 }
 
-/// The reply to a `tool.cancel`.
 fn cancel_reply(cancel: &Cancel, cancelled: bool, was_running: bool) -> Body {
     let empty = || StreamSnapshot {
         text: String::new(),
@@ -936,7 +866,6 @@ mod tests {
         }
         struct Reports;
         impl ReportSink for Reports {
-            // Never ACK: the ended entry remains in the manager.
             fn submit(&self, _: Submission) -> ReportId {
                 ReportId(1)
             }
@@ -988,8 +917,6 @@ mod tests {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     }
 
-    /// `ToolStatus` of the tool-execution schema, whose references stay
-    /// inside its file.
     fn tool_status_schema() -> jsonschema::Validator {
         let mut schema = protocol_file("tool-execution-v1.schema.json");
         let root = schema.as_object_mut().unwrap();
@@ -998,7 +925,6 @@ mod tests {
         jsonschema::validator_for(&schema).unwrap()
     }
 
-    /// The value of the tool-execution fixture `name`.
     fn fixture(name: &str) -> Value {
         let fixtures = protocol_file("tool-execution-v1.fixtures.json");
         fixtures
@@ -1031,8 +957,6 @@ mod tests {
         .unwrap()
     }
 
-    /// The report with `body` as the App Server sends it, with the
-    /// identities of `like`.
     fn sent(like: &Value, body: Body) -> Value {
         let status = Report {
             correlation: correlation_of(like),
@@ -1119,7 +1043,6 @@ mod tests {
         };
         let image = |data: &str| json!({"type": "image", "data": data, "mimeType": "image/png"});
         let error = |outcome: Outcome| error_body(outcome, metrics());
-        // The densest result within the envelope bound: zeros to its end.
         let zeros =
             |count: usize| json!({"content": [], "structuredContent": {"z": vec![0; count]}});
         let envelope_len = |count: usize| {
@@ -1127,7 +1050,6 @@ mod tests {
             protocol::encode(&envelope(HelperStatus::Success, None, result, metrics())).len()
         };
         let densest = 1 + (limits::ENVELOPE_BYTES - envelope_len(1)) / 2;
-        // So many `data` members that no bounded detail keeps `code`.
         let members: Object = (0..5_000).map(|n| (format!("k{n}"), json!(n))).collect();
         let crowded =
             mcp_error(json!({"code": -32000, "message": "m".repeat(100), "data": members}));
@@ -1140,8 +1062,6 @@ mod tests {
                 .as_object()
                 .cloned()
         );
-        // Each row is named by what its report says: its error kind, its
-        // status, or its phase or kind.
         let rows = [
             (
                 "success",
@@ -1223,7 +1143,6 @@ mod tests {
                 panic!("{name}: {error}");
             }
         }
-        // The same validation refuses each of the contract's invalid MCP reports.
         for name in [
             "mcp_result_truncated",
             "mcp_result_with_meta",

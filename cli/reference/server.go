@@ -18,13 +18,10 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference/wire"
 )
 
-// stream is one SSE stream of a connection.
 type stream struct {
-	conn    *connection
-	number  int
-	started time.Time
-	// queue holds the events waiting to be written, in order, however many;
-	// wake tells the writer that one was added.
+	conn          *connection
+	number        int
+	started       time.Time
 	queueMu       sync.Mutex
 	queue         [][]byte
 	wake          chan struct{}
@@ -50,7 +47,6 @@ func (st *stream) send(data []byte, messageID, kind string) {
 	})
 }
 
-// take removes the next event waiting to be written.
 func (st *stream) take() ([]byte, bool) {
 	st.queueMu.Lock()
 	defer st.queueMu.Unlock()
@@ -74,8 +70,6 @@ func (st *stream) isClosed() bool {
 	}
 }
 
-// openStream makes a new stream the connection's current one; the stream
-// it replaces closes.
 func (server *Server) openStream(conn *connection) *stream {
 	if conn.stream != nil {
 		conn.stream.close()
@@ -90,8 +84,6 @@ func (server *Server) openStream(conn *connection) *stream {
 	return st
 }
 
-// event builds an event of the server's own. One that fails package wire's
-// decoder is listed as a failure and is not sent: ok is false.
 func (server *Server) event(conn *connection, kind string, payload any) (data []byte, messageID string, ok bool) {
 	messageID = server.newID("msg")
 	encoded, err := wire.Encode(payload)
@@ -111,8 +103,6 @@ func (server *Server) event(conn *connection, kind string, payload any) (data []
 	return data, messageID, true
 }
 
-// sendHeartbeat sends the stream's next heartbeat and schedules the one
-// after it HeartbeatInterval after `at`, the time this one was due.
 func (server *Server) sendHeartbeat(st *stream, at time.Time) {
 	conn := st.conn
 	conn.heartbeatSeq++
@@ -122,10 +112,6 @@ func (server *Server) sendHeartbeat(st *stream, at time.Time) {
 	st.nextHeartbeat = at.Add(HeartbeatInterval)
 }
 
-// due does, before the clock control answers, everything that the clock's
-// new time makes due: each stream's lease end, maximum age and heartbeat,
-// and each delayed answer. So once the clock control has answered, the state
-// control shows every effect of the advance and nothing that is not yet due.
 func (server *Server) due() {
 	for _, conn := range server.connections {
 		if conn.stream != nil {
@@ -136,10 +122,6 @@ func (server *Server) due() {
 	server.releaseHeld(func(hold *heldAnswer) bool { return !hold.Until.IsZero() && !now.Before(hold.Until) })
 }
 
-// tick does, in the order of their times, everything due on a stream at the
-// clock's time: each heartbeat whose time has come, its maximum age and the
-// end of its connection's lease. Of two at the same time, the lease end goes
-// first, then the maximum age.
 func (server *Server) tick(st *stream) {
 	conn := st.conn
 	if st.isClosed() {
@@ -189,8 +171,6 @@ func bearer(request *http.Request) string {
 	return key
 }
 
-// events serves GET /v1/client/events: it authenticates, applies the
-// predecessor rules and streams the connection's events.
 func (server *Server) events(w http.ResponseWriter, request *http.Request) {
 	values := request.URL.Query()
 	query := map[string]string{}
@@ -244,7 +224,6 @@ func (server *Server) events(w http.ResponseWriter, request *http.Request) {
 	}
 	st := server.openStream(conn)
 	if data, messageID, ok := server.event(conn, "connected", wire.ConnectedPayload{Resumed: resumed}); ok {
-		// Spaces after the object keep it one valid JSON value.
 		data = append(data, bytes.Repeat([]byte(" "), max(padTo-len(data), 0))...)
 		if _, err := wire.Decode[wire.Downstream](data); err != nil && !padOutside {
 			server.fail("a padded connected event fails its schema: " + err.Error())
@@ -277,9 +256,6 @@ func (server *Server) events(w http.ResponseWriter, request *http.Request) {
 	if conn, ok := request.Context().Value(connKey{}).(*net.TCPConn); ok {
 		_ = conn.SetWriteBuffer(streamSendBuffer)
 	}
-	// The stall rule, by the socket's time and not the clock's: an event
-	// that the socket has not taken whole within the stall time ends the
-	// stream. Its connection keeps its lease.
 	control := http.NewResponseController(w)
 	stall := time.Duration(server.config.StreamStallMs) * time.Millisecond
 	write := func(frame []byte) bool {
@@ -312,22 +288,14 @@ func (server *Server) events(w http.ResponseWriter, request *http.Request) {
 	}
 }
 
-// streamSendBuffer is the send buffer of a stream's socket. The operating
-// system's own grows to megabytes, which would take the resend of a full
-// replay ledger whole from a reader that has stopped reading.
 const streamSendBuffer = 64 << 10
 
 type connKey struct{}
 
-// ConnContext is the `ConnContext` of the `http.Server` that serves
-// Handler: it gives the events handler its connection, whose send buffer
-// the handler sets.
 func ConnContext(ctx context.Context, conn net.Conn) context.Context {
 	return context.WithValue(ctx, connKey{}, conn)
 }
 
-// lost handles a stream whose client went away or stalled: the connection
-// keeps its lease and may resume.
 func (server *Server) lost(st *stream) {
 	server.mu.Lock()
 	defer server.mu.Unlock()
@@ -337,9 +305,6 @@ func (server *Server) lost(st *stream) {
 	st.close()
 }
 
-// silent serves an events request that the events control set: it holds
-// its headers, sends headers and no event, or sends comments only, until
-// the client gives up.
 func (server *Server) silent(w http.ResponseWriter, request *http.Request, mode string) {
 	if mode == "hold_headers" {
 		<-request.Context().Done()
@@ -349,8 +314,6 @@ func (server *Server) silent(w http.ResponseWriter, request *http.Request, mode 
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
 	for {
-		// Taken before the write, so that an advance during the write still
-		// ends this wait.
 		changed := server.clock.Changed()
 		if mode == "comments_only" {
 			if _, err := io.WriteString(w, ": comment\n\n"); err != nil {
@@ -368,12 +331,8 @@ func (server *Server) silent(w http.ResponseWriter, request *http.Request, mode 
 	}
 }
 
-// waitUntil waits until the clock reaches until, or gives false when the
-// client goes away first.
 func (server *Server) waitUntil(ctx context.Context, until time.Time) bool {
 	for {
-		// Taken before the time is read, so that an advance in between still
-		// ends this wait.
 		changed := server.clock.Changed()
 		if !server.clock.Now().Before(until) {
 			return true
@@ -386,15 +345,12 @@ func (server *Server) waitUntil(ctx context.Context, until time.Time) bool {
 	}
 }
 
-// answer is the response to an upstream request.
 type answer struct {
 	status  int
 	body    []byte
 	noStore bool
 }
 
-// ownAnswer is the 200 answer of a message the server builds. One that fails
-// package wire's decoder is listed as a failure and answered with a 500.
 func ownAnswer[M any, P interface {
 	*M
 	wire.Message
@@ -414,25 +370,14 @@ func (server *Server) acknowledge(conn *connection, messageID string) answer {
 	return ownAnswer(server, wire.Acknowledgement{ConnectionID: wire.ID(conn.id), MessageID: wire.ID(messageID), Accepted: true}, false)
 }
 
-// endpoint is one upstream endpoint: how its body is read and what an
-// accepted message does.
 type endpoint struct {
-	name     string
-	maxBytes int
-	// replayable is false for the fetches whose retry is a new fetch.
+	name       string
+	maxBytes   int
 	replayable bool
 	decode     func(body []byte) (connectionID, messageID string, value any, err error)
 	apply      func(conn *connection, value any, body []byte) (answer, *refusal)
 }
 
-// serve runs one upstream request, in this order: the body's read, at the
-// pace of a `throttle` that the answer control set, authentication against
-// the credential table, the body's size limit, decoding with package wire,
-// an error answer that the answer control set, the connection check, the
-// replay ledger, the endpoint's own rules and the recording of the accepted
-// message; then deliver writes the answer, changed or held by the answer
-// control's other faults. The first refusal answers with its code, and every
-// request, refused or not, enters the request log.
 func (server *Server) serve(w http.ResponseWriter, request *http.Request, spec endpoint) {
 	body, _ := io.ReadAll(io.LimitReader(server.throttled(request, spec.name), int64(spec.maxBytes)+1))
 	digest := sha256.Sum256(body)
@@ -521,9 +466,6 @@ func (server *Server) serve(w http.ResponseWriter, request *http.Request, spec e
 	server.deliver(w, request, result, injected, hold)
 }
 
-// holdRequest holds a request of an endpoint that a `hold_request` waits
-// for until the answer control releases it. It is called and returns with mu
-// held; it returns false, with mu released, when the client went away first.
 func (server *Server) holdRequest(request *http.Request, endpoint string) bool {
 	driveID := request.PathValue("drive_id")
 	if server.takeHold(endpoint, driveID, request.PathValue("sha256")) == nil {
@@ -544,15 +486,11 @@ func (server *Server) holdRequest(request *http.Request, endpoint string) bool {
 	return true
 }
 
-// throttledRead is how much of a request's body a `throttle` has read, or
-// how much of a download's content it has written.
 type throttledRead struct {
 	Endpoint string `json:"endpoint"`
 	Read     int64  `json:"read"`
 }
 
-// throttledBody reads a request's body at rate bytes for each second of the
-// clock since start, waiting for the clock while it may read nothing.
 type throttledBody struct {
 	server  *Server
 	request *http.Request
@@ -584,19 +522,14 @@ func (body *throttledBody) Read(buffer []byte) (int, error) {
 	}
 }
 
-// heldAnswer is an answer that a delay or withhold fault holds back.
 type heldAnswer struct {
-	Endpoint  string `json:"endpoint"`
-	MessageID string `json:"message_id"`
-	// DriveID is the drive of a held drive transfer request or answer.
-	DriveID string `json:"drive_id,omitempty"`
-	// Until is when a delayed answer goes out; a withheld answer has none
-	// and goes out when the answer control releases it.
-	Until   time.Time `json:"until,omitzero"`
-	release chan struct{}
+	Endpoint  string    `json:"endpoint"`
+	MessageID string    `json:"message_id"`
+	DriveID   string    `json:"drive_id,omitempty"`
+	Until     time.Time `json:"until,omitzero"`
+	release   chan struct{}
 }
 
-// releaseHeld lets out the held answers that pick selects.
 func (server *Server) releaseHeld(pick func(*heldAnswer) bool) {
 	kept := server.held[:0]
 	for _, hold := range server.held {
@@ -609,7 +542,6 @@ func (server *Server) releaseHeld(pick func(*heldAnswer) bool) {
 	server.held = kept
 }
 
-// deliver writes an answer, changed or held as a fault says.
 func (server *Server) deliver(w http.ResponseWriter, request *http.Request, result answer, injected *fault, hold *heldAnswer) {
 	if hold != nil {
 		select {
@@ -645,7 +577,6 @@ func (server *Server) deliver(w http.ResponseWriter, request *http.Request, resu
 	_, _ = w.Write(result.body)
 }
 
-// cut closes a request's connection without an answer.
 func cut(w http.ResponseWriter) {
 	if hijacker, ok := w.(http.Hijacker); ok {
 		if raw, _, err := hijacker.Hijack(); err == nil {
@@ -656,7 +587,6 @@ func cut(w http.ResponseWriter) {
 	panic(http.ErrAbortHandler)
 }
 
-// wrongIdentity is an answer whose message_id names another message.
 func wrongIdentity(body []byte) []byte {
 	var members map[string]any
 	if json.Unmarshal(body, &members) != nil {
@@ -671,7 +601,6 @@ func wrongIdentity(body []byte) []byte {
 	return changed
 }
 
-// withoutAccepted is an ACK without its `accepted` member.
 func withoutAccepted(body []byte) []byte {
 	var members map[string]any
 	if json.Unmarshal(body, &members) != nil {
@@ -682,9 +611,6 @@ func withoutAccepted(body []byte) []byte {
 	return changed
 }
 
-// encoded gives the status and the body the refusal is answered with: the
-// status the client error table gives its code unless the refusal names
-// another.
 func (refusal *refusal) encoded() (int, []byte) {
 	code := wire.ErrorCode(refusal.code)
 	body := wire.ErrorBody{Code: code, Message: refusal.message}
@@ -701,7 +627,6 @@ func (refusal *refusal) encoded() (int, []byte) {
 	return code.Status(), encoded
 }
 
-// refused writes the refusal's error response and logs it.
 func (server *Server) refused(w http.ResponseWriter, entry *requestLog, refusal *refusal) {
 	status, encoded := refusal.encoded()
 	entry.Status, entry.Code = status, refusal.code
@@ -828,8 +753,6 @@ func (server *Server) sessionStatus(w http.ResponseWriter, request *http.Request
 	})
 }
 
-// disconnect ends the live connection as its lease's end does and answers
-// its ACK; a copy then finds no live connection.
 func (server *Server) disconnect(w http.ResponseWriter, request *http.Request) {
 	server.serve(w, request, endpoint{
 		name: "disconnect", maxBytes: wire.MessageMaxBytes, replayable: true,

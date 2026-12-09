@@ -16,8 +16,6 @@ use tetral_tests::tasks::{
     policy as project_policy,
 };
 
-/// The Session these instructions name, which the machine never prepared:
-/// an instruction that passes its budgets finds no binding and no task.
 fn identities(task_id: &str) -> Value {
     json!({
         "session_id": "sess_unprepared",
@@ -38,7 +36,6 @@ fn policy() -> Value {
     json!({"schema_version": 1, "filesystem": {"rules": []}, "network": {"mode": "disabled"}})
 }
 
-/// An `edit` whose `input` is exactly `size` bytes of compact JSON.
 fn edit_with_input_of(task_id: &str, size: usize) -> Value {
     let input = |new_string: String| json!({"path": "/project/f", "old_string": "a", "new_string": new_string});
     let empty = input(String::new()).to_string().len();
@@ -50,7 +47,6 @@ fn edit_with_input_of(task_id: &str, size: usize) -> Value {
     )
 }
 
-/// A `tool.execute` event of exactly `size` bytes, its `cmd` filling it.
 fn execute_event_of(message_id: &str, size: usize) -> String {
     let event = |cmd: String| {
         json!({
@@ -70,7 +66,6 @@ fn execute_event_of(message_id: &str, size: usize) -> String {
     event
 }
 
-/// Issues the instruction with `control` and gives its report's body.
 fn report_of(engine: &ReferenceServer, control: &str, input: Value, reports: usize) -> Value {
     let issued = engine.control(control, with(json!({"instance_id": INSTANCE}), input));
     let received = wait_for_received(engine, "tool-status", reports);
@@ -81,8 +76,6 @@ fn report_of(engine: &ReferenceServer, control: &str, input: Value, reports: usi
     report["body"].clone()
 }
 
-/// Issues `control`, an instruction of type `kind` with `payload`, as an
-/// event of exactly `size` bytes, an unknown envelope member filling it.
 fn issue_of_size(
     engine: &ReferenceServer,
     control: &str,
@@ -127,11 +120,8 @@ fn online_with_tools(case: &mut Case, directory: &Path) -> (ReferenceServer, Mac
     (engine, machine)
 }
 
-/// The seam counter of each process the isolation launches.
 const SPAWN: &str = "process.spawn";
 
-/// What the `terminal` report of a task that never started says: its
-/// sequence, status, `cancelled`, exit facts, `duration_ms` and streams.
 fn unstarted(report: &Value) -> Value {
     let result = &report["result"]["result"];
     json!([
@@ -146,14 +136,10 @@ fn unstarted(report: &Value) -> Value {
     ])
 }
 
-/// The report of a task cancelled before it started.
 fn cancelled_unstarted() -> Value {
     json!([1, "success", true, null, null, 0, "", ""])
 }
 
-/// Moves both clocks to the current stream's maximum age, at which the
-/// reference control server ends it with a stream-only `disconnect`, and
-/// waits for the App Server's resume of the connection.
 fn resume_at_maximum_age(tasks: &TaskMachine) {
     let streams = tasks.engine.requests("events").len();
     tasks.advance(MAXIMUM_STREAM_AGE - HEARTBEAT_INTERVAL);
@@ -175,8 +161,6 @@ fn a_resumed_stream_keeps_the_tool_limit_for_a_valid_large_command() {
     tasks.machine().wait_for("online");
     assert_eq!(tasks.machine().status()["connection_id"], connection);
     let streams = tasks.engine.requests("events").len();
-    // The padding is a shell comment, so the legal large input has a small,
-    // exact result.
     let input = json!({"cmd": format!("printf resumed\n#{}", "x".repeat(70_000))});
     assert!(input.to_string().len() > 65_536);
     let instruction = tasks.execute(
@@ -280,7 +264,6 @@ fn each_tool_instruction_is_judged_by_its_type_budgets() {
             true,
         ),
     ];
-    // The last member says which rows the protocol's decoder refuses.
     for (index, (name, input, code, outside_contract)) in rows.into_iter().enumerate() {
         let issue = || report_of(&engine, "stdin", input, index + 2);
         let report = if outside_contract {
@@ -471,8 +454,6 @@ fn a_task_staged_behind_a_withheld_prepared_ack_starts_only_after_it_and_never_o
     tasks.terminal("task_started");
     assert_eq!(seams.count(SPAWN), spawns + 1);
 
-    // A later task of the binding starts only once the ACK has drained its
-    // staging queue.
     tasks.prepare_pending("sess_cancelled", "bind_cancelled");
     tasks.execute_with(
         "sess_cancelled",
@@ -516,7 +497,6 @@ fn a_task_staged_behind_a_withheld_prepared_ack_starts_only_after_it_and_never_o
         "close",
         json!({"instance_id": INSTANCE, "payload": {"session_id": "sess_closed", "binding_id": "bind_closed"}}),
     );
-    // The close prevents the start at once, before the ACK.
     let closed = tasks.terminal("task_closed");
     assert_eq!(unstarted(&closed), cancelled_unstarted(), "{closed:#}");
     tasks.release_answers();
@@ -625,10 +605,8 @@ fn a_task_whose_start_is_rejected_leaves_the_registry_so_its_controls_find_no_ta
     assert_eq!(tasks.reply(&read)["error"]["code"], "task_not_found");
     let cancel = control("cancel", json!({}));
     assert_eq!(tasks.reply(&cancel)["error"]["code"], "task_not_found");
-    // Registered no more, the same instruction is judged again, not joined.
     let second = execute();
     assert_eq!(rejection(&tasks.answer_to(&second)), unavailable);
-    // Each call is judged on its own, whichever Session it belongs to.
     for (session, binding, task) in [
         ("sess_held", "bind_held", "task_third"),
         (SESSION, BINDING, "task_other_session"),
@@ -764,8 +742,6 @@ fn an_instruction_whose_final_ack_comes_after_a_resume_keeps_its_ledger_entry_un
         let tasks = TaskMachine::start(&mut case, directory.path());
         let seams = &tasks.machine().seams;
         let policy = project_policy(&tasks.project, "disabled");
-        // Startup issued only one preparation. Settle its ledger ACK before
-        // filling the ledger, so only the held task can supply ACK number 2.
         seams.wait_for_count("connection.final_acked", 1);
         tasks.fill_ledger(LEDGER_ROOM - 1);
         answer_fault(
@@ -776,12 +752,6 @@ fn an_instruction_whose_final_ack_comes_after_a_resume_keeps_its_ledger_entry_un
         tasks.terminal("task_held");
         tasks.resume();
         tasks.release_answers();
-        // The closes of absent Sessions get only refused reports, which
-        // acknowledge nothing. The held task is therefore the only remaining
-        // final ACK. Wait for the Connection
-        // owner to apply it, not just for the outbox to enqueue it: a resend
-        // handled first would change the entry's last-delivery stream and
-        // allow that ACK to remove it immediately.
         seams.wait_for_count("connection.final_acked", 2);
 
         let spawns = seams.count(SPAWN);
@@ -824,8 +794,6 @@ fn a_tool_execute_that_joins_a_task_takes_its_final_report_and_frees_its_ledger_
         let directory = tempfile::tempdir().unwrap();
         let tasks = TaskMachine::start(&mut case, directory.path());
         let policy = project_policy(&tasks.project, "disabled");
-        // The task and the instruction that joins it take the last two
-        // entries before the reserve.
         tasks.fill_ledger(LEDGER_ROOM - 2);
         let input = json!({"cmd": "while [ ! -e go ]; do sleep 0.05; done"});
         let go = || fs::write(tasks.project.join("go"), "").unwrap();
@@ -859,8 +827,6 @@ fn a_tool_execute_that_joins_a_task_takes_its_final_report_and_frees_its_ledger_
             "the joined instruction got a report of its own"
         );
 
-        // With both entries freed, a task that keeps running and a new one
-        // fit before the reserve.
         tasks.execute(
             "task_kept",
             json!({"cmd": "while [ ! -e stop ]; do sleep 0.05; done"}),
@@ -877,8 +843,6 @@ fn a_tool_execute_that_joins_a_task_takes_its_final_report_and_frees_its_ledger_
     }
 }
 
-// Admission does not depend on the platform, and on macOS 5,000 Seatbelt
-// launches of the debug build would take most of the test run.
 #[cfg(target_os = "linux")]
 #[test]
 fn five_thousand_tasks_on_one_stream_each_issued_after_the_previous_terminal_ack_are_all_admitted()
@@ -920,8 +884,6 @@ fn five_thousand_tasks_on_one_stream_each_issued_after_the_previous_terminal_ack
     case.pass();
 }
 
-// On macOS its 4,030 Seatbelt launches of the debug build take minutes, so
-// scripts/verify-cli.py runs it there in a profile of its own.
 #[test]
 fn a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_keeps_its_stream() {
     const FILL: usize = 4_030;
@@ -995,8 +957,6 @@ fn a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_kee
         );
     };
     let started = std::time::Instant::now();
-    // Each chunk has run before the next is issued, so that the machine
-    // never runs more than a chunk's commands at once.
     for chunk in (0..FILL).collect::<Vec<_>>().chunks(64) {
         chunk.iter().copied().for_each(fill);
         let through = chunk[chunk.len() - 1] + 1;
@@ -1062,7 +1022,6 @@ fn a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_kee
             .count()
     };
     wait_until("the instructions sent again", || resent() == FILL + 1);
-    // Routed after the burst, its reply shows the burst read.
     tasks.handled(SESSION, BINDING);
     let burst = started.elapsed();
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1080,8 +1039,6 @@ fn a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_kee
     case.pass();
 
     let mut case = record.case("the held command released; then two more commands and a third");
-    // The cancelled command's entry is free; the held command's is once its
-    // terminal report's ACK is applied.
     tasks.answers_settled();
     let acked = seams.count("connection.final_acked");
     fs::write(tasks.project.join("held.release"), "").unwrap();
@@ -1131,8 +1088,6 @@ fn a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_kee
             .filter(|report| report["body"]["session_id"] == FILL_SESSION)
             .count()
     };
-    // The reports wait by their retry backoff, which doubles from 1 second
-    // to 30.
     let started = std::time::Instant::now();
     tasks.advance_until(
         "every refused report accepted",
@@ -1191,7 +1146,6 @@ fn with_the_ledger_full_a_tasks_controls_are_resource_exhausted_and_leave_it_unc
     tasks.wait_for_start(checked);
     seams.advance(millis(250));
     tasks.report("task_waiting", "running");
-    // The task's instruction holds the last entry.
     tasks.fill_ledger(LEDGER_ROOM + LEDGER_RESERVE - 1);
 
     let write = tasks.stdin("task_waiting", json!({"chars": "x", "write_seq": 1}));
@@ -1241,8 +1195,6 @@ fn with_only_the_ledgers_reserve_free_new_tasks_are_refused_and_a_running_tasks_
     seams.advance(millis(250));
     tasks.report("task_running", "running");
     tasks.prepare_pending("sess_pending", "bind_pending");
-    // The running task's instruction and the pending preparation hold two
-    // entries.
     tasks.fill_ledger(LEDGER_ROOM - 2);
     let spawns = seams.count(SPAWN);
 
@@ -1260,8 +1212,6 @@ fn with_only_the_ledgers_reserve_free_new_tasks_are_refused_and_a_running_tasks_
         let report = tasks.answer_to(message_id);
         assert_eq!(json!([report["phase"], report["error"]["code"]]), exhausted);
     }
-    // Both rejections come at one time of the controlled clock, so they
-    // open one episode of the task pressure point.
     let rejecting = || -> Vec<Value> {
         tasks
             .records("pressure.rejecting_started")
@@ -1291,9 +1241,6 @@ fn with_only_the_ledgers_reserve_free_new_tasks_are_refused_and_a_running_tasks_
     );
     tasks.release_answers();
     tasks.handled("sess_pending", "bind_pending");
-    // Once every report's ACK has freed its instruction's entry, the close
-    // shows itself recorded: a new task of its binding finds the binding
-    // closing.
     let reports = ["tool-status", "session-status"]
         .iter()
         .map(|endpoint| tasks.engine.requests(endpoint).len() as u64)
