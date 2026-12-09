@@ -17,9 +17,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// renewal issues a stream-delivered credential with body for cli's online
-// instance, checks the 202 answer, and reads its credential.renew from
-// stream.
 func (f *hubFixture) renewal(cli *enginetest.CLI, stream *testStream, key, body string) map[string]any {
 	f.t.Helper()
 	status, credential := f.issue(cli.InstanceID, key, body)
@@ -33,7 +30,6 @@ func (f *hubFixture) renewal(cli *enginetest.CLI, stream *testStream, key, body 
 	return credential
 }
 
-// fetch sends POST /v1/client/credential for credentialID on connectionID.
 func (f *hubFixture) fetch(cli *enginetest.CLI, connectionID, messageID, credentialID string) enginetest.Response {
 	f.t.Helper()
 	response, err := cli.Post(f.ctx, "/v1/client/credential", protocol.Encode(protocol.CredentialRequest{ConnectionID: connectionID, MessageID: messageID, CredentialID: credentialID}))
@@ -43,8 +39,6 @@ func (f *hubFixture) fetch(cli *enginetest.CLI, connectionID, messageID, credent
 	return response
 }
 
-// fetched fetches credentialID, checks that the credential stores the
-// SHA-256 digest of the returned key, and returns a CLI that uses it.
 func (f *hubFixture) fetched(cli *enginetest.CLI, connectionID, credentialID string) *enginetest.CLI {
 	f.t.Helper()
 	response := f.fetch(cli, connectionID, "msg_fetch_"+credentialID, credentialID)
@@ -62,7 +56,6 @@ func (f *hubFixture) fetched(cli *enginetest.CLI, connectionID, credentialID str
 	return f.cli(cli.InstanceID, credentialID)
 }
 
-// credentialRow reads a credential row through the admin pool.
 func (f *hubFixture) credentialRow(credentialID string) map[string]any {
 	f.t.Helper()
 	var data []byte
@@ -74,17 +67,11 @@ func (f *hubFixture) credentialRow(credentialID string) map[string]any {
 	return row
 }
 
-// credentialState returns the state the credential list shows.
 func (f *hubFixture) credentialState(instanceID, credentialID string) string {
 	f.t.Helper()
 	return f.credential(instanceID, credentialID)["state"].(string)
 }
 
-// A credential issued in the response while its instance is online is not
-// in_use until a connection is made under it: the launcher ends the CLI's
-// connection, and the next one, under the issued credential, is the
-// instance's at once. in_use is the live connection's credential alone, and
-// neither credential is revoked by the other's issuance or first use.
 func TestAResponseIssuedCredentialIsInUseOnceItConnects(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
@@ -155,8 +142,6 @@ func TestRenewalOfAnEndedConnectionStaysPendingAndIsNotSentAgain(t *testing.T) {
 	resume := false
 	next := f.openClientStream(f.url, cli, cli.EventsQuery(stream.connectionID, &resume), false)
 	f.acceptReady(cli, next, "ready_next")
-	// A pass after the accepted ready writes the instruction, and nothing
-	// before it.
 	instruction := f.issueInstruction(f.ctx, next.connectionID, "sess_after_end")
 	f.requireInstructions(next, instruction)
 	requireNoEvent(t, next)
@@ -222,7 +207,6 @@ func TestFetchesOfAnyOtherCredentialAnswerNotFound(t *testing.T) {
 		t.Fatal("a refused fetch wrote a replay record")
 	}
 
-	// The CLI never reads the first answer; its retry is checked again.
 	if first := f.fetch(cli, stream.connectionID, "msg_fetch_dropped", pending); first.Status != http.StatusOK {
 		t.Fatalf("first fetch = %d %s", first.Status, first.Body)
 	}
@@ -274,10 +258,6 @@ func TestResumeWithTheFetchedCredentialActivatesItAndRevokesTheOld(t *testing.T)
 	}
 }
 
-// TestAResumeCommitsWhileAFetchOfItsRenewalIsHeld holds a second fetch of a
-// fetched renewal at its lock of the renewal, while the CLI resumes with the
-// renewal: the resume activates it meanwhile, and the fetch then answers
-// 401 credential_revoked, its principal revoked by that activation.
 func TestAResumeCommitsWhileAFetchOfItsRenewalIsHeld(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
@@ -318,22 +298,12 @@ func TestAResumeCommitsWhileAFetchOfItsRenewalIsHeld(t *testing.T) {
 	}
 }
 
-// TestFetchesNamingEachOthersCredentialsDoNotWait holds a fetch by one
-// credential of an instance that names another while a fetch by the other
-// names the first, so that each would lock its named credential before its
-// principal: the second answers while the first is held, and the first once
-// released. Two active credentials lock no named one, since neither is
-// pending; an expired renewal and a later one, both pending, lock none
-// either, since neither principal is active.
 func TestFetchesNamingEachOthersCredentialsDoNotWait(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, row := range []struct {
-		name string
-		// hold is the first fetch's statement it is held at, after its
-		// named credential would be locked.
-		hold string
-		// prepare returns the two credentials and the connection.
+		name          string
+		hold          string
 		prepare       func(t *testing.T) (first, second *enginetest.CLI, connectionID string)
 		first, second protocol.ErrorCode
 	}{
@@ -373,11 +343,6 @@ func TestFetchesNamingEachOthersCredentialsDoNotWait(t *testing.T) {
 	}
 }
 
-// TestNewConnectionWithTheFetchedCredentialActivatesIt opens a new
-// connection with a fetched renewal once the old connection's lease has
-// passed: the renewal becomes active and the new connection's, and the
-// activation revokes the old credential unless it has already expired, when a
-// later use of it answers 401 credential_expired and records no reuse.
 func TestNewConnectionWithTheFetchedCredentialActivatesIt(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
@@ -453,11 +418,6 @@ func TestOnlyUsesOfACredentialAnActivationRevokedAreRecorded(t *testing.T) {
 	events.none(t)
 }
 
-// TestEachUseOfACredentialAnActivationRevokedIsRecorded sends two uses of a
-// credential an activation revoked at once, and two uses that took their
-// first read before the activation and their locks after: each answers 401
-// credential_revoked and sends its own credential_reused, and the connection
-// stays online on the activated credential.
 func TestEachUseOfACredentialAnActivationRevokedIsRecorded(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
@@ -520,9 +480,6 @@ func TestEachUseOfACredentialAnActivationRevokedIsRecorded(t *testing.T) {
 		requireReuses(cli, 2, stream.connectionID, pending)
 	})
 
-	// Both uses read the credential active and then lock the instance
-	// after the activation: each must lock it in its final mode, so neither
-	// raises a share lock the other holds.
 	t.Run("two uses the activation overtook", func(t *testing.T) {
 		cli, stream := f.openOnline()
 		pending := f.renewal(cli, stream, "renew-overtaken", `{}`)["id"].(string)
@@ -550,12 +507,10 @@ func TestEachUseOfACredentialAnActivationRevokedIsRecorded(t *testing.T) {
 	})
 }
 
-// streamedEvent is one event of the instance stream.
 type streamedEvent struct {
 	name, instanceID string
 }
 
-// streamedEvents reads an instance stream's events as they come.
 type streamedEvents chan streamedEvent
 
 func streamedEventsOf(t *testing.T, stream *bufio.Reader) streamedEvents {
@@ -597,8 +552,6 @@ func (e streamedEvents) none(t *testing.T) {
 	}
 }
 
-// ended waits until the stream ends, failing on an event or after 10
-// seconds.
 func (e streamedEvents) ended(t *testing.T) {
 	t.Helper()
 	select {
@@ -611,8 +564,6 @@ func (e streamedEvents) ended(t *testing.T) {
 	}
 }
 
-// readServerSentEventOrEnd returns the next event's name and data, or an
-// empty name once the stream ends.
 func readServerSentEventOrEnd(stream *bufio.Reader) (string, string) {
 	var event, data string
 	for {
@@ -650,8 +601,6 @@ func TestPendingRenewalIsResentWhenOldCredentialResumes(t *testing.T) {
 	if !ok || renewal.CredentialID != pending || event.Envelope.MessageID != "renew_"+pending {
 		t.Fatalf("resumed notice = %s; want original pending renewal", event.Data)
 	}
-	// A later instruction requires another pass on this stream; the renewal
-	// must not be written again while it remains pending.
 	sentinel := f.issueInstruction(f.ctx, resumed.connectionID, "sess_after_renewal")
 	f.requireInstructions(resumed, sentinel)
 	requireNoEvent(t, resumed)

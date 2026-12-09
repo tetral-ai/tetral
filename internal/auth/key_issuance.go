@@ -25,9 +25,6 @@ func sameOperations(a, b []Operation) bool {
 	return true
 }
 
-// CreateForPrincipal is the public issuance path. It preserves the exact
-// admitted root revisions and current ceiling; it never stamps stale authority
-// with newer database revisions or derives independent authority from identity.
 func (s *APIKeyStore) CreateForPrincipal(ctx context.Context, p Principal, name string) (key *CreateAPIKeyResult, resultErr error) {
 	defer func() { RecordDecision(ctx, "issuance", resultErr, AuditFacts(p)) }()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -77,8 +74,6 @@ func (s *APIKeyStore) CreateForPrincipal(ctx context.Context, p Principal, name 
 	if err != nil {
 		return nil, err
 	}
-	// Expiry predicates in a locking SELECT may run before a lock wait. The
-	// credential is now locked; evaluate its current validity with fresh DB time.
 	table := "api_keys"
 	if p.Credential.Kind == CredentialAccessToken {
 		table = "auth_access_tokens"
@@ -106,12 +101,6 @@ func (s *APIKeyStore) CreateForPrincipal(ctx context.Context, p Principal, name 
 	if p.Authority.Kind == AuthorityIndependentKey {
 		err = insertIndependentKey(ctx, tx, keyID, p.Workspace.ID, trimmed, raw, now)
 	} else {
-		// The child's effective operations are the intersection of the grant's
-		// current role operations and the issuer's immutable ceiling. Schema and
-		// policy import restrict every grant to workspace_full_access, so the
-		// current role resolves to RoleOperations(WorkspaceFullAccess). A
-		// restricted issuer ceiling (a fixture, or a derived key issuing another
-		// key) therefore bounds the child.
 		effective := []Operation{}
 		currentOperations, roleErr := RoleOperations(WorkspaceFullAccess)
 		if roleErr != nil {

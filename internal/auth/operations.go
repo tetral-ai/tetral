@@ -15,7 +15,7 @@ const (
 	OperationAgentsUpdate                Operation = "agents.update"
 	OperationAPIKeysCreate               Operation = "api_keys.create"
 	OperationAPIKeysDelete               Operation = "api_keys.delete"
-	OperationAPIKeysList                 Operation = "api_keys.list" //nolint:gosec // G101: registered operation name, not a credential.
+	OperationAPIKeysList                 Operation = "api_keys.list" //nolint:gosec
 	OperationCredentialsArchive          Operation = "credentials.archive"
 	OperationCredentialsCreate           Operation = "credentials.create"
 	OperationCredentialsDelete           Operation = "credentials.delete"

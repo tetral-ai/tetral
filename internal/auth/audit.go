@@ -7,14 +7,10 @@ import (
 
 type auditContextKey struct{}
 
-// WithAuditRecorder borrows the HTTP owner's recorder for domain decisions.
-// The recorder retains no credentials, selectors, identities, or issuer URLs.
 func WithAuditRecorder(ctx context.Context, recorder AuditRecorder) context.Context {
 	return context.WithValue(ctx, auditContextKey{}, recorder)
 }
 
-// RecordDecision emits one fixed-stage outcome. Facts are supplied only after
-// their owning lookup/signature boundary establishes them; absence stays absent.
 func RecordDecision(ctx context.Context, stage string, err error, facts AuditEvent) {
 	switch stage {
 	case "input", "admission", "rule", "assertion", "grant", "operation", "signed_principal", "issuance", "limiter":
@@ -80,8 +76,6 @@ func RecordDecision(ctx context.Context, stage string, err error, facts AuditEve
 	recordAuthEvent(ctx, recorder, facts)
 }
 
-// Failure is the error behind a failed decision, for the record's cause: Err
-// when the decision had one and the decision's own outcome otherwise.
 func (e AuditEvent) Failure() error {
 	if e.Err != nil {
 		return e.Err
@@ -89,7 +83,6 @@ func (e AuditEvent) Failure() error {
 	return errors.New("auth " + e.Stage + " decision: " + e.Result)
 }
 
-// AuditFacts deliberately excludes identity IDs and authority selectors.
 func AuditFacts(p Principal) AuditEvent {
 	if p.Validate() != nil {
 		return AuditEvent{}
@@ -101,8 +94,6 @@ func AuditFacts(p Principal) AuditEvent {
 	return facts
 }
 
-// AuthorizeWithAudit is the shared public gate with its denial diagnostic.
-// Successful operation checks stay quiet; no business effect occurs here.
 func AuthorizeWithAudit(ctx context.Context, p Principal, operation Operation, resource ResourceReference) error {
 	err := Authorize(p, operation, resource)
 	if err != nil {

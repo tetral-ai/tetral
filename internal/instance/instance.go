@@ -10,31 +10,23 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// UnavailableError answers an issuance on a deregistered instance.
 type UnavailableError struct{}
 
 func (*UnavailableError) Error() string { return "the instance is deregistered" }
 
-// EventChannel is the PostgreSQL notification channel of instance events.
-// Its payload is an EventNotice; the receiver reads the instance object
-// itself.
 const EventChannel = "tetral_hub_instance_events"
 
-// Instance events, the SSE event names of the instance stream.
 const (
-	EventCredentialReused = "credential_reused" //nolint:gosec // G101: event name, not credential material.
+	EventCredentialReused = "credential_reused" //nolint:gosec
 	EventUnused           = "unused"
 )
 
-// EventNotice is the payload of one EventChannel notification.
 type EventNotice struct {
 	WorkspaceID string `json:"workspace_id"`
 	InstanceID  string `json:"instance_id"`
 	Event       string `json:"event"`
 }
 
-// Now returns the database clock, the time base of every issuance, expiry
-// and observation.
 func Now(ctx context.Context, tx *dbconnect.Tx) (time.Time, error) {
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
@@ -43,30 +35,18 @@ func Now(ctx context.Context, tx *dbconnect.Tx) (time.Time, error) {
 	return now.UTC(), nil
 }
 
-// LockInstance reads the instance and holds its row lock until the
-// transaction ends, so issuances on one instance run one at a time.
 func LockInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) (Instance, error) {
 	return scanInstance(tx.QueryRow(ctx, `SELECT `+instanceColumns+` FROM instances WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, string(ws), instanceID))
 }
 
-// ShareInstance reads the instance and holds a share lock on its row until
-// the transaction ends, so a deregistration waits for the request.
 func ShareInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) (Instance, error) {
 	return scanInstance(tx.QueryRow(ctx, `SELECT `+instanceColumns+` FROM instances WHERE workspace_id=$1 AND id=$2 FOR SHARE`, string(ws), instanceID))
 }
 
-// KeyShareInstance reads the instance and holds a key share lock on its row
-// until the transaction ends, the lock an insert that references the row
-// takes: it waits for a FOR UPDATE, such as a deregistration's, and reads the
-// row that commit left, but no other update of the row waits for it.
 func KeyShareInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) (Instance, error) {
 	return scanInstance(tx.QueryRow(ctx, `SELECT `+instanceColumns+` FROM instances WHERE workspace_id=$1 AND id=$2 FOR KEY SHARE`, string(ws), instanceID))
 }
 
-// LockInstanceNoKeyUpdate reads the instance and locks its row FOR NO KEY
-// UPDATE until the transaction ends, for a request that updates the row's
-// columns: it waits for share locks but not for the key share locks of
-// inserts that reference the instance.
 func LockInstanceNoKeyUpdate(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) (Instance, error) {
 	return scanInstance(tx.QueryRow(ctx, `SELECT `+instanceColumns+` FROM instances WHERE workspace_id=$1 AND id=$2 FOR NO KEY UPDATE`, string(ws), instanceID))
 }
@@ -76,10 +56,6 @@ func CreateEphemeralInstance(ctx context.Context, tx *dbconnect.Tx, ws workspace
 		VALUES ($1,$2,$3,$4,'active',$5,$6) RETURNING `+instanceColumns, string(ws), id.New("inst_"), KindEphemeral, IsolationPermissive, computerID, sessionID))
 }
 
-// SetUnused is the one writer of an instance's unused. It writes value when
-// it differs from the stored one and, when unused turns true, queues the
-// unused instance event in the same transaction. internal/computer.RefreshUnused
-// decides the value.
 func SetUnused(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string, value bool) error {
 	result, err := tx.Exec(ctx, `UPDATE instances SET unused=$3 WHERE workspace_id=$1 AND id=$2 AND unused<>$3`, string(ws), instanceID, value)
 	if err != nil {
@@ -96,11 +72,6 @@ func CreatePersistentInstance(ctx context.Context, tx *dbconnect.Tx, ws workspac
 		VALUES ($1,$2,$3,$4,$5,'active') RETURNING `+instanceColumns, string(ws), id.New("inst_"), KindPersistent, isolation, name))
 }
 
-// Deregister marks an active instance deregistered at the database clock,
-// deletes its MCP tool lists and revokes every credential not yet revoked
-// with cause deregistration. It returns the instance as it was and the
-// credentials it revoked; an instance already deregistered is left unchanged
-// and returns none.
 func Deregister(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) (Instance, []string, error) {
 	current, err := LockInstance(ctx, tx, ws, instanceID)
 	if err != nil || current.RegistrationState == RegistrationDeregistered {
@@ -133,8 +104,6 @@ func Deregister(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instance
 	return current, revoked, rows.Err()
 }
 
-// ListInstances returns up to limit instances after storage sequence after,
-// deregistered tombstones included, in creation order.
 func ListInstances(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, after int64, limit int) ([]Instance, error) {
 	rows, err := tx.Query(ctx, `SELECT `+instanceColumns+` FROM instances WHERE workspace_id=$1 AND storage_sequence>$2 ORDER BY storage_sequence LIMIT $3`, string(ws), after, limit)
 	if err != nil {
@@ -152,8 +121,6 @@ func ListInstances(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, after
 	return instances, rows.Err()
 }
 
-// NotifyInstanceEvent queues event for instanceID on EventChannel; PostgreSQL
-// delivers it to the listeners when tx commits.
 func NotifyInstanceEvent(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID, event string) error {
 	payload, err := json.Marshal(EventNotice{WorkspaceID: string(ws), InstanceID: instanceID, Event: event})
 	if err != nil {
@@ -163,7 +130,6 @@ func NotifyInstanceEvent(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID,
 	return err
 }
 
-// InstanceObject is the public instance object.
 type InstanceObject struct {
 	ID                  string            `json:"id"`
 	Kind                string            `json:"kind"`
@@ -181,17 +147,11 @@ type InstanceObject struct {
 	ObservedAt          string            `json:"observed_at"`
 }
 
-// CredentialReuse is the latest use of a credential that a pending
-// credential's first use revoked.
 type CredentialReuse struct {
 	CredentialID string `json:"credential_id"`
 	DetectedAt   string `json:"detected_at"`
 }
 
-// ReadObjects returns the instance objects of values observed at now, the
-// database clock of tx: each one's latest connection, the capabilities of
-// its latest accepted ready, and cli_update_available against
-// recommendedCLI, the recommended CLI version.
 func ReadObjects(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, values []Instance, recommendedCLI string, now time.Time) ([]InstanceObject, error) {
 	ids := make([]string, len(values))
 	for i, value := range values {
@@ -235,8 +195,6 @@ func ReadObjects(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, values 
 	return objects, nil
 }
 
-// computerCounts returns, per instance, the attached computers whose
-// current instance it is.
 func computerCounts(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceIDs []string) (map[string]int, error) {
 	rows, err := tx.Query(ctx, `SELECT current_instance_id,count(*) FROM computers
 		WHERE workspace_id=$1 AND current_instance_id=ANY($2) AND association_state='attached' GROUP BY current_instance_id`, string(ws), instanceIDs)
@@ -256,8 +214,6 @@ func computerCounts(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, inst
 	return counts, rows.Err()
 }
 
-// bindingCounts returns, per instance, the bindings prepared on its
-// connection that is live at now.
 func bindingCounts(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connections map[string]Connection, now time.Time) (map[string]int, error) {
 	instanceOf := map[string]string{}
 	ids := make([]string, 0, len(connections))
@@ -288,7 +244,6 @@ func bindingCounts(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, conne
 	return counts, rows.Err()
 }
 
-// ReadObject returns the instance object of value observed at now.
 func ReadObject(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, value Instance, recommendedCLI string, now time.Time) (InstanceObject, error) {
 	objects, err := ReadObjects(ctx, tx, ws, []Instance{value}, recommendedCLI, now)
 	if err != nil {
@@ -297,5 +252,4 @@ func ReadObject(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, value In
 	return objects[0], nil
 }
 
-// FormatTime renders a time as the API does: RFC 3339 in UTC.
 func FormatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }

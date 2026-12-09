@@ -10,9 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// MCPToolList is the stored tool list of one local MCP server of an
-// instance, from the report that last replaced it; the JSON members are
-// compact, "null" for a null server_info or error.
 type MCPToolList struct {
 	Server         string
 	ConnectionID   string
@@ -23,10 +20,6 @@ type MCPToolList struct {
 	ReportedAt     time.Time
 }
 
-// ReportMCPToolList stores report, received on its connection_id at now, as
-// the tool list of instanceID's server when no row holds that server, the
-// row came from another connection, or the report's seq is higher than the
-// row's, and reports whether it did. The statement locks the row it compares.
 func ReportMCPToolList(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string, report protocol.McpTools, now time.Time) (bool, error) {
 	serverInfo, listError := "null", "null"
 	if report.ServerInfo.Present {

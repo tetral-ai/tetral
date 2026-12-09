@@ -15,8 +15,6 @@ import (
 	contractfiles "github.com/tetral-ai/tetral/protocol"
 )
 
-// BehaviourCases is protocol/behaviour-v1.cases.json (protocol/README.md,
-// "Behaviour cases").
 type BehaviourCases struct {
 	Version  int                `json:"version"`
 	States   map[string]Named   `json:"states"`
@@ -25,20 +23,17 @@ type BehaviourCases struct {
 	Cases    []Case             `json:"cases"`
 }
 
-// Named is one state or stimulus of the closed lists.
 type Named struct {
 	With  []string `json:"with"`
 	Means string   `json:"means"`
 }
 
-// Content is one named file content.
 type Content struct {
 	Text  *string `json:"text,omitempty"`
 	Byte  *string `json:"byte,omitempty"`
 	Count int     `json:"count,omitempty"`
 }
 
-// Bytes returns the content.
 func (c Content) Bytes() []byte {
 	if c.Text != nil {
 		return []byte(*c.Text)
@@ -46,7 +41,6 @@ func (c Content) Bytes() []byte {
 	return bytes.Repeat([]byte(*c.Byte), c.Count)
 }
 
-// Case is one behaviour case.
 type Case struct {
 	Name      string  `json:"name"`
 	Direction string  `json:"direction"`
@@ -55,14 +49,11 @@ type Case struct {
 	Steps     []Step  `json:"steps"`
 }
 
-// Given is one state a case starts from.
 type Given struct {
 	State string         `json:"state"`
 	With  map[string]any `json:"with"`
 }
 
-// Step is one step: a request with its answer, an expectation or a
-// stimulus.
 type Step struct {
 	Request  *CaseRequest   `json:"request,omitempty"`
 	Answer   *CaseAnswer    `json:"answer,omitempty"`
@@ -71,26 +62,18 @@ type Step struct {
 	With     map[string]any `json:"with,omitempty"`
 }
 
-// CaseRequest is a request a case sends.
 type CaseRequest struct {
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Query   map[string]string `json:"query,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Body    any               `json:"body,omitempty"`
-	Content string            `json:"content,omitempty"`
-	// Credential is the symbol of the credential the request is sent
-	// under, the instance's first when empty.
-	Credential string `json:"credential,omitempty"`
-	// DeclaresBytes is the Content-Length of a request that sends no byte
-	// of its body.
-	DeclaresBytes *int64 `json:"declares_bytes,omitempty"`
-	// Invalid marks a request the case puts outside the contract on
-	// purpose.
-	Invalid bool `json:"invalid,omitempty"`
+	Method        string            `json:"method"`
+	Path          string            `json:"path"`
+	Query         map[string]string `json:"query,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	Body          any               `json:"body,omitempty"`
+	Content       string            `json:"content,omitempty"`
+	Credential    string            `json:"credential,omitempty"`
+	DeclaresBytes *int64            `json:"declares_bytes,omitempty"`
+	Invalid       bool              `json:"invalid,omitempty"`
 }
 
-// CaseAnswer is what the contract requires of a request's answer.
 type CaseAnswer struct {
 	Status  int            `json:"status"`
 	Headers map[string]any `json:"headers,omitempty"`
@@ -98,31 +81,23 @@ type CaseAnswer struct {
 	Content *ContentRange  `json:"content,omitempty"`
 }
 
-// ContentRange is the bytes From to To of content Of; the whole content
-// without them.
 type ContentRange struct {
 	Of   string `json:"of"`
 	From *int   `json:"from,omitempty"`
 	To   *int   `json:"to,omitempty"`
 }
 
-// Expectation is the next event of the case's stream, the CLI's next
-// request to a path, or the stream's end.
 type Expectation struct {
 	Event   any              `json:"event,omitempty"`
 	Request *ExpectedRequest `json:"request,omitempty"`
 	End     bool             `json:"end,omitempty"`
 }
 
-// ExpectedRequest is a request the CLI must send.
 type ExpectedRequest struct {
 	Path string `json:"path"`
 	Body any    `json:"body"`
 }
 
-// LoadBehaviourCases reads the case file and checks its form: the keys the
-// format has, one kind per step, states and stimuli of the closed lists
-// with the members they take.
 func LoadBehaviourCases() (BehaviourCases, error) {
 	data, err := contractfiles.Files.ReadFile("behaviour-v1.cases.json")
 	if err != nil {
@@ -182,7 +157,6 @@ func takes(list map[string]Named, name string, with map[string]any) error {
 	return nil
 }
 
-// Direction returns the names of the cases of direction, in file order.
 func (f BehaviourCases) Direction(direction string) []string {
 	var names []string
 	for _, c := range f.Cases {
@@ -193,18 +167,14 @@ func (f BehaviourCases) Direction(direction string) []string {
 	return names
 }
 
-// Bindings is what one run of a case has bound: each symbol's identity,
-// each captured value and the current connection.
 type Bindings struct {
 	contents   map[string]Content
 	symbols    map[string]string
 	values     map[string]any
 	Connection string
-	// index is the element a $repeat is at.
-	index *int
+	index      *int
 }
 
-// NewBindings returns the bindings of a run over contents.
 func NewBindings(contents map[string]Content) *Bindings {
 	return &Bindings{contents: contents, symbols: map[string]string{}, values: map[string]any{}}
 }
@@ -213,7 +183,6 @@ func (b *Bindings) fork() *Bindings {
 	return &Bindings{contents: b.contents, symbols: maps.Clone(b.symbols), values: maps.Clone(b.values), Connection: b.Connection}
 }
 
-// Content returns content name.
 func (b *Bindings) Content(name string) ([]byte, error) {
 	content, found := b.contents[name]
 	if !found {
@@ -226,7 +195,6 @@ var reference = regexp.MustCompile(`\$\{([a-z0-9_]+)(?::([A-Za-z0-9_.-]+))?\}`)
 
 var errUnbound = errors.New("unbound")
 
-// lookup resolves one ${kind:name} or ${name}.
 func (b *Bindings) lookup(kind, name string) (string, error) {
 	switch {
 	case name == "" && kind == "connection":
@@ -266,7 +234,6 @@ func (b *Bindings) lookup(kind, name string) (string, error) {
 	return identity, nil
 }
 
-// ExpandString replaces every reference of text.
 func (b *Bindings) ExpandString(text string) (string, error) {
 	var failed error
 	expanded := reference.ReplaceAllStringFunc(text, func(match string) string {
@@ -280,8 +247,6 @@ func (b *Bindings) ExpandString(text string) (string, error) {
 	return expanded, failed
 }
 
-// Expand returns value, as the case file holds it, with every reference
-// replaced: what a request or a stimulus is given.
 func (b *Bindings) Expand(value any) (any, error) {
 	switch v := value.(type) {
 	case string:
@@ -322,8 +287,6 @@ func (b *Bindings) Expand(value any) (any, error) {
 	return value, nil
 }
 
-// repeat returns the array a $repeat stands for: count copies of each, in
-// which ${index} is the copy's number from 0 as five digits.
 func (b *Bindings) repeat(repeat map[string]any) (any, error) {
 	number, _ := repeat["count"].(json.Number)
 	count, err := number.Int64()
@@ -346,10 +309,6 @@ func operand(object map[string]any, operator string) (string, bool) {
 	return name, ok && len(object) == 1
 }
 
-// Match compares got, a decoded JSON value read with json.Number, with
-// want, as the case file holds it, and binds what want captures: a
-// $capture, and a string that is one reference to a symbol or name not yet
-// bound.
 func (b *Bindings) Match(want, got any) error { return b.match("", want, got) }
 
 func (b *Bindings) match(at string, want, got any) error {
@@ -430,8 +389,6 @@ func (b *Bindings) match(at string, want, got any) error {
 	return nil
 }
 
-// between holds got, a number or a string of decimal digits, to the two
-// bounds, both included.
 func between(at string, bounds []any, got any) error {
 	var value int64
 	var err error
@@ -477,7 +434,6 @@ func show(value any) string {
 	return abbreviate(data)
 }
 
-// DecodeJSON reads data as the value Match compares.
 func DecodeJSON(data []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()

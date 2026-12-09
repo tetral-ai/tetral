@@ -16,7 +16,7 @@ const (
 	EnvExchangeRequestsPerMinute = "TETRAL_AUTH_EXCHANGE_REQUESTS_PER_MINUTE"
 	EnvExchangeBodyReadTimeoutMS = "TETRAL_AUTH_EXCHANGE_BODY_READ_TIMEOUT_MS"
 	EnvPageTokenKey              = "TETRAL_ENTRY_PAGE_TOKEN_KEY" //nolint:gosec
-	EnvOperatorAPIKey            = "TETRAL_OPERATOR_API_KEY"     //nolint:gosec // G101: a setting name, not credential material.
+	EnvOperatorAPIKey            = "TETRAL_OPERATOR_API_KEY"     //nolint:gosec
 	operatorAPIKeyMinBytes       = 32
 )
 

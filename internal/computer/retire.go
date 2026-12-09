@@ -8,14 +8,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Ref names one computer of a Session.
 type Ref struct {
 	SessionID  string
 	ComputerID string
 }
 
-// AttachedOn lists the attached computers whose current instance is
-// instanceID, in Session then computer ID order.
 func AttachedOn(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) ([]Ref, error) {
 	rows, err := tx.Query(ctx, `SELECT session_id,id FROM computers WHERE workspace_id=$1 AND current_instance_id=$2
 		AND association_state='attached' ORDER BY session_id,id`, string(ws), instanceID)

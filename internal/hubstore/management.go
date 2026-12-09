@@ -112,8 +112,6 @@ func (s *Store) IssueCredential(ctx context.Context, ws workspace.ID, instanceID
 			return s.expiryError()
 		}
 		if delivery == instance.DeliveryStream {
-			// A live renewal of the online connection; its key is fetched
-			// on that connection (client_credential.go).
 			connection, online, err := instance.ShareOnlineConnection(ctx, tx, ws, instanceID, now)
 			if err != nil {
 				return err

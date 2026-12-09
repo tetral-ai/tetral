@@ -12,8 +12,6 @@ import (
 )
 
 func TestAuthPublicOperationRouteCoverage(t *testing.T) {
-	// Walk actual registrations; introducing a business leaf without the shared
-	// production authorizer wrapper must fail even if a copied route list omits it.
 	router := NewRouter(RouterConfig{})
 	checked := 0
 	err := chi.Walk(router.(chi.Routes), func(method, path string, handler http.Handler, _ ...func(http.Handler) http.Handler) error {

@@ -123,7 +123,7 @@ func catalogTenantData(t *testing.T, db *sql.DB) string {
 	for _, table := range []string{"workspaces", "agents", "agent_versions", "sessions", "computers"} {
 		var rows string
 
-		//nolint:gosec // Fixed fixture table names, quoted as PostgreSQL identifiers.
+		//nolint:gosec
 		query := fmt.Sprintf(`SELECT COALESCE(jsonb_agg(value ORDER BY value::text), '[]')::text FROM (SELECT to_jsonb(r) AS value FROM %s r) original_rows`, pgx.Identifier{table}.Sanitize())
 		if err := db.QueryRowContext(t.Context(), query).Scan(&rows); err != nil {
 			t.Fatal(err)

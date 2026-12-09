@@ -22,7 +22,7 @@ func TestFirstAnsweredReadyRecordsTheReportedCLIColdStart(t *testing.T) {
 	stream := f.open(cli)
 	ready := readyOf(stream.connectionID, "ready_1", "1.0.0")
 	ready.Startup = startup
-	for range 2 { // the second send is a replay
+	for range 2 {
 		if response, err := cli.Ready(f.ctx, ready); err != nil || response.Status != http.StatusOK {
 			t.Fatalf("ready = %d %s, %v", response.Status, response.Body, err)
 		}
@@ -79,7 +79,6 @@ func coldStartRecords(t *testing.T, logs string) []map[string]any {
 	return records
 }
 
-// coldStartRecordsOf returns every cold_start.completed record of logs.
 func coldStartRecordsOf(logs string) []map[string]any {
 	var records []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
@@ -94,8 +93,6 @@ func coldStartRecordsOf(logs string) []map[string]any {
 	return records
 }
 
-// coldStartSamples counts the cold start samples of kind by phase and scope
-// and sums the two scopes.
 func coldStartSamples(t *testing.T, telemetry *workload.Telemetry, kind string) map[string]float64 {
 	t.Helper()
 	metrics, err := telemetry.Collector()(t.Context())

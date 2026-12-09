@@ -13,7 +13,7 @@ import (
 const AdmissionTimeout = 5 * time.Second
 
 const (
-	OperatorKeyHeader = "X-Tetral-Operator-Key" //nolint:gosec // G101: a header name, not credential material.
+	OperatorKeyHeader = "X-Tetral-Operator-Key" //nolint:gosec
 	OperatorPath      = "/v1/workspaces"
 )
 

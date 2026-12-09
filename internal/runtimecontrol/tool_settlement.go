@@ -11,14 +11,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Tool kinds of a machine-bound call's session_runtime_tool_results row: a
-// call of exec_command, edit or view_image, and a write_stdin.
 const (
 	ToolKindMachineTool    = "machine_tool"
 	ToolKindMachineControl = "machine_control"
 )
 
-// Codes and messages of the calls Engine settles as not executed itself.
 const (
 	CodeComputerOffline      = "computer_offline"
 	CodeMachineNotProvided   = "machine_not_provided"
@@ -37,12 +34,8 @@ const (
 	MessageSandboxNotProvided   = "The computer's CLI runs in container mode and does not provide this computer's sandbox."
 )
 
-// MessageComputerOfflineResultUnknown is the unknown-outcome text of a call,
-// and the result of a background command, that a connection's end leaves
-// without a stored final report.
 const MessageComputerOfflineResultUnknown = "computer offline, result unknown"
 
-// ToolCallKey names one machine-bound call's tool result row.
 type ToolCallKey struct {
 	WorkspaceID     workspace.ID
 	SessionID       string
@@ -50,8 +43,6 @@ type ToolCallKey struct {
 	ToolUseEventID  string
 }
 
-// NotExecutedSettlement is the settlement record of a call Engine confirmed
-// not executed.
 func NotExecutedSettlement(code, message string) (string, error) {
 	return MarshalDataJSON(struct {
 		Settlement string `json:"settlement"`
@@ -60,8 +51,6 @@ func NotExecutedSettlement(code, message string) (string, error) {
 	}{"not_executed", code, message})
 }
 
-// UnknownOutcomeSettlement is the settlement record of a call that may have
-// run.
 func UnknownOutcomeSettlement(message string) (string, error) {
 	return MarshalDataJSON(struct {
 		Settlement string `json:"settlement"`
@@ -69,12 +58,6 @@ func UnknownOutcomeSettlement(message string) (string, error) {
 	}{"unknown_outcome", message})
 }
 
-// SettleToolCallTx is the one writer that moves a machine_tool or
-// machine_control row from pending to terminal_unconsumed with its
-// settlement record. A row that is not pending changes nothing, so every
-// call settles once; it reports whether this call settled the row. Settling
-// issues the call's result notice in the same transaction, so RuntimeAPI's
-// waiters wake at its commit.
 func SettleToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, record string) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_tool_results
@@ -89,7 +72,6 @@ func SettleToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, re
 		SessionID: key.SessionID, SessionThreadID: key.SessionThreadID, ToolUseEventID: key.ToolUseEventID})
 }
 
-// settleNotExecutedTx settles key not executed with code and message.
 func settleNotExecutedTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, code, message string) error {
 	record, err := NotExecutedSettlement(code, message)
 	if err != nil {

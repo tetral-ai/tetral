@@ -14,12 +14,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// manualClock is a StreamClock whose time moves only by Advance.
 type manualClock struct {
-	mu      sync.Mutex
-	now     time.Duration
-	pending []manualTimer
-	// requested holds every duration After was given, in order.
+	mu        sync.Mutex
+	now       time.Duration
+	pending   []manualTimer
 	requested []time.Duration
 }
 
@@ -39,7 +37,6 @@ func (c *manualClock) After(d time.Duration) <-chan time.Time {
 	return ch
 }
 
-// Advance moves the clock by d and fires every timer now due.
 func (c *manualClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -61,8 +58,6 @@ func (c *manualClock) waiting() int {
 	return len(c.pending)
 }
 
-// waitRequest waits until After has been called n times and returns the
-// duration of the n-th call.
 func (c *manualClock) waitRequest(t *testing.T, n int) time.Duration {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -81,7 +76,6 @@ func (c *manualClock) waitRequest(t *testing.T, n int) time.Duration {
 	}
 }
 
-// waitTimers waits until n timers are pending.
 func (c *manualClock) waitTimers(t *testing.T, n int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -93,8 +87,6 @@ func (c *manualClock) waitTimers(t *testing.T, n int) {
 	}
 }
 
-// cli returns a test CLI for the instance and credential whose requests
-// carry a minted connection key principal, as the edge forwards them.
 func (f *hubFixture) cli(instanceID, credentialID string) *enginetest.CLI {
 	principal := auth.ConnectionKeyPrincipal(workspace.Workspace{ID: f.ws}, instanceID, credentialID)
 	cli := enginetest.NewCLI(f.t)
@@ -119,8 +111,6 @@ func (f *hubFixture) persistentInstance(expiresAt time.Time) *enginetest.CLI {
 	return f.cli(created.Instance["id"].(string), created.Credential["id"].(string))
 }
 
-// secondCredential issues another active credential of cli's instance,
-// expiring at expiresAt, and returns a CLI that uses it.
 func (f *hubFixture) secondCredential(cli *enginetest.CLI, expiresAt time.Time) *enginetest.CLI {
 	f.t.Helper()
 	body := `{"delivery":"response"}`
@@ -134,7 +124,6 @@ func (f *hubFixture) secondCredential(cli *enginetest.CLI, expiresAt time.Time) 
 	return f.cli(cli.InstanceID, credential["id"].(string))
 }
 
-// testStream is an open event stream with its events read as they come.
 type testStream struct {
 	t            *testing.T
 	stream       *enginetest.Stream
@@ -142,13 +131,11 @@ type testStream struct {
 	connectionID string
 }
 
-// open opens cli's event stream as a new connection and reads connected.
 func (f *hubFixture) open(cli *enginetest.CLI) *testStream {
 	f.t.Helper()
 	return f.openClientStream(f.url, cli, cli.EventsQuery("", nil), false)
 }
 
-// resume resumes connectionID on the hub server at url and reads connected.
 func (f *hubFixture) resume(url string, cli *enginetest.CLI, connectionID string) *testStream {
 	f.t.Helper()
 	resume := true
@@ -159,8 +146,6 @@ func (f *hubFixture) resume(url string, cli *enginetest.CLI, connectionID string
 	return opened
 }
 
-// openClientStream opens an event stream with query on the hub server at url and
-// reads connected, which must carry resumed.
 func (f *hubFixture) openClientStream(url string, cli *enginetest.CLI, query neturl.Values, resumed bool) *testStream {
 	f.t.Helper()
 	at := *cli
@@ -196,7 +181,6 @@ func (f *hubFixture) openClientStream(url string, cli *enginetest.CLI, query net
 	return opened
 }
 
-// next returns the stream's next event; a malformed event fails the test.
 func (s *testStream) next() enginetest.Event {
 	s.t.Helper()
 	select {
@@ -214,7 +198,6 @@ func (s *testStream) next() enginetest.Event {
 	return enginetest.Event{}
 }
 
-// ended waits for the stream to end and returns the events written before.
 func (s *testStream) ended() []enginetest.Event {
 	s.t.Helper()
 	var events []enginetest.Event
@@ -232,8 +215,6 @@ func (s *testStream) ended() []enginetest.Event {
 	}
 }
 
-// heartbeat reads the next event, which must be a heartbeat, and returns
-// the CLI's report answering it.
 func (s *testStream) heartbeat(messageID string) protocol.Heartbeat {
 	s.t.Helper()
 	event := s.next()
@@ -248,7 +229,6 @@ func readyOf(connectionID, messageID, cliVersion string) protocol.Ready {
 	return protocol.Ready{ConnectionID: connectionID, MessageID: messageID, OS: "linux", Arch: "x86_64", CLIVersion: cliVersion, Capabilities: protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true}}}
 }
 
-// acceptReady sends a ready from CLI 1.0.0 and returns its grant.
 func (f *hubFixture) acceptReady(cli *enginetest.CLI, stream *testStream, messageID string) protocol.GrantAcknowledgement {
 	f.t.Helper()
 	response, err := cli.Ready(f.ctx, readyOf(stream.connectionID, messageID, "1.0.0"))
@@ -262,8 +242,6 @@ func (f *hubFixture) acceptReady(cli *enginetest.CLI, stream *testStream, messag
 	return grant
 }
 
-// requireClientError checks a refusal's status and code of the client error
-// table.
 func requireClientError(t *testing.T, response enginetest.Response, err error, code protocol.ErrorCode) {
 	t.Helper()
 	if err != nil {
@@ -275,7 +253,6 @@ func requireClientError(t *testing.T, response enginetest.Response, err error, c
 	}
 }
 
-// connectionRow reads a connection row through the admin pool.
 func (f *hubFixture) connectionRow(connectionID string) map[string]any {
 	f.t.Helper()
 	var data []byte
@@ -287,7 +264,6 @@ func (f *hubFixture) connectionRow(connectionID string) map[string]any {
 	return row
 }
 
-// instanceRead returns the instance object of GET /v1/instances/{id}.
 func (f *hubFixture) instanceRead(instanceID string) map[string]any {
 	f.t.Helper()
 	status, data := f.do(http.MethodGet, "/v1/instances/"+instanceID, nil, "")
@@ -299,7 +275,6 @@ func (f *hubFixture) instanceRead(instanceID string) map[string]any {
 	return object
 }
 
-// connectionState returns the instance read's connection object.
 func (f *hubFixture) connectionState(instanceID string) map[string]any {
 	f.t.Helper()
 	connection, _ := f.instanceRead(instanceID)["connection"].(map[string]any)

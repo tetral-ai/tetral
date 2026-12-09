@@ -54,9 +54,7 @@ func TestClientDependencyFailureDoesNotAcceptFirstMessage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, route, statement string
-		// fail arms the fault on statement so that only the request meets
-		// it: the open stream's passes read the credential too, FOR SHARE.
-		fail func(*hubFixture, string)
+		fail                   func(*hubFixture, string)
 	}{
 		{"ready authority", "ready", "FROM instance_credentials WHERE workspace_id=$1 AND instance_id=$2 AND id=$3", (*hubFixture).failOnRead},
 		{"ready replay ledger", "ready", "SELECT route,fingerprint,status,body FROM connection_upstream_messages", (*hubFixture).failOn},
@@ -105,8 +103,6 @@ func TestClientDependencyFailureDoesNotAcceptFirstMessage(t *testing.T) {
 			if body.Type != "error" || body.Error.Type != "api_error" || body.Error.Message != "internal error" {
 				t.Fatalf("dependency body = %s", response.Body)
 			}
-			// The answer names the store; the request's failure record names
-			// what failed in it. A heartbeat is a quiet request and is not recorded.
 			if tc.route == "ready" {
 				var failed []map[string]any
 				waitUntil(t, func() bool {

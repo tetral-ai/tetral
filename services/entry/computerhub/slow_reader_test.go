@@ -21,15 +21,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// slowBody hands an event stream's body to its reader at most rate bytes a
-// second, in reads of at most 16 KiB; once it has handed stopAfter bytes,
-// when that is positive, it hands nothing more until it is closed.
 type slowBody struct {
 	body      io.ReadCloser
 	rate      int64
 	stopAfter int64
 	taken     atomic.Int64
-	// last is the time of the last read that took bytes.
 	last      atomic.Pointer[time.Time]
 	stopped   chan struct{}
 	stopOnce  sync.Once
@@ -58,8 +54,6 @@ func (b *slowBody) Close() error {
 	return b.body.Close()
 }
 
-// slowTransport dials with a 4 KiB socket receive buffer and reads every
-// event stream through a slowBody, which it hands to bodies.
 type slowTransport struct {
 	base      http.RoundTripper
 	rate      int64
@@ -86,8 +80,6 @@ func smallReceiveBuffer(_, _ string, raw syscall.RawConn) error {
 	return errors.Join(err, setErr)
 }
 
-// openSlow opens an online connection whose CLI reads its stream at rate
-// bytes a second and, when stopAfter is positive, stops after that many.
 func (f *hubFixture) openSlow(rate, stopAfter int64) (*enginetest.CLI, *testStream, *slowBody) {
 	f.t.Helper()
 	cli := f.persistentInstance(time.Time{})
@@ -100,9 +92,6 @@ func (f *hubFixture) openSlow(rate, stopAfter int64) (*enginetest.CLI, *testStre
 	return cli, stream, body
 }
 
-// issueBacklog issues edits tool.execute edits of size bytes of new content
-// on connectionID in one transaction. 16 MB in all is many times what the
-// sockets between the replica and a stopped reader hold.
 func (f *hubFixture) issueBacklog(connectionID string, edits, size int) []string {
 	f.t.Helper()
 	payload := protocol.ExecutePayload{
@@ -134,8 +123,6 @@ func (f *hubFixture) issueBacklog(connectionID string, edits, size int) []string
 	return messageIDs
 }
 
-// streamClosedAt waits until replica holds no stream and returns when it saw
-// that.
 func (f *hubFixture) streamClosedAt(replica *hubReplica, within time.Duration) time.Time {
 	f.t.Helper()
 	deadline := time.Now().Add(within)
@@ -176,10 +163,6 @@ func TestStreamWritesWaitForSlowReadersButNotForStoppedOnes(t *testing.T) {
 		backlog := f.issueBacklog(stream.connectionID, 4, 4_000_000)
 		<-body.stopped
 		last := *body.last.Load()
-		// The replica's socket takes bytes in batches as the reader frees space,
-		// so its last progress precedes the reader's last byte by up to the
-		// time of one batch, under a second at this rate, and follows no
-		// later than that read.
 		if after := f.streamClosedAt(a, 20*time.Second).Sub(last); after < 8500*time.Millisecond || after > 10500*time.Millisecond {
 			t.Fatalf("the stream closed %v after the reader's last byte; want 10 seconds", after)
 		}
@@ -232,8 +215,6 @@ func TestABacklogReadForMoreThan45SecondsKeepsItsConnection(t *testing.T) {
 	cli, stream, _ := f.openSlow(320<<10, 0)
 	started := time.Now()
 	backlog := f.issueBacklog(stream.connectionID, 16, 1_000_000)
-	// The reader takes about 49 seconds; the heartbeats due 15 and 30
-	// seconds in fall due while the replica still writes the backlog.
 	for _, due := range []time.Duration{15 * time.Second, 30 * time.Second} {
 		time.AfterFunc(due, func() { a.clock.Advance(HeartbeatInterval) })
 	}
