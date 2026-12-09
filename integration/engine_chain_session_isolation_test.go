@@ -399,7 +399,6 @@ func TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndT
 func TestWithOneDeliveryPlaceAndTwoPlacesOnTheRuntimeAnAnswerAnInterruptAndAWaitingSessionAllGetThroughAndNothingStaysHeld(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withModel()
 	c.setCapacity("runtime-1", 2)

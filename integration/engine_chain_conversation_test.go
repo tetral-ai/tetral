@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 const (
@@ -52,7 +50,6 @@ func newConversationWith(t *testing.T, program string, places int, settings ...s
 	t.Helper()
 	c := newEngineChain(t)
 	c.runtime = program
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withModel()
 	c.removeRuntime("runtime-1")
@@ -80,7 +77,6 @@ func (c *engineChain) address(offset int) string {
 func newConversation(t *testing.T, settings ...string) *conversation {
 	t.Helper()
 	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withModel()
 	c.env = append(c.env, settings...)

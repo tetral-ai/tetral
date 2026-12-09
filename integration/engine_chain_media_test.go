@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/integration/enginetest"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
@@ -190,7 +189,6 @@ func TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterT
 func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDocumentsWords(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withModel()
 	key := c.createWorkspace("first")
@@ -297,7 +295,6 @@ func userContentAsked(t *testing.T, arrival providerArrival) []string {
 func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedWhereItStood(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withFakeProvider()
 	c.addProviderKey("openai", "pfk_openai", openaiPlatformKey)
@@ -340,7 +337,6 @@ func (c *engineChain) storedPDFPages(session string) []int {
 func TestAPDFOfSixtyPagesIsStoredWithItsSixtyPagesAndCountsAgainstTheHundredAModelReadsHoweverItWasWritten(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withFakeProvider()
 	c.addProviderKey("openai", "pfk_openai", openaiPlatformKey)

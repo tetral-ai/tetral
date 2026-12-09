@@ -80,7 +80,7 @@ func newEngineChainOnAnEmptyDatabase(t *testing.T) *engineChain {
 
 func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, initArgs ...string) *engineChain {
 	t.Helper()
-	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs}
+	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs, developer: enginetest.NewDeveloper(t)}
 	c.entry = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase))
 	t.Cleanup(c.stopAll)
 	return c
@@ -376,11 +376,7 @@ func (c *engineChain) callMarked(invalid bool, method, path string, header http.
 	if invalid {
 		request = enginetest.InvalidRequest(request)
 	}
-	transport := http.DefaultTransport
-	if c.developer != nil {
-		transport = c.developer.Transport(transport)
-	}
-	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: transport}).Do(request)
+	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
 	if err != nil {
 		c.t.Fatalf("%s %s: %v", method, path, err)
 	}
