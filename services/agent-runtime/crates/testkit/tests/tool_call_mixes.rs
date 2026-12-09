@@ -176,6 +176,20 @@ impl Gates {
     }
 }
 
+struct Made {
+    desk: bool,
+    absent: bool,
+    left: bool,
+}
+
+fn disabled(tools: &[(&'static str, bool, &'static str)]) -> BTreeSet<&'static str> {
+    tools
+        .iter()
+        .filter(|(_, enabled, _)| !enabled)
+        .map(|(tool, ..)| *tool)
+        .collect()
+}
+
 struct Cells(BTreeMap<String, u64>);
 
 impl Cells {
@@ -219,6 +233,12 @@ struct Mix<'r, 'c> {
     desk: bool,
     first_admitted: BTreeSet<String>,
     never_reviewed: Vec<Value>,
+    enabled_for_the_request: Vec<&'static str>,
+    disabled_since_taken: BTreeSet<&'static str>,
+    made: BTreeMap<String, Made>,
+    on_the_stream: Option<(String, Vec<String>)>,
+    owed: BTreeSet<String>,
+    judged: BTreeSet<String>,
 }
 
 impl<'r, 'c> Mix<'r, 'c> {
@@ -235,6 +255,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         let (port, reviewer) = fake_reviewer();
         let harness = start_reviewed(recorded, registry_settings(), port);
         let turns = ToolTurns::over(recorded, harness, tool_config(1, MODEL, &tools));
+        let disabled_since_taken = disabled(&tools);
         Mix {
             turns,
             reviewer,
@@ -257,6 +278,69 @@ impl<'r, 'c> Mix<'r, 'c> {
             desk: false,
             first_admitted: BTreeSet::new(),
             never_reviewed: Vec::new(),
+            enabled_for_the_request: Vec::new(),
+            disabled_since_taken,
+            made: BTreeMap::new(),
+            on_the_stream: None,
+            owed: BTreeSet::new(),
+            judged: BTreeSet::new(),
+        }
+    }
+
+    fn excuse(&mut self) {
+        self.made.clear();
+        self.owed.clear();
+        self.on_the_stream = None;
+    }
+
+    fn finishes_the_stream(&mut self) {
+        if let Some((request, made)) = self.on_the_stream.take()
+            && self.turns.stored.open_request() == Some(request.as_str())
+        {
+            self.owed.extend(made);
+        }
+    }
+
+    fn owed_calls_hold_their_results(&mut self) {
+        let unknown =
+            format!("Unknown computer_id {DESK}: it is not one of this session's computers.");
+        for call in std::mem::take(&mut self.owed) {
+            let made = self.made.remove(&call);
+            let stored: Vec<&StoredCall> = self
+                .turns
+                .stored
+                .calls()
+                .iter()
+                .filter(|stored| stored.call == call)
+                .collect();
+            let [stored] = stored.as_slice() else {
+                panic!(
+                    "the call {call} of a reply the model finished is declared {} times; {}",
+                    stored.len(),
+                    self.picture()
+                );
+            };
+            let Some(result) = &stored.result else {
+                panic!("the call {call} of a reply the model finished holds no result");
+            };
+            if let Some(made) = made.filter(|made| made.desk && made.absent) {
+                assert!(
+                    stored.permission == "deny"
+                        && stored.deny_message.as_deref() == Some(unknown.as_str())
+                        && stored.machine.is_none()
+                        && result.is_error
+                        && result.output == json!(unknown),
+                    "the call {call} addresses {DESK}, which the session lacked when the call was judged, and is not refused as an unknown computer: {stored:?}"
+                );
+                self.cells.hit(
+                    "addressed to",
+                    if made.left {
+                        "a computer that left before it was judged"
+                    } else {
+                        "a computer the session did not have"
+                    },
+                );
+            }
         }
     }
 
@@ -329,6 +413,9 @@ impl<'r, 'c> Mix<'r, 'c> {
             })
             .flatten()
             .map(|declared| declared.model_tool_call_id);
+        if let Some(call) = &declared {
+            self.judged.insert(call.clone());
+        }
         let declares = declared.is_some();
         let mut admitted_event = None;
         if method == "AppendRuntimeNotification" {
@@ -337,6 +424,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         match method {
             "LoadContext" => {
                 self.thread_event("cold load");
+                self.excuse();
                 self.gates.loaded(&self.turns.stored);
                 self.down = false;
                 self.loaded_again = true;
@@ -415,6 +503,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             self.down = true;
             self.waiting = None;
             self.stream = None;
+            self.excuse();
         }
         let repeatable = declares
             || matches!(
@@ -588,6 +677,14 @@ impl<'r, 'c> Mix<'r, 'c> {
                 open.is_empty(),
                 "the model is asked while {open:?} have no result"
             );
+            self.owed_calls_hold_their_results();
+            self.enabled_for_the_request = self
+                .tools
+                .iter()
+                .filter(|(tool, enabled, _)| *enabled && !self.disabled_since_taken.contains(tool))
+                .map(|(tool, ..)| *tool)
+                .collect();
+            self.disabled_since_taken = disabled(&self.tools);
             self.waiting = Some(model);
         }
         while let Some(review) = self.reviewer.try_next() {
@@ -655,6 +752,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 let _ = self.answered(interrupted).await;
                 self.stream = None;
                 self.waiting = None;
+                self.excuse();
             }
             self.quiet().await;
         }
@@ -768,19 +866,37 @@ impl<'r, 'c> Mix<'r, 'c> {
         let Some(model) = self.waiting.take() else {
             return;
         };
+        let request = model.request().model_request_id;
         let mut stream = model.open();
         if !with_calls || self.dice.chance(22) {
             stream.send(said("evt_text", "noted"));
             stream.send(finished());
             return;
         }
+        let mut made = Vec::new();
         for _ in 0..=self.dice.below(4) {
             let (name, tool, input) = self.tool_use();
             stream.send(tool_use(&name, tool, &input));
+            let desk = input["computer_id"] == DESK && self.enabled_for_the_request.contains(&tool);
+            self.made.insert(
+                name.clone(),
+                Made {
+                    desk,
+                    absent: !self.desk,
+                    left: false,
+                },
+            );
+            made.push(name);
         }
         match self.dice.below(100) {
-            0..=59 => stream.send(finished()),
-            60..=84 => self.stream = Some(stream),
+            0..=59 => {
+                stream.send(finished());
+                self.owed.extend(made);
+            }
+            60..=84 => {
+                self.stream = Some(stream);
+                self.on_the_stream = Some((request, made));
+            }
             85..=93 => stream.send(provider_error("overloaded", true)),
             _ => stream.send(provider_error("invalid_request", false)),
         }
@@ -936,7 +1052,9 @@ impl<'r, 'c> Mix<'r, 'c> {
                     && self.dice.chance(85)
                 {
                     stream.send(finished());
+                    self.finishes_the_stream();
                 }
+                self.on_the_stream = None;
             }
             "machine" => {
                 let call = self.dice.pick(&running).clone();
@@ -1012,6 +1130,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 let config = tool_config(self.generation, MODEL, &tools);
                 let applied = self.turns.apply_config(config);
                 let _ = self.answered(applied).await;
+                self.disabled_since_taken.extend(disabled(&tools));
                 self.tools = tools;
             }
             "computer" => {
@@ -1041,6 +1160,21 @@ impl<'r, 'c> Mix<'r, 'c> {
                     }
                 }
                 self.desk = true;
+                let unjudged: Vec<String> = self
+                    .made
+                    .keys()
+                    .filter(|call| !self.judged.contains(*call))
+                    .cloned()
+                    .collect();
+                if change == "added" {
+                    for call in &unjudged {
+                        if let Some(made) = self.made.get_mut(call) {
+                            made.absent = false;
+                            made.left = false;
+                        }
+                    }
+                }
+                let sent_at = tokio::time::Instant::now();
                 let input = self.name("machine_message:mmsg");
                 let payload = machine_message(change, DESK);
                 let request =
@@ -1056,6 +1190,14 @@ impl<'r, 'c> Mix<'r, 'c> {
                     taken || self.down,
                     "the change of a computer is taken: {answer:?}"
                 );
+                if change == "removed" && taken && tokio::time::Instant::now() == sent_at {
+                    for call in &unjudged {
+                        if let Some(made) = self.made.get_mut(call) {
+                            made.absent = true;
+                            made.left = true;
+                        }
+                    }
+                }
                 self.desk = change != "removed";
             }
             "interrupt" => {
@@ -1067,6 +1209,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 let _ = self.answered(interrupted).await;
                 self.stream = None;
                 self.waiting = None;
+                self.excuse();
             }
             "recovery" => {
                 let recovery = self.turns.recover();
@@ -1097,6 +1240,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         let (port, reviewer) = fake_reviewer();
         let recorded = self.turns.recorded();
         let fresh = start_reviewed(recorded, registry_settings(), port);
+        self.excuse();
         Mix {
             turns: self.turns.restarted_as(fresh),
             reviewer,
@@ -1124,6 +1268,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             }
             if let Some(mut stream) = self.stream.take() {
                 stream.send(finished());
+                self.finishes_the_stream();
                 continue;
             }
             if !self.reviews.is_empty() {
@@ -1234,7 +1379,7 @@ const THREAD_EVENTS: [&str; 8] = [
     "computer removed",
     "computer replaced",
 ];
-const OTHER_CELLS: [(&str, &[&str]); 9] = [
+const OTHER_CELLS: [(&str, &[&str]); 10] = [
     ("awaits its answer", &["allowed", "denied"]),
     (
         "runs on its computer",
@@ -1303,8 +1448,16 @@ const OTHER_CELLS: [(&str, &[&str]); 9] = [
             "LoadContext",
         ],
     ),
+    (
+        "addressed to",
+        &[
+            "a computer the session did not have",
+            "a computer that left before it was judged",
+        ],
+    ),
 ];
-const RARELY_REACHED: [&str; 1] = ["may run / computer replaced"];
+const RARELY_REACHED: [&str; 2] = ["may run / computer replaced", REACHED_BY_THE_SECOND_SEED];
+const REACHED_BY_THE_SECOND_SEED: &str = "addressed to / a computer that left before it was judged";
 
 fn reachable_cells() -> BTreeSet<String> {
     let of_threads = CALL_STATES
@@ -1362,6 +1515,7 @@ fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_
                         }
                     }
                     mix.settles().await;
+                    mix.owed_calls_hold_their_results();
                     mix.rests_clean();
                 });
             },
@@ -1379,7 +1533,10 @@ fn any_mix_of_calls_answers_ends_faults_and_restarts_keeps_every_gate_and_gives_
         }
     }
     let cells = Cells(summed(of_seeds));
-    let reachable = reachable_cells();
+    let mut reachable = reachable_cells();
+    if seeds == DEFAULT_SEEDS {
+        reachable.insert(REACHED_BY_THE_SECOND_SEED.to_owned());
+    }
     let missed: Vec<&String> = reachable
         .iter()
         .filter(|cell| !cells.0.contains_key(*cell))

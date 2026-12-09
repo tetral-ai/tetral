@@ -319,13 +319,19 @@ Invariants a replacement must preserve:
 
 `crates/testkit/tests/tool_call_mixes.rs` runs seeded mixes of calls,
 answers, ends, faults, interrupts, config changes and restarts against these
-invariants on a paused clock. `TETRAL_CHAOS_SEED` sets the seed,
+invariants on a paused clock. It keeps the calls the model makes apart from
+what the Runtime stores: each call of a reply the model finished holds one
+declaration and one result before the model is asked again and when the
+thread rests, unless an interrupt or a cold load came first, and a call to a
+computer the session lacked when the call was judged, by an enabled tool, is
+refused as `Unknown computer_id <id>: it is not one of this session's
+computers.` and reaches no machine. `TETRAL_CHAOS_SEED` sets the seed,
 `TETRAL_TOOL_MIX_GROUPS` the number of mixes and `TETRAL_TOOL_MIX_GROUP`
 replays one; a failure prints all three. Without `TETRAL_CHAOS_SEED` it runs
 its two own seeds, the second of which once found a call whose computer a
 configuration change removed while its review waited, and the cells to reach
-are counted over both. Each run writes the states it
-reached to `target/tmp/tool-call-mix-cells.json`.
+are counted over both, that call's cell among them. Each run writes the
+states it reached to `target/tmp/tool-call-mix-cells.json`.
 
 Three more seeded tests on a paused clock take the same seed and fail when a
 state they must reach was reached by no mix:
