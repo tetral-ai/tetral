@@ -40,7 +40,7 @@ func dependencyContainerLabels(kind, runID string) []string {
 
 func ownerLabels(kind, runID string, pid int, started, evidence string) []string {
 	labels := []string{
-		"--label", "tetral.test.owner=testinfra",
+		"--label", "tetral.test.owner=transporttest",
 		"--label", "tetral.test.kind=" + kind,
 		"--label", "tetral.test.run-id=" + runID,
 		"--label", "tetral.test.owner-pid=" + strconv.Itoa(pid),
@@ -53,7 +53,7 @@ func ownerLabels(kind, runID string, pid int, started, evidence string) []string
 }
 
 func cleanupOrphanedDependencyContainers(ctx context.Context) error {
-	output, err := commandOutput(ctx, "docker", "ps", "-aq", "--filter", "label=tetral.test.owner=testinfra")
+	output, err := commandOutput(ctx, "docker", "ps", "-aq", "--filter", "label=tetral.test.owner=transporttest")
 	if err != nil {
 		return fmt.Errorf("list owned test dependency containers: %w", err)
 	}

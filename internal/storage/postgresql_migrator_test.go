@@ -106,8 +106,8 @@ func TestMigrateSchemaCreatesStableReasoningMessageAssociation(t *testing.T) {
 		  AND c.conname = 'session_messages_model_request_id_shape'`).Scan(&constraintDefinition); err != nil {
 		t.Fatalf("read model request association constraint: %v", err)
 	}
-	if !strings.Contains(constraintDefinition, "model_request_id IS NULL") || !strings.Contains(constraintDefinition, "kind = 'assistant'") {
-		t.Fatalf("model request association constraint = %q; want nullable assistant-only shape", constraintDefinition)
+	if !strings.Contains(constraintDefinition, "model_request_id IS NULL") || !strings.Contains(constraintDefinition, "kind = ANY (ARRAY['assistant'::text, 'compaction'::text])") {
+		t.Fatalf("model request association constraint = %q; want it nullable and held only by an assistant or a compaction message", constraintDefinition)
 	}
 
 	var indexDefinition string
@@ -546,7 +546,7 @@ func TestMigrateSchemaRejectsUnregisteredObjectsAndPredecessorIdentity(t *testin
 		{"enum", `CREATE TYPE unregistered_enum AS ENUM ('first','second')`, storage.SchemaErrorUnexpectedState},
 		{"domain", `CREATE DOMAIN unregistered_domain AS text DEFAULT 'private-domain-default' NOT NULL CHECK (VALUE <> '')`, storage.SchemaErrorUnexpectedState},
 		{"collation", `CREATE COLLATION unregistered_collation (provider=libc, locale='C')`, storage.SchemaErrorUnexpectedState},
-		{"predecessor", `CREATE TABLE tetral_schema_migrations(version bigint PRIMARY KEY,checksum text NOT NULL); INSERT INTO tetral_schema_migrations VALUES(1,'d42f4f8936525f02525b621e943d9ad98a91c6d8a76ca11a309c62dee496ade6')`, storage.SchemaErrorChecksumDrift},
+		{"predecessor", `CREATE TABLE tetral_schema_migrations(version bigint PRIMARY KEY,checksum text NOT NULL); INSERT INTO tetral_schema_migrations VALUES(1,'` + predecessorChecksum + `')`, storage.SchemaErrorChecksumDrift},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			db := storagetest.NewEmptyPostgreSQLAdminDB(t)

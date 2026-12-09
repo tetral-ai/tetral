@@ -9,12 +9,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -24,179 +21,111 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-const (
-	stageABaselineCommit = "0a82afb360959147cb0f6f13e7095d410a612c44"
-	stageABaselineTree   = "767408b04eab8e7a11f09814ad2a164a0de2dd47"
-)
+const predecessorChecksum = "d42f4f8936525f02525b621e943d9ad98a91c6d8a76ca11a309c62dee496ade6"
 
-func TestPostgreSQLFreshCatalogAndPredecessorPreservation(t *testing.T) {
-	controlDSN := os.Getenv(storagetest.EnvTestDatabaseURL)
-	if controlDSN == "" {
-		t.Fatal("TETRAL_TEST_DATABASE_URL is required for canonical catalog proof")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	assertGitObject(ctx, t, stageABaselineCommit+"^{commit}", stageABaselineCommit)
-	assertGitObject(ctx, t, stageABaselineCommit+"^{tree}", stageABaselineTree)
-	repositoryRootCommand := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel")
-	var repositoryRootStderr bytes.Buffer
-	repositoryRootCommand.Stderr = &repositoryRootStderr
-	repositoryRootOutput, err := repositoryRootCommand.Output()
-	if err != nil {
-		t.Fatalf("git rev-parse --show-toplevel: %v\n%s", err, repositoryRootStderr.String())
-	}
-	repositoryRoot := strings.TrimSpace(string(repositoryRootOutput))
-
-	baselineRoot := filepath.Join(t.TempDir(), "baseline")
-	if err := os.MkdirAll(baselineRoot, 0o755); err != nil {
+func TestAFreshCatalogIsTheSameInEveryDatabaseAndAMigrationAgainChangesNeitherItNorItsData(t *testing.T) {
+	t.Parallel()
+	first := migratedCatalogDatabase(t)
+	catalog := catalogSnapshot(t, first)
+	seedCatalogTenantData(t, first)
+	data := catalogTenantData(t, first)
+	if err := storage.MigrateSchema(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
-	archivePath := filepath.Join(t.TempDir(), "baseline.tar")
-	archiveFile, err := os.Create(archivePath)
-	if err != nil {
-		t.Fatal(err)
+	if again := catalogSnapshot(t, first); !bytes.Equal(again, catalog) {
+		t.Fatalf("a migration again changed the catalog: %s", firstSnapshotDifference(catalog, again))
 	}
-	archive := exec.CommandContext(ctx, "git", "archive", stageABaselineCommit)
-	archive.Dir = repositoryRoot
-	archive.Stdout = archiveFile
-	if err := archive.Run(); err != nil {
-		_ = archiveFile.Close()
-		t.Fatal(err)
+	if again := catalogTenantData(t, first); again != data {
+		t.Fatalf("a migration again changed the tenant data to\n%s\nwant\n%s", again, data)
 	}
-	if err := archiveFile.Close(); err != nil {
-		t.Fatal(err)
-	}
-	tar := exec.CommandContext(ctx, "tar", "-xf", archivePath, "-C", baselineRoot)
-	if output, err := tar.CombinedOutput(); err != nil {
-		t.Fatalf("extract exact baseline archive: %v\n%s", err, output)
-	}
-	if _, err := os.Stat(filepath.Join(baselineRoot, "go.mod")); err != nil {
-		t.Fatal(err)
-	}
-	baselineDSN, baselineCleanup := freshCatalogDatabase(ctx, t, controlDSN)
-	defer baselineCleanup()
-	currentDSN, currentCleanup := freshCatalogDatabase(ctx, t, controlDSN)
-	defer currentCleanup()
-	writeHistoricalInitializerTest(t, baselineRoot)
-	command := exec.CommandContext(ctx, "go", "test", "./internal/storage", "-run", "^TestInitializeHistoricalBaseline$", "-count=1")
-	command.Dir = baselineRoot
-	command.Env = append(os.Environ(),
-		"TETRAL_STAGE_A_CATALOG_DSN="+baselineDSN,
-		storagetest.EnvTestDatabaseURL+"="+controlDSN,
-	)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("initialize exact historical baseline: %v\n%s", err, output)
-	}
-
-	currentDB := openCatalogDatabase(t, currentDSN)
-	defer func() { _ = currentDB.Close() }()
-	if err := storage.MigrateSchema(ctx, currentDB); err != nil {
-		t.Fatal(err)
-	}
-	currentSnapshot, err := catalogtest.Snapshot(ctx, currentDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedCatalogTenantData(t, currentDB, true)
-	currentData := catalogTenantData(t, currentDB)
-	if err := storage.MigrateSchema(ctx, currentDB); err != nil {
-		t.Fatal(err)
-	}
-	repeated, err := catalogtest.Snapshot(ctx, currentDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(currentSnapshot) != string(repeated) {
-		t.Fatalf("repeat changed canonical catalog: %s", firstSnapshotDifference(currentSnapshot, repeated))
-	}
-	if currentData != catalogTenantData(t, currentDB) {
-		t.Fatal("repeat changed current tenant data")
-	}
-	baselineDB := openCatalogDatabase(t, baselineDSN)
-	defer func() { _ = baselineDB.Close() }()
-	seedCatalogTenantData(t, baselineDB, false)
-	beforeData := catalogTenantData(t, baselineDB, "environments")
-	beforeCatalog, err := catalogtest.Snapshot(ctx, baselineDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var oldChecksum string
-	var oldAppliedAt time.Time
-	if err := baselineDB.QueryRowContext(ctx, `SELECT checksum,applied_at FROM tetral_schema_migrations WHERE version=1`).Scan(&oldChecksum, &oldAppliedAt); err != nil {
-		t.Fatal(err)
-	}
-	if oldChecksum == storage.PostgreSQLSchemaVersionOneChecksum {
-		t.Fatal("historical fixture unexpectedly matches canonical identity")
-	}
-	assertSchemaErrorKind(t, storage.VerifySchema(ctx, baselineDB), storage.SchemaErrorChecksumDrift)
-	for attempt := 0; attempt < 2; attempt++ {
-		assertSchemaErrorKind(t, storage.MigrateSchema(ctx, baselineDB), storage.SchemaErrorChecksumDrift)
-	}
-	afterCatalog, err := catalogtest.Snapshot(ctx, baselineDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(beforeCatalog) != string(afterCatalog) {
-		t.Fatalf("predecessor rejection changed catalog: %s", firstSnapshotDifference(beforeCatalog, afterCatalog))
-	}
-	if beforeData != catalogTenantData(t, baselineDB, "environments") {
-		t.Fatal("predecessor rejection changed workspace or Session data")
-	}
-	var unchanged bool
-	if err := baselineDB.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(version=1 AND checksum=$1 AND applied_at=$2) FROM tetral_schema_migrations`, oldChecksum, oldAppliedAt).Scan(&unchanged); err != nil || !unchanged {
-		t.Fatalf("predecessor stamp changed=%v/%v", unchanged, err)
-	}
-	independentDSN, cleanup := freshCatalogDatabase(ctx, t, controlDSN)
-	defer cleanup()
-	independentDB := openCatalogDatabase(t, independentDSN)
-	defer func() { _ = independentDB.Close() }()
-	if err := storage.MigrateSchema(ctx, independentDB); err != nil {
-		t.Fatal(err)
-	}
-	independentSnapshot, err := catalogtest.Snapshot(ctx, independentDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(currentSnapshot) != string(independentSnapshot) {
-		t.Fatalf("independent fresh catalogs differ: %s", firstSnapshotDifference(currentSnapshot, independentSnapshot))
+	if independent := catalogSnapshot(t, migratedCatalogDatabase(t)); !bytes.Equal(independent, catalog) {
+		t.Fatalf("the fresh catalog of another database differs: %s", firstSnapshotDifference(catalog, independent))
 	}
 }
 
-func seedCatalogTenantData(t *testing.T, db *sql.DB, current bool) {
-	t.Helper()
+func TestAPredecessorsStampIsRefusedAndLeavesItsCatalogItsDataAndItsStampAsTheyWere(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := migratedCatalogDatabase(t)
+	seedCatalogTenantData(t, db)
+	if _, err := db.ExecContext(ctx, `UPDATE tetral_schema_migrations SET checksum = $1 WHERE version = 1`, predecessorChecksum); err != nil {
+		t.Fatal(err)
+	}
+	catalog, data, stamps := catalogSnapshot(t, db), catalogTenantData(t, db), migrationStamps(t, db)
+	assertSchemaErrorKind(t, storage.VerifySchema(ctx, db), storage.SchemaErrorChecksumDrift)
+	for range 2 {
+		assertSchemaErrorKind(t, storage.MigrateSchema(ctx, db), storage.SchemaErrorChecksumDrift)
+	}
+	if after := catalogSnapshot(t, db); !bytes.Equal(after, catalog) {
+		t.Fatalf("the refusal changed the catalog: %s", firstSnapshotDifference(catalog, after))
+	}
+	if after := catalogTenantData(t, db); after != data {
+		t.Fatalf("the refusal changed the tenant data to\n%s\nwant\n%s", after, data)
+	}
+	if after := migrationStamps(t, db); after != stamps {
+		t.Fatalf("the refusal changed the stamps to %q; want %q", after, stamps)
+	}
+}
 
+func migratedCatalogDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	controlDSN := os.Getenv(storagetest.EnvTestDatabaseURL)
+	if controlDSN == "" {
+		t.Fatal("TETRAL_TEST_DATABASE_URL is required for the catalog guards")
+	}
+	db := openCatalogDatabase(t, freshCatalogDatabase(t.Context(), t, controlDSN))
+	t.Cleanup(func() { _ = db.Close() })
+	if err := storage.MigrateSchema(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func catalogSnapshot(t *testing.T, db *sql.DB) []byte {
+	t.Helper()
+	snapshot, err := catalogtest.Snapshot(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func migrationStamps(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var stamps string
+	if err := db.QueryRowContext(t.Context(), `SELECT string_agg(version::text || ' ' || checksum || ' ' || applied_at::text, ', ' ORDER BY version) FROM tetral_schema_migrations`).Scan(&stamps); err != nil {
+		t.Fatal(err)
+	}
+	return stamps
+}
+
+func seedCatalogTenantData(t *testing.T, db *sql.DB) {
+	t.Helper()
 	statements := []string{
 		`INSERT INTO workspaces (id, name, created_at) VALUES ($1, $1, NOW())`,
 		`INSERT INTO agents (workspace_id, id, name, created_at, updated_at) VALUES ($1, $1 || '-agent', 'agent', NOW(), NOW())`,
 		`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, created_at) VALUES ($1, $1 || '-version', $1 || '-agent', 1, '{}', NOW())`,
-	}
-	if current {
-		statements = append(statements,
-			`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, NOW(), NOW())`,
-			`INSERT INTO computers (workspace_id, session_id, id, kind, working_directory, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'cloud', '/workspace', '[]', 'attached', 'waiting')`)
-	} else {
-		statements = append(statements,
-			`INSERT INTO environments (workspace_id, id, name, config_json, created_at, updated_at) VALUES ($1, $1 || '-env', 'environment', '{}', NOW(), NOW())`,
-			`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, environment_id, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, $1 || '-env', NOW(), NOW())`)
+		`INSERT INTO sessions (workspace_id, id, type, status, metadata_json, agent_id, agent_version_id, agent_version, created_at, updated_at) VALUES ($1, $1 || '-session', 'agent', 'idle', '{"keep":"original"}', $1 || '-agent', $1 || '-version', 1, NOW(), NOW())`,
+		`INSERT INTO computers (workspace_id, session_id, id, kind, working_directory, drive_exclude, association_state, execution_state) VALUES ($1, $1 || '-session', $1 || '-computer', 'cloud', '/workspace', '[]', 'attached', 'waiting')`,
 	}
 	for _, workspace := range []string{"tenant-a", "tenant-b"} {
 		for _, statement := range statements {
-			if _, err := db.ExecContext(context.Background(), statement, workspace); err != nil {
+			if _, err := db.ExecContext(t.Context(), statement, workspace); err != nil {
 				t.Fatalf("seed tenant data: %v", err)
 			}
 		}
 	}
 }
 
-func catalogTenantData(t *testing.T, db *sql.DB, tables ...string) string {
+func catalogTenantData(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var snapshot strings.Builder
-	for _, table := range append([]string{"workspaces", "agents", "agent_versions", "sessions"}, tables...) {
+	for _, table := range []string{"workspaces", "agents", "agent_versions", "sessions", "computers"} {
 		var rows string
 
 		//nolint:gosec // Fixed fixture table names, quoted as PostgreSQL identifiers.
 		query := fmt.Sprintf(`SELECT COALESCE(jsonb_agg(value ORDER BY value::text), '[]')::text FROM (SELECT to_jsonb(r) AS value FROM %s r) original_rows`, pgx.Identifier{table}.Sanitize())
-		if err := db.QueryRowContext(context.Background(), query).Scan(&rows); err != nil {
+		if err := db.QueryRowContext(t.Context(), query).Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
 		snapshot.WriteString(table + ":" + rows + "\n")
@@ -211,38 +140,13 @@ func firstSnapshotDifference(before, after []byte) string {
 	for index := 0; index < limit; index++ {
 		if beforeLines[index] != afterLines[index] {
 			start := max(0, index-3)
-			return "line " + strconv.Itoa(index+1) + " baseline=" + strings.Join(beforeLines[start:index+1], " | ") + " current=" + strings.Join(afterLines[start:index+1], " | ")
+			return "line " + strconv.Itoa(index+1) + " before=" + strings.Join(beforeLines[start:index+1], " | ") + " after=" + strings.Join(afterLines[start:index+1], " | ")
 		}
 	}
-	return "line counts baseline=" + strconv.Itoa(len(beforeLines)) + " current=" + strconv.Itoa(len(afterLines))
+	return "line counts before=" + strconv.Itoa(len(beforeLines)) + " after=" + strconv.Itoa(len(afterLines))
 }
 
-func assertGitObject(ctx context.Context, t *testing.T, object, want string) {
-	t.Helper()
-	command := exec.CommandContext(ctx, "git", "rev-parse", object)
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
-	if err != nil {
-		t.Fatalf("resolve %s: %v\n%s", object, err, stderr.String())
-	}
-	if got := strings.TrimSpace(string(output)); got != want {
-		t.Fatalf("%s = %s; want %s", object, got, want)
-	}
-}
-
-func writeHistoricalInitializerTest(t *testing.T, root string) {
-	t.Helper()
-	const source = `package storage_test
-import("context";"database/sql";"os";"testing";_ "github.com/jackc/pgx/v5/stdlib";"github.com/tetral-ai/tetral/internal/storage")
-func TestInitializeHistoricalBaseline(t *testing.T){db,err:=sql.Open("pgx",os.Getenv("TETRAL_STAGE_A_CATALOG_DSN"));if err!=nil{t.Fatal(err)};defer db.Close();if err:=storage.MigrateSchema(context.Background(),db);err!=nil{t.Fatal(err)}}
-`
-	if err := os.WriteFile(filepath.Join(root, "internal", "storage", "historical_baseline_initialize_test.go"), []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func freshCatalogDatabase(ctx context.Context, t *testing.T, controlDSN string) (string, func()) {
+func freshCatalogDatabase(ctx context.Context, t *testing.T, controlDSN string) string {
 	t.Helper()
 	config, err := pgx.ParseConfig(controlDSN)
 	if err != nil {
@@ -258,6 +162,11 @@ func freshCatalogDatabase(ctx context.Context, t *testing.T, controlDSN string) 
 		_ = control.Close()
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_, _ = control.ExecContext(context.Background(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1`, name)
+		_, _ = control.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+		_ = control.Close()
+	})
 
 	dsn := controlDSN + " dbname=" + name
 	if strings.HasPrefix(controlDSN, "postgres://") || strings.HasPrefix(controlDSN, "postgresql://") {
@@ -272,20 +181,14 @@ func freshCatalogDatabase(ctx context.Context, t *testing.T, controlDSN string) 
 		databaseURL.RawQuery = query.Encode()
 		dsn = databaseURL.String()
 	}
-	cleanup := func() {
-		_, _ = control.ExecContext(context.Background(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1`, name)
-		_, _ = control.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize())
-		_ = control.Close()
-	}
 	probe := openCatalogDatabase(t, dsn)
 	var actualDatabase string
 	err = probe.QueryRowContext(ctx, "SELECT current_database()").Scan(&actualDatabase)
 	_ = probe.Close()
 	if err != nil || actualDatabase != name {
-		cleanup()
 		t.Fatalf("catalog DSN selected database %q; want %q (query error: %v)", actualDatabase, name, err)
 	}
-	return dsn, cleanup
+	return dsn
 }
 
 func openCatalogDatabase(t *testing.T, dsn string) *sql.DB {

@@ -1,4 +1,0 @@
-{
-  "configured": "{\"generation\":7,\"model\":\"anthropic/claude-opus-5-5\",\"system\":\"Operate as the session specialist.\",\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"},{\"type\":\"mcp_toolset\",\"mcp_server_name\":\"github\",\"default_config\":{\"enabled\":false,\"permission_policy\":{\"type\":\"always_ask\"}},\"configs\":[{\"name\":\"github_search\",\"enabled\":true,\"permission_policy\":{\"type\":\"always_allow\"}}]}],\"mcpServers\":[{\"type\":\"url\",\"name\":\"github\"}],\"agents\":[],\"inlineAgents\":false}",
-  "empty": "{\"generation\":7,\"model\":\"anthropic/claude-opus-5-5\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}"
-}

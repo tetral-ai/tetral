@@ -299,7 +299,7 @@ func removeContainer(ctx context.Context, name string) error {
 }
 
 func cleanupOrphanedDependencyNetworks(ctx context.Context) error {
-	output, err := dockerOutput(ctx, "network", "ls", "-q", "--filter", "label=tetral.test.owner=testinfra")
+	output, err := dockerOutput(ctx, "network", "ls", "-q", "--filter", "label=tetral.test.owner=transporttest")
 	if err != nil {
 		return err
 	}

@@ -253,7 +253,7 @@ func finalArchitectureRel(t *testing.T, root string, path string) string {
 
 func finalArchitectureSkipDir(root, path string, entry os.DirEntry) error {
 	switch entry.Name() {
-	case ".git", ".wrangler", "dist", "node_modules", "vendor":
+	case ".git", "dist", "node_modules", "vendor":
 		return filepath.SkipDir
 	}
 	if rel, err := filepath.Rel(root, path); err == nil && filepath.ToSlash(rel) == "cli" {
@@ -270,7 +270,6 @@ func finalArchitectureIsGRPCOrProtobufImport(importPath string) bool {
 func finalArchitectureAllowsGRPCOrProtobuf(directory, importPath string) bool {
 	for _, owner := range []string{
 		"services",
-		"internal/gen",
 		"internal/deliverystore",
 		"internal/internalgrpc",
 		"internal/runtimeapistore",

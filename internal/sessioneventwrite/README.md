@@ -9,9 +9,10 @@ Writes the Session event feed. It depends on the database client and on
 | --- | --- |
 | `InsertInitialTx` | an event's first revision together with its one feed change |
 | `RecordProcessedRevisionTx` | the later processed revision of an admitted input |
+| `RecordUndeliveredRevisionTx` | the later revision that marks a `user.message` `undelivered` |
 
-Both run in the caller's open transaction, after the caller has taken its
-Session mutation serialization and any Thread or process fence. Neither
+All three run in the caller's open transaction, after the caller has taken its
+Session mutation serialization and any Thread or process fence. None
 authenticates, locks business rows, commits or opens another transaction.
 
 `InsertInitialTx` first refuses a public event type whose payload holds a key
@@ -34,6 +35,13 @@ latest position and inserts that revision's change; the insert position never
 changes. A nonempty `SessionThreadID` also requires the event to belong to that
 Thread. It reports false, and writes nothing but the reserved gap, when the
 event is not in the scope or already processed.
+
+`RecordUndeliveredRevisionTx` does the same for a `user.message` whose
+`delivery_status` is still unset: it sets `delivery_status` to `undelivered`,
+sets `processed_at` only if it was unset, and moves the revision and latest
+position with one change. It reports false, and writes nothing but the reserved
+gap, when the event is not in the scope, is not a `user.message` or already has
+a delivery status.
 
 Feed positions come from the identity sequence of
 `session_event_stream_changes`. They are global and may have gaps: a writer that

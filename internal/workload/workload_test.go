@@ -177,9 +177,10 @@ func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 	}
 
 	workloadSpecific := []string{
-		"tetralapi", "internalgrpc",
+		"internalgrpc",
 	}
 	serviceSpecific := []string{
+		"github.com/tetral-ai/tetral/services/entry/api",
 		"github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
 		"github.com/tetral-ai/tetral/services/entry/eventstream",
 	}

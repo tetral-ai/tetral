@@ -112,7 +112,7 @@ func TestDockerResourcesCollectDeadOwnerNetwork(t *testing.T) {
 		defer stop()
 		_ = runQuiet(cleanup, "docker", "network", "rm", name)
 	})
-	if err := runQuiet(ctx, "docker", "network", "create", "--label", "tetral.test.owner=testinfra", "--label", "tetral.test.owner-pid=999999999", "--label", "tetral.test.owner-start=dead", name); err != nil {
+	if err := runQuiet(ctx, "docker", "network", "create", "--label", "tetral.test.owner=transporttest", "--label", "tetral.test.owner-pid=999999999", "--label", "tetral.test.owner-start=dead", name); err != nil {
 		t.Fatal(err)
 	}
 	if err := cleanupOrphanedDependencyNetworks(ctx); err != nil {
