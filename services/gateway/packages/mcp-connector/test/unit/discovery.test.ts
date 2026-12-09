@@ -12,7 +12,7 @@ import { SQLMcpServerResolver } from "../../src/server-resolver.js";
 import type { McpSDKClientOptions } from "../../src/client.js";
 import { createMcpConnectorGrpcServer } from "../../src/server.js";
 import { McpConnectorServiceShell } from "../../src/service.js";
-import { InMemoryMcpIdempotencyStore } from "../../src/idempotency.js";
+import { InMemoryMcpIdempotencyStore } from "../fixtures/in-memory-idempotency.js";
 import { createJsonLogger } from "../../src/logger.js";
 import { McpConnectorServiceClient, McpErrorKind } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 

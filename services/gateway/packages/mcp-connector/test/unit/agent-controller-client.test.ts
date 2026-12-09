@@ -29,10 +29,10 @@ import type {
   AgentControllerMcpToolResultClient,
 } from "../../src/agent-controller-client.js";
 import {
-  InMemoryMcpIdempotencyStore,
   McpIdempotencyOutcomeUnknownError,
   McpIdempotencyStaleCustodyError,
 } from "../../src/idempotency.js";
+import { InMemoryMcpIdempotencyStore } from "../fixtures/in-memory-idempotency.js";
 import type {
   McpIdempotencyContext,
   PendingStoredRunMcpToolResponse,

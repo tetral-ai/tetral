@@ -1,8 +1,6 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { Metadata } from "@grpc/grpc-js";
 
-export const RoleTokenEnv = "TETRAL_ROLE_TOKEN";
-export const RolePublicKeyEnv = "TETRAL_ROLE_PUBLIC_KEY";
 const RuntimeIdMetadataKey = "tetral-runtime-id";
 const Prefix = "tetral-role";
 const TokenLimit = 512;
