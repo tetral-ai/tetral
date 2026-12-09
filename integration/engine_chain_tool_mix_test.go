@@ -52,9 +52,11 @@ func (m *connectedMachine) views(instruction toolInstruction, image []byte, driv
 }
 
 type followedEvents struct {
-	c  *engineChain
-	mu sync.Mutex
-	of map[string][]map[string]any
+	c      *engineChain
+	closed chan struct{}
+	mu     sync.Mutex
+	of     map[string][]map[string]any
+	order  []map[string]any
 }
 
 func (c *engineChain) follow(key, session string) *followedEvents {
@@ -77,10 +79,9 @@ func (c *engineChain) followStream(key, target string) *followedEvents {
 	if response.StatusCode != http.StatusOK {
 		c.t.Fatalf("open the stream %s: %d", target, response.StatusCode)
 	}
-	followed := &followedEvents{c: c, of: map[string][]map[string]any{}}
-	read := make(chan struct{})
+	followed := &followedEvents{c: c, closed: make(chan struct{}), of: map[string][]map[string]any{}}
 	go func() {
-		defer close(read)
+		defer close(followed.closed)
 		lines := bufio.NewScanner(response.Body)
 		lines.Buffer(make([]byte, 1<<20), 16<<20)
 		var kind string
@@ -102,6 +103,7 @@ func (c *engineChain) followStream(key, target string) *followedEvents {
 			}
 			followed.mu.Lock()
 			followed.of[kind] = append(followed.of[kind], event)
+			followed.order = append(followed.order, event)
 			followed.mu.Unlock()
 			kind = ""
 		}
@@ -109,9 +111,15 @@ func (c *engineChain) followStream(key, target string) *followedEvents {
 	c.t.Cleanup(func() {
 		cancel()
 		_ = response.Body.Close()
-		<-read
+		<-followed.closed
 	})
 	return followed
+}
+
+func (f *followedEvents) inOrder() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]any(nil), f.order...)
 }
 
 func (f *followedEvents) seen(kind string) []map[string]any {
