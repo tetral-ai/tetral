@@ -188,3 +188,44 @@ func TestAMachineRequestClaimedButNeverConnectedReturnsToPendingWithItsCredentia
 	}
 	cloud.wasSentNoOtherTool()
 }
+
+func TestDriveChangesPastTheirThirtyDaysAreDroppedByUpkeepAndAListFromBelowThemIsToldItsCursorExpired(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	header := apiKey(v.key)
+	drive, _ := objectOf(t, "create the drive", c.call(http.MethodPost, "/v1/drives", header, map[string]any{}), http.StatusCreated)["id"].(string)
+	drivePath := "/v1/drives/" + drive
+	for _, path := range []string{"old.txt", "older.txt", "new.txt"} {
+		objectOf(t, "upload "+path, c.callForm(drivePath+"/files", v.key, map[string]string{"path": path}, map[string][]byte{"file": []byte("the words of " + path)}), http.StatusCreated)
+	}
+	seqs := func(after string) []any {
+		t.Helper()
+		records, _ := objectOf(t, "list the drive's changes after seq "+after, c.call(http.MethodGet, drivePath+"/changes?after="+after, header, nil), http.StatusOK)["data"].([]any)
+		var seqs []any
+		for _, record := range records {
+			seqs = append(seqs, record.(map[string]any)["seq"])
+		}
+		return seqs
+	}
+	if got := seqs("0"); !reflect.DeepEqual(got, []any{float64(1), float64(2), float64(3)}) {
+		t.Fatalf("the drive's changes are of the seqs %v; want 1, 2 and 3", got)
+	}
+	if _, err := c.admin.Exec(`UPDATE drive_changes SET created_at = created_at - interval '31 days' WHERE drive_id=$1 AND seq <= 2`, drive); err != nil {
+		t.Fatal(err)
+	}
+	c.kill("agent-controller")
+	c.startController(10, 11)
+	c.eventually("the two changes past their thirty days dropped by the drive pass of the Agent Controller that started", 30*time.Second, func() (bool, string) {
+		left := c.count(`SELECT count(*) FROM drive_changes WHERE drive_id=$1`, drive)
+		return left == 1, fmt.Sprint(left, " change records")
+	})
+	for _, after := range []string{"0", "1"} {
+		if got := refusal(t, c.call(http.MethodGet, drivePath+"/changes?after="+after, header, nil)); got != "410 drive_cursor_expired_error" {
+			t.Fatalf("a list of the changes after seq %s is answered %s; want 410 drive_cursor_expired_error", after, got)
+		}
+	}
+	if got := seqs("2"); !reflect.DeepEqual(got, []any{float64(3)}) {
+		t.Fatalf("the drive's changes after seq 2 are of the seqs %v; want 3, the one kept", got)
+	}
+}
