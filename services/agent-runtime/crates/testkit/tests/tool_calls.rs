@@ -100,7 +100,9 @@ fn an_admission_that_records_no_call_gives_the_call_its_error_result_and_only_a_
         assert_eq!(
             result_of(&turns, "detached"),
             Some((
-                json!("Unknown computer_id comp_sandbox: it is not one of this session's computers."),
+                json!(
+                    "Unknown computer_id comp_sandbox: it is not one of this session's computers."
+                ),
                 true
             ))
         );

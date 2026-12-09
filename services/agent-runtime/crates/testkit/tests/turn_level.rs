@@ -26,8 +26,7 @@ const THREAD: &str = "sthr_t";
 
 const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. An ephemeral sandbox belongs to this session and can be replaced; its local files and running commands are then gone. A persistent machine or container outlives this session. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
 
-const COMPUTERS_TEXT: &str =
-    "Computers of this session:\n- comp_laptop: ephemeral sandbox, working directory /workspace, networking unrestricted; commands run unsandboxed";
+const COMPUTERS_TEXT: &str = "Computers of this session:\n- comp_laptop: ephemeral sandbox, working directory /workspace, networking unrestricted; commands run unsandboxed";
 
 const TOOL_NAMES: [&str; 4] = ["exec_command", "write_stdin", "edit", "view_image"];
 

@@ -93,7 +93,12 @@ fn each_sandbox_policy_is_sent_as_its_row_of_the_shared_file_and_a_task_bound_ca
     assert_eq!(made, listed);
     for unsandboxed in [
         machine("ephemeral", "permissive", "/workspace", Some("blocked")),
-        machine("ephemeral", "permissive", "/workspace", Some("unrestricted")),
+        machine(
+            "ephemeral",
+            "permissive",
+            "/workspace",
+            Some("unrestricted"),
+        ),
         machine("persistent", "permissive", "/srv/app", None),
     ] {
         for escalation in [within, Escalation::Approved] {
