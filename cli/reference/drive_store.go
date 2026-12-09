@@ -26,8 +26,9 @@ type drive struct {
 	// current is each path's current version, a deletion included while the
 	// drive keeps one. setCurrent keeps what follows it in step: folded is
 	// each current file's path by its case-folded form, below counts the
-	// current files under each directory, and usedBytes and usedFiles are
-	// the size and number of the current files.
+	// current files under each directory by the directory's case-folded
+	// form, and usedBytes and usedFiles are the size and number of the
+	// current files.
 	current              map[string]*driveVersion
 	folded               map[string]string
 	below                map[string]int
@@ -153,7 +154,7 @@ func (target *drive) setCurrent(path string, version *driveVersion) {
 	if previous := target.current[path]; previous.isFile() {
 		delete(target.folded, wire.CaseFolded(path))
 		for _, directory := range directories(path) {
-			target.below[directory]--
+			target.below[wire.CaseFolded(directory)]--
 		}
 		target.usedBytes -= previous.size
 		target.usedFiles--
@@ -166,7 +167,7 @@ func (target *drive) setCurrent(path string, version *driveVersion) {
 	if version.isFile() {
 		target.folded[wire.CaseFolded(path)] = path
 		for _, directory := range directories(path) {
-			target.below[directory]++
+			target.below[wire.CaseFolded(directory)]++
 		}
 		target.usedBytes += version.size
 		target.usedFiles++
@@ -193,11 +194,11 @@ func (target *drive) pathRule(path string) string {
 		return "the path differs only in case from another file's"
 	}
 	for _, directory := range directories(path) {
-		if target.current[directory].isFile() {
+		if _, held := target.folded[wire.CaseFolded(directory)]; held {
 			return "the path is below a file"
 		}
 	}
-	if target.below[path] > 0 {
+	if target.below[wire.CaseFolded(path)] > 0 {
 		return "the path is above another file"
 	}
 	return ""

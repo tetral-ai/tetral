@@ -96,7 +96,7 @@ func drivePathRule(path string) error {
 	return want(norm.NFC.IsNormalString(path), "a drive path in NFC")
 }
 
-func caseFolded(path string) string { return cases.Fold().String(path) }
+func caseFolded(path string) string { return norm.NFC.String(cases.Fold().String(path)) }
 
 type Time string
 
