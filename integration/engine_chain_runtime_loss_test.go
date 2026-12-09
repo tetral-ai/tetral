@@ -126,10 +126,12 @@ func (c *engineChain) scopeOf(session string, b sessionBinding) *agentcontroller
 		Binding: &agentcontrollerv1.RuntimeBindingRef{BindingId: b.bindingID, BindingGeneration: b.generation, TargetRuntimeId: b.runtimeID, RuntimeProcessId: b.processID}}
 }
 
+const afterTheLongestPause = time.Minute + 30*time.Second
+
 func (c *engineChain) awaitDelivered(session string, inputs int, runtimeID string) sessionBinding {
 	c.t.Helper()
 	var bound sessionBinding
-	c.eventually(fmt.Sprintf("%d inputs of %s delivered to %s", inputs, session, runtimeID), time.Minute, func() (bool, string) {
+	c.eventually(fmt.Sprintf("%d inputs of %s delivered to %s", inputs, session, runtimeID), afterTheLongestPause, func() (bool, string) {
 		b, ok := c.binding(session)
 		state := c.inputs(session)
 		bound = b

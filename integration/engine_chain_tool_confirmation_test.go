@@ -277,7 +277,7 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 	runsBefore := len(v.inputsOfTheRunsOf(session))
 
 	v.startRuntime()
-	c.eventually("both allowed calls stand at the gate of the run that resumes them", 30*time.Second, func() (bool, string) {
+	c.eventually("both allowed calls stand at the gate of the run that resumes them", afterTheLongestPause, func() (bool, string) {
 		running, queued := c.measured(runtimeMetrics, "runtime_tools_in_progress"), c.measured(runtimeMetrics, "runtime_tools_queued")
 		return running+queued == 2 && len(laptop.tools) > 0, fmt.Sprint(running, " running, ", queued, " queued, ", len(laptop.tools), " instructions")
 	})

@@ -546,7 +546,9 @@ rows.
 
 When a launcher command fails, the failure prints the command's output and the
 last lines of each process's log. When a test fails, it prints the last
-warnings and errors each process recorded.
+warnings and errors each process recorded. When a test ends, a record that a
+process wrote and its table does not declare (`diagnostic.invalid_event`)
+fails it.
 
 ## Add a test
 

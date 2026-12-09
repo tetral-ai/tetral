@@ -492,6 +492,11 @@
           "message_safe": "operation failed",
           "cause": true
         },
+        "runtime_binding_retired": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
         "runtime_binding_unavailable": {
           "class": "runtime_placement",
           "message_safe": "operation failed",

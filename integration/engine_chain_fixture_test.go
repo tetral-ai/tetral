@@ -224,12 +224,32 @@ func (c *engineChain) stopAll() {
 	if c.t.Failed() {
 		c.t.Log(c.recordedFailures())
 	}
-	if _, err := os.Stat(filepath.Join(c.home, "run")); err != nil {
-		return
+	if _, err := os.Stat(filepath.Join(c.home, "run")); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_, _ = c.command(ctx, nil, nil, "stop")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	_, _ = c.command(ctx, nil, nil, "stop")
+	if undeclared := c.recordsOf(`"event":"diagnostic.invalid_event"`); undeclared != "" {
+		c.t.Errorf("the processes wrote records their tables do not declare:%s", undeclared)
+	}
+}
+
+func (c *engineChain) recordsOf(text string) string {
+	const width = 700
+	var found strings.Builder
+	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
+	for _, path := range logs {
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.Contains(line, text) {
+				found.WriteString("\n" + filepath.Base(path) + ": " + line[:min(len(line), width)])
+			}
+		}
+	}
+	return found.String()
 }
 
 func (c *engineChain) recordedFailures() string {
