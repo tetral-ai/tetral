@@ -772,7 +772,8 @@ func (capability *ToolExecutionCapability) checkDeclarations(localMCP bool) erro
 }
 
 type LocalMCPCapability struct {
-	SchemaVersion int64 `json:"schema_version" wire:"const=1"`
+	SchemaVersion int64           `json:"schema_version" wire:"const=1"`
+	Servers       Opt[[]NonEmpty] `json:"servers,omitzero" wire:"unique"`
 }
 
 // ReadyExtension is the tool execution part of a ready's capabilities.

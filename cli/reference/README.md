@@ -45,6 +45,10 @@ go test -race ./...
   escaped again, so a test can send one that sits at a byte limit; the
   server reads its identities and drives to accept the reports that answer it
   and to authorize its binding's drive transfer.
+- An instance's tool-list rows follow the protocol's tool lists: an accepted
+  ready keeps only the rows of the servers its `local_mcp.servers` names,
+  all of them for a `local_mcp` without `servers`, and none without
+  `local_mcp`.
 - Every message the server sends and every answer it gives passes `wire`'s
   decoder for its type before it leaves, as the bytes that leave, a payload
   that a test hands to a control included: the control refuses an invalid one

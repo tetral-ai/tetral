@@ -744,6 +744,7 @@ func (server *Server) ready(w http.ResponseWriter, request *http.Request) {
 			}
 			conn.readyMessageID, conn.readyAccepted = string(ready.MessageID), true
 			conn.mountsDrives = ready.Capabilities.Drives.Mount
+			server.keepToolLists(conn.instance.id, ready.Capabilities.LocalMCP)
 			conn.leaseUntil = server.clock.Now().Add(valid)
 			if conn.stream != nil {
 				conn.stream.nextHeartbeat = server.clock.Now().Add(HeartbeatInterval)
