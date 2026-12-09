@@ -7,6 +7,7 @@ import (
 )
 
 func TestAgentPackageDoesNotImportForbiddenControlPlanePackages(t *testing.T) {
+	t.Parallel()
 	pkg, err := build.Default.Import("github.com/tetral-ai/tetral/internal/agent", "", 0)
 	if err != nil {
 		t.Fatalf("import internal/agent: %v", err)

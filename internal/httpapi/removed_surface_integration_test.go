@@ -10,6 +10,7 @@ import (
 )
 
 func TestRemovedRoutesMembersAndToolsAnswerAsTheirUnknownNeighbours(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	send := func(method, path, body string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()

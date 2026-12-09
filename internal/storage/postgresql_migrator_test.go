@@ -22,6 +22,7 @@ import (
 const migrationTestSecret = "postgres://schema-user:do-not-leak@db.internal/tetral"
 
 func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 
 	if err := storage.MigrateSchema(context.Background(), db); err != nil {
@@ -41,6 +42,7 @@ func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
 }
 
 func TestMigrateSchemaOwnsAttachmentAuthorityInboxIndex(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	if err := storage.MigrateSchema(ctx, db); err != nil {
@@ -70,6 +72,7 @@ func assertAttachmentAuthorityInboxIndex(t testing.TB, db *sql.DB) {
 }
 
 func TestMigrateSchemaCreatesStableReasoningMessageAssociation(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	if err := storage.MigrateSchema(ctx, db); err != nil {
@@ -127,6 +130,7 @@ func TestMigrateSchemaCreatesStableReasoningMessageAssociation(t *testing.T) {
 }
 
 func TestMigrateSchemaRerunKeepsAllStampsUnchanged(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	if err := storage.MigrateSchema(ctx, db); err != nil {
@@ -150,6 +154,7 @@ func TestMigrateSchemaRerunKeepsAllStampsUnchanged(t *testing.T) {
 }
 
 func TestVerifySchemaUsesReadOnlyBoundaryAndNeverRepairs(t *testing.T) {
+	t.Parallel()
 	t.Run("current", func(t *testing.T) {
 		db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 		if err := storage.MigrateSchema(context.Background(), db); err != nil {
@@ -173,6 +178,7 @@ func TestVerifySchemaUsesReadOnlyBoundaryAndNeverRepairs(t *testing.T) {
 }
 
 func TestSchemaHistoryValidationRejectsInvalidStateBeforeMutation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(*testing.T, *sql.DB)
@@ -271,6 +277,7 @@ func TestSchemaHistoryValidationRejectsInvalidStateBeforeMutation(t *testing.T) 
 }
 
 func TestMigrateSchemaLateFailureRollsBackSchemaAndStampAndReleasesLock(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	if _, err := db.Exec(`CREATE SCHEMA schema_fault;
  CREATE FUNCTION schema_fault.reject_initialization() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private-ddl-rejection'; END $$;
@@ -290,6 +297,7 @@ func TestMigrateSchemaLateFailureRollsBackSchemaAndStampAndReleasesLock(t *testi
 }
 
 func TestMigrateSchemaCancellationRollsBackStampAndReleasesLock(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx, cancelAll := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelAll()
@@ -404,6 +412,7 @@ func (c cancelAfterExecConn) ExecContext(ctx context.Context, query string, args
 }
 
 func TestMigrateSchemaConcurrentReplicasSerialize(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()
 	lockConnection, err := db.Conn(ctx)
@@ -536,6 +545,7 @@ func baseTableNames(t *testing.T, db *sql.DB) []string {
 }
 
 func TestMigrateSchemaRejectsUnregisteredObjectsAndPredecessorIdentity(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, setup string
 		kind        storage.SchemaErrorKind

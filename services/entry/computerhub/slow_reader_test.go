@@ -149,6 +149,7 @@ func (f *hubFixture) streamClosedAt(replica *hubReplica, within time.Duration) t
 }
 
 func TestStreamWritesWaitForSlowReadersButNotForStoppedOnes(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	a := f.replicas[hubTestReplica]
 	b := f.addReplica(secondReplica)
@@ -225,6 +226,7 @@ func TestStreamWritesWaitForSlowReadersButNotForStoppedOnes(t *testing.T) {
 }
 
 func TestABacklogReadForMoreThan45SecondsKeepsItsConnection(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	a := f.replicas[hubTestReplica]
 	cli, stream, _ := f.openSlow(320<<10, 0)

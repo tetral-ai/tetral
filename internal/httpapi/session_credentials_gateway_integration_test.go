@@ -30,6 +30,7 @@ type gatewaySelectionResult struct {
 }
 
 func TestTheGatewaySendsEachRequestWithTheCredentialTheAPIBoundForItsProvider(t *testing.T) {
+	t.Parallel()
 	encryptor, err := encryption.NewAES256GCMEncryptor(gatewaySelectionVaultKey)
 	if err != nil {
 		t.Fatal(err)

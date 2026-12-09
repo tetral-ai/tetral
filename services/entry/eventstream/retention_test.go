@@ -19,6 +19,7 @@ import (
 )
 
 func TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}

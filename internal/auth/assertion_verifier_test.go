@@ -137,6 +137,7 @@ func assertInvalidAssertion(t *testing.T, err error) {
 }
 
 func TestAssertionVerifierRegisteredTrustClaimsAndNoUntrustedURLs(t *testing.T) {
+	t.Parallel()
 	issuer := newControlledIssuer(t)
 	verifier := NewAssertionVerifier(context.Background())
 	t.Cleanup(verifier.Close)
@@ -186,6 +187,7 @@ func TestAssertionVerifierRegisteredTrustClaimsAndNoUntrustedURLs(t *testing.T) 
 }
 
 func TestAssertionVerifierDiscoveryDenialsAndDependencyFailures(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		configure   func(*controlledIssuer)
@@ -237,6 +239,7 @@ func TestAssertionVerifierDiscoveryDenialsAndDependencyFailures(t *testing.T) {
 }
 
 func TestAssertionVerifierRotationCooldownRecordedValidityAndRevision(t *testing.T) {
+	t.Parallel()
 	issuer := newControlledIssuer(t)
 	verifier := NewAssertionVerifier(context.Background())
 	defer verifier.Close()
@@ -310,6 +313,7 @@ func TestAssertionVerifierRotationCooldownRecordedValidityAndRevision(t *testing
 }
 
 func TestAssertionVerifierCancellationAndShutdownJoin(t *testing.T) {
+	t.Parallel()
 	for _, shutdown := range []bool{false, true} {
 		t.Run(map[bool]string{false: "caller cancellation", true: "shutdown"}[shutdown], func(t *testing.T) {
 			issuer := newControlledIssuer(t)

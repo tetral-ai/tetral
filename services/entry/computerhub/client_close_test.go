@@ -13,6 +13,7 @@ import (
 )
 
 func TestClosedReportStoresTerminalDiagnosticsOnce(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []bool{false, true} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
 			f := newHubFixture(t, 720*time.Hour)

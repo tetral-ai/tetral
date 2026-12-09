@@ -66,6 +66,7 @@ func newSessionIntegrationEnvOn(t *testing.T, runtimeDB, adminDB *sql.DB) *sessi
 }
 
 func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	var vaultIDs []string
 	for _, name := range []string{"b", "a"} {
@@ -103,6 +104,7 @@ func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 }
 
 func TestSessionIntegrationReadUpdateArchiveDelete(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{
 		"agent":{"type":"agent","id":"agent_http_session","version":2},
@@ -155,6 +157,7 @@ func TestSessionIntegrationReadUpdateArchiveDelete(t *testing.T) {
 }
 
 func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		method  string
@@ -200,6 +203,7 @@ func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope
 }
 
 func TestSessionIntegrationRejectsNullUpdateWithoutChangingUpdatedAt(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{
 		"agent":"agent_http_session",
@@ -231,6 +235,7 @@ func TestSessionIntegrationRejectsNullUpdateWithoutChangingUpdatedAt(t *testing.
 }
 
 func TestSessionIntegrationListDefaultsToNewestFirst(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	env.clock = time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	older := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"older"}`)
@@ -250,6 +255,7 @@ func TestSessionIntegrationListDefaultsToNewestFirst(t *testing.T) {
 }
 
 func TestSessionIntegrationRejectsExplicitAgentVersionZero(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 
 	recorder := env.outside().request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":"agent","id":"agent_http_session","version":0},"vault_ids":[]}`)
@@ -464,6 +470,7 @@ func seedSessionIntegrationReferences(t *testing.T, db *sql.DB, workspaceID work
 }
 
 func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"vault_ids":[]}`)
 	admission := authtest.New()
@@ -502,6 +509,7 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 }
 
 func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}

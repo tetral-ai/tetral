@@ -16,6 +16,7 @@ import (
 // route entry names: all other operations together are refused before the
 // handler runs, and that operation alone passes the gate.
 func TestInstanceRoutesRequireTheirOwnOperations(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, time.Hour)
 	for _, route := range []struct {
 		method, path string
@@ -77,6 +78,7 @@ func (f *hubFixture) gateResponse(method, path string, operations []auth.Operati
 // paths no route group holds: without a signed principal each answers 401,
 // and with a workspace principal 404 not_found_error.
 func TestPathsOutsideTheRouteGroupsVerifyThePrincipalFirst(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, time.Hour)
 	for _, path := range []string{"/v1/client", "/v1/other"} {
 		request, err := http.NewRequestWithContext(f.ctx, http.MethodGet, f.url+path, nil)
@@ -99,6 +101,7 @@ func TestPathsOutsideTheRouteGroupsVerifyThePrincipalFirst(t *testing.T) {
 // does not declare, after the principal is verified; an undeclared path under
 // the same prefix answers 404.
 func TestADeclaredControllerPathAnswers405ForAnotherMethod(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, time.Hour)
 	for _, test := range []struct {
 		method, path string

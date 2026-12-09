@@ -295,6 +295,7 @@ func (v *recordingMCPOAuthValidator) Validate(_ context.Context, input vault.MCP
 }
 
 func TestCreateVaultValid(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	body := `{"display_name":"my vault"}`
@@ -318,6 +319,7 @@ func TestCreateVaultValid(t *testing.T) {
 }
 
 func TestVaultCreateUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	cases := []struct {
@@ -358,6 +360,7 @@ func TestVaultCreateUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 }
 
 func TestGetVaultExisting(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createRec := httptest.NewRecorder()
@@ -381,6 +384,7 @@ func TestGetVaultExisting(t *testing.T) {
 }
 
 func TestDeleteVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createRec := httptest.NewRecorder()
@@ -420,6 +424,7 @@ func TestDeleteVault(t *testing.T) {
 }
 
 func TestUpdateAndArchiveVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createRec := httptest.NewRecorder()
@@ -474,6 +479,7 @@ func TestUpdateAndArchiveVault(t *testing.T) {
 }
 
 func TestVaultAndCredentialUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"strict-update-vault"}`)
@@ -529,6 +535,7 @@ func TestVaultAndCredentialUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 }
 
 func TestCreateCredentialValid(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -562,6 +569,7 @@ func TestCreateCredentialValid(t *testing.T) {
 }
 
 func TestCreateCredentialRejectsWrongVariantFieldsWithoutEcho(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -591,6 +599,7 @@ func TestCreateCredentialRejectsWrongVariantFieldsWithoutEcho(t *testing.T) {
 }
 
 func TestCredentialCreateStrictBodyAndConflict(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -649,6 +658,7 @@ func TestCredentialCreateStrictBodyAndConflict(t *testing.T) {
 }
 
 func TestGetCredentialWriteOnly(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -703,6 +713,7 @@ func TestGetCredentialWriteOnly(t *testing.T) {
 }
 
 func TestListCredentials(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -743,6 +754,7 @@ func TestListCredentials(t *testing.T) {
 }
 
 func TestListVaultsPagesThroughTheRealRoute(t *testing.T) {
+	t.Parallel()
 	router, env := newVaultAuthTestRouter(t)
 	created := make([]string, 0, 3)
 	for i := 0; i < 3; i++ {
@@ -768,6 +780,7 @@ func TestListVaultsPagesThroughTheRealRoute(t *testing.T) {
 }
 
 func TestMalformedVaultRequestsAreRefusedBeforeTheParentVaultIsRead(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	live := createVaultViaHTTP(t, router, "", `{"display_name":"parent"}`)
 	refused := outside(router)
@@ -807,6 +820,7 @@ func TestMalformedVaultRequestsAreRefusedBeforeTheParentVaultIsRead(t *testing.T
 }
 
 func TestListCredentialsPaginationUsesRealAuthenticatedRoute(t *testing.T) {
+	t.Parallel()
 	router, env := newVaultAuthTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"credential-pagination"}`)
 	otherVaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"other-credential-pagination"}`)
@@ -845,6 +859,7 @@ func TestListCredentialsPaginationUsesRealAuthenticatedRoute(t *testing.T) {
 }
 
 func TestVaultAndCredentialHTTPArchivedFilteringAndWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	router, env := newVaultAuthTestRouter(t)
 
 	liveVaultID := createVaultViaHTTP(t, router, env.envKey, `{"display_name":"live-vault"}`)
@@ -890,6 +905,7 @@ func TestVaultAndCredentialHTTPArchivedFilteringAndWorkspaceIsolation(t *testing
 }
 
 func TestDeleteCredential(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -940,6 +956,7 @@ func TestDeleteCredential(t *testing.T) {
 }
 
 func TestUpdateAndArchiveCredential(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -1013,6 +1030,7 @@ func TestUpdateAndArchiveCredential(t *testing.T) {
 }
 
 func TestCredentialUpdateRotatesMutableAuthFieldsWithoutTypeThroughHTTP(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"partial-update-vault"}`)
 
@@ -1056,6 +1074,7 @@ func TestCredentialUpdateRotatesMutableAuthFieldsWithoutTypeThroughHTTP(t *testi
 }
 
 func TestCredentialUpdateRejectsEmptyOAuthPublicFieldsThroughHTTP(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"empty-oauth-public-vault"}`)
 	oauthID := createCredentialViaHTTP(t, router, "", vaultID, `{"display_name":"oauth","auth":{"type":"mcp_oauth","mcp_server_url":"https://oauth-empty-public.example.com/mcp","access_token":"oauth-original","expires_at":"2026-05-04T06:00:00Z","refresh":{"refresh_token":"refresh-original","client_id":"client-original","token_endpoint":"https://oauth-empty-public-auth.example.com/token","scope":"read","token_endpoint_auth":{"type":"client_secret_basic","client_secret":"client-original-secret"}}}}`)
@@ -1082,6 +1101,7 @@ func TestCredentialUpdateRejectsEmptyOAuthPublicFieldsThroughHTTP(t *testing.T) 
 }
 
 func TestCredentialUpdateRejectsImmutableArchivedAndDisplayNameThroughHTTP(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"immutable-vault"}`)
 
@@ -1194,6 +1214,7 @@ func TestCredentialUpdateRejectsImmutableArchivedAndDisplayNameThroughHTTP(t *te
 }
 
 func TestCredentialHTTPMCPActiveCap(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"mcp-cap-vault"}`)
 
@@ -1350,6 +1371,7 @@ func TestCredentialSecretSentinelsDoNotAppearInRouterResponsesOrLogs(t *testing.
 }
 
 func TestCreateCredentialRejectsUnsupportedAuthVariant(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -1384,6 +1406,7 @@ func TestCreateCredentialRejectsUnsupportedAuthVariant(t *testing.T) {
 }
 
 func TestCreateCredentialAcceptsProviderAuthVariants(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"provider-vault"}`)
 
@@ -1466,6 +1489,7 @@ func TestCreateCredentialAcceptsProviderAuthVariants(t *testing.T) {
 }
 
 func TestCreateCredentialAcceptsMCPOAuthWithoutVendor(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	createVaultRec := httptest.NewRecorder()
@@ -1507,6 +1531,7 @@ func TestCreateCredentialAcceptsMCPOAuthWithoutVendor(t *testing.T) {
 }
 
 func TestValidateMCPOAuthCredentialRouteReturnsScrubbedDiagnostic(t *testing.T) {
+	t.Parallel()
 	validator := &recordingMCPOAuthValidator{}
 	router := newVaultTestRouterWithVaultOptions(t, vault.WithMCPOAuthValidator(validator))
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"validation-vault"}`)
@@ -1566,6 +1591,7 @@ func TestValidateMCPOAuthCredentialRouteReturnsScrubbedDiagnostic(t *testing.T) 
 }
 
 func TestValidateMCPOAuthCredentialRouteRejectsNonOAuthCredential(t *testing.T) {
+	t.Parallel()
 	validator := &recordingMCPOAuthValidator{}
 	router := newVaultTestRouterWithVaultOptions(t, vault.WithMCPOAuthValidator(validator))
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"validation-vault"}`)
@@ -1579,6 +1605,7 @@ func TestValidateMCPOAuthCredentialRouteRejectsNonOAuthCredential(t *testing.T) 
 }
 
 func TestVaultArchiveMissingVaultIsNotFound(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	recorder := httptest.NewRecorder()
@@ -1592,6 +1619,7 @@ func TestVaultArchiveMissingVaultIsNotFound(t *testing.T) {
 }
 
 func TestCreateCredentialMissingVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	body := staticBearerCredentialBody("LLM Key", "sk-test")
@@ -1608,6 +1636,7 @@ func TestCreateCredentialMissingVault(t *testing.T) {
 }
 
 func TestListCredentialsMissingVault(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	recorder := httptest.NewRecorder()
@@ -1622,6 +1651,7 @@ func TestListCredentialsMissingVault(t *testing.T) {
 }
 
 func TestCredentialArchiveMissingCredentialIsNotFound(t *testing.T) {
+	t.Parallel()
 	router := newVaultTestRouter(t)
 
 	recorder := httptest.NewRecorder()

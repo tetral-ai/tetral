@@ -49,6 +49,7 @@ func requireCredentialRejection(t *testing.T, err error) {
 }
 
 func TestAuthorityResolverDerivedKeysPreserveCeilingAndDurableLineage(t *testing.T) {
+	t.Parallel()
 	db, resolver, store, proof := authorityFixture(t)
 	ctx := context.Background()
 	issued, err := resolver.Issue(ctx, proof, ExchangeSelectors{})
@@ -126,6 +127,7 @@ func TestAuthorityResolverDerivedKeysPreserveCeilingAndDurableLineage(t *testing
 }
 
 func TestAuthorityResolverRestrictedKeyAndImmutableProvenance(t *testing.T) {
+	t.Parallel()
 	db, resolver, store, proof := authorityFixture(t)
 	ctx := context.Background()
 	issued, err := resolver.Issue(ctx, proof, ExchangeSelectors{})
@@ -179,6 +181,7 @@ func TestAuthorityResolverRestrictedKeyAndImmutableProvenance(t *testing.T) {
 }
 
 func TestAuthorityResolverExactProofRevisionAndIntegerExpiry(t *testing.T) {
+	t.Parallel()
 	db, resolver, _, proof := authorityFixture(t)
 	ctx := context.Background()
 	for _, remaining := range []time.Duration{120 * time.Second, 120*time.Second + 500*time.Millisecond} {

@@ -76,6 +76,7 @@ func TestDriveUploadServerFailuresRemainServerErrors(t *testing.T) {
 }
 
 func TestDriveUploadSourceAndStageFailuresAreDistinct(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	api := newDriveAPIWithStore(t, drive.DefaultUploadBudgetBytesPerMinute, blobtest.NewFakeBlobStore(), dir)
 	id := api.newDrive(`{}`)

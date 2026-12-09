@@ -12,6 +12,7 @@ import (
 // schema rather than trusting a hand-maintained list: any table that has a
 // workspace_id column must have row security enabled AND forced.
 func TestPostgreSQLEveryWorkspaceOwnedTableForcesRowLevelSecurity(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 
 	rows, err := db.QueryContext(context.Background(),

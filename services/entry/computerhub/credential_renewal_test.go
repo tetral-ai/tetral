@@ -86,6 +86,7 @@ func (f *hubFixture) credentialState(instanceID, credentialID string) string {
 // instance's at once. in_use is the live connection's credential alone, and
 // neither credential is revoked by the other's issuance or first use.
 func TestAResponseIssuedCredentialIsInUseOnceItConnects(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	first := f.userInstance(time.Time{})
 	stream := f.open(first)
@@ -116,6 +117,7 @@ func TestAResponseIssuedCredentialIsInUseOnceItConnects(t *testing.T) {
 }
 
 func TestStreamIssuanceRenewsOnlyAnOnlineConnection(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	notices := f.listen(instance.ConnectionNoticeChannel(hubTestReplica))
@@ -143,6 +145,7 @@ func TestStreamIssuanceRenewsOnlyAnOnlineConnection(t *testing.T) {
 }
 
 func TestRenewalOfAnEndedConnectionStaysPendingAndIsNotSentAgain(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	pending := f.renewal(cli, stream, "renew-ended", `{}`)["id"].(string)
@@ -172,6 +175,7 @@ func TestRenewalOfAnEndedConnectionStaysPendingAndIsNotSentAgain(t *testing.T) {
 }
 
 func TestFetchesOfAnyOtherCredentialAnswerNotFound(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	pending := f.renewal(cli, stream, "renew-a", `{}`)["id"].(string)
@@ -236,6 +240,7 @@ func TestFetchesOfAnyOtherCredentialAnswerNotFound(t *testing.T) {
 }
 
 func TestResumeWithTheFetchedCredentialActivatesItAndRevokesTheOld(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	expiresAt := f.dbNow().Add(20 * time.Second).UTC().Format(time.RFC3339Nano)
@@ -274,6 +279,7 @@ func TestResumeWithTheFetchedCredentialActivatesItAndRevokesTheOld(t *testing.T)
 // renewal: the resume activates it meanwhile, and the fetch then answers
 // 401 credential_revoked, its principal revoked by that activation.
 func TestAResumeCommitsWhileAFetchOfItsRenewalIsHeld(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	pending := f.renewal(cli, stream, "renew-held-fetch", `{}`)["id"].(string)
@@ -320,6 +326,7 @@ func TestAResumeCommitsWhileAFetchOfItsRenewalIsHeld(t *testing.T) {
 // pending; an expired renewal and a later one, both pending, lock none
 // either, since neither principal is active.
 func TestFetchesNamingEachOthersCredentialsDoNotWait(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, row := range []struct {
 		name string
@@ -372,6 +379,7 @@ func TestFetchesNamingEachOthersCredentialsDoNotWait(t *testing.T) {
 // activation revokes the old credential unless it has already expired, when a
 // later use of it answers 401 credential_expired and records no reuse.
 func TestNewConnectionWithTheFetchedCredentialActivatesIt(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, tc := range []struct {
 		name    string
@@ -410,6 +418,7 @@ func TestNewConnectionWithTheFetchedCredentialActivatesIt(t *testing.T) {
 }
 
 func TestOnlyUsesOfACredentialAnActivationRevokedAreRecorded(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	select {
 	case <-f.events.listening:
@@ -450,6 +459,7 @@ func TestOnlyUsesOfACredentialAnActivationRevokedAreRecorded(t *testing.T) {
 // credential_revoked and sends its own credential_reused, and the connection
 // stays online on the activated credential.
 func TestEachUseOfACredentialAnActivationRevokedIsRecorded(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	select {
 	case <-f.events.listening:
@@ -623,6 +633,7 @@ func readServerSentEventOrEnd(stream *bufio.Reader) (string, string) {
 }
 
 func TestPendingRenewalIsResentWhenOldCredentialResumes(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	pending := f.renewal(cli, stream, "renew-before-resume", `{}`)["id"].(string)
@@ -653,6 +664,7 @@ func TestPendingRenewalIsResentWhenOldCredentialResumes(t *testing.T) {
 }
 
 func TestPendingRenewalCountsTowardCredentialLimit(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	pending := f.renewal(cli, stream, "renew-limit", `{}`)["id"].(string)

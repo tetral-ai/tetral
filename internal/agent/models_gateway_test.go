@@ -11,6 +11,7 @@ import (
 )
 
 func TestPlatformHostedProvidersAreTheGatewayHostedEntries(t *testing.T) {
+	t.Parallel()
 	command := exec.Command("bun", "-e", `
 import { GatewayModelCatalog } from "./packages/provider-gateway/src/providers/catalog.ts";
 console.log(JSON.stringify([...new Set(GatewayModelCatalog.filter((entry) => entry.platformHosted).map((entry) => entry.providerId))]));`)

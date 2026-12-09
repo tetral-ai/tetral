@@ -89,6 +89,7 @@ func errorBody(t *testing.T, recorder *httptest.ResponseRecorder) (string, strin
 }
 
 func TestSessionComputerAddRules(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	seedComputerInstances(t, env)
 	created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
@@ -212,6 +213,7 @@ func instanceComputerCount(t *testing.T, env *sessionIntegrationEnv, instanceID 
 }
 
 func TestSessionCreationComputers(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	seedComputerInstances(t, env)
 	twice := env.request(http.MethodPost, "/v1/sessions", `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},
@@ -508,6 +510,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 }
 
 func TestComputerPrepareSizeLimit(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	paths := make([]string, 66)
 	for i := range paths {
@@ -563,6 +566,7 @@ func mustMarshal(t *testing.T, value any) []byte {
 }
 
 func TestRemovingEveryComputerLeavesTheSessionWithoutOne(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	seedComputerInstances(t, env)
 	created := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"computers":[{"type":"cloud"},{"type":"user","instance_id":"inst_mac","working_directory":"/w"}]}`)

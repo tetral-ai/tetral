@@ -346,6 +346,7 @@ func requireAPIError(t *testing.T, status int, body []byte, wantStatus int, want
 }
 
 func TestInstanceCreationReplaysWithoutASecondInstance(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	status, first := f.createInstance("create-1", `{"name":"laptop","credential":{}}`)
 	if status != http.StatusCreated || first.Credential["connection_key"] == nil {
@@ -379,6 +380,7 @@ func TestInstanceCreationReplaysWithoutASecondInstance(t *testing.T) {
 }
 
 func TestInstanceCreationBoundsNamesAndIdempotencyKeys(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, tc := range []struct {
 		name   string
@@ -418,6 +420,7 @@ func TestInstanceCreationBoundsNamesAndIdempotencyKeys(t *testing.T) {
 }
 
 func TestIssuanceChecksTheInstanceAndTheKeyBeforeTheBody(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	_, created := f.createInstance("checks-create", `{"name":"laptop","credential":{}}`)
 	large := `{"delivery":"response"}` + strings.Repeat(" ", 1<<20)
@@ -428,6 +431,7 @@ func TestIssuanceChecksTheInstanceAndTheKeyBeforeTheBody(t *testing.T) {
 }
 
 func TestAuditRecordsCarryTheWorkspaceAndTheRequestID(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	token := f.admission.Token(f.principal)
 	request, err := http.NewRequestWithContext(f.ctx, http.MethodPost, f.url+"/v1/instances", strings.NewReader(`{"name":"laptop","credential":{}}`))
@@ -457,6 +461,7 @@ func TestAuditRecordsCarryTheWorkspaceAndTheRequestID(t *testing.T) {
 }
 
 func TestCredentialLimitHoldsUnderConcurrentIssuance(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	_, created := f.createInstance("limit-create", `{"name":"laptop","credential":{}}`)
 	instanceID := created.Instance["id"].(string)
@@ -489,6 +494,7 @@ func TestCredentialLimitHoldsUnderConcurrentIssuance(t *testing.T) {
 }
 
 func TestNoConnectionKeyOutsideItsIssuanceResponse(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	var keys []string
 	_, created := f.createInstance("secret-create", `{"name":"laptop","credential":{}}`)
@@ -549,6 +555,7 @@ func TestNoConnectionKeyOutsideItsIssuanceResponse(t *testing.T) {
 }
 
 func TestInstanceAndCredentialReadsShowStatesWithoutSecrets(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	_, live := f.createInstance("read-live", `{"name":"laptop","credential":{}}`)
 	liveID := live.Instance["id"].(string)
@@ -607,6 +614,7 @@ func sortedKeys(object map[string]any) []string {
 }
 
 func TestRevocationAndDeregistrationRepeatWithoutChange(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	_, created := f.createInstance("revoke-create", `{"name":"laptop","credential":{}}`)
 	instanceID, credentialID := created.Instance["id"].(string), created.Credential["id"].(string)
@@ -668,6 +676,7 @@ func TestRevocationAndDeregistrationRepeatWithoutChange(t *testing.T) {
 }
 
 func TestCredentialExpiryIsBoundedAndResolvedOnce(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, time.Hour)
 	within := time.Now().UTC().Add(59 * time.Minute).Truncate(time.Second)
 	status, created := f.createInstance("expiry-59", `{"name":"laptop","credential":{"expires_at":"`+within.Format(time.RFC3339)+`"}}`)
@@ -698,6 +707,7 @@ func TestCredentialExpiryIsBoundedAndResolvedOnce(t *testing.T) {
 }
 
 func TestInstanceListPagesInCreationOrder(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	var created []string
 	if err := dbconnect.NewClientForTesting(f.admin).WithWorkspaceTx(f.ctx, string(f.ws), "computer_hub.test_instances", func(tx *dbconnect.Tx) error {
@@ -761,6 +771,7 @@ func TestInstanceListPagesInCreationOrder(t *testing.T) {
 }
 
 func TestManagementStoreFaultRecordsItsCause(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	f.failOn("FROM instances")
 	status, data := f.do(http.MethodGet, "/v1/instances", nil, "")
@@ -781,6 +792,7 @@ func TestManagementStoreFaultRecordsItsCause(t *testing.T) {
 }
 
 func TestCredentialIssuanceChecksReplayAndInputBeforeRefusal(t *testing.T) {
+	t.Parallel()
 	t.Run("deregistration refuses new issuance but preserves replay", func(t *testing.T) {
 		f := newHubFixture(t, 720*time.Hour)
 		cli := f.userInstance(time.Time{})

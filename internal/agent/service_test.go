@@ -54,6 +54,7 @@ func serviceStringPointer(value string) *string {
 }
 
 func TestAgentServiceCreatePersistsCurrentAndVersionSnapshot(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -105,6 +106,7 @@ func TestAgentServiceCreatePersistsCurrentAndVersionSnapshot(t *testing.T) {
 }
 
 func TestAgentServiceUpdateNoOpDoesNotAppendVersion(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -131,6 +133,7 @@ func TestAgentServiceUpdateNoOpDoesNotAppendVersion(t *testing.T) {
 }
 
 func TestAgentServiceArchiveIsIdempotentAndRejectsLaterUpdates(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -178,6 +181,7 @@ func TestAgentServiceArchiveIsIdempotentAndRejectsLaterUpdates(t *testing.T) {
 }
 
 func TestAgentServiceGetVersionReturnsFullHistoricalSnapshotWithLifecycle(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -237,6 +241,7 @@ func TestAgentServiceGetVersionReturnsFullHistoricalSnapshotWithLifecycle(t *tes
 }
 
 func TestAgentServiceValidationFailureRollsBackCreate(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 
@@ -255,6 +260,7 @@ func TestAgentServiceValidationFailureRollsBackCreate(t *testing.T) {
 }
 
 func TestAgentServiceValidationFailureRollsBackUpdate(t *testing.T) {
+	t.Parallel()
 	admin, service := newAgentServiceEnv(t)
 	ctx := context.Background()
 

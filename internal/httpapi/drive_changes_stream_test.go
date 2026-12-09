@@ -17,6 +17,7 @@ import (
 )
 
 func TestDriveChangeStreamHeartbeatAndListenerRecovery(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute, httpapi.WithDriveHeartbeatInterval(20*time.Millisecond))
 	id := api.newDrive(`{}`)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -132,6 +133,7 @@ func (w *failedHeartbeatWriter) Write([]byte) (int, error) {
 }
 
 func TestDriveChangeStreamEndsOnHeartbeatWriteFailure(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute, httpapi.WithDriveHeartbeatInterval(time.Millisecond))
 	id := api.newDrive(`{}`)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

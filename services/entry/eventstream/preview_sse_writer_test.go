@@ -52,6 +52,7 @@ func (w *borrowedSSEBodyWriter) Write(data []byte) (int, error) {
 	return w.output.Write(data)
 }
 func TestSSEWriterBorrowsReservedEncodingAcrossHeldBodyWrite(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"text":"` + strings.Repeat("a", 96*1024) + `"}`)
 	fixture := &borrowedSSEBodyWriter{header: make(http.Header), entered: make(chan struct{}), release: make(chan struct{})}
 	metrics := NewPreviewMetrics()
@@ -134,6 +135,7 @@ func (w *partialSSEWriter) Write(data []byte) (int, error) {
 	return w.output.Write(data)
 }
 func TestSSEWriterPartialWritesStopAndCountActualBytes(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"text":"content"}`)
 	header := "event: agent.message\ndata: "
 	failure := errors.New("controlled response failure")

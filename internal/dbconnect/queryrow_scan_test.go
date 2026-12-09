@@ -11,6 +11,7 @@ import (
 )
 
 func TestQueryRowScanClassifiesContextOperationalErrors(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 
@@ -44,6 +45,7 @@ func TestQueryRowScanClassifiesContextOperationalErrors(t *testing.T) {
 }
 
 func TestQueryRowScanPreservesErrNoRows(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 

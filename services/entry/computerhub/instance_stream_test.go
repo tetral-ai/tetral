@@ -16,6 +16,7 @@ import (
 )
 
 func TestInstanceStreamDeliversOnlyItsWorkspaceEvents(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	other := workspace.ID("ws_hub_other")
 	if _, err := storagetest.SeedWorkspace(f.ctx, f.admin, other, "other"); err != nil {
@@ -66,6 +67,7 @@ func TestInstanceStreamDeliversOnlyItsWorkspaceEvents(t *testing.T) {
 }
 
 func TestInstanceStreamsEndWhenTheListenerListensAgain(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	before := f.instanceEvents()
 	f.restartChannelListener(instance.EventChannel)

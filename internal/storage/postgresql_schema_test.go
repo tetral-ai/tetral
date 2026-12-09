@@ -29,6 +29,7 @@ func newIsolatedPostgreSQLSchemaDB(t testing.TB) (*sql.DB, string) {
 }
 
 func TestWorkspaceIDColumnsHaveNoDefault(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	if defaults := readWorkspaceIDColumnDefaults(t, db, schema); len(defaults) != 0 {
 		t.Fatalf("workspace_id columns with defaults = %v; ownership selectors must not silently default", defaults)
@@ -36,6 +37,7 @@ func TestWorkspaceIDColumnsHaveNoDefault(t *testing.T) {
 }
 
 func TestSessionThreadsSubAgentTaskNameShape(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_subagent_task", "sesn_subagent_task")
 	if _, err := admin.ExecContext(context.Background(),
@@ -84,6 +86,7 @@ func TestSessionThreadsSubAgentTaskNameShape(t *testing.T) {
 }
 
 func TestTransientAttachmentThreadMustBelongToSession(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_attachment_fk", "sesn_attachment_a")
 	seedStorageSchemaSession(t, admin, "workspace_attachment_fk", "sesn_attachment_b")
@@ -125,6 +128,7 @@ func TestTransientAttachmentThreadMustBelongToSession(t *testing.T) {
 }
 
 func TestSessionMessagesInputKeyIsDurablyUnique(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_message_source", "sesn_message_source")
 	if _, err := admin.ExecContext(context.Background(),
@@ -191,6 +195,7 @@ func TestSessionMessagesInputKeyIsDurablyUnique(t *testing.T) {
 }
 
 func TestSessionMessagesModelRequestAssociationIsAssistantOnlyAndScopedUnique(t *testing.T) {
+	t.Parallel()
 	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_message_model", "sesn_message_model")
 	if _, err := admin.ExecContext(context.Background(),
@@ -248,6 +253,7 @@ func TestSessionMessagesModelRequestAssociationIsAssistantOnlyAndScopedUnique(t 
 }
 
 func TestSessionRuntimeInboxKindShapeOnlyAllowsRuntimeInputKinds(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	definition := readCheckConstraintDefinition(t, db, schema, "session_runtime_inbox", "session_runtime_inbox_kind_shape")
 	for _, required := range []string{
@@ -276,6 +282,7 @@ func TestSessionRuntimeInboxKindShapeOnlyAllowsRuntimeInputKinds(t *testing.T) {
 }
 
 func TestSessionRuntimeInboxStatusShapeIncludesParkedDelivery(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	definition := readCheckConstraintDefinition(t, db, schema, "session_runtime_inbox", "session_runtime_inbox_status_shape")
 	for _, required := range []string{
@@ -294,6 +301,7 @@ func TestSessionRuntimeInboxStatusShapeIncludesParkedDelivery(t *testing.T) {
 }
 
 func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_inbox_binding", "sesn_inbox_binding")
 	if _, err := admin.Exec(`INSERT INTO session_threads (
@@ -370,6 +378,7 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 }
 
 func TestSessionBackgroundTaskStatusShapeIncludesTerminalFacts(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	definition := readCheckConstraintDefinition(t, db, schema, "session_background_tasks", "session_background_tasks_status_shape")
 	for _, required := range []string{
@@ -391,6 +400,7 @@ func TestSessionBackgroundTaskStatusShapeIncludesTerminalFacts(t *testing.T) {
 }
 
 func TestModelRequestKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	definition := readCheckConstraintDefinition(t, db, schema, "session_model_requests", "session_model_requests_kind_shape")
 	for _, required := range []string{
@@ -413,6 +423,7 @@ func TestModelRequestKindShapeOnlyAllowsRuntimeRequestKinds(t *testing.T) {
 }
 
 func TestSessionsSchemaHasNoApprovalMode(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	if columns := readColumnNames(t, db, schema, "sessions"); slices.Contains(columns, "approval_mode") {
 		t.Fatalf("sessions columns = %v; want no approval_mode", columns)
@@ -420,6 +431,7 @@ func TestSessionsSchemaHasNoApprovalMode(t *testing.T) {
 }
 
 func TestASessionMayBindOneCredentialForEachProvider(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	var unique int
 	if err := db.QueryRowContext(context.Background(),
@@ -434,6 +446,7 @@ func TestASessionMayBindOneCredentialForEachProvider(t *testing.T) {
 }
 
 func TestSessionsSchemaPinsAgentVersionID(t *testing.T) {
+	t.Parallel()
 	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	columns := readColumnNames(t, admin, schema, "sessions")
 	if !slices.Contains(columns, "agent_version_id") {
@@ -473,6 +486,7 @@ func TestSessionsSchemaPinsAgentVersionID(t *testing.T) {
 }
 
 func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "session_events")
 	wantColumns := []string{
@@ -526,6 +540,7 @@ func TestSessionEventsSchemaMatchesDraftLedger(t *testing.T) {
 }
 
 func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "platform_provider_keys")
 	wantColumns := []string{
@@ -624,6 +639,7 @@ func TestPlatformProviderKeysSchemaMatchesGatewayPoolContract(t *testing.T) {
 }
 
 func TestCredentialsSchemaSupportsArchivedAndRevokedLifecycle(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "credentials")
 	for _, column := range []string{"archived_at", "revoked_at"} {
@@ -634,6 +650,7 @@ func TestCredentialsSchemaSupportsArchivedAndRevokedLifecycle(t *testing.T) {
 }
 
 func TestCredentialsSchemaScopesIdentityByVault(t *testing.T) {
+	t.Parallel()
 	_, admin, schema := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	assertPrimaryKeyColumns(t, admin, schema, "credentials", []string{"workspace_id", "vault_id", "id"})
 	assertForeignKeyColumns(t, admin, schema, "session_provider_auth", "credentials", []string{"workspace_id", "vault_id", "credential_id"})
@@ -661,6 +678,7 @@ func TestCredentialsSchemaScopesIdentityByVault(t *testing.T) {
 }
 
 func TestSessionRuntimeToolResultsKeepsSandboxExecutionFieldsKindScoped(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_tool_kind_scope", "sesn_tool_kind_scope")
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_threads (
@@ -683,6 +701,7 @@ func TestSessionRuntimeToolResultsKeepsSandboxExecutionFieldsKindScoped(t *testi
 }
 
 func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_mcp_claim", "sesn_mcp_claim")
 	if _, err := admin.ExecContext(context.Background(),
@@ -747,6 +766,7 @@ func TestSessionRuntimeToolResultsMCPClaimStateShape(t *testing.T) {
 }
 
 func TestSessionEventsWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	runtimeDB, adminDB, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, adminDB, "workspace_events_a", "sesn_events_a")
 	seedStorageSchemaSession(t, adminDB, "workspace_events_b", "sesn_events_b")
@@ -777,6 +797,7 @@ func TestSessionEventsWorkspaceIsolation(t *testing.T) {
 }
 
 func TestSessionEventIdempotencySchemaShapeAndRLS(t *testing.T) {
+	t.Parallel()
 	db, schema := newIsolatedPostgreSQLSchemaDB(t)
 	columns := readColumnNames(t, db, schema, "session_event_idempotency_keys")
 	wantColumns := []string{
@@ -804,6 +825,7 @@ func TestSessionEventIdempotencySchemaShapeAndRLS(t *testing.T) {
 }
 
 func TestSessionEventFeedRetentionShape(t *testing.T) {
+	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, admin, "workspace_feed", "sesn_feed")
 	if _, err := admin.Exec(`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
@@ -844,6 +866,7 @@ func TestSessionEventFeedRetentionShape(t *testing.T) {
 }
 
 func TestSessionEventIdempotencyWorkspaceIsolation(t *testing.T) {
+	t.Parallel()
 	runtimeDB, adminDB, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
 	seedStorageSchemaSession(t, adminDB, "workspace_idem_a", "sesn_idem_a")
 	seedStorageSchemaSession(t, adminDB, "workspace_idem_b", "sesn_idem_b")

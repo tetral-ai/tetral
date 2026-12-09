@@ -3,6 +3,7 @@ package auth
 import "testing"
 
 func TestDecodeStrictJSONRejectsCaseEquivalentSecurityFields(t *testing.T) {
+	t.Parallel()
 	type selectors struct {
 		WorkspaceID string `json:"workspace_id"`
 		Kind        string `json:"kind"`

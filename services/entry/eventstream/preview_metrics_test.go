@@ -15,6 +15,7 @@ import (
 )
 
 func TestPreviewMetricsReportBalancedOwnershipAndBoundedLabels(t *testing.T) {
+	t.Parallel()
 	metrics := NewPreviewMetrics()
 	transport := &fixtureTransport{}
 	hub, err := NewPreviewHub(transport, DefaultStreamConfig(), metrics)
@@ -66,6 +67,7 @@ func TestPreviewMetricsReportBalancedOwnershipAndBoundedLabels(t *testing.T) {
 }
 
 func TestPreviewMetricsMonotonicLatencyBucketsAndRequestOwnership(t *testing.T) {
+	t.Parallel()
 	metrics := NewPreviewMetrics()
 	metrics.formalLatency.observe(3 * time.Millisecond)
 	metrics.formalLatency.observe(250 * time.Millisecond)
@@ -150,6 +152,7 @@ func latencyValues(metrics *PreviewMetrics, family string) (buckets map[string]f
 }
 
 func TestPreviewMetricsCollectorReadsCoherentLatencySnapshotsDuringObservation(t *testing.T) {
+	t.Parallel()
 	const family = "event_stream_formal_delivery_latency_seconds"
 	const observers, scrapes = 8, 2000
 	metrics := NewPreviewMetrics()
@@ -217,6 +220,7 @@ func coherentTenMillisecondHistogram(buckets map[string]float64, count, sum floa
 }
 
 func TestPreviewMetricsLatencyClampsNegativeDurationsAndCountsExactBoundaries(t *testing.T) {
+	t.Parallel()
 	const family = "event_stream_preview_delivery_latency_seconds"
 	metrics := NewPreviewMetrics()
 	for _, elapsed := range []time.Duration{-5 * time.Millisecond, time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Second, 10 * time.Second, 11 * time.Second} {

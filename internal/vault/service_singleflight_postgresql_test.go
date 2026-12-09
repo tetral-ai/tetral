@@ -66,6 +66,7 @@ func (v *rotatingValidationIssuer) Validate(ctx context.Context, input MCPOAuthV
 }
 
 func TestPostgreSQLVaultValidationRefreshIsDurableSingleFlightAcrossServices(t *testing.T) {
+	t.Parallel()
 	runtimeDB, adminDB, encryptor := newSingleFlightVaultEnvironment(t)
 	ctx := context.Background()
 	vaults := NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtimeDB))
@@ -120,6 +121,7 @@ func TestPostgreSQLVaultValidationRefreshIsDurableSingleFlightAcrossServices(t *
 }
 
 func TestPostgreSQLVaultValidationBlockedWaiterCancellationMakesNoIssuerCall(t *testing.T) {
+	t.Parallel()
 	runtimeDB, _, encryptor := newSingleFlightVaultEnvironment(t)
 	ctx := context.Background()
 	vaults := NewPostgreSQLVaultStore(dbconnect.NewClientForTesting(runtimeDB))
@@ -150,6 +152,7 @@ func TestPostgreSQLVaultValidationBlockedWaiterCancellationMakesNoIssuerCall(t *
 }
 
 func TestPostgreSQLVaultValidationRefreshFailureAndInactiveRowsWriteNothing(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		makeInactive func(context.Context, *sql.DB, string) error

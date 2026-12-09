@@ -235,6 +235,7 @@ func awaitKeyUsage(ctx context.Context, t *testing.T, admin *sql.DB, id string) 
 }
 
 func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
+	t.Parallel()
 	t.Run("WorkerPausedBeforeTransactionHoldsNoCredentialLock", func(t *testing.T) {
 		admin, _, store, _ := authorityFixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -478,6 +479,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 }
 
 func TestAPIKeyUsageSamplesByDatabaseObservationAcrossRecorders(t *testing.T) {
+	t.Parallel()
 	admin, _, store, _ := authorityFixture(t)
 	ctx := context.Background()
 	forward, err := seedIndependentKeyForTest(ctx, store.db, workspace.DefaultID, "forward arrival")
@@ -528,6 +530,7 @@ func TestAPIKeyUsageSamplesByDatabaseObservationAcrossRecorders(t *testing.T) {
 }
 
 func TestAPIKeyUsageRecorderBounds(t *testing.T) {
+	t.Parallel()
 	t.Run("CapacityContentionAndClose", func(t *testing.T) {
 		r, _ := testUsageRecorder(nil, nil)
 		at := time.Now()

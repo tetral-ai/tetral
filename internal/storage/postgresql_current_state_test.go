@@ -12,6 +12,7 @@ import (
 )
 
 func TestPostgreSQLVersionOneCurrentStateConvergesOnSecondApplication(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	config, err := pgx.ParseConfig(os.Getenv("TETRAL_TEST_DATABASE_URL"))
 	if err != nil {

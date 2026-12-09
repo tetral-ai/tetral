@@ -215,6 +215,7 @@ func digest(content string) string {
 }
 
 func TestDriveRoutes(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 
 	t.Run("drives", func(t *testing.T) {
@@ -724,6 +725,7 @@ func TestDriveRoutes(t *testing.T) {
 // A file part over the per-file limit, in a body under the route cap, on a
 // full budget of its own.
 func TestDriveUploadOverThePerFileLimit(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	reader, writer := io.Pipe()
 	form := multipart.NewWriter(writer)
@@ -751,6 +753,7 @@ func (zeros) Read(p []byte) (int, error) {
 // refills, and an upload refused for its precondition has spent the budget
 // as one that was stored.
 func TestDriveUploadBudgetRefusal(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.MinUploadCount)
 	now := time.Now()
 	api.budget.WithClock(func() time.Time { return now })
@@ -771,6 +774,7 @@ func TestDriveUploadBudgetRefusal(t *testing.T) {
 // every read, and a file rewritten 12 times keeps 10 old versions while all
 // its change records stay listed.
 func TestDriveRetentionThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 
 	t.Run("a file rewritten 12 times", func(t *testing.T) {

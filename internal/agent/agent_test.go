@@ -13,6 +13,7 @@ func stringPointerForTest(value string) *string {
 }
 
 func TestAgentConfigJSONIncludesTargetKeys(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{
 		Name:        "demo",
 		Model:       "anthropic/claude-opus-5-5",
@@ -41,6 +42,7 @@ func TestAgentConfigJSONIncludesTargetKeys(t *testing.T) {
 }
 
 func TestAgentConfigNullableStringsAndEmptyContainersRenderCanonically(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -60,6 +62,7 @@ func TestAgentConfigNullableStringsAndEmptyContainersRenderCanonically(t *testin
 }
 
 func TestAgentJSONIsFlatWithArchiveAndNoNestedConfig(t *testing.T) {
+	t.Parallel()
 	a := Agent{
 		ID:      "agent_1",
 		Type:    "agent",
@@ -90,6 +93,7 @@ func TestAgentJSONIsFlatWithArchiveAndNoNestedConfig(t *testing.T) {
 }
 
 func TestAgentConfigNormalizeFillsNilContainers(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}
 	if cfg.Tools != nil || cfg.MCPServers != nil || cfg.Metadata != nil {
 		t.Fatalf("test precondition: containers should be nil")
@@ -104,6 +108,7 @@ func TestAgentConfigNormalizeFillsNilContainers(t *testing.T) {
 }
 
 func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
+	t.Parallel()
 	cfg := AgentConfig{
 		Name:        "x",
 		Model:       "anthropic/claude-opus-5-5",
@@ -133,6 +138,7 @@ func TestAgentConfigJSONRoundtripPreservesContent(t *testing.T) {
 }
 
 func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
+	t.Parallel()
 	var cfg AgentConfig
 	err := json.Unmarshal([]byte(`{
 		"name":"x",
@@ -156,6 +162,7 @@ func TestAgentConfigUnmarshalIgnoresStoredModelVariant(t *testing.T) {
 }
 
 func TestAgentConfigNormalizeIsDeepEqualAfterRoundtrip(t *testing.T) {
+	t.Parallel()
 	original := AgentConfig{Name: "x", Model: "anthropic/claude-opus-5-5"}.Normalize()
 	data, err := json.Marshal(original)
 	if err != nil {

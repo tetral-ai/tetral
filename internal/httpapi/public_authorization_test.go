@@ -23,6 +23,7 @@ import (
 )
 
 func TestPublicOperationRouteCoverage(t *testing.T) {
+	t.Parallel()
 	routers := map[string]http.Handler{
 		"api without optional handlers": httpapi.NewRouter(nil),
 		"api configured": httpapi.NewRouter(httpapi.NewSessionHandler(nil),
@@ -71,6 +72,7 @@ func signedPublicCall(t *testing.T, router http.Handler, admission *authtest.Adm
 }
 
 func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T) {
+	t.Parallel()
 	admission := authtest.New()
 	facts := &sessionEventHTTPFacts{}
 	service := &recordingSessionEventHTTPService{}
@@ -124,6 +126,7 @@ func (a *publicOperationAudit) RecordAuthEvent(_ context.Context, event auth.Aud
 }
 
 func TestPublicOperationRejectsUnstorableRequestTarget(t *testing.T) {
+	t.Parallel()
 	full := identityAdmissionFixture(auth.IdentityHuman)
 	restricted := identityAdmissionFixture(auth.IdentityHuman)
 	restricted.Authority.Operations = []auth.Operation{auth.OperationModelsList}
@@ -281,6 +284,7 @@ func (e sessionGateEvents) ListThreadEvents(_ context.Context, ws workspace.ID, 
 }
 
 func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
+	t.Parallel()
 	owner := &sessionGateOwner{}
 	authenticator := admitTestKey(workspace.DefaultID, "ak_session_gate")
 	events := sessionGateEvents{owner: owner}

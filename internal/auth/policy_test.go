@@ -11,6 +11,7 @@ import (
 )
 
 func TestDecodePolicyDocumentRejectsAmbiguousSecurityFields(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{
 		`{"identities":[{"id":"first","ID":"last"}]}`,
 		`{"workspace_grants":[{"workspace_id":"first","WORKSPACE_ID":"last"}]}`,
@@ -35,6 +36,7 @@ func policyFixture() PolicyDocument {
 }
 
 func TestAuthPolicyImportAtomicNoopAndTerminalGrants(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := NewPolicyStore(db)
 	ctx := context.Background()
@@ -136,6 +138,7 @@ func TestAuthPolicyImportAtomicNoopAndTerminalGrants(t *testing.T) {
 }
 
 func TestAuthPolicyLookupCatalogMatchesContract(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	contract, err := database.LoadPostgreSQL()
 	if err != nil {

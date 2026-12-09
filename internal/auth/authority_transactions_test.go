@@ -93,6 +93,7 @@ func startAuthorityOperation(t *testing.T, cancel context.CancelFunc, holder *sq
 }
 
 func TestAuthorityResolverCredentialExpiryAfterLockWait(t *testing.T) {
+	t.Parallel()
 	for _, bearer := range []bool{false, true} {
 		for _, issueChild := range []bool{false, true} {
 			name := "api_key"
@@ -183,6 +184,7 @@ func TestAuthorityResolverCredentialExpiryAfterLockWait(t *testing.T) {
 }
 
 func TestAuthorityResolverPolicyMutationBeforeIssuanceRejectsStaleAuthority(t *testing.T) {
+	t.Parallel()
 	t.Run("VerifierProofBeforeRuleEdit", func(t *testing.T) {
 		admin, resolver, _, proof := authorityFixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -248,6 +250,7 @@ func TestAuthorityResolverPolicyMutationBeforeIssuanceRejectsStaleAuthority(t *t
 }
 
 func TestAuthorityResolverAdmissionAndRevocationLockOrder(t *testing.T) {
+	t.Parallel()
 	t.Run("RevocationBeforeAdmission", func(t *testing.T) {
 		admin, resolver, store, _ := authorityFixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -325,6 +328,7 @@ func TestAuthorityResolverAdmissionAndRevocationLockOrder(t *testing.T) {
 }
 
 func TestAuthorityResolverIssuanceBeforePolicyCommitHoldsRoots(t *testing.T) {
+	t.Parallel()
 	admin, resolver, _, proof := authorityFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -376,6 +380,7 @@ func TestAuthorityResolverIssuanceBeforePolicyCommitHoldsRoots(t *testing.T) {
 }
 
 func TestAuthorityResolverAdmissionSharesCredentialLockAndSamplesAfterCommit(t *testing.T) {
+	t.Parallel()
 	t.Run("ConcurrentAdmissionThenWaitingRevoke", func(t *testing.T) {
 		admin, _, store, _ := authorityFixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

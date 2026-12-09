@@ -10,6 +10,7 @@ import (
 )
 
 func TestDriveMetadataMergeEnforcesStoredKeyLimit(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	metadata := map[string]string{}
 	for i := range 16 {

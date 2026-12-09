@@ -26,6 +26,7 @@ func newTestLogger(t *testing.T, buffer *bytes.Buffer) *slog.Logger {
 }
 
 func TestRequestIDMiddlewareInjectsUniquePrefixedIDs(t *testing.T) {
+	t.Parallel()
 	var ids []string
 	handler := RequestIDMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		ids = append(ids, RequestIDFromContext(r.Context()))
@@ -224,6 +225,7 @@ func TestRequestBoundaryObservesALongRouteInTheStreamHistogramOnly(t *testing.T)
 }
 
 func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
+	t.Parallel()
 	databaseDSNSentinel := "postgres://user:pass@db.internal/tetral" //nolint:gosec // G101: synthetic DSN sentinel for boundary-log redaction proof.
 	for _, test := range []struct {
 		name        string
@@ -291,6 +293,7 @@ func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
 }
 
 func TestAdmissionRecordsFailuresWithoutSecretMaterial(t *testing.T) {
+	t.Parallel()
 	const secret = "tetral_sk_admissionsentinel000000000000000000000000000" //nolint:gosec // G101: synthetic key that must reach no record or answer.
 	for _, test := range []struct {
 		name, header, value, record, code string
@@ -328,6 +331,7 @@ func TestAdmissionRecordsFailuresWithoutSecretMaterial(t *testing.T) {
 }
 
 func TestRecoveryMiddlewareReturnsStandardErrorAndLogsSafePanic(t *testing.T) {
+	t.Parallel()
 	const panicValue = "index out of range [3] with length 2"
 	var buffer bytes.Buffer
 	logger := newTestLogger(t, &buffer)
@@ -373,6 +377,7 @@ func TestRecoveryMiddlewareReturnsStandardErrorAndLogsSafePanic(t *testing.T) {
 }
 
 func TestStatusTrackingWriterForwardsFlushThroughResponseController(t *testing.T) {
+	t.Parallel()
 	var buffer bytes.Buffer
 	logger := newTestLogger(t, &buffer)
 	flushErr := errors.New("flush not reached")

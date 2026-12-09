@@ -14,6 +14,7 @@ import (
 )
 
 func TestDrivePublishesCommonZIPProducers(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	paths, err := filepath.Glob("../drive/skillpackage/testdata/*.zip")
 	if err != nil {
@@ -49,6 +50,7 @@ func TestDrivePublishesCommonZIPProducers(t *testing.T) {
 }
 
 func TestDriveSkillCommitRefusalPreservesPublishedFiles(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	for _, kind := range []string{"path conflict", "quota"} {
 		t.Run(kind, func(t *testing.T) {
@@ -95,6 +97,7 @@ func TestDriveSkillCommitRefusalPreservesPublishedFiles(t *testing.T) {
 // A Skill published into a drive whose Skills path is a file is refused as
 // a conflict that the same request would meet again.
 func TestDriveSkillPublicationIsRefusedWhereTheSkillsPathIsAFile(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	decodeDrive(t, api.upload(id, "skills", "occupied"), http.StatusCreated, nil)
@@ -106,6 +109,7 @@ func TestDriveSkillPublicationIsRefusedWhereTheSkillsPathIsAFile(t *testing.T) {
 }
 
 func TestDriveSkillPublicationDoesNotNormalizePaths(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	response := api.uploadSkill(id, skillZip(t, file("report/SKILL.md", reportSkillMD("description")), file("report/cafe\u0301.txt", "NFD")))

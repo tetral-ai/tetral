@@ -99,6 +99,7 @@ func controlPruneClock(t *testing.T, admin *sql.DB, at time.Time) {
 }
 
 func TestAuthTokenPrunerRetentionAndBatch(t *testing.T) {
+	t.Parallel()
 	t.Run("ControlledDatabaseClockStrictRetention", func(t *testing.T) {
 		admin, w, resolver := prunerFixture(t)
 		controlPruneClock(t, admin, time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC))
@@ -200,6 +201,7 @@ func TestAuthTokenPrunerRetentionAndBatch(t *testing.T) {
 }
 
 func TestAuthTokenPrunerConcurrentReplicas(t *testing.T) {
+	t.Parallel()
 	admin, w, resolver := prunerFixture(t)
 	expiry := dbClock(t, admin).Add(-48 * time.Hour)
 	for _, label := range []string{"at_a", "at_b", "at_c"} {
@@ -330,6 +332,7 @@ func pruneBackendState(ctx context.Context, t *testing.T, admin *sql.DB, pid uin
 }
 
 func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
+	t.Parallel()
 	t.Run("PurgedCredentialCannotCompleteStaleAdmission", func(t *testing.T) {
 		admin, w, _ := prunerFixture(t)
 		now := dbClock(t, admin)
@@ -510,6 +513,7 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 }
 
 func TestTokenPrunerFailureRecoveryAndMetrics(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ticks := make(chan time.Time)

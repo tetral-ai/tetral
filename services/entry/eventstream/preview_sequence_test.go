@@ -76,6 +76,7 @@ func observedPreviewText(t *testing.T, response *httptest.ResponseRecorder) (int
 }
 
 func TestPreviewWriterDeliversOnlyContinuousPrefixes(t *testing.T) {
+	t.Parallel()
 	open := fixtureFrame("request_open", "", 0, "")
 	start := fixtureFrame("event_start", "evt_message", 0, "")
 	first := fixtureFrame("event_delta", "evt_message", 1, "alpha ")
@@ -117,6 +118,7 @@ func TestPreviewWriterDeliversOnlyContinuousPrefixes(t *testing.T) {
 }
 
 func TestPreviewWriterDatabaseEligibilityAndOpeningMark(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"ended", "child", "private", "compaction", "not_primary", "before_mark", "lookup_missing", "lookup_unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			h, writer, response, state, reader := previewSequenceFixture(t)
@@ -190,6 +192,7 @@ func TestPreviewWriterDatabaseEligibilityAndOpeningMark(t *testing.T) {
 }
 
 func TestPreviewWriterFormalClosureCannotReopenOrCloseOtherRequest(t *testing.T) {
+	t.Parallel()
 	h, writer, response, state, _ := previewSequenceFixture(t)
 	h.closeFormalPreview(state, StreamChange{Event: Event{ID: "evt_thinking", ThreadID: "thr_main", Type: "agent.thinking"}, ModelRequestID: "mreq_preview", RequestStartEventID: "evt_start", RequestStartStreamPosition: 10, ThreadRole: "main", RequestKind: "agent_provider_request"})
 	thinking := fixtureFrame("event_start", "evt_thinking", 0, "")
@@ -209,6 +212,7 @@ func TestPreviewWriterFormalClosureCannotReopenOrCloseOtherRequest(t *testing.T)
 }
 
 func TestPreviewWriterEventStateBoundAndEndRelease(t *testing.T) {
+	t.Parallel()
 	h, writer, _, state, _ := previewSequenceFixture(t)
 	applyPreview(t, h, writer, state, fixtureFrame("request_open", "", 0, ""))
 	for i := 0; i < 4097; i++ {
@@ -227,6 +231,7 @@ func TestPreviewWriterEventStateBoundAndEndRelease(t *testing.T) {
 func fmtEventID(i int) string { return "evt_" + strconv.Itoa(i) }
 
 func TestStreamQuerySessionOptInAndThreadRejection(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"/?beta=true", "/?beta=true&event_deltas[]=agent.message&event_deltas[]=agent.thinking&event_deltas[]=agent.message"} {
 		types, err := parseStreamQuery(httptest.NewRequest(http.MethodGet, target, nil), true)
 		if err != nil {

@@ -21,6 +21,7 @@ import (
 )
 
 func TestEventsRefusesEachCredentialFailureAndWritesNoConnection(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	mine, other := f.userInstance(time.Time{}), f.userInstance(time.Time{})
 	revoked := f.secondCredential(mine, time.Time{})
@@ -63,6 +64,7 @@ func TestEventsRefusesEachCredentialFailureAndWritesNoConnection(t *testing.T) {
 }
 
 func TestReadyAndHeartbeatGrantsAreCappedByTheCredential(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	short := f.userInstance(time.Now().Add(10 * time.Second))
 	stream := f.open(short)
@@ -100,6 +102,7 @@ func TestReadyAndHeartbeatGrantsAreCappedByTheCredential(t *testing.T) {
 }
 
 func TestReplayedOrRefusedReadyAndHeartbeatRenewNothing(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	stream := f.open(cli)
@@ -155,6 +158,7 @@ func TestReplayedOrRefusedReadyAndHeartbeatRenewNothing(t *testing.T) {
 }
 
 func TestReportOnAnEndedConnectionIsStale(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	first := f.userInstance(time.Now().Add(2 * time.Second))
 	second := f.secondCredential(first, time.Time{})
@@ -180,6 +184,7 @@ func TestReportOnAnEndedConnectionIsStale(t *testing.T) {
 }
 
 func TestProtocolErrorReportReplaysAndConflicts(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	stream := f.open(cli)
@@ -261,6 +266,7 @@ func TestHeartbeatsRecordNothingAndEventStreamsStartNoSpan(t *testing.T) {
 }
 
 func TestConcurrentCopiesOfAMessageGetTheFirstOnesAnswer(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	type answer struct {
 		response enginetest.Response
@@ -306,6 +312,7 @@ func TestConcurrentCopiesOfAMessageGetTheFirstOnesAnswer(t *testing.T) {
 }
 
 func TestProtocolVersionTwoIsInvalidAndUnknownOptionalFieldsAreAccepted(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	query := cli.EventsQuery("", nil)
@@ -337,6 +344,7 @@ func TestProtocolVersionTwoIsInvalidAndUnknownOptionalFieldsAreAccepted(t *testi
 }
 
 func TestReadyBelowTheMinimumVersionIsRefusedAndShownOffline(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour, withCLIVersions("1.0.0", "1.0.0"))
 	cli := f.userInstance(time.Time{})
 	stream := f.open(cli)
@@ -358,6 +366,7 @@ func TestReadyBelowTheMinimumVersionIsRefusedAndShownOffline(t *testing.T) {
 }
 
 func TestReadyAcceptsACLIVersionOfAnyLength(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	stream := f.open(cli)
@@ -372,6 +381,7 @@ func TestReadyAcceptsACLIVersionOfAnyLength(t *testing.T) {
 }
 
 func TestInstanceReadsFollowTheConnectionStates(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	waiting := f.userInstance(time.Now().Add(2 * time.Second))
 	replacement := f.secondCredential(waiting, time.Time{})
@@ -408,6 +418,7 @@ func TestInstanceReadsFollowTheConnectionStates(t *testing.T) {
 }
 
 func TestReadyBodyLimitIs65536Bytes(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, tc := range []struct {
 		size   int
@@ -439,6 +450,7 @@ func TestReadyBodyLimitIs65536Bytes(t *testing.T) {
 }
 
 func TestHeartbeatsFollowTheAcceptedReadyOnTheStreamClock(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	stream := f.open(cli)
@@ -475,6 +487,7 @@ func TestHeartbeatsFollowTheAcceptedReadyOnTheStreamClock(t *testing.T) {
 }
 
 func TestRevocationAndDeregistrationEndTheLiveConnection(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, tc := range []struct {
 		name  string
@@ -526,6 +539,7 @@ func TestRevocationAndDeregistrationEndTheLiveConnection(t *testing.T) {
 }
 
 func TestRevocationWaitsForAGrantUnderTheConnectionsCredential(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	type answer struct {
 		response enginetest.Response
@@ -665,6 +679,7 @@ func paddedReady(t *testing.T, ready protocol.Ready, size int) []byte {
 }
 
 func TestHeartbeatRejectsMismatchedRequestIDWithoutRenewing(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
 	first := protocol.Heartbeat{ConnectionID: stream.connectionID, MessageID: "heartbeat_control", RequestMessageID: instance.HeartbeatMessageID(stream.connectionID, 1), HeartbeatSeq: 1}
@@ -693,6 +708,7 @@ func TestHeartbeatRejectsMismatchedRequestIDWithoutRenewing(t *testing.T) {
 }
 
 func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	sessionfixture.SeedRuntimeAPISession(t, f.admin, string(f.ws), "sesn_hub_no_message", "sthr_hub_no_message")
@@ -718,6 +734,7 @@ func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
 }
 
 func TestTheGitTicketRouteAnswersAsAnUnknownClientRoute(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.cloudComputer("sesn_no_git_ticket", true)
 	answer := func(path string) string {

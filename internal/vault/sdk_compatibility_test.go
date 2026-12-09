@@ -19,6 +19,7 @@ import (
 )
 
 func TestSDKCompatibilityVaultAndCredentialMetadataNullClearsAll(t *testing.T) {
+	t.Parallel()
 	vaultPatch, err := vault.DecodeUpdateVaultRequest([]byte(`{"metadata":null}`))
 	if err != nil {
 		t.Fatalf("DecodeUpdateVaultRequest metadata:null: %v", err)
@@ -126,6 +127,7 @@ func TestSDKCompatibilityCredentialValidationUsesSDKShapeAndScrubbedHTTPResponse
 }
 
 func TestSDKCompatibilityCredentialValidationTransportFailureIsUnknown(t *testing.T) {
+	t.Parallel()
 	validator := vault.HTTPMCPOAuthValidator{
 		Resolver: sdkValidationResolverFunc(func(context.Context, string) ([]net.IPAddr, error) {
 			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil

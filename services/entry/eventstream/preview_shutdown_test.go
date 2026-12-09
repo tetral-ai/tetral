@@ -15,6 +15,7 @@ import (
 )
 
 func TestPreviewProcessShutdownCancelsAndJoinsLiveSSEReads(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"session", "session_preview", "thread"} {
 		t.Run(mode, func(t *testing.T) {
 			lifetime, cancel := context.WithCancel(t.Context())

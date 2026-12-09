@@ -10,6 +10,7 @@ import (
 )
 
 func TestDecodeCreateVaultRequestStrictShapeAndNormalization(t *testing.T) {
+	t.Parallel()
 	request, err := DecodeCreateVaultRequest([]byte(`{"display_name":"Primary","metadata":{"team":"runtime"}}`))
 	if err != nil {
 		t.Fatalf("DecodeCreateVaultRequest: %v", err)
@@ -31,6 +32,7 @@ func TestDecodeCreateVaultRequestStrictShapeAndNormalization(t *testing.T) {
 }
 
 func TestDecodeCreateVaultRequestRejectsUnknownAndServerFields(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -60,6 +62,7 @@ func TestDecodeCreateVaultRequestRejectsUnknownAndServerFields(t *testing.T) {
 }
 
 func TestDecodeUpdateVaultRequestRejectsUnknownAndServerFields(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -90,6 +93,7 @@ func TestDecodeUpdateVaultRequestRejectsUnknownAndServerFields(t *testing.T) {
 }
 
 func TestDecodeVaultUpdatePatchMergesMetadataAndValidatesDisplayName(t *testing.T) {
+	t.Parallel()
 	patch, err := DecodeUpdateVaultRequest([]byte(`{"display_name":"Updated","metadata":{"keep":"new","delete":null,"empty":""}}`))
 	if err != nil {
 		t.Fatalf("DecodeUpdateVaultRequest: %v", err)
@@ -126,6 +130,7 @@ func TestDecodeVaultUpdatePatchMergesMetadataAndValidatesDisplayName(t *testing.
 }
 
 func TestDecodeVaultRequestsRejectDisplayNameLimits(t *testing.T) {
+	t.Parallel()
 	overlong := strings.Repeat("界", 256)
 	cases := []struct {
 		name string
@@ -152,6 +157,7 @@ func TestDecodeVaultRequestsRejectDisplayNameLimits(t *testing.T) {
 }
 
 func TestCredentialCreateDecodersCoverAuthVariants(t *testing.T) {
+	t.Parallel()
 	oauth, err := DecodeCreateCredentialRequest([]byte(`{"display_name":"Notion","metadata":{"kind":"mcp"},"auth":{"type":"mcp_oauth","mcp_server_url":"https://MCP.Example.COM/mcp","access_token":"at-secret","expires_at":"2026-05-03T00:00:00Z","refresh":{"refresh_token":"rt-secret","client_id":"client","token_endpoint":"https://TOKEN.Example.COM/oauth/token","scope":"read","resource":"https://resource.example.com","token_endpoint_auth":{"type":"client_secret_basic","client_secret":"cs-secret"}}}}`))
 	if err != nil {
 		t.Fatalf("Decode mcp_oauth: %v", err)
@@ -198,6 +204,7 @@ func TestCredentialCreateDecodersCoverAuthVariants(t *testing.T) {
 }
 
 func TestMCPOAuthDecoderAcceptsContractNullableFields(t *testing.T) {
+	t.Parallel()
 	created, err := DecodeCreateCredentialRequest([]byte(`{"auth":{"type":"mcp_oauth","mcp_server_url":"https://mcp.example.com","access_token":"secret","expires_at":null,"refresh":null}}`))
 	if err != nil {
 		t.Fatalf("Decode create nullable mcp_oauth: %v", err)
@@ -217,6 +224,7 @@ func TestMCPOAuthDecoderAcceptsContractNullableFields(t *testing.T) {
 }
 
 func TestCredentialUpdateDecodersCoverAuthVariants(t *testing.T) {
+	t.Parallel()
 	oauthWithoutType, err := DecodeUpdateCredentialRequest([]byte(`{"auth":{"access_token":"at-rotated","refresh":{"refresh_token":"rt-rotated","scope":"write","token_endpoint_auth":{"type":"client_secret_post","client_secret":"cs-rotated"}}}}`))
 	if err != nil {
 		t.Fatalf("Decode mcp_oauth update without type: %v", err)
@@ -302,6 +310,7 @@ func TestCredentialUpdateDecodersCoverAuthVariants(t *testing.T) {
 }
 
 func TestCredentialUpdateDecoderRejectsEmptySecretRotationFields(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -366,6 +375,7 @@ func TestCredentialUpdateDecoderRejectsEmptySecretRotationFields(t *testing.T) {
 }
 
 func TestCredentialUpdateDecoderRejectsEmptyOAuthPublicFields(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -430,6 +440,7 @@ func TestCredentialUpdateDecoderRejectsEmptyOAuthPublicFields(t *testing.T) {
 }
 
 func TestCredentialCreateDecoderRejectsStrictAndSecretBearingInvalidInputsSafely(t *testing.T) {
+	t.Parallel()
 	const secret = "sentinel-secret-value"
 	cases := []struct {
 		name string
@@ -470,6 +481,7 @@ func TestCredentialCreateDecoderRejectsStrictAndSecretBearingInvalidInputsSafely
 }
 
 func TestCredentialAuthDecoderReportsSupportedAuthVariants(t *testing.T) {
+	t.Parallel()
 	createErr := func() error {
 		_, err := DecodeCreateCredentialRequest([]byte(`{"auth":{"type":"password","token":"secret"}}`))
 		return err
@@ -494,6 +506,7 @@ func TestCredentialAuthDecoderReportsSupportedAuthVariants(t *testing.T) {
 }
 
 func TestCredentialUpdateDecoderRejectsStrictAndSecretBearingInvalidInputsSafely(t *testing.T) {
+	t.Parallel()
 	const secret = "sentinel-secret-value"
 	cases := []struct {
 		name string
@@ -536,6 +549,7 @@ func TestCredentialUpdateDecoderRejectsStrictAndSecretBearingInvalidInputsSafely
 }
 
 func TestCredentialUpdatePatchValidatesMutableShape(t *testing.T) {
+	t.Parallel()
 	patch, err := DecodeUpdateCredentialRequest([]byte(`{"display_name":"Updated","metadata":{"keep":"new","delete":null},"auth":{"type":"static_bearer","token":"rotated-secret"}}`))
 	if err != nil {
 		t.Fatalf("DecodeUpdateCredentialRequest: %v", err)
@@ -569,6 +583,7 @@ func TestCredentialUpdatePatchValidatesMutableShape(t *testing.T) {
 }
 
 func TestCredentialDisplayNameAndMetadataLimits(t *testing.T) {
+	t.Parallel()
 	overlongName := strings.Repeat("界", 256)
 	overlongKey := strings.Repeat("k", 65)
 	overlongValue := strings.Repeat("v", 513)
@@ -606,6 +621,7 @@ func TestCredentialDisplayNameAndMetadataLimits(t *testing.T) {
 }
 
 func TestCredentialAndVaultUpdateRejectMetadataLimitsAfterMerge(t *testing.T) {
+	t.Parallel()
 	overlongKey := strings.Repeat("k", 65)
 	overlongValue := strings.Repeat("v", 513)
 
@@ -639,6 +655,7 @@ func TestCredentialAndVaultUpdateRejectMetadataLimitsAfterMerge(t *testing.T) {
 }
 
 func TestVaultPageTokensBindScopeAndFilters(t *testing.T) {
+	t.Parallel()
 	token, err := encodePageToken(pageToken{
 		Version:         pageTokenVersion,
 		Resource:        pageTokenVaults,
@@ -668,6 +685,7 @@ func TestVaultPageTokensBindScopeAndFilters(t *testing.T) {
 }
 
 func TestCredentialPageTokensBindParentVault(t *testing.T) {
+	t.Parallel()
 	token, err := encodePageToken(pageToken{
 		Version:         pageTokenVersion,
 		Resource:        pageTokenVaultAuth,

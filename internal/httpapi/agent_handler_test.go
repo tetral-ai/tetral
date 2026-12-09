@@ -277,6 +277,7 @@ func getAgentForStrictDecodeTest(t *testing.T, router http.Handler, agentID stri
 }
 
 func TestCreateAgentValid(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	body := `{"name":"my agent","model":"anthropic/claude-opus-5-5","system":"You are helpful."}`
@@ -303,6 +304,7 @@ func TestCreateAgentValid(t *testing.T) {
 }
 
 func TestAgentHTTPCompatibilityAtMostOneToolsetAndNullClear(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	duplicate := postAgentRequest(t, outside(router), "/v1/agents", `{"name":"duplicate","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"},{"type":"tetral_agent_toolset"}]}`)
 	assertAgentInvalidRequestError(t, duplicate)
@@ -328,6 +330,7 @@ func TestAgentHTTPCompatibilityAtMostOneToolsetAndNullClear(t *testing.T) {
 }
 
 func TestCreateAgentAcceptsStandardModelSpeedAndHidesInternalVariant(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	recorder := postAgentRequest(t, router, "/v1/agents", `{"name":"standard","model":{"id":"openai/gpt-6.2-astra","speed":"standard"}}`)
@@ -345,6 +348,7 @@ func TestCreateAgentAcceptsStandardModelSpeedAndHidesInternalVariant(t *testing.
 }
 
 func TestCreateAgentRejectsFastModelSpeed(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	recorder := postAgentRequest(t, outside(router), "/v1/agents", `{"name":"fast","model":{"id":"openai/gpt-6.2-astra","speed":"fast"}}`)
@@ -360,6 +364,7 @@ func TestCreateAgentRejectsFastModelSpeed(t *testing.T) {
 }
 
 func TestCreateAgentReturnsNullMultiagentAndNoApprovalMode(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	for _, body := range []string{
@@ -382,6 +387,7 @@ func TestCreateAgentReturnsNullMultiagentAndNoApprovalMode(t *testing.T) {
 }
 
 func TestUpdateAgentMultiagentNullReadsBackNull(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"multiagent-update","model":"anthropic/claude-opus-5-5","system":"v1"}`)
@@ -404,6 +410,7 @@ func TestUpdateAgentMultiagentNullReadsBackNull(t *testing.T) {
 }
 
 func TestCreateAgentRejectsUnsupportedApprovalAndMultiagentTopology(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	for _, test := range []struct {
@@ -425,6 +432,7 @@ func TestCreateAgentRejectsUnsupportedApprovalAndMultiagentTopology(t *testing.T
 }
 
 func TestCreateAgentMissingName(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	body := `{"model":"anthropic/claude-opus-5-5"}`
@@ -441,6 +449,7 @@ func TestCreateAgentMissingName(t *testing.T) {
 }
 
 func TestGetAgentExisting(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5"}`
@@ -465,6 +474,7 @@ func TestGetAgentExisting(t *testing.T) {
 }
 
 func TestGetAgentNonexistent(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	recorder := httptest.NewRecorder()
@@ -478,6 +488,7 @@ func TestGetAgentNonexistent(t *testing.T) {
 }
 
 func TestListAgents(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	for i := 0; i < 2; i++ {
@@ -508,6 +519,7 @@ func TestListAgents(t *testing.T) {
 }
 
 func TestUpdateAgentValid(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`
@@ -540,6 +552,7 @@ func TestUpdateAgentValid(t *testing.T) {
 }
 
 func TestUpdateAgentAcceptsModelObject(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if createRec.Code != http.StatusOK {
@@ -567,6 +580,7 @@ func TestUpdateAgentAcceptsModelObject(t *testing.T) {
 }
 
 func TestUpdateAgentPatchWithMatchingVersionStillUpdates(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	recorder := postAgentRequest(t, router, "/v1/agents",
@@ -593,6 +607,7 @@ func TestUpdateAgentPatchWithMatchingVersionStillUpdates(t *testing.T) {
 }
 
 func TestUpdateAgentStaleVersion(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`
@@ -626,6 +641,7 @@ func TestUpdateAgentStaleVersion(t *testing.T) {
 }
 
 func TestUpdateAgentNoOp(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createBody := `{"name":"test","model":"anthropic/claude-opus-5-5","system":"v1"}`
@@ -658,6 +674,7 @@ func TestUpdateAgentNoOp(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsExplicitClearOnRequiredScalar(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createBody := `{"name":"x","model":"anthropic/claude-opus-5-5"}`
@@ -709,6 +726,7 @@ func TestUpdateAgentRejectsExplicitClearOnRequiredScalar(t *testing.T) {
 }
 
 func TestUpdateAgentOmittedRequiredScalarPreserves(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createBody := `{"name":"keep-me","model":"anthropic/claude-opus-5-5"}`
@@ -743,6 +761,7 @@ func TestUpdateAgentOmittedRequiredScalarPreserves(t *testing.T) {
 }
 
 func TestCreateAgentRejectsUnsupportedHTTPFields(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	cases := []struct {
 		name      string
@@ -772,6 +791,7 @@ func TestCreateAgentRejectsUnsupportedHTTPFields(t *testing.T) {
 }
 
 func TestCreateAgentRejectsUnapprovedModels(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	for _, body := range []string{
 		`{"name":"x","model":"claude-opus-5-5"}`,
@@ -786,6 +806,7 @@ func TestCreateAgentRejectsUnapprovedModels(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsUnsupportedHTTPFieldsWithoutVersionBump(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 	cases := []struct {
@@ -821,6 +842,7 @@ func TestUpdateAgentRejectsUnsupportedHTTPFieldsWithoutVersionBump(t *testing.T)
 }
 
 func TestAgentArchiveAndVersionsRoutesAreRealWhenHandlerInstalled(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"routes","model":"anthropic/claude-opus-5-5","system":"v1"}`)
@@ -915,6 +937,7 @@ func assertAgentResponseShape(t *testing.T, body []byte) {
 }
 
 func TestListAgentsUsesAnthropicEnvelopeAndExcludesArchivedByDefault(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	liveRec := postAgentRequest(t, router, "/v1/agents", `{"name":"list-live","model":"anthropic/claude-opus-5-5"}`)
 	if liveRec.Code != http.StatusOK {
@@ -955,6 +978,7 @@ func TestListAgentsUsesAnthropicEnvelopeAndExcludesArchivedByDefault(t *testing.
 }
 
 func TestListAgentsRejectsMalformedQueryParams(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	for _, path := range []string{
 		"/v1/agents?after_id=agent_old",
@@ -983,6 +1007,7 @@ func TestListAgentsRejectsMalformedQueryParams(t *testing.T) {
 }
 
 func TestListAgentsLimitDefaultsAndClampsAtOneHundred(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	for i := 0; i < 101; i++ {
 		name := "limit-agent-" + string(rune('a'+(i%26))) + "-" + string(rune('a'+(i/26)))
@@ -1018,6 +1043,7 @@ func TestListAgentsLimitDefaultsAndClampsAtOneHundred(t *testing.T) {
 }
 
 func TestListAgentsCreatedAtFiltersAreInclusive(t *testing.T) {
+	t.Parallel()
 	router, db := newAgentTestRouterAndDB(t, bytes.Repeat([]byte{4}, 32))
 	names := []string{"before", "lower", "middle", "upper", "after"}
 	for _, name := range names {
@@ -1046,6 +1072,7 @@ func TestListAgentsCreatedAtFiltersAreInclusive(t *testing.T) {
 }
 
 func TestListAgentsPaginatesWithScopedOpaqueTokens(t *testing.T) {
+	t.Parallel()
 	secret := bytes.Repeat([]byte{7}, 32)
 	router, db := newAgentTestRouterAndDB(t, secret)
 	for _, name := range []string{"page-a", "page-b", "page-c"} {
@@ -1134,6 +1161,7 @@ func TestListAgentsPaginatesWithScopedOpaqueTokens(t *testing.T) {
 }
 
 func TestGetAgentVersionAndVersionListPagination(t *testing.T) {
+	t.Parallel()
 	secret := bytes.Repeat([]byte{9}, 32)
 	router, db := newAgentTestRouterAndDB(t, secret)
 	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"versioned","model":"anthropic/claude-opus-5-5","system":"v1"}`)
@@ -1238,6 +1266,7 @@ func TestGetAgentVersionAndVersionListPagination(t *testing.T) {
 }
 
 func TestAgentVersionListLimitDefaultsAndClampsAtOneHundred(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	createRec := postAgentRequest(t, router, "/v1/agents", `{"name":"many-versions","model":"anthropic/claude-opus-5-5","system":"v1"}`)
 	if createRec.Code != http.StatusOK {
@@ -1285,6 +1314,7 @@ func TestAgentVersionListLimitDefaultsAndClampsAtOneHundred(t *testing.T) {
 }
 
 func TestUpdateAgentPatchClearsOptionalScalarWithNull(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
@@ -1316,6 +1346,7 @@ func TestUpdateAgentPatchClearsOptionalScalarWithNull(t *testing.T) {
 }
 
 func TestUpdateAgentPatchMergesMetadata(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
@@ -1357,6 +1388,7 @@ func TestUpdateAgentPatchMergesMetadata(t *testing.T) {
 }
 
 func TestUpdateAgentPatchMissingVersionRejects(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	createRec := httptest.NewRecorder()
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/agents",
@@ -1391,6 +1423,7 @@ func TestUpdateAgentPatchMissingVersionRejects(t *testing.T) {
 }
 
 func TestUpdateAgentPrevalidatesInvalidPatchBeforeNotFound(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 
 	cases := []struct {
@@ -1420,6 +1453,7 @@ func TestUpdateAgentPrevalidatesInvalidPatchBeforeNotFound(t *testing.T) {
 }
 
 func TestCreateAgentRejectsOversizedBody(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	pad := strings.Repeat("a", (1<<20)+1024)
 	body := `{"name":"big","model":"anthropic/claude-opus-5-5","system":"` + pad + `"}`
@@ -1431,6 +1465,7 @@ func TestCreateAgentRejectsOversizedBody(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsOversizedBody(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 
@@ -1450,6 +1485,7 @@ func TestUpdateAgentRejectsOversizedBody(t *testing.T) {
 }
 
 func TestCreateAgentRejectsSecondJSONValueAndDoesNotCreate(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"strict-create","model":"anthropic/claude-opus-5-5"}` +
 		`{"name":"second","model":"anthropic/claude-opus-5-5"}`
@@ -1461,6 +1497,7 @@ func TestCreateAgentRejectsSecondJSONValueAndDoesNotCreate(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsSecondJSONValueWithoutVersionBump(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 	body := `{"version":1,"system":"v2"}` + `{"version":1,"system":"v3"}`
@@ -1478,6 +1515,7 @@ func TestUpdateAgentRejectsSecondJSONValueWithoutVersionBump(t *testing.T) {
 }
 
 func TestCreateAgentRejectsOversizedTrailingPaddingAndDoesNotCreate(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"strict-padding","model":"anthropic/claude-opus-5-5"}` +
 		strings.Repeat(" ", (1<<20)+1024)
@@ -1489,6 +1527,7 @@ func TestCreateAgentRejectsOversizedTrailingPaddingAndDoesNotCreate(t *testing.T
 }
 
 func TestUpdateAgentRejectsOversizedTrailingPaddingWithoutVersionBump(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 	body := `{"version":1,"system":"v2"}` + strings.Repeat(" ", (1<<20)+1024)
@@ -1506,6 +1545,7 @@ func TestUpdateAgentRejectsOversizedTrailingPaddingWithoutVersionBump(t *testing
 }
 
 func TestCreateAgentRejectsUnknownTopLevelField(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"unk","model":"anthropic/claude-opus-5-5","extra_field":"x"}`
 
@@ -1523,6 +1563,7 @@ func TestCreateAgentRejectsUnknownTopLevelField(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsUnknownTopLevelField(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 	body := `{"version":1,"system":"v2","extra_field":true}`
@@ -1547,6 +1588,7 @@ func TestUpdateAgentRejectsUnknownTopLevelField(t *testing.T) {
 }
 
 func TestCreateAgentRejectsNullArrayContainers(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	cases := []struct {
 		field string
@@ -1573,6 +1615,7 @@ func TestCreateAgentRejectsNullArrayContainers(t *testing.T) {
 }
 
 func TestCreateAgentAcceptsNullOptionalScalarsAsAbsent(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	cases := []string{"description", "system"}
 	for _, field := range cases {
@@ -1592,6 +1635,7 @@ func TestCreateAgentAcceptsNullOptionalScalarsAsAbsent(t *testing.T) {
 }
 
 func TestCreateAgentRejectsOverlongName(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	overlong := strings.Repeat("a", 257)
 	body := `{"name":"` + overlong + `","model":"anthropic/claude-opus-5-5"}`
@@ -1610,6 +1654,7 @@ func TestCreateAgentRejectsOverlongName(t *testing.T) {
 }
 
 func TestCreateAgentRejectsOverlongMetadataKey(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	overlongKey := strings.Repeat("k", 65)
 	body := `{"name":"x","model":"anthropic/claude-opus-5-5","metadata":{"` + overlongKey + `":"v"}}`
@@ -1621,6 +1666,7 @@ func TestCreateAgentRejectsOverlongMetadataKey(t *testing.T) {
 }
 
 func TestCreateAgentRejectsTooManyTools(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	entries := make([]string, 129)
 	for i := range entries {
@@ -1636,6 +1682,7 @@ func TestCreateAgentRejectsTooManyTools(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsOverlongMetadataKeyAfterMaterialize(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 
@@ -1652,6 +1699,7 @@ func TestUpdateAgentRejectsOverlongMetadataKeyAfterMaterialize(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsTooManyToolsAfterMaterialize(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 
@@ -1671,6 +1719,7 @@ func TestUpdateAgentRejectsTooManyToolsAfterMaterialize(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsInvalidPatchEvenWhenOtherwiseNoOp(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 
@@ -1694,6 +1743,7 @@ func TestUpdateAgentRejectsInvalidPatchEvenWhenOtherwiseNoOp(t *testing.T) {
 }
 
 func TestCreateAgentTetralToolsetReturnsCanonicalConfig(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"shorthand","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"}]}`
 
@@ -1709,6 +1759,7 @@ func TestCreateAgentTetralToolsetReturnsCanonicalConfig(t *testing.T) {
 }
 
 func TestCreateAgentRejectsTetralToolsetFamily(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"family","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset","family":"claude"}]}`
 
@@ -1719,6 +1770,7 @@ func TestCreateAgentRejectsTetralToolsetFamily(t *testing.T) {
 }
 
 func TestCreateAgentMCPToolsetEmptyDefaultConfigReturnsCanonicalObject(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"mcp-default","model":"anthropic/claude-opus-5-5",` +
 		`"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],` +
@@ -1735,6 +1787,7 @@ func TestCreateAgentMCPToolsetEmptyDefaultConfigReturnsCanonicalObject(t *testin
 }
 
 func TestCreateAgentMCPToolsetExplicitAlwaysAllowReturnsAlwaysAllow(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"mcp-explicit","model":"anthropic/claude-opus-5-5",` +
 		`"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}],` +
@@ -1751,6 +1804,7 @@ func TestCreateAgentMCPToolsetExplicitAlwaysAllowReturnsAlwaysAllow(t *testing.T
 }
 
 func TestCreateAgentRejectsUnsafeMCPServerURLsWithoutPersisting(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		url      string
@@ -1799,6 +1853,7 @@ func TestCreateAgentRejectsUnsafeMCPServerURLsWithoutPersisting(t *testing.T) {
 }
 
 func TestCreateAgentRejectsNonCatalogMCPServerURLWithoutPersisting(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	rawURL := "https://api.githubcopilot.com/mcp/extra-secret"
 	body := `{"name":"non-catalog-mcp","model":"anthropic/claude-opus-5-5",` +
@@ -1812,6 +1867,7 @@ func TestCreateAgentRejectsNonCatalogMCPServerURLWithoutPersisting(t *testing.T)
 }
 
 func TestUpdateAgentRejectsUnsafeMCPServerURLWithoutPersisting(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 	body := `{"version":1,"system":"mutated",` +
@@ -1841,6 +1897,7 @@ func TestUpdateAgentRejectsUnsafeMCPServerURLWithoutPersisting(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsNonCatalogMCPServerURLWithoutPersisting(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 	rawURL := "https://not-github.example.com/mcp"
@@ -1865,6 +1922,7 @@ func TestUpdateAgentRejectsNonCatalogMCPServerURLWithoutPersisting(t *testing.T)
 }
 
 func TestCreateAgentRejectsNullDefaultConfigAndDoesNotCreate(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"null-default","model":"anthropic/claude-opus-5-5",` +
 		`"tools":[{"type":"tetral_agent_toolset","default_config":null}]}`
@@ -1883,6 +1941,7 @@ func TestCreateAgentRejectsNullDefaultConfigAndDoesNotCreate(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsNullDefaultConfigWithoutVersionBump(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 	body := `{"version":1,` +
@@ -1914,6 +1973,7 @@ func TestUpdateAgentRejectsNullDefaultConfigWithoutVersionBump(t *testing.T) {
 }
 
 func TestGetAndListReturnSameNormalizedConfigAfterCreate(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"read-shape","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"}]}`
 	createRec := postAgentRequest(t, router, "/v1/agents", body)
@@ -1944,6 +2004,7 @@ func TestGetAndListReturnSameNormalizedConfigAfterCreate(t *testing.T) {
 }
 
 func TestUpdateAgentShorthandReplayReturnsSameVersion(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"replay","model":"anthropic/claude-opus-5-5","tools":[{"type":"tetral_agent_toolset"}]}`
 	createRec := postAgentRequest(t, router, "/v1/agents", body)
@@ -1967,6 +2028,7 @@ func TestUpdateAgentShorthandReplayReturnsSameVersion(t *testing.T) {
 }
 
 func TestCreateAgentRejectsCrossArrayMissingReference(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"xref","model":"anthropic/claude-opus-5-5","tools":[{"type":"mcp_toolset","mcp_server_name":"missing","default_config":{"permission_policy":{"type":"always_ask"}}}]}`
 
@@ -1983,6 +2045,7 @@ func TestCreateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 }
 
 func TestUpdateAgentRejectsCrossArrayMissingReference(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	createRec := postAgentRequest(t, router, "/v1/agents",
 		`{"name":"xref-update","model":"anthropic/claude-opus-5-5","system":"v1"}`)
@@ -2019,6 +2082,7 @@ func TestUpdateAgentRejectsCrossArrayMissingReference(t *testing.T) {
 }
 
 func TestUpdateAgentToolFormatErrorWinsOverCrossArray(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	agentID := createAgentForStrictDecodeTest(t, router)
 
@@ -2053,6 +2117,7 @@ func TestUpdateAgentToolFormatErrorWinsOverCrossArray(t *testing.T) {
 }
 
 func TestCreateAgentToolFormatErrorWinsOverCrossArray(t *testing.T) {
+	t.Parallel()
 	router := newAgentTestRouter(t)
 	body := `{"name":"order","model":"anthropic/claude-opus-5-5",` +
 		`"tools":[{"type":"tetral_agent_toolset","default_config":null},` +

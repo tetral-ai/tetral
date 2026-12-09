@@ -13,6 +13,7 @@ import (
 )
 
 func TestGenerateAPIKeyHasTetralSKPrefix(t *testing.T) {
+	t.Parallel()
 	token, err := auth.GenerateAPIKey()
 	if err != nil {
 		t.Fatalf("GenerateAPIKey: %v", err)
@@ -23,6 +24,7 @@ func TestGenerateAPIKeyHasTetralSKPrefix(t *testing.T) {
 }
 
 func TestGenerateAPIKeyIsASCIIAndSingleToken(t *testing.T) {
+	t.Parallel()
 	token, err := auth.GenerateAPIKey()
 	if err != nil {
 		t.Fatalf("GenerateAPIKey: %v", err)
@@ -38,6 +40,7 @@ func TestGenerateAPIKeyIsASCIIAndSingleToken(t *testing.T) {
 }
 
 func TestGenerateAPIKeyDecodes32SecretBytes(t *testing.T) {
+	t.Parallel()
 	token, err := auth.GenerateAPIKey()
 	if err != nil {
 		t.Fatalf("GenerateAPIKey: %v", err)
@@ -53,6 +56,7 @@ func TestGenerateAPIKeyDecodes32SecretBytes(t *testing.T) {
 }
 
 func TestGenerateAPIKeyWithReaderProducesExpectedSuffix(t *testing.T) {
+	t.Parallel()
 	// Deterministic reader returns 32 bytes equal to byte(i). The
 	// suffix must equal base64url(no padding) of that exact byte
 	// string, proving the production path uses RawURLEncoding and 32
@@ -73,6 +77,7 @@ func TestGenerateAPIKeyWithReaderProducesExpectedSuffix(t *testing.T) {
 }
 
 func TestGenerateAPIKeyTokensDifferAcrossCalls(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for i := 0; i < 16; i++ {
 		token, err := auth.GenerateAPIKey()
@@ -87,6 +92,7 @@ func TestGenerateAPIKeyTokensDifferAcrossCalls(t *testing.T) {
 }
 
 func TestGenerateAPIKeyWithReaderRejectsShortReads(t *testing.T) {
+	t.Parallel()
 	short := bytes.NewReader([]byte{0x00, 0x01})
 	_, err := auth.GenerateAPIKeyWithReader(short)
 	if err == nil {
@@ -99,6 +105,7 @@ func TestGenerateAPIKeyWithReaderRejectsShortReads(t *testing.T) {
 }
 
 func TestGenerateAPIKeyWithReaderRejectsNilReader(t *testing.T) {
+	t.Parallel()
 	_, err := auth.GenerateAPIKeyWithReader(nil)
 	if err == nil {
 		t.Fatal("expected GeneratorError for nil reader, got nil")
@@ -110,6 +117,7 @@ type erroringReader struct{}
 func (erroringReader) Read(_ []byte) (int, error) { return 0, fmt.Errorf("simulated read error") }
 
 func TestGenerateAPIKeyWithReaderSurfacesReaderErrors(t *testing.T) {
+	t.Parallel()
 	_, err := auth.GenerateAPIKeyWithReader(erroringReader{})
 	if err == nil {
 		t.Fatal("expected GeneratorError when reader fails, got nil")
@@ -127,6 +135,7 @@ func TestGenerateAPIKeyWithReaderSurfacesReaderErrors(t *testing.T) {
 }
 
 func TestDigestAPIKeyIsSHA256(t *testing.T) {
+	t.Parallel()
 	token := "tetral_sk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" //nolint:gosec // G101: synthetic test token, not a real secret
 	want := sha256.Sum256([]byte(token))
 	got := auth.DigestAPIKey(token)
@@ -139,6 +148,7 @@ func TestDigestAPIKeyIsSHA256(t *testing.T) {
 }
 
 func TestDigestAPIKeyIsDeterministic(t *testing.T) {
+	t.Parallel()
 	token, err := auth.GenerateAPIKey()
 	if err != nil {
 		t.Fatalf("GenerateAPIKey: %v", err)
@@ -151,6 +161,7 @@ func TestDigestAPIKeyIsDeterministic(t *testing.T) {
 }
 
 func TestKeyPrefixForTakesFirst16Characters(t *testing.T) {
+	t.Parallel()
 	token := auth.TokenPrefix + "abcdefghijklmnopqrstuvwxyz"
 	prefix := auth.KeyPrefixFor(token)
 	if len(prefix) != 16 {
@@ -162,6 +173,7 @@ func TestKeyPrefixForTakesFirst16Characters(t *testing.T) {
 }
 
 func TestKeyPrefixForReturnsWholeShortToken(t *testing.T) {
+	t.Parallel()
 	token := "abc"
 	if got := auth.KeyPrefixFor(token); got != "abc" {
 		t.Errorf("KeyPrefixFor(%q) = %q; want %q", token, got, token)

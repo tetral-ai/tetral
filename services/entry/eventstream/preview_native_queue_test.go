@@ -168,6 +168,7 @@ func nativeSubscribe(t *testing.T, transport *NATSPreviewTransport, subject stri
 }
 
 func TestNATSNativeProcessBudgetDerivationAndEmptyConnection(t *testing.T) {
+	t.Parallel()
 	for _, item := range []struct{ bytes, frames, capacity int }{{8388608, 2048, 5}, {4194304, 2048, 1}, {8388608, 4, 1}, {3145728, 3, 0}} {
 		config := DefaultStreamConfig()
 		config.SubscriptionMaxBytes = item.bytes
@@ -198,6 +199,7 @@ func TestNATSNativeProcessBudgetDerivationAndEmptyConnection(t *testing.T) {
 }
 
 func TestNATSNativeHeartbeatOptionsConsumeTypedEnvironment(t *testing.T) {
+	t.Parallel()
 	for _, item := range []struct {
 		name     string
 		env      map[string]string
@@ -239,6 +241,7 @@ func TestNATSNativeHeartbeatOptionsConsumeTypedEnvironment(t *testing.T) {
 // copies require exactly 5MiB. Independent byte padding around that threshold
 // changes admission even though the frame-count budget never binds.
 func TestNATSNativeExactProcessByteReservationBoundary(t *testing.T) {
+	t.Parallel()
 	for _, offset := range []int{-1, 0, 1} {
 		t.Run(fmt.Sprintf("%+d", offset), func(t *testing.T) {
 			fixture := newNativeProtocolFixture(t, 1048576)
@@ -302,6 +305,7 @@ func TestNATSNativeExactProcessByteReservationBoundary(t *testing.T) {
 }
 
 func TestNATSNativeSharedChannelAtAndOverByteAndCountBounds(t *testing.T) {
+	t.Parallel()
 	for _, item := range []struct {
 		name             string
 		frames, capacity int
@@ -396,6 +400,7 @@ func TestNATSNativeSharedChannelAtAndOverByteAndCountBounds(t *testing.T) {
 }
 
 func TestNATSNativeCloseJoinsCurrentDeliveryAndDiscardsOldRejoinFrames(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeProtocolFixture(t, 1048576)
 	transport := nativeFixtureTransport(t, fixture, DefaultStreamConfig())
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -446,6 +451,7 @@ func TestNATSNativeCloseJoinsCurrentDeliveryAndDiscardsOldRejoinFrames(t *testin
 }
 
 func TestNATSNativeRejectsBrokerCeilingAndOversizeFrames(t *testing.T) {
+	t.Parallel()
 	t.Run("advertised-before-SUB", func(t *testing.T) {
 		fixture := newNativeProtocolFixture(t, 1048577)
 		config := fixtureNATSCredentials(t)
@@ -483,6 +489,7 @@ func TestNATSNativeRejectsBrokerCeilingAndOversizeFrames(t *testing.T) {
 }
 
 func TestNATSNativeSharedBudgetDoesNotMultiplyBySessions(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeProtocolFixture(t, 1048576)
 	transport := nativeFixtureTransport(t, fixture, DefaultStreamConfig())
 	var delivered atomic.Int64
@@ -500,6 +507,7 @@ func TestNATSNativeSharedBudgetDoesNotMultiplyBySessions(t *testing.T) {
 }
 
 func TestNATSNativeFreshRecoveryInvalidatesBeforeDelayedCloseCallback(t *testing.T) {
+	t.Parallel()
 	fixture := newNativeProtocolFixture(t, 1048576)
 	transport := nativeFixtureTransport(t, fixture, DefaultStreamConfig())
 	losses := make(chan string, 8)

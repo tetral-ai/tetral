@@ -10,6 +10,7 @@ import (
 )
 
 func TestWithTxExecClassifiesRuntimeDiagnostics(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 
@@ -66,6 +67,7 @@ func TestWithTxExecClassifiesRuntimeDiagnostics(t *testing.T) {
 }
 
 func TestWithTxQueryClassifiesRuntimeDiagnostics(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 
@@ -129,6 +131,7 @@ func TestWithTxQueryClassifiesRuntimeDiagnostics(t *testing.T) {
 }
 
 func TestWithTxQueryRowScanClassifiesRuntimeDiagnostics(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 
@@ -185,6 +188,7 @@ func TestWithTxQueryRowScanClassifiesRuntimeDiagnostics(t *testing.T) {
 }
 
 func TestWithWorkspaceTxClassifiesTransactionRuntimeDiagnostics(t *testing.T) {
+	t.Parallel()
 	db := storagetest.NewPostgreSQLDB(t)
 	client := newTestClient(db)
 	operation := "dbconnect.scoped_tx_queryrow_canceled"

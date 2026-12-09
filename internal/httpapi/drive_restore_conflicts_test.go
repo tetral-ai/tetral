@@ -15,6 +15,7 @@ import (
 )
 
 func TestDriveRestoreConflictsAreAtomicAndCanBeNarrowed(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	for _, tc := range []struct{ name, old, current string }{{"case fold", "name.txt", "Name.txt"}, {"file becomes folder", "node", "node/child"}, {"folder becomes file", "node/child", "node"}} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +69,7 @@ func TestDriveRestoreConflictsAreAtomicAndCanBeNarrowed(t *testing.T) {
 }
 
 func TestDriveRestorePreservesHistoricalExecutableBit(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	content, err := api.drives.PutContent(context.Background(), workspace.DefaultID, id, strings.NewReader("script"), 6, "")

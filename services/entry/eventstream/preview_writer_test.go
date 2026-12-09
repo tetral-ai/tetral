@@ -130,6 +130,7 @@ func seedProjectionEvent(t *testing.T, db *sql.DB, id string, sequence int, even
 }
 
 func TestPostgreSQLRequestEndProjectionResidency(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
@@ -305,6 +306,7 @@ func TestPostgreSQLRequestEndProjectionResidency(t *testing.T) {
 }
 
 func TestStreamLoopPreviewLossAfterSessionDeletionContinuesFormalDelivery(t *testing.T) {
+	t.Parallel()
 	config := DefaultStreamConfig()
 	metrics := NewPreviewMetrics()
 	transport := &fixtureTransport{}
@@ -432,6 +434,7 @@ func finishedSSEDataIDs(body string) ([]string, error) {
 }
 
 func TestSSEDataIDsReadsOnlyFinishedFrames(t *testing.T) {
+	t.Parallel()
 	finished := "event: x\ndata: {\"id\":\"evt_1\"}\n\n: heartbeat\n\n"
 	for _, test := range []struct {
 		name, body string
@@ -464,6 +467,7 @@ func (noFinalMessagesReader) ListRequestFinalMessages(context.Context, ReadScope
 }
 
 func TestStreamLoopDrainsBacklogAndEndSuffixWithoutPollWait(t *testing.T) {
+	t.Parallel()
 	config := DefaultStreamConfig()
 	config.HeartbeatInterval = time.Minute
 	h := &handler{reader: noFinalMessagesReader{}, options: newOptions(WithStreamConfig(config), WithIdleCoalescer(idleChecksForTest(t, unchangedSignals{}, false)))}
@@ -586,6 +590,7 @@ func previewLoopFixture(t *testing.T, idle *IdleCoalescer, formal func(after int
 }
 
 func TestStreamLoopPreviewWakesDoNotPollPerDelta(t *testing.T) {
+	t.Parallel()
 	transport, sink, pollCount := previewLoopFixture(t, idleChecksForTest(t, unchangedSignals{}, false), func(int64) []StreamChange { return nil })
 	for sequence := int64(1); sequence <= 50; sequence++ {
 		transport.publish(t, fixtureFrame("event_delta", "evt_message", sequence, "x"))
@@ -597,6 +602,7 @@ func TestStreamLoopPreviewWakesDoNotPollPerDelta(t *testing.T) {
 }
 
 func TestStreamLoopDeliversFormalRowDuringPreviewFlood(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	committed := false
 	formalRow := StreamChange{StreamPosition: 12, Event: Event{ID: "evt_formal", Type: "session.status_idle", Payload: json.RawMessage(`{"stop_reason":"end_turn"}`)}}
@@ -633,6 +639,7 @@ func TestStreamLoopDeliversFormalRowDuringPreviewFlood(t *testing.T) {
 }
 
 func TestStreamLoopPreviewStartForcesAFormalRead(t *testing.T) {
+	t.Parallel()
 	config := DefaultStreamConfig()
 	config.HeartbeatInterval = time.Minute
 	transport := &fixtureTransport{}

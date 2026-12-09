@@ -134,6 +134,7 @@ func (f *hubFixture) requestRow(requestID string) map[string]any {
 }
 
 func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, kind := range []string{computer.RequestNew, computer.RequestWake} {
 		sessionID := "sesn_claim_" + kind
@@ -215,6 +216,7 @@ func TestOneWorkerWinsTheClaimOfARequest(t *testing.T) {
 }
 
 func TestRequestRoutesAnswerEveryState(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 
 	into := func(name, state string, wake bool) string {
@@ -290,6 +292,7 @@ func TestRequestRoutesAnswerEveryState(t *testing.T) {
 }
 
 func TestWakeClaimAtTheCredentialLimitChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	current := f.cloudComputer("sesn_wake_limit", true)
 
@@ -314,6 +317,7 @@ func TestWakeClaimAtTheCredentialLimitChangesNothing(t *testing.T) {
 }
 
 func TestReturnedNewClaimRetiresItsInstance(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	events := f.instanceEvents()
 	f.cloudComputer("sesn_returned", false)
@@ -351,6 +355,7 @@ func TestReturnedNewClaimRetiresItsInstance(t *testing.T) {
 }
 
 func TestExpiredNewRequestMakesWayForTheNext(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	f.cloudComputer("sesn_expired", false)
 	request := f.ensureRequest("sesn_expired")
@@ -367,6 +372,7 @@ func TestExpiredNewRequestMakesWayForTheNext(t *testing.T) {
 }
 
 func TestRefusedReadyLeavesTheClaimUntilTheControllerFails(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour, withCLIVersions("2.0.0", "2.0.0"))
 	refused := func(sessionID string) (string, claimBody, *testStream) {
 		f.cloudComputer(sessionID, false)
@@ -401,6 +407,7 @@ func TestRefusedReadyLeavesTheClaimUntilTheControllerFails(t *testing.T) {
 }
 
 func TestAcceptedReadyFulfilsTheRequestOfItsInstance(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	current := f.cloudComputer("sesn_fulfil_wake", true)
 	wake := f.ensureRequest("sesn_fulfil_wake")
@@ -445,6 +452,7 @@ func TestAcceptedReadyFulfilsTheRequestOfItsInstance(t *testing.T) {
 }
 
 func TestOnlyUsesOfACredentialAWakeClaimReplacedAreRecorded(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	events := f.instanceEvents()
 	f.cloudComputer("sesn_reuse_new", false)
@@ -498,6 +506,7 @@ func (f *hubFixture) instanceEvents() streamedEvents {
 }
 
 func TestRequestRoutesRefuseMalformedInput(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	f.cloudComputer("sesn_malformed", false)
 	request := f.ensureRequest("sesn_malformed")
@@ -541,6 +550,7 @@ func (f *hubFixture) listRequests(query string) requestPage {
 }
 
 func TestRequestListPagesTheWorkspacesPendingRequests(t *testing.T) {
+	t.Parallel()
 	a := newHubFixture(t, 720*time.Hour)
 	b := a.otherWorkspace("ws_request_list_b")
 	a.cloudComputer("sesn_list_a1", false)
@@ -588,6 +598,7 @@ func TestRequestListPagesTheWorkspacesPendingRequests(t *testing.T) {
 }
 
 func TestAClaimOfAnotherWorkspacesRequestAnswersAsAnUnknownOne(t *testing.T) {
+	t.Parallel()
 	a := newHubFixture(t, 720*time.Hour)
 	b := a.otherWorkspace("ws_request_claim_b")
 	b.cloudComputer("sesn_claim_foreign", false)
@@ -628,6 +639,7 @@ func (f *hubFixture) openRequestStream(serverURL, query string) *bufio.Reader {
 }
 
 func TestRequestStreamCarriesItsWorkspacesEvents(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	other := f.addReplica("computer-hub-test-1")
 	queries := []string{"", "?environment_id=env_a", "?unknown=env_a"}
@@ -671,6 +683,7 @@ func TestRequestStreamCarriesItsWorkspacesEvents(t *testing.T) {
 }
 
 func TestTerminalWakeRequestsRevokeOnlyUnusedCredentials(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"fail", "expire"} {
 		for _, used := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/used=%t", action, used), func(t *testing.T) {
@@ -709,6 +722,7 @@ func TestTerminalWakeRequestsRevokeOnlyUnusedCredentials(t *testing.T) {
 }
 
 func TestRequestStreamsEndWhenTheListenerListensAgain(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	before := streamedEventsOf(t, f.openRequestStream(f.url, ""))
 	f.restartChannelListener(computer.RequestEventChannel)
@@ -725,6 +739,7 @@ func TestRequestStreamsEndWhenTheListenerListensAgain(t *testing.T) {
 }
 
 func TestClaimObservesTheRequestQueueWait(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	f.cloudComputer("sesn_queue_wait", false)
 	request := f.ensureRequest("sesn_queue_wait")
@@ -741,6 +756,7 @@ func TestClaimObservesTheRequestQueueWait(t *testing.T) {
 }
 
 func TestEveryHubReadsTheSameRequestPressure(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	var requests []computer.Request
 	for _, sessionID := range []string{"sesn_pressure_old", "sesn_pressure_new", "sesn_pressure_claimed", "sesn_pressure_failed"} {

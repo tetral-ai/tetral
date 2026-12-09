@@ -10,6 +10,7 @@ import (
 )
 
 func TestTheAPIAdmitsTheLineupAndRefusesEveryOtherModel(t *testing.T) {
+	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 	agentBody := func(model string) string {
 		return `{"name":"lineup agent","model":"` + model + `"}`

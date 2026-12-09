@@ -11,6 +11,7 @@ import (
 )
 
 func TestPostgreSQLMigrationChecksumsMatchExactOrderedPayloads(t *testing.T) {
+	t.Parallel()
 	registry := postgresqlMigrationRegistry()
 	identities := schemaidentity.History()
 	if len(registry) != len(identities) {
@@ -30,6 +31,7 @@ func TestPostgreSQLMigrationChecksumsMatchExactOrderedPayloads(t *testing.T) {
 }
 
 func TestValidatePostgreSQLMigrationRegistryRejectsMalformedLocalRegistry(t *testing.T) {
+	t.Parallel()
 	validStep := postgresqlSchemaStep{name: "one", ddl: "SELECT 1"}
 	validChecksum := checksumPostgreSQLSchemaSteps([]postgresqlSchemaStep{validStep})
 	tests := []struct {
@@ -54,6 +56,7 @@ func TestValidatePostgreSQLMigrationRegistryRejectsMalformedLocalRegistry(t *tes
 }
 
 func TestSchemaMigrationErrorDoesNotExposeDriverCause(t *testing.T) {
+	t.Parallel()
 	const secret = "postgres://schema-user:do-not-leak@db.internal/tetral"
 	err := newSchemaMigrationError(SchemaErrorApply, 1, errors.New(secret))
 	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "postgres://") {

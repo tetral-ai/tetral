@@ -138,6 +138,7 @@ func takeFrame(t *testing.T, v *PreviewViewer) eventwire.PreviewFrame {
 }
 
 func TestPreviewHubFanoutAndLastUnsubscribeJoinRace(t *testing.T) {
+	t.Parallel()
 	transport := &fixtureTransport{}
 	metrics := NewPreviewMetrics()
 	hub, err := NewPreviewHub(transport, DefaultStreamConfig(), metrics)
@@ -228,6 +229,7 @@ func TestPreviewHubFanoutAndLastUnsubscribeJoinRace(t *testing.T) {
 }
 
 func TestPreviewHubViewerLossDoesNotStopHealthyViewer(t *testing.T) {
+	t.Parallel()
 	config := DefaultStreamConfig()
 	config.ViewerMaxFrames = 2
 	transport := &fixtureTransport{}
@@ -270,6 +272,7 @@ func TestPreviewHubViewerLossDoesNotStopHealthyViewer(t *testing.T) {
 }
 
 func TestPreviewHubCountsQueuedInflightEncodingAndCleanup(t *testing.T) {
+	t.Parallel()
 	transport := &fixtureTransport{}
 	metrics := NewPreviewMetrics()
 	config := DefaultStreamConfig()
@@ -314,6 +317,7 @@ func TestPreviewHubCountsQueuedInflightEncodingAndCleanup(t *testing.T) {
 }
 
 func TestPreviewHubUnavailableSetupKeepsFutureSubscription(t *testing.T) {
+	t.Parallel()
 	transport := &fixtureTransport{setupErr: errors.New("unavailable")}
 	hub, err := NewPreviewHub(transport, DefaultStreamConfig(), nil)
 	if err != nil {
@@ -339,6 +343,7 @@ func TestPreviewHubUnavailableSetupKeepsFutureSubscription(t *testing.T) {
 // fixture leaves an explicitly paused/drained consumer so queue-removal credit
 // accounting is exercised deterministically without sleeps or a production hook.
 func TestPreviewHubLossAndLastCloseReturnQueuedFrameCredits(t *testing.T) {
+	t.Parallel()
 	transport := &fixtureTransport{}
 	config := DefaultStreamConfig()
 	config.HubMaxFrames = 2

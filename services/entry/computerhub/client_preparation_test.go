@@ -120,6 +120,7 @@ func (f *hubFixture) bindingState(bindingID string) string {
 }
 
 func TestFailedPreparationIsPreparedAgain(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	f.userComputer(cli, "sesn_again")
@@ -228,6 +229,7 @@ func TestFailedPreparationIsPreparedAgain(t *testing.T) {
 }
 
 func TestCloudPreparationFailuresWriteOneErrorPerComputer(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	for _, sessionID := range []string{"sesn_path_a", "sesn_path_b"} {
 		cli := f.cloudComputer(sessionID, true)
@@ -258,6 +260,7 @@ func TestCloudPreparationFailuresWriteOneErrorPerComputer(t *testing.T) {
 }
 
 func TestPreparedReportWritesEachFailureOnce(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.cloudComputer("sesn_failures", true)
 	stream := f.open(cli)
@@ -299,6 +302,7 @@ func TestPreparedReportWritesEachFailureOnce(t *testing.T) {
 }
 
 func TestOnlineUserComputerIsPreparedOnce(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
 	stream := f.open(cli)
@@ -336,6 +340,7 @@ func TestOnlineUserComputerIsPreparedOnce(t *testing.T) {
 }
 
 func TestPreparationWaitsWithoutATimeout(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	var clis []*enginetest.CLI
 	var prepares []enginetest.Event
@@ -445,6 +450,7 @@ func sessionComputerColdStarts(logs string) []map[string]any {
 }
 
 func TestPrepareAtTheSizeLimitFitsOneEvent(t *testing.T) {
+	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.cloudComputer("sesn_limit", true)
 	exclude := []computer.DriveExclude{{DriveID: "drive_limit", Paths: nil}}

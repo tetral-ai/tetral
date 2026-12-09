@@ -22,6 +22,7 @@ import (
 // answered with it. An answer with a type outside the contract is refused by
 // the fake developer client in every test that reaches one.
 func TestEachContractErrorTypeIsAnswered(t *testing.T) {
+	t.Parallel()
 	file, err := api.Files.ReadFile(api.File)
 	if err != nil {
 		t.Fatal(err)

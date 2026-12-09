@@ -18,6 +18,7 @@ import (
 )
 
 func TestDriveUploadMultipartPreconditions(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	id := api.newDrive(`{}`)
 	for _, tc := range []struct {
@@ -38,6 +39,7 @@ func TestDriveUploadMultipartPreconditions(t *testing.T) {
 }
 
 func TestDriveWriterFollowsVerifiedCredential(t *testing.T) {
+	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
 	admission := authtest.New()
 	router := newRouter(t, nil, httpapi.WithAdmission(admission), httpapi.WithDriveHandler(httpapi.NewDriveHandler(api.drives, api.budget, nil, []byte("page-test-key"))))

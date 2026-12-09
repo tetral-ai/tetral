@@ -7,6 +7,7 @@ import (
 )
 
 func TestSDKCompatibilitySessionNullClearsSurviveServiceAndStore(t *testing.T) {
+	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{
 		"agent":"agent_http_session",
