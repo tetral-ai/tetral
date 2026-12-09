@@ -404,6 +404,10 @@ the isolated harness tests without starting the CLI.
   less is free, every committed content is deleted and downloaded again at
   its next read. A change no command commits stays as written throughout.
   The test sets the files' last read times itself.
+- `tests/drive_cache_clean.rs`: `cache clean` with the App Server running
+  deletes both cached files, read within the last second, and prints their
+  count and bytes; after a kill it deletes them itself with no App Server;
+  each next read downloads its file again.
 - `tests/drive_no_mount.rs`: on a machine that cannot mount (a Mac without
   `tetral drives enable`, Linux whose `fusermount3` fails as it does without
   `/dev/fuse`) ready says so, a preparation succeeds with each drive as a

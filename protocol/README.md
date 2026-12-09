@@ -2565,9 +2565,12 @@ pattern can check.
   to the Session whose mount received it. Content is stored once per machine.
 - Drives are never downloaded in full: a listing appears at once and content
   downloads on first read.
-- While free space on the state root's volume is below 5 GiB, the CLI evicts the
-  least recently read drive content that is already committed; an evicted file
-  downloads again on its next read. Changes not yet committed are never evicted.
+- While free space on the state root's volume is below 5 GiB, or the committed
+  drive content it holds is over 10 GiB, the CLI evicts the least recently read
+  of that content, and it evicts content unread for 7 days; content read within
+  the last minute is kept, so that the bound can be exceeded for that minute.
+  An evicted file downloads again on its next read. Changes not yet committed
+  are never evicted. `tetral cache clean` evicts all committed content at once.
 - **`TETRAL_DRIVES`.** The CLI sets `TETRAL_DRIVES` in the environment of every
   command of the Session to `$TETRAL_HOME/sessions/<session_id>/drives` whenever
   the Session binds drives and the machine can mount, even when one drive failed

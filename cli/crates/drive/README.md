@@ -181,20 +181,36 @@ Drives on this machine belong here, with two owners:
   identities. Newer successful writes stay pending. Unused or cancelled copies
   are removed, and cache startup clears scratch left by process interruption.
   Its waits and the times of its slots read the clock it is given; the free space it reads is given too, the volume's by default.
+- The blobs are bounded in three ways, all by deletion of the blobs read
+  longest ago, a blob's modification time being its last read: while the
+  volume has less than `FREE_SPACE_MIN` (5 GiB) free, while the blobs hold
+  more than `CAPACITY_MAX` (10 GiB), and, whatever the space, for a blob
+  unread for `EXPIRES_UNREAD` (7 days). A blob read within `KEPT_AFTER_READ`
+  (60 seconds) is never deleted by any of the three, so blobs read within
+  that window may hold more than the capacity, and the volume less than the
+  floor, until their window ends; the first listing after that deletes them
+  as far as needed. The owner keeps the blobs' total from its last listing
+  plus each blob it stored or deleted since, and lists the blobs for the
+  capacity only while that total is over it. Expiry lists the blobs at least
+  once per `EXPIRY_INTERVAL` (one hour) of the owner's clock. Every listing
+  keeps `LISTING_SPACING`. `ContentCache::clean`, and `cache::clean` for a
+  state root no App Server owns, delete every blob, those read within the
+  window included; a reader that opened a blob before keeps its descriptor.
 
 ## Where things are
 
 - `cache.rs`: the Content cache owner (`ContentCache`): `cache/blobs/` and
   `cache/tmp/`, a read's download with its digest check, adoption, last
-  read times, eviction under `FREE_SPACE_MIN` of blobs not read within
-  `KEPT_AFTER_READ`, from a listing of the blobs made at most once per
-  `LISTING_SPACING` (one second), removal of unnamed blobs,
+  read times, eviction under `FREE_SPACE_MIN`, over `CAPACITY_MAX` and
+  after `EXPIRES_UNREAD` of blobs not read within `KEPT_AFTER_READ`, from a
+  listing of the blobs made at most once per `LISTING_SPACING` (one second),
+  removal of unnamed blobs, cleaning (`clean`),
   owner-message snapshots of per-download progress, and the download and
   upload slots, the pressure points
   `tetral_downloads` and `tetral_uploads`. `ContentCache::spawn_with_limits`
-  accepts `cache::Limits` for transfer capacities, eviction threshold,
-  interval and the time a read keeps its blob; ordinary construction retains
-  the public defaults.
+  accepts `cache::Limits` for transfer capacities, the free-space floor,
+  the capacity, the eviction interval, the time a read keeps its blob and
+  the expiry; ordinary construction retains the public defaults.
 - `state.rs`: a Session's `sync-state.db` (`SyncState`): its creation, the
   `user_version` check (`OpenError`), the seven tables, their in-memory copy
   (`Tables`) and the writes (`Write`), each one SQLite transaction.

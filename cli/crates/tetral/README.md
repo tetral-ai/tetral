@@ -81,6 +81,15 @@ runs as child processes of itself.
   succeeds after receiving the complete `202` response. This confirms that
   shutdown was accepted; `server run` can still be finishing cleanup and
   holding the root lock when `stop` returns.
+- `tetral cache clean --app <app>`: deletes every blob of `cache/blobs/`,
+  the committed drive content cached on the machine, and writes
+  `{"blobs_removed": <count>, "bytes_removed": <bytes>}`. With an App Server
+  answering on the root's socket it sends `POST /v1/cache/clean` through the
+  SDK, so the Content cache owner deletes them; an answer other than `200`
+  fails with `io_failed` and the answer's message. With the socket missing
+  or refusing, it takes the root's lock and deletes them itself, failing
+  with `server_running` while another process holds the lock. Changes not
+  yet committed are not in the cache and stay.
 - `tetral computer-use enable --app <app> --driver <path>` and
   `tetral computer-use disable --app <app>`: a missing `--driver` on
   `enable`, one that is not an absolute path in UTF-8, and a `--driver` on

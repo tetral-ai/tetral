@@ -2,9 +2,11 @@
 //! served in its own task, so any number of clients may connect, and a
 //! handler reads only what the owners report, never waiting for Engine or
 //! the filesystem, so local status stays available while Engine is
-//! unreachable. The one exception is `POST /v1/computer-use`, which waits for
-//! the MCP manager to record the change and apply it. Unknown paths get `404`
-//! and known paths with another method `405`, both with an empty body.
+//! unreachable. The exceptions are `POST /v1/computer-use`, which waits for
+//! the MCP manager to record the change and apply it, and
+//! `POST /v1/cache/clean`, which waits for the Content cache owner to delete
+//! the blobs. Unknown paths get `404` and known paths with another method
+//! `405`, both with an empty body.
 
 use std::path::{Path, PathBuf};
 
@@ -15,11 +17,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use connection::Connection;
+use drive::cache::ContentCache;
 use execution::cleanup::Leftovers;
 use mcp::{McpManager, SetError};
 use protocol::field::Nullable;
 use protocol::id::Id;
-use protocol::local::{ConnectionState, ErrorObject, Sessions, Status};
+use protocol::local::{CacheCleaned, ConnectionState, ErrorObject, Sessions, Status};
 use protocol::tool::ProtocolVersion;
 use serde_json::{Value, json};
 
@@ -34,14 +37,16 @@ pub struct FixedStatus {
 
 /// What the handlers read and reach: a status is read from the lifecycle
 /// task, the Connection owner, the records an earlier App Server left and
-/// the fixed fields; a computer-use change goes to the MCP manager.
-#[derive(Debug, Clone)]
+/// the fixed fields; a computer-use change goes to the MCP manager and a
+/// cleaning to the Content cache owner.
+#[derive(Clone)]
 pub struct Sources {
     pub lifecycle: Lifecycle,
     pub connection: Connection,
     pub leftovers: Leftovers,
     pub fixed: FixedStatus,
     pub mcp: McpManager,
+    pub cache: ContentCache,
 }
 
 pub fn router(sources: Sources) -> Router {
@@ -51,6 +56,7 @@ pub fn router(sources: Sources) -> Router {
         .route("/v1/metrics", get(metrics))
         .route("/v1/shutdown", post(shutdown))
         .route("/v1/computer-use", post(computer_use))
+        .route("/v1/cache/clean", post(cache_clean))
         .with_state(sources)
 }
 
@@ -178,6 +184,27 @@ async fn computer_use(State(sources): State<Sources>, body: Bytes) -> Response {
         Err(SetError::Io(message)) => (StatusCode::INTERNAL_SERVER_ERROR, "io_failed", message),
     };
     failure(status, code, message).into_response()
+}
+
+/// Deletes every blob of the content cache: `200` with what was deleted,
+/// or `500` with `io_failed` when a blob could not be listed or deleted.
+async fn cache_clean(State(sources): State<Sources>) -> Response {
+    match sources.cache.clean().await {
+        Ok(cleaned) => (
+            StatusCode::OK,
+            Json(CacheCleaned {
+                blobs_removed: cleaned.blobs,
+                bytes_removed: cleaned.bytes,
+            }),
+        )
+            .into_response(),
+        Err(error) => failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "io_failed",
+            format!("the content cache could not be cleaned: {error}"),
+        )
+        .into_response(),
+    }
 }
 
 fn failure(status: StatusCode, code: &str, message: String) -> (StatusCode, Json<Value>) {
