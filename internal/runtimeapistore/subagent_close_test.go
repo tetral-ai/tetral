@@ -83,6 +83,7 @@ func TestTheCommitOfAClosesInterruptClosesTheChildWhateverItWasDoingAndTellsItsR
 }
 
 func TestAnInterruptReceiptThatIsReadInPagesSaysThatItClosedTheThread(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("paged_close")
 	child := h.parentOf("worker")[0]
@@ -93,9 +94,7 @@ func TestAnInterruptReceiptThatIsReadInPagesSaysThatItClosedTheThread(t *testing
 	child.rest("requires_action", child.askedWith(asked...)...)
 	h.closes(child)
 	child.holdsItsInterrupt()
-	whole := loadAnswerLimitBytes
-	t.Cleanup(func() { loadAnswerLimitBytes = whole })
-	loadAnswerLimitBytes = 1500
+	bench.store.loadAnswerLimitBytes = 1500
 	for _, form := range []string{"the first answer", "the repeated answer"} {
 		committed, err := child.commitsTheHeldInterrupt()
 		if err != nil || committed.GetReceiptContinuation() == "" {

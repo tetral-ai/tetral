@@ -7,13 +7,21 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const (
-	largestAnswerOfALoad = 64 << 20
-	bytesOfARow          = 4 << 20
+	largestAnswerOfALoad = 1 << 20
+	bytesOfARow          = largestAnswerOfALoad / 16
 )
+
+func TestTheStoreAnswersALoadWithinTheControllersTransportOfSixtyFourMebibytes(t *testing.T) {
+	t.Parallel()
+	if limit := NewPostgreSQLStore(nil).loadAnswerLimitBytes; limit != 64<<20 || limit != sessionrpc.MaxAgentControllerGRPCMessageBytes {
+		t.Fatalf("an answer of a load holds at most %d bytes; want 64 MiB, the %d bytes the Controller's transport carries", limit, sessionrpc.MaxAgentControllerGRPCMessageBytes)
+	}
+}
 
 type loadsAtTheLargestAnswer struct {
 	l         *developerMessageLoads
@@ -24,13 +32,11 @@ type loadsAtTheLargestAnswer struct {
 	own       map[string]string
 }
 
-func aThreadWithRowsOfFourMebibytes(t *testing.T, name string, ofAChild bool, rows int, shorter map[int]int) *loadsAtTheLargestAnswer {
+func aThreadWithRowsOfASixteenthOfAnAnswer(t *testing.T, name string, ofAChild bool, rows int, shorter map[int]int) *loadsAtTheLargestAnswer {
 	t.Helper()
-	if loadAnswerLimitBytes != largestAnswerOfALoad {
-		t.Fatalf("an answer of a load holds at most %d bytes; this test is written for %d", loadAnswerLimitBytes, largestAnswerOfALoad)
-	}
 	mainThread, childThread := "sthr_"+name+"_main", "sthr_"+name+"_child"
 	e := &loadsAtTheLargestAnswer{l: newDeveloperMessageLoads(t, "sesn_"+name, mainThread, childThread), thread: mainThread, own: map[string]string{}}
+	e.l.store.loadAnswerLimitBytes = largestAnswerOfALoad
 	if ofAChild {
 		e.thread, e.developer = childThread, "rin_committed"
 		e.ofTheList = messageOfBytes(t, e.developer, bytesOfARow)
@@ -127,7 +133,7 @@ func TestAFirstAnswerOfExactlyTheLargestAnswerCarriesEveryInputAndOneByteMoreLea
 		}
 		t.Run(name, func(t *testing.T) {
 			const rows = 15
-			e := aThreadWithRowsOfFourMebibytes(t, kept, ofAChild, rows, map[int]int{0: 100_000})
+			e := aThreadWithRowsOfASixteenthOfAnAnswer(t, kept, ofAChild, rows, map[int]int{0: bytesOfARow / 4})
 			below := e.loads()
 			if len(below.pages) != 0 || !below.whole || below.first >= largestAnswerOfALoad {
 				t.Fatalf("before the first input is grown the load is %+v; want every input whole in one answer below %d bytes", below, largestAnswerOfALoad)
@@ -156,7 +162,7 @@ func TestAFirstAnswerOfExactlyTheLargestAnswerCarriesEveryInputAndOneByteMoreLea
 func TestALaterPageOfExactlyTheLargestAnswerEndsTheReadAndOneByteMoreLeavesAnInputWholeToAnotherPage(t *testing.T) {
 	t.Parallel()
 	const rows = 30
-	e := aThreadWithRowsOfFourMebibytes(t, "exact_page", true, rows, map[int]int{rows - 1: 8192})
+	e := aThreadWithRowsOfASixteenthOfAnAnswer(t, "exact_page", true, rows, map[int]int{rows - 1: bytesOfARow / 8})
 	last := e.inputs[rows-1]
 	below := e.loads()
 	if len(below.pages) != 1 || !below.whole || below.pages[0] >= largestAnswerOfALoad {

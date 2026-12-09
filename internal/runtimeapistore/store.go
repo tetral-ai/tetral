@@ -10,6 +10,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
 
 	"github.com/tetral-ai/tetral/internal/storage"
 
@@ -81,6 +82,7 @@ type PostgreSQLStore struct {
 	SessionIdleCleanup         time.Duration
 	MaxOpenSubagents           int
 
+	loadAnswerLimitBytes   int
 	executionResultHubOnce sync.Once
 	executionResultHub     *executionResultWakeHub
 }
@@ -110,6 +112,7 @@ func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLStore {
 		CompactionRescheduleBudget: runtimecontrol.DefaultCompactionRescheduleBudget,
 		SessionIdleCleanup:         runtimecontrol.DefaultSessionIdleCleanup,
 		MaxOpenSubagents:           DefaultMaxOpenSubagents,
+		loadAnswerLimitBytes:       sessionrpc.MaxAgentControllerGRPCMessageBytes,
 	}
 }
 

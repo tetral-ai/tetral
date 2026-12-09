@@ -20,10 +20,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/runtimefixture"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
+
+const answerOfAPagedLoad = 1 << 20
 
 type callerOf struct {
 	context.Context
@@ -52,10 +53,11 @@ func (s servedStore) ReadInputContent(ctx context.Context, request *agentcontrol
 
 func (b *engineBench) served() agentcontrollerv1.AgentControllerServiceClient {
 	b.t.Helper()
-	listener := bufconn.Listen(sessionrpc.MaxAgentControllerGRPCMessageBytes * 2)
+	transport := b.store.loadAnswerLimitBytes
+	listener := bufconn.Listen(transport * 2)
 	server := grpc.NewServer(
-		grpc.MaxRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
-		grpc.MaxSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
+		grpc.MaxRecvMsgSize(transport),
+		grpc.MaxSendMsgSize(transport),
 		grpc.UnaryInterceptor(func(ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			return handler(callerOf{ctx, b.caller}, request)
 		}),
@@ -67,8 +69,8 @@ func (b *engineBench) served() agentcontrollerv1.AgentControllerServiceClient {
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
 		grpc.WithDefaultCallOptions(
-			grpc.MaxCallRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
-			grpc.MaxCallSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
+			grpc.MaxCallRecvMsgSize(transport),
+			grpc.MaxCallSendMsgSize(transport),
 		),
 	)
 	if err != nil {
@@ -126,8 +128,8 @@ func (h *heldThread) loads(runtime agentcontrollerv1.AgentControllerServiceClien
 		continuation = page.GetContinuation()
 	}
 	for index, size := range load.answers {
-		if size > sessionrpc.MaxAgentControllerGRPCMessageBytes {
-			h.t.Fatalf("the answer %d of the load is %d bytes; want at most %d", index, size, sessionrpc.MaxAgentControllerGRPCMessageBytes)
+		if size > h.store.loadAnswerLimitBytes {
+			h.t.Fatalf("the answer %d of the load is %d bytes; want at most %d", index, size, h.store.loadAnswerLimitBytes)
 		}
 	}
 	return load
@@ -177,9 +179,9 @@ func (h *heldThread) denied(count int) (uses []string, words map[string]string) 
 	h.rest("requires_action", uses...)
 	words = map[string]string{}
 	for i, use := range uses {
-		words[use] = fmt.Sprintf("Denial %03d of %s: \"no\"\n\t", i, use) + strings.Repeat("never ", 87_340)
-		if len(words[use]) <= 524_000 {
-			h.t.Fatalf("the denial is %d bytes; want more than 524,000", len(words[use]))
+		words[use] = fmt.Sprintf("Denial %03d of %s: \"no\"\n\t", i, use) + strings.Repeat("never ", answerOfAPagedLoad/128/len("never ")+1)
+		if len(words[use]) <= answerOfAPagedLoad/128 {
+			h.t.Fatalf("the denial is %d bytes; want more than a 128th of the %d bytes of an answer", len(words[use]), answerOfAPagedLoad)
 		}
 		h.answer(use, "deny", words[use])
 	}
@@ -193,9 +195,9 @@ func (h *heldThread) asksWithLargeInputs(count int, provider bool) (uses []strin
 	inputs = map[string]string{}
 	for i := range calls {
 		model := fmt.Sprintf("toolu_%03d", i)
-		large := fmt.Sprintf(`{"cmd":"echo %03d \"quoted\" %s","computer_id":"%s"}`, i, strings.Repeat("payload ", 480_000), h.laptop.ComputerID)
-		if len(large) <= 3_800_000 || len(large) > runtimecontrol.RuntimeToolInputJSONMaxBytes {
-			h.t.Fatalf("the input is %d bytes; want more than 3,800,000 and at most %d", len(large), runtimecontrol.RuntimeToolInputJSONMaxBytes)
+		large := fmt.Sprintf(`{"cmd":"echo %03d \"quoted\" %s","computer_id":"%s"}`, i, strings.Repeat("payload ", answerOfAPagedLoad/18/len("payload ")+1), h.laptop.ComputerID)
+		if len(large) <= answerOfAPagedLoad/18 || len(large) > runtimecontrol.RuntimeToolInputJSONMaxBytes {
+			h.t.Fatalf("the input is %d bytes; want more than an eighteenth of the %d bytes of an answer and at most %d", len(large), answerOfAPagedLoad, runtimecontrol.RuntimeToolInputJSONMaxBytes)
 		}
 		calls[i] = declared{Model: model, Tool: "exec_command", Input: large, Permission: "ask", Route: "machine_tool"}
 		if provider {
@@ -271,6 +273,7 @@ func TestAContinuationCutByACancelledCallOrAskedAfterTheSessionWasLostGivesNoPar
 	t.Parallel()
 	gate := &heldQuery{}
 	bench := newEngineBench(t, gate)
+	bench.store.loadAnswerLimitBytes = answerOfAPagedLoad
 	runtime := bench.served()
 	h := bench.threadOf("cut")
 	uses, words := h.denied(129)
@@ -338,9 +341,10 @@ func TestALoadTooLargeForOneAnswerComesWholeInAnswersOfBoundedSize(t *testing.T)
 		}
 	}
 
-	t.Run("129 accepted denials of more than 524,000 bytes each", func(t *testing.T) {
+	t.Run("129 accepted denials of more than a 128th of an answer each", func(t *testing.T) {
 		t.Parallel()
 		bench := newEngineBench(t)
+		bench.store.loadAnswerLimitBytes = answerOfAPagedLoad
 		h := bench.threadOf("denials")
 		uses, words := h.denied(129)
 		load := h.loads(bench.served())
@@ -353,12 +357,13 @@ func TestALoadTooLargeForOneAnswerComesWholeInAnswersOfBoundedSize(t *testing.T)
 		provider bool
 		answers  int
 	}{
-		"35 calls with an execution input of more than 3,800,000 bytes each and no denial":            {35, false, 3},
-		"18 calls with an input for the model of more than 3,800,000 bytes each that is not executed": {18, true, 2},
+		"35 calls with an execution input of more than an eighteenth of an answer each and no denial":            {35, false, 3},
+		"18 calls with an input for the model of more than an eighteenth of an answer each that is not executed": {18, true, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			bench := newEngineBench(t)
+			bench.store.loadAnswerLimitBytes = answerOfAPagedLoad
 			h := bench.threadOf(map[bool]string{false: "executed", true: "modelled"}[shape.provider])
 			uses, inputs := h.asksWithLargeInputs(shape.calls, shape.provider)
 			load := h.loads(bench.served())

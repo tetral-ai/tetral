@@ -30,7 +30,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
@@ -39,8 +38,6 @@ import (
 const inputContentContinuationPrefix = "ricc_v1."
 
 const MaxDeveloperMessageBudgetBytes = 16 * 1024 * 1024
-
-var loadAnswerLimitBytes = sessionrpc.MaxAgentControllerGRPCMessageBytes
 
 func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrollerv1.LoadContextRequest) (response *agentcontrollerv1.LoadContextResponse, resultErr error) {
 	phase := "request_validation"
@@ -166,10 +163,10 @@ func contentOfALoad(response *agentcontrollerv1.LoadContextResponse, inputConten
 	return items
 }
 
-func fillWhatItsCostSaysFits(items []*loadedContent, size int) int {
+func fillWhatItsCostSaysFits(items []*loadedContent, size, limit int) int {
 	filled := 0
 	for _, item := range items {
-		if size+item.cost() > loadAnswerLimitBytes {
+		if size+item.cost() > limit {
 			break
 		}
 		item.fill()
@@ -185,13 +182,13 @@ func (s *PostgreSQLStore) pageLoadedContent(scope *agentcontrollerv1.RuntimeScop
 		item.fill()
 	}
 	response.Continuation = ""
-	if proto.Size(response) <= loadAnswerLimitBytes {
+	if proto.Size(response) <= s.loadAnswerLimitBytes {
 		return nil
 	}
 	for _, item := range items {
 		item.leaveOut()
 	}
-	filled := fillWhatItsCostSaysFits(items, proto.Size(response))
+	filled := fillWhatItsCostSaysFits(items, proto.Size(response), s.loadAnswerLimitBytes)
 	for {
 		response.Continuation = ""
 		if filled < len(items) {
@@ -212,7 +209,7 @@ func (s *PostgreSQLStore) pageLoadedContent(scope *agentcontrollerv1.RuntimeScop
 				return err
 			}
 		}
-		if proto.Size(response) <= loadAnswerLimitBytes {
+		if proto.Size(response) <= s.loadAnswerLimitBytes {
 			return nil
 		}
 		if filled == 0 {
@@ -875,11 +872,11 @@ func contentUnitsOf(listed inputContentContinuationPayload, partBytes [][]int, i
 	return units, nil
 }
 
-func unitsItsCostSaysFit(units []contentUnit) int {
+func unitsItsCostSaysFit(units []contentUnit, limit int) int {
 	size := 0
 	taken := 0
 	for _, unit := range units {
-		if taken > 0 && size+unit.cost > loadAnswerLimitBytes {
+		if taken > 0 && size+unit.cost > limit {
 			break
 		}
 		size += unit.cost
@@ -901,7 +898,7 @@ func (s *PostgreSQLStore) readContentPageTx(ctx context.Context, tx *dbconnect.T
 	if err != nil {
 		return nil, err
 	}
-	taken := unitsItsCostSaysFit(units)
+	taken := unitsItsCostSaysFit(units, s.loadAnswerLimitBytes)
 
 	entryParts := make(map[int][]string)
 	sequences := make([]int64, 0)
@@ -952,7 +949,7 @@ func (s *PostgreSQLStore) readContentPageTx(ctx context.Context, tx *dbconnect.T
 		if err != nil {
 			return nil, err
 		}
-		if proto.Size(&agentcontrollerv1.ReadInputContentResponse{Outcome: &agentcontrollerv1.ReadInputContentResponse_Page{Page: page}}) <= loadAnswerLimitBytes {
+		if proto.Size(&agentcontrollerv1.ReadInputContentResponse{Outcome: &agentcontrollerv1.ReadInputContentResponse_Page{Page: page}}) <= s.loadAnswerLimitBytes {
 			return page, nil
 		}
 		if taken <= 1 {
@@ -992,10 +989,10 @@ func (s *PostgreSQLStore) inputRangePage(scope *agentcontrollerv1.RuntimeScope, 
 			}
 		}
 		size := proto.Size(&agentcontrollerv1.ReadInputContentResponse{Outcome: &agentcontrollerv1.ReadInputContentResponse_Page{Page: page}})
-		if size <= loadAnswerLimitBytes {
+		if size <= s.loadAnswerLimitBytes {
 			return page, nil
 		}
-		end -= size - loadAnswerLimitBytes
+		end -= size - s.loadAnswerLimitBytes
 	}
 }
 
@@ -1552,7 +1549,7 @@ func (s *PostgreSQLStore) receiptPageTx(ctx context.Context, tx *dbconnect.Tx, s
 	}
 	digest := sha256.Sum256(encoded)
 	from := int(receipt.Offset)
-	end := min(len(encoded), from+loadAnswerLimitBytes)
+	end := min(len(encoded), from+s.loadAnswerLimitBytes)
 	for {
 		if end <= from {
 			return nil, status.Error(codes.ResourceExhausted, "input content does not fit its transport")
@@ -1566,9 +1563,9 @@ func (s *PostgreSQLStore) receiptPageTx(ctx context.Context, tx *dbconnect.Tx, s
 			}
 		}
 		size := proto.Size(&agentcontrollerv1.ReadInputContentResponse{Outcome: &agentcontrollerv1.ReadInputContentResponse_Page{Page: page}})
-		if size <= loadAnswerLimitBytes {
+		if size <= s.loadAnswerLimitBytes {
 			return page, nil
 		}
-		end -= size - loadAnswerLimitBytes
+		end -= size - s.loadAnswerLimitBytes
 	}
 }
