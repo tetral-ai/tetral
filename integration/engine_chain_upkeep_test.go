@@ -140,7 +140,9 @@ func (c *engineChain) refusedMachine(machine claimedMachine) string {
 		c.t.Fatal(err)
 	}
 	if stream != nil {
-		stream.Close()
+		if err := stream.Close(); err != nil {
+			c.t.Fatal(err)
+		}
 		return "connected"
 	}
 	failure, err := response.Error()
