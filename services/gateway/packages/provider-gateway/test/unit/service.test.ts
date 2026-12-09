@@ -513,7 +513,7 @@ describe("ProviderGatewayServiceShell", () => {
     expect(JSON.stringify(logs)).not.toContain("sk-platform-openai");
   });
 
-  test("compaction carries the session credential while approval review carries the platform credential", async () => {
+  test("compaction carries the session credential while approval review and the summary of a review carry the platform credential, also on the provider whose key the Session binds", async () => {
     const openAIFixture = await readFile(
       new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url),
       "utf8",
@@ -560,6 +560,19 @@ describe("ProviderGatewayServiceShell", () => {
       model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
       outputSchemaJson: approvalReviewerOutputSchemaJson,
     });
+    const reviewOnTheBoundProvider = validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+      requestId: "req_review_bound_provider",
+      modelRequestId: "mreq_review_bound_provider",
+      model: { providerId: "openai", modelId: "gpt-6-luna", variant: "" },
+      outputSchemaJson: answerSchemaOfAReview,
+    });
+    const summaryOfAReviewOnTheBoundProvider = validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION,
+      requestId: "req_review_summary_bound_provider",
+      modelRequestId: "mreq_review_summary_bound_provider",
+      model: { providerId: "openai", modelId: "gpt-6-luna", variant: "" },
+    });
 
     const sessionCompactionEvents = await collectEvents(compactionService.streamProviderRequest({
       ...compactionBase,
@@ -575,12 +588,24 @@ describe("ProviderGatewayServiceShell", () => {
       ...reviewerBase,
       runtimeBindingToken: signedRuntimeBindingToken(reviewerBase, RuntimeId),
     }, metadata()));
+    const boundProviderReviewEvents = await collectEvents(reviewerService.streamProviderRequest({
+      ...reviewOnTheBoundProvider,
+      runtimeBindingToken: signedRuntimeBindingToken(reviewOnTheBoundProvider, RuntimeId),
+    }, metadata()));
+    const boundProviderSummaryOfAReviewEvents = await collectEvents(reviewerService.streamProviderRequest({
+      ...summaryOfAReviewOnTheBoundProvider,
+      runtimeBindingToken: signedRuntimeBindingToken(summaryOfAReviewOnTheBoundProvider, RuntimeId),
+    }, metadata()));
 
     expect([
       sessionCompactionEvents.at(-1)?.type,
       platformCompactionEvents.at(-1)?.type,
       reviewerEvents.at(-1)?.type,
+      boundProviderReviewEvents.at(-1)?.type,
+      boundProviderSummaryOfAReviewEvents.at(-1)?.type,
     ]).toEqual([
+      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
+      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
       ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
       ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
       ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
@@ -589,6 +614,8 @@ describe("ProviderGatewayServiceShell", () => {
       { name: "authorization", value: "Bearer sk-session-openai" },
       { name: "authorization", value: "Bearer sk-pfk_wire_only" },
       { name: "x-api-key", value: "sk-pfk_wire_only" },
+      { name: "authorization", value: "Bearer sk-pfk_wire_only" },
+      { name: "authorization", value: "Bearer sk-pfk_wire_only" },
     ]);
   });
 
