@@ -25,6 +25,11 @@ import (
 
 func newPublicRequestEnv(t *testing.T) *sessionIntegrationEnv {
 	t.Helper()
+	return newPublicRequestEnvWithEventLimits(t, httpapi.SessionEventBodyByteCap, sessionevent.DefaultLimits())
+}
+
+func newPublicRequestEnvWithEventLimits(t *testing.T, bodyByteCap int64, limits sessionevent.Limits) *sessionIntegrationEnv {
+	t.Helper()
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
@@ -34,8 +39,78 @@ func newPublicRequestEnv(t *testing.T) *sessionIntegrationEnv {
 	env.router = newRouter(t, httpapi.NewSessionHandler(env.service), admitTestKey(workspace.DefaultID, "ak_public_requests"),
 		httpapi.WithAgentHandler(httpapi.NewAgentHandler(agent.NewService(agent.NewPostgreSQLAgentStore(client)))),
 		httpapi.WithVaultHandler(httpapi.NewVaultHandler(env.vaults)),
-		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(sessionevent.NewService(sessionevent.NewPostgreSQLStore(client)))))
+		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(
+			sessionevent.NewService(sessionevent.NewPostgreSQLStore(client), sessionevent.WithLimits(limits)),
+			httpapi.WithSessionEventBodyByteCap(bodyByteCap),
+			httpapi.WithSessionEventLimits(limits))))
 	return env
+}
+
+type refusal struct {
+	name, method, path, body string
+	header                   []string
+	status                   int
+	kind, message            string
+}
+
+var refusalTables = []string{"sessions", "session_threads", "session_events", "session_event_idempotency_keys", "session_runtime_inbox", "session_provider_auth", "agents", "agent_versions", "vaults", "credentials"}
+
+func requireRefusalsWithoutEffects(t *testing.T, env *sessionIntegrationEnv, rows []refusal) {
+	t.Helper()
+	before := tableContents(t, env.admin, refusalTables...)
+	router := env.outside().router
+	for _, row := range rows {
+		request := httptest.NewRequest(row.method, row.path, strings.NewReader(row.body))
+		request.Header.Set("x-api-key", testAPIKey)
+		if row.body != "" {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		for i := 0; i+1 < len(row.header); i += 2 {
+			request.Header.Set(row.header[i], row.header[i+1])
+		}
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		var answer struct {
+			Type  string `json:"type"`
+			Error struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"error"`
+			RequestID string `json:"request_id"`
+		}
+		_ = json.Unmarshal(recorder.Body.Bytes(), &answer)
+		body := recorder.Body.String()
+		if len(body) > 300 {
+			body = body[:300]
+		}
+		switch {
+		case recorder.Code != row.status:
+			t.Errorf("%s: status %d; want %d body=%s", row.name, recorder.Code, row.status, body)
+		case row.kind != "" && (answer.Type != "error" || answer.Error.Type != row.kind || answer.RequestID == ""):
+			t.Errorf("%s: answer %s; want an error of type %s with a request ID", row.name, body, row.kind)
+		case !strings.Contains(answer.Error.Message, row.message):
+			t.Errorf("%s: message %q; want %q", row.name, answer.Error.Message, row.message)
+		}
+	}
+	if after := tableContents(t, env.admin, refusalTables...); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a refused request changed stored rows:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestSessionEventsUnderConfiguredLimitsRefuseABodyOverTheCapAndABatchOverTheCountWithoutEffects(t *testing.T) {
+	t.Parallel()
+	env := newPublicRequestEnvWithEventLimits(t, 128, sessionevent.Limits{MaxEventsPerRequest: 1})
+	session := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
+	events := "/v1/sessions/" + session.ID + "/events?beta=true"
+	twoInterrupts := `{"events":[{"type":"user.interrupt"},{"type":"user.interrupt"}]}`
+	message := `{"events":[{"type":"user.message","content":[{"type":"text","text":"` + strings.Repeat("x", 120) + `"}]}]}`
+	if len(twoInterrupts) > 128 || len(message) <= 128 {
+		t.Fatalf("the two interrupts take %d bytes and the message %d; want the first within 128 and the second over it", len(twoInterrupts), len(message))
+	}
+	requireRefusalsWithoutEffects(t, env, []refusal{
+		{"two events over a batch of one", http.MethodPost, events, twoInterrupts, nil, 400, "invalid_request_error", "events exceeds the per-request limit"},
+		{"a message over a body of 128 bytes", http.MethodPost, events, message, nil, 413, "request_too_large", "request body exceeds the limit of 128 bytes"},
+	})
 }
 
 func TestPublicRequestsOutsideTheContractAreRefusedWithoutEffects(t *testing.T) {
@@ -75,12 +150,7 @@ func TestPublicRequestsOutsideTheContractAreRefusedWithoutEffects(t *testing.T) 
 	longKey := strings.Repeat("k", 65)
 	oversized := strings.Repeat("x", (1<<20)+1)
 	const invalid = "invalid_request_error"
-	rows := []struct {
-		name, method, path, body string
-		header                   []string
-		status                   int
-		kind, message            string
-	}{
+	requireRefusalsWithoutEffects(t, env, []refusal{
 		{"create without beta", http.MethodPost, "/v1/sessions", `{}`, nil, 400, invalid, "beta must be true"},
 		{"list without beta", http.MethodGet, "/v1/sessions", "", nil, 400, invalid, ""},
 		{"retrieve without beta", http.MethodGet, s, "", nil, 400, invalid, "beta must be true"},
@@ -219,46 +289,7 @@ func TestPublicRequestsOutsideTheContractAreRefusedWithoutEffects(t *testing.T) 
 		{"vault beta false", http.MethodPost, "/v1/vaults?beta=false", `{}`, nil, 400, invalid, "beta must be true"},
 		{"vault beta twice", http.MethodPost, "/v1/vaults?beta=true&beta=true", `{}`, nil, 400, invalid, ""},
 		{"vault unknown query", http.MethodPost, "/v1/vaults?beta=true&unknown=1", `{}`, nil, 400, invalid, ""},
-	}
-	tables := []string{"sessions", "session_threads", "session_events", "session_event_idempotency_keys", "session_runtime_inbox", "session_provider_auth", "agents", "agent_versions", "vaults", "credentials"}
-	before := tableContents(t, env.admin, tables...)
-	router := env.outside().router
-	for _, row := range rows {
-		request := httptest.NewRequest(row.method, row.path, strings.NewReader(row.body))
-		request.Header.Set("x-api-key", testAPIKey)
-		if row.body != "" {
-			request.Header.Set("Content-Type", "application/json")
-		}
-		for i := 0; i+1 < len(row.header); i += 2 {
-			request.Header.Set(row.header[i], row.header[i+1])
-		}
-		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, request)
-		var answer struct {
-			Type  string `json:"type"`
-			Error struct {
-				Type    string `json:"type"`
-				Message string `json:"message"`
-			} `json:"error"`
-			RequestID string `json:"request_id"`
-		}
-		_ = json.Unmarshal(recorder.Body.Bytes(), &answer)
-		body := recorder.Body.String()
-		if len(body) > 300 {
-			body = body[:300]
-		}
-		switch {
-		case recorder.Code != row.status:
-			t.Errorf("%s: status %d; want %d body=%s", row.name, recorder.Code, row.status, body)
-		case row.kind != "" && (answer.Type != "error" || answer.Error.Type != row.kind || answer.RequestID == ""):
-			t.Errorf("%s: answer %s; want an error of type %s with a request ID", row.name, body, row.kind)
-		case !strings.Contains(answer.Error.Message, row.message):
-			t.Errorf("%s: message %q; want %q", row.name, answer.Error.Message, row.message)
-		}
-	}
-	if after := tableContents(t, env.admin, tables...); !reflect.DeepEqual(after, before) {
-		t.Fatalf("a refused request changed stored rows:\nbefore %v\nafter  %v", before, after)
-	}
+	})
 }
 
 func TestPublicSessionUpdatesApplyOnlyWhatChanges(t *testing.T) {
