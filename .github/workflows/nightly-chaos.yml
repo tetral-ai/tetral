@@ -92,6 +92,23 @@ jobs:
           cargo nextest run --locked --no-capture -p tetral-runtime-testkit
           --test tool_call_mixes --test reply_stream_mixes --test sub_agent_mixes
           --test review_mixes --test summary_states
+      - name: Show the seed and the cells each state machine reached
+        if: always()
+        working-directory: services/agent-runtime
+        run: |
+          for report in tool-call-mix-cells reply-stream-mix-cells sub-agent-mix-cells review-mix-cells summary-state-transitions; do
+            if [ -f "target/tmp/$report.json" ]; then
+              jq -c '{seed: (.seed // .seeds), coverage_judged, reached: (.cells_reached // .reachable_cells_reached // (.transitions | length)), missed: (.cells_missed // .reachable_cells_missed // .missed)}' "target/tmp/$report.json" | sed "s/^/$report: /" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$report: no report was written" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: state-machine-reports-${{ needs.seed.outputs.value }}
+          path: services/agent-runtime/target/tmp/*.json
+          if-no-files-found: warn
 
   connections:
     name: Connections under faults, the transport probe and the object store

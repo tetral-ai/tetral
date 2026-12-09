@@ -323,7 +323,10 @@ None calls a paid model, and none runs a failed step again.
   macOS, each with an evidence directory that the run keeps.
 - `nightly-chaos` runs each night, and by hand with one seed of one's choice:
   the storms of `integration/` and the five state machines of the Runtime's
-  testkit on a seed drawn for the night, which the run's summary names; the
+  testkit on a seed drawn for the night, which the run's summary names with
+  the cells each state machine reached, and whose reports the run keeps. The
+  night's seed is held to every rule; what a run must reach is judged on the
+  own seeds that each pull request runs; the
   transport probe, the protected connections, `integration/transporttest`
   and the MinIO tests of `internal/blob`; and `make vulncheck`.
 
