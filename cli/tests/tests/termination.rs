@@ -1,20 +1,3 @@
-//! Layer 2. The end of tasks between `tetral server run`, whose ready advertises
-//! `tool_execution`, and the reference control server as separate
-//! processes, each on its own controlled clock, with real restricted
-//! processes: the termination procedure's grace, a cancelled task's report
-//! at the SIGKILL after the grace while a process stays blocked, and at the
-//! end of the wait after the SIGKILL when the task's exit is never observed,
-//! a shutdown that ends a running task through the procedure, a
-//! connection's end with SIGKILL at once that discards a task whose
-//! availability check is held, a resume that keeps a task
-//! running, processes that stay after SIGKILL and the `cleanup_pending` of
-//! their Session, an old connection's late events, the records an App
-//! Server killed with SIGKILL leaves for the next start, and a command that
-//! never runs when the App Server is killed before its task's record or
-//! when that record cannot be written.
-//! The test seams these tests use are those `tetral_tests::tasks` and
-//! `tetral_tests::machine` name.
-
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::Path;

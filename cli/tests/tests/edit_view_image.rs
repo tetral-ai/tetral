@@ -1,17 +1,3 @@
-//! `edit` and `view_image` between `tetral server run`, whose ready
-//! advertises `tool_execution`, and the reference control server as
-//! separate processes, each on its own controlled clock, with the tools'
-//! restricted children and real files: each step of an edit that decides
-//! its result, the curly-quote fallback that keeps every other byte, the
-//! write that keeps the file's mode, the images that image acceptance takes
-//! and refuses at its limits, files that are no image, files the policy
-//! denies, a missing file, a directory and a path longer than any file's,
-//! each failure of the working directory, the input budget and a cancel
-//! while the child runs. Every report is read back with the protocol's types. The
-//! test seams these tests use are those `tetral_tests::tasks` names and the
-//! barrier `file_tool.started`, at which a file tool's child waits once it
-//! has started.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

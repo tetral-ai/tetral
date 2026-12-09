@@ -1,12 +1,3 @@
-//! `tool.stdin` and `tool.cancel` between `tetral server run`, whose ready
-//! advertises `tool_execution`, and the reference control server as
-//! separate processes, each on its own controlled clock, with real
-//! restricted processes: reads and their waits, writes recorded by
-//! `write_seq` and never repeated, writes to a full pipe, U+0003, the
-//! control errors, cancels, and replies and `terminal` reports delivered
-//! and acknowledged apart. The test seams these tests use are those
-//! `tetral_tests::tasks` and `tetral_tests::machine` name.
-
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::time::{Duration, Instant};

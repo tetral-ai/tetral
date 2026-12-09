@@ -23,7 +23,6 @@ pub(crate) enum Latest {
         code: McpListErrorCode,
         message: String,
     },
-    Disabled,
 }
 
 impl Latest {
@@ -47,13 +46,12 @@ impl Latest {
         }
     }
 
-    fn report(self, server: &'static str, seq: i64, connection_id: Id, message_id: Id) -> McpTools {
+    fn report(self, server: &str, seq: i64, connection_id: Id, message_id: Id) -> McpTools {
         let (server_info, tools, error) = match self {
             Latest::List { server_info, tools } => (Some(server_info), tools, None),
             Latest::Failure { code, message } => {
                 (None, Vec::new(), Some(McpListError { code, message }))
             }
-            Latest::Disabled => (None, Vec::new(), None),
         };
         McpTools {
             protocol_version: Default::default(),
@@ -71,7 +69,7 @@ impl Latest {
 /// One server's reports on one online connection.
 pub(crate) struct Queue {
     pub connection_id: Id,
-    server: &'static str,
+    server: String,
     sink: Arc<dyn ReportSink>,
     listener: Arc<dyn ReportListener>,
     last_seq: i64,
@@ -82,7 +80,7 @@ pub(crate) struct Queue {
 impl Queue {
     pub fn new(
         connection_id: Id,
-        server: &'static str,
+        server: String,
         sink: Arc<dyn ReportSink>,
         listener: Arc<dyn ReportListener>,
     ) -> Queue {
@@ -146,10 +144,10 @@ impl Queue {
     }
 
     fn submission(&self, seq: i64, latest: Latest) -> Submission {
-        let server = self.server;
+        let server = self.server.clone();
         let mut submission = Submission::new(
             self.connection_id.clone(),
-            move |connection_id, message_id| latest.report(server, seq, connection_id, message_id),
+            move |connection_id, message_id| latest.report(&server, seq, connection_id, message_id),
         );
         submission.listener = Some(self.listener.clone());
         submission
@@ -203,7 +201,7 @@ mod tests {
     fn list(name: &str) -> Latest {
         Latest::List {
             server_info: McpServerInfo {
-                name: "cua".to_owned(),
+                name: "files".to_owned(),
                 title: Nullable(None),
                 version: "1".to_owned(),
             },
@@ -239,7 +237,7 @@ mod tests {
             let queue = |connection: &str| {
                 Queue::new(
                     Id::new(connection).unwrap(),
-                    "cua",
+                    "files".to_owned(),
                     sink.clone(),
                     Arc::new(NoListener),
                 )
@@ -275,8 +273,8 @@ mod tests {
                 sent,
                 [
                     json!(["conn_1", 1, null, null, message]),
-                    json!(["conn_1", 2, "cua", "newest", null]),
-                    json!(["conn_2", 1, "cua", "next", null]),
+                    json!(["conn_1", 2, "files", "newest", null]),
+                    json!(["conn_2", 1, "files", "next", null]),
                 ],
                 "{refusal:?}"
             );

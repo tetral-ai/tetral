@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tetral_tests::app_server::{request, wait_until};
 use tetral_tests::machine::{
-    APP, CLI_START, CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
+    CLI_START, CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
     credential, engine, one_credential_engine, seconds, send, wait_for_received, wait_for_requests,
 };
 use tetral_tests::record::Case;
@@ -812,11 +812,9 @@ fn a_conflict_blocks_only_from_forty_five_seconds_after_start() {
     ));
     case.pass();
 
-    let mut case = record.case("an immediate restart after server stop");
-    let stop = Tetral::new(["server", "stop", "--app", APP])
-        .home(&first.root)
-        .run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    let mut case = record.case("an immediate restart after tetral stop");
+    let stop = Tetral::new(["stop"]).home(&first.root).run();
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     let Machine {
         app_server,
@@ -824,7 +822,7 @@ fn a_conflict_blocks_only_from_forty_five_seconds_after_start() {
         root: first_root,
     } = first;
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one (first)", &run.exit());
+    case.command("tetral run (first)", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     drop(first_seams);
     let disconnects = engine.requests("disconnect");
@@ -842,7 +840,7 @@ fn a_conflict_blocks_only_from_forty_five_seconds_after_start() {
         seams,
         root: first_root,
     };
-    case.command("tetral server run --app app_one (restart)", "running");
+    case.command("tetral run (restart)", "running");
     let status = restarted.wait_for("online");
     let events = engine.requests("events");
     assert_eq!(events.len(), before + 1, "{events:?}");
@@ -861,10 +859,7 @@ fn a_conflict_blocks_only_from_forty_five_seconds_after_start() {
         root,
     } = restarted;
     app_server.kill();
-    case.command(
-        "SIGKILL to tetral server run --app app_one (restart)",
-        "killed",
-    );
+    case.command("SIGKILL to tetral run (restart)", "killed");
     drop(restarted_seams);
     let again_directory = directory.path().join("again");
     std::fs::create_dir_all(&again_directory).unwrap();
@@ -875,10 +870,7 @@ fn a_conflict_blocks_only_from_forty_five_seconds_after_start() {
         seams,
         root,
     };
-    case.command(
-        "tetral server run --app app_one (after the kill)",
-        "running",
-    );
+    case.command("tetral run (after the kill)", "running");
     let events = wait_for_requests(&engine, "events", before + 1);
     assert_eq!(events[before]["code"], "connection_conflict");
     again.wait_for("disconnected");
@@ -935,7 +927,7 @@ fn a_failed_or_unanswered_disconnect_is_sent_once_and_the_shutdown_still_ends_by
             app_server, seams, ..
         } = machine;
         let (run, _) = app_server.exited();
-        case.command("tetral server run --app app_one", &run.exit());
+        case.command("tetral run", &run.exit());
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
         assert_eq!(engine.requests("disconnect").len(), 1);
         drop(seams);
@@ -1255,13 +1247,11 @@ fn startup_records(root: &Path) -> Vec<(String, String)> {
 }
 
 fn stop(case: &mut Case, machine: Machine) -> PathBuf {
-    let stop = Tetral::new(["server", "stop", "--app", APP])
-        .home(&machine.root)
-        .run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    let stop = Tetral::new(["stop"]).home(&machine.root).run();
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     let (run, _) = machine.app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     machine.root
 }

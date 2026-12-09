@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tetral_tests::machine::{
-    APP, CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
+    CREDENTIAL, FIRST_CONNECTION, INSTANCE, KEY, Machine, answer_fault, bootstrap,
     one_credential_engine, seconds, wait_for_received, wait_for_requests,
 };
 use tetral_tests::run::Tetral;
@@ -36,7 +36,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     let engine = one_credential_engine();
 
     let mut case =
-        record.case("configure, server run and a preparation staged behind the ready ACK");
+        record.case("configure, tetral run and a preparation staged behind the ready ACK");
     answer_fault(
         &engine,
         json!({ "endpoint": "ready", "count": 1, "action": "withhold" }),
@@ -167,7 +167,7 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     case.observe("the report held at the reference server when the first connection ended was withdrawn by the CLI and never sent on the fresh connection, which stayed online");
     case.pass();
 
-    let mut case = record.case("one Session closed, then server stop");
+    let mut case = record.case("one Session closed, then tetral stop");
     let closing = engine.control(
         "close",
         json!({
@@ -181,30 +181,28 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     assert_eq!(state_of(&machine, "sess_a"), "prepared");
     let disconnects = engine.requests("disconnect").len();
     let stopping = Instant::now();
-    let stop = Tetral::new(["server", "stop", "--app", APP])
-        .home(&machine.root)
-        .run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    let stop = Tetral::new(["stop"]).home(&machine.root).run();
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     let (run, _) = machine.app_server.exited();
     let took = stopping.elapsed();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert_eq!(engine.requests("disconnect").len(), disconnects + 1);
     case.observe(format!(
-        "the closed Session left the records and the other stayed prepared; server stop ended server run {took:?} after it began, with one disconnect"
+        "the closed Session left the records and the other stayed prepared; tetral stop ended tetral run {took:?} after it began, with one disconnect"
     ));
     case.pass();
 
-    let mut case = record.case("server run again at once after the server stop");
+    let mut case = record.case("tetral run again at once after the tetral stop");
     let attempts = engine.requests("events").len();
     let again = Machine {
         app_server: Machine::run(&machine.root, &machine.seams),
         seams: machine.seams,
         root: machine.root,
     };
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     again.wait_for("online");
     let events = engine.requests("events");
     assert_eq!(events.len(), attempts + 1, "{events:?}");
@@ -219,14 +217,14 @@ fn the_foundation_units_work_together_from_configure_to_server_stop() {
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
     let (run, _) = again.app_server.exited();
     let took = signalled.elapsed();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(took < Duration::from_secs(5), "{took:?}");
     let sent = engine.requests("disconnect");
     assert_eq!(sent.len(), disconnects + 1, "{sent:?}");
     assert_eq!(sent[disconnects]["status"], 200, "{}", sent[disconnects]);
     case.observe(format!(
-        "server run exited 0 {took:?} after the signal, with one disconnect answered 200"
+        "tetral run exited 0 {took:?} after the signal, with one disconnect answered 200"
     ));
     case.pass();
 }

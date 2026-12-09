@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tetral_tests::app_server::{request, wait_until};
-use tetral_tests::machine::{APP, CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine};
+use tetral_tests::machine::{CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine};
 use tetral_tests::run::Tetral;
 
 fn variable(name: &str) -> String {
@@ -447,7 +447,7 @@ fn command_with_a_changed_bwrap(
 fn the_archive_holds_its_files_matches_its_digest_and_serves() {
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "the release archive of this machine's target: its entries, its third-party inventory against cargo tree, complete licence bodies and pinned source notices, the digest check with one byte flipped, its static Linux executables, server run, and on Linux a changed bwrap",
+        "the release archive of this machine's target: its entries, its third-party inventory against cargo tree, complete licence bodies and pinned source notices, the digest check with one byte flipped, its static Linux executables, tetral run, and on Linux a changed bwrap",
     );
     let archive = PathBuf::from(variable("TETRAL_TEST_ARCHIVE"));
     let published = variable("TETRAL_TEST_ARCHIVE_SHA256");
@@ -516,16 +516,12 @@ fn the_archive_holds_its_files_matches_its_digest_and_serves() {
 
     let engine = one_credential_engine();
     let root = base.join("root");
-    let mut configure = tetral(
-        &program,
-        &root,
-        &["configure", "--app", APP, "--from-stdin"],
-    )
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
+    let mut configure = tetral(&program, &root, &["configure", "--from-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     configure
         .stdin
         .take()
@@ -539,7 +535,7 @@ fn the_archive_holds_its_files_matches_its_digest_and_serves() {
         state::paths::socket_path(&state::paths::StateRoot::new(root.as_os_str()).unwrap())
             .unwrap()
             .expect("the configured root exists");
-    let mut server = Tetral::at(&program, ["server", "run", "--app", APP])
+    let mut server = Tetral::at(&program, ["run"])
         .home(&root)
         .env("PATH", "")
         .spawn();
@@ -579,7 +575,7 @@ fn the_archive_holds_its_files_matches_its_digest_and_serves() {
     });
     assert_eq!(exit.unwrap().code(), Some(0));
     case.observe(format!(
-        "{name}: entries {}; THIRD-PARTY-NOTICES names all {} packages that cargo tree lists as built into tetral for {target}, other than the workspace's own, includes all {bodies} complete cargo-about licence bodies and the verbatim pinned Codex notice plus Linux musl notice where applicable; the digest check passed, and failed with byte {middle} flipped; server run reached online with server_state running and cli_version {}{command}; the shutdown answered 202 and server run exited 0",
+        "{name}: entries {}; THIRD-PARTY-NOTICES names all {} packages that cargo tree lists as built into tetral for {target}, other than the workspace's own, includes all {bodies} complete cargo-about licence bodies and the verbatim pinned Codex notice plus Linux musl notice where applicable; the digest check passed, and failed with byte {middle} flipped; tetral run reached online with server_state running and cli_version {}{command}; the shutdown answered 202 and tetral run exited 0",
         listed
             .iter()
             .map(|(path, mode)| format!("{path} {mode:04o}"))

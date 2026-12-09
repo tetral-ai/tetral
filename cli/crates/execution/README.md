@@ -9,11 +9,12 @@ which owns that task's process tree; the translation of a call's
 - Supervisors follow the owner rules of `cli/README.md`.
 - The executable path comes from App Server startup's canonical version
   directory. The outer sandbox launcher and the `exec_command`, `edit` and
-  `view_image` entries all use that path; bundled helper lookup starts beside
-  that executable. Changing an installer's `current` symlink cannot switch
-  a running server to another version. The application or Controller must
-  retain that version's executable and helpers unchanged until its servers
-  exit (`appserver/README.md`); tool execution does not manage upgrades.
+  `view_image` entries all use that path; bundled helper lookup starts
+  beside that executable. Changing an installer's `current` symlink cannot
+  switch a running server to another version. The application or Computer
+  Controller must retain that version's executable and helpers unchanged
+  until its servers exit (`appserver/README.md`); tool execution does not
+  manage upgrades.
 - A call's permissions are decided before any side effect, read no user file
   and start no process. `policy::TaskPermissions::admit` validates the
   `sandbox_policy` value, where the first failing check decides between
@@ -40,7 +41,7 @@ which owns that task's process tree; the translation of a call's
   configured drives on a mount-capable machine even if state open or mounting
   fails; its environment value grants no filesystem access.
   This does not provide cross-account isolation or prevent advisory locking
-  of readable SQLite state. A root App Server with a cloud tool granted `/`
+  of readable SQLite state. A root App Server whose tool is granted `/`
   read_write does not establish credential secrecy through this boundary.
   No new host-service hardening is implied by these filesystem permissions.
 - Every process of a tool call starts only through `isolation::Isolation`:
@@ -54,7 +55,7 @@ which owns that task's process tree; the translation of a call's
   the launch-status descriptor 3, for exec the environment-data descriptor 4,
   and the read end of its start pipe at descriptor 5, whose write end the App
   Server keeps close-on-exec as `StartPipe` (`isolation/mod.rs`).
-- Linux container mode (`isolation::Mode::Container`, from `server run
+- Linux container mode (`isolation::Mode::Container`, from `tetral run
   --container`) runs no inner sandbox: the check admits a task only when its
   policy restricts nothing (`TaskPermissions::is_open`: `/` read_write, no
   rule of another access, the direct network) and refuses any other with

@@ -27,7 +27,7 @@ pub struct ToolContext {
     pub capability: Option<ToolExecutionCapability>,
     pub socket_directory: PathBuf,
     pub tetral: PathBuf,
-    pub cua_driver: tokio::sync::watch::Receiver<Option<PathBuf>>,
+    pub mcp_programs: Vec<PathBuf>,
     pub drive_server_port: Option<u16>,
     pub tracking: process::Tracking,
 }
@@ -383,9 +383,9 @@ impl<S: TaskStarter> SessionOwner<S> {
         }
         let payload = mcp::check(&call.data)
             .map_err(|message| rejected(RejectionCode::InvalidInput, &message))?;
-        let Some(cwd) = binding.cwd.as_ref().map(|cwd| PathBuf::from(cwd.as_str())) else {
+        if binding.cwd.is_none() {
             return Err(binding_unavailable());
-        };
+        }
         let staged = binding.state == SessionState::PreparedPendingAck
             || binding.applying.is_some()
             || binding.tasks.has_staged();
@@ -423,7 +423,6 @@ impl<S: TaskStarter> SessionOwner<S> {
             connection_id: call.connection_id.clone(),
             correlation: correlation(call),
             payload,
-            cwd,
             recorded: call.recorded,
             traceparent: call.traceparent.clone(),
             received: call.received,
@@ -807,7 +806,7 @@ fn validated(
         drive_server_port: shared.tools.drive_server_port,
         trusted_programs: isolation::trusted_programs(
             &shared.tools.tetral,
-            shared.tools.cua_driver.borrow().as_deref(),
+            &shared.tools.mcp_programs,
             cwd,
         ),
     };

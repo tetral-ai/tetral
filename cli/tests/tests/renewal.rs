@@ -1,15 +1,3 @@
-//! Credential renewal of `tetral server run` against the reference control
-//! server, as separate processes over real HTTP and SSE, each on its own
-//! controlled clock: a connection that ends before the fetch, fetches that
-//! Engine refuses or answers with a malformed key, a credential that cannot
-//! be written, a restart right after the write, and reports in flight, held
-//! back or submitted across the resume with the new credential. The seam
-//! counters these tests read are those `tetral_tests::machine` names, and
-//! `outbox.key_awaited`, which the Report outbox reports for each attempt
-//! it does not start while it waits for the switch's new key; the
-//! Connection owner waits at the barrier `renewal.persisted` once the new
-//! credential is written.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 

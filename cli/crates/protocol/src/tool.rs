@@ -1337,6 +1337,12 @@ impl ToolExecutionCapability {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct LocalMcpCapability {
     pub schema_version: SchemaVersion,
+    #[serde(
+        default,
+        deserialize_with = "field::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub servers: Option<Unique<NonEmptyString>>,
 }
 
 /// The tool execution part of a ready's capabilities.

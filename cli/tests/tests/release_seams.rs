@@ -58,7 +58,7 @@ fn a_release_build_holds_no_test_seam() {
     let directory = tempfile::tempdir().unwrap();
     let missing_root = directory.path().join("absent-root");
     let result = Command::new(workspace_dir().join("target/release-seams/release/tetral"))
-        .args(["server", "status", "--app", "app_one"])
+        .args(["status"])
         .env_clear()
         .env("TETRAL_HOME", &missing_root)
         .env(SOCKET_PARENT, "not-an-absolute-directory")

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tetral_tests::app_server::{AppServer, request, wait_until};
 use tetral_tests::binaries;
 use tetral_tests::machine::{
-    APP, CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine, tool_execution_fragment,
+    CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine, tool_execution_fragment,
     wait_for_received,
 };
 use tetral_tests::reference::ReferenceServer;
@@ -35,7 +35,7 @@ fn install(directory: &Path) {
 
 fn start(current: &Path, root: &Path, seams: &Seams) -> AppServer {
     let server = AppServer::start(
-        Tetral::at(&current.join("tetral"), ["server", "run", "--app", APP])
+        Tetral::at(&current.join("tetral"), ["run"])
             .home(root)
             .env("PATH", "")
             .seams(seams),
@@ -200,13 +200,10 @@ fn a_running_server_keeps_its_version_when_current_changes() {
     symlink(&a, &current).unwrap();
     let engine = one_credential_engine();
     let root = base.join("root");
-    let configured = Tetral::at(
-        &current.join("tetral"),
-        ["configure", "--app", APP, "--from-stdin"],
-    )
-    .home(&root)
-    .stdin(serde_json::to_vec(&bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY)).unwrap())
-    .run();
+    let configured = Tetral::at(&current.join("tetral"), ["configure", "--from-stdin"])
+        .home(&root)
+        .stdin(serde_json::to_vec(&bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY)).unwrap())
+        .run();
     assert_eq!(configured.status.code(), Some(0), "{}", configured.exit());
     let project = base.join("project");
     fs::create_dir(&project).unwrap();

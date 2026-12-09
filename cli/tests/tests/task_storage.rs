@@ -1,14 +1,3 @@
-//! A task's output and files between `tetral server run`, whose ready
-//! advertises `tool_execution`, and the reference control server as
-//! separate processes, with real restricted processes: output far beyond
-//! what a stream keeps, cut on character boundaries; a task whose files
-//! cannot be created and a log that cannot be written; task files that no
-//! other task reaches and a `TMPDIR` that holds files and sockets; the
-//! files' removal once the reports are acknowledged, with no descriptor of
-//! the task's PID namespace left in the App Server; and `T` after the App
-//! Server's death. The test seams these tests use are those
-//! `tetral_tests::tasks` names.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;

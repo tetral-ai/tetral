@@ -1,6 +1,5 @@
 use serde_json::json;
 use tetral_tests::drives::{self, DRIVE, DriveMachine, READ_WRITE, commit, sha256, write};
-use tetral_tests::machine::APP;
 use tetral_tests::reference::ReferenceServer;
 use tetral_tests::run::Tetral;
 use tetral_tests::tasks::{SESSION, TaskMachine};
@@ -52,9 +51,7 @@ fn cache_clean_deletes_every_cached_content_with_and_without_an_app_server() {
         .map(|(_, content)| content.len())
         .sum::<usize>();
     let clean = |machine: &TaskMachine| {
-        let run = Tetral::new(["cache", "clean", "--app", APP])
-            .home(&machine.root)
-            .run();
+        let run = Tetral::new(["cache", "clean"]).home(&machine.root).run();
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
         run.object()
     };

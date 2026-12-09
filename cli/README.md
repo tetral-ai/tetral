@@ -1,7 +1,8 @@
 # Tetral CLI
 
-`tetral` is one program for Linux and macOS that runs on users' own machines
-and on cloud machines alike. It connects out to Engine and executes, on the
+`tetral` is one program for Linux and macOS that runs alike on a machine
+that connects by itself, a persistent computer, and in a sandbox that a
+Computer Controller starts for an ephemeral computer. It connects out to Engine and executes, on the
 machine, the work that Engine sends for the Sessions that use it. This
 directory is its Cargo workspace, with its own `Cargo.lock` and its own
 toolchain in `rust-toolchain.toml`; it is built, tested and released apart from
@@ -13,8 +14,8 @@ the repository's Go module, and depends on no Engine code.
   connection to Engine and every piece of the CLI's state on that machine;
   other processes reach it only through its local API, HTTP and JSON over a
   Unix socket.
-- **State root**: the CLI's private directory, one per app account, which
-  holds its configuration, credentials, log file and the data it keeps for
+- **State root**: the CLI's private directory, `~/.tetral` unless
+  `TETRAL_HOME` names another, which holds its configuration, credentials, log file and the data it keeps for
   Sessions and drives. The local API's socket and the projects' working
   directories lie outside it. One App Server at a time owns it.
 - **Session record**: what the CLI keeps on this machine about one Engine
@@ -37,8 +38,8 @@ the repository's Go module, and depends on no Engine code.
   versions and capabilities, before Engine sends it any Session instruction.
 - **Task**: one execution of one tool call on this machine, with its process
   tree.
-- **Drive**: a cloud folder of the workspace that Sessions bind and machines
-  mount. **Catch-up** applies to a mounted drive the changes committed
+- **Drive**: a folder of the workspace, stored by Engine, that Sessions bind
+  and machines mount. **Catch-up** applies to a mounted drive the changes committed
   elsewhere since this machine last saw it.
 
 ## Crates
@@ -105,7 +106,7 @@ handlers are not owners; they send messages and await replies.
 | Report outbox | One per App Server | `connection` | Immutable encoded report bodies, their retained-memory charges, sending and retries |
 | Drive sync | One per Session on this machine | `drive` | The Session's drive sync state, the checks before a command, uploads and catch-up |
 | Content cache | One per machine | `drive` | The cached file contents and the slots that bound concurrent uploads and downloads |
-| MCP manager | One per App Server | `mcp` | The local MCP servers and each binding's MCP connections |
+| MCP manager | One per App Server | `mcp` | The local MCP servers that `config.toml` records and one connection to each, which every Session shares |
 | Earlier task records | One per App Server | `execution` | The records under `execution/` that an earlier App Server left, their confirmation checks and the set of Sessions they keep `cleanup_pending`, which Session binding owners and the local API read through a `watch` channel |
 
 Peer crates reach each other only through interfaces. `session`,
@@ -127,7 +128,7 @@ log file once it is opened. `TETRAL_LOG_LEVEL` sets the lowest level for both.
 records, which `observe::catalogue` embeds and checks; a change that records a
 new one adds it there in the same change. The App Server serves its metrics
 at `GET /v1/metrics` in the Prometheus text format 0.0.4, and `tetral diag
---app <app> --output <path>` bundles the log files, `config.toml`, the
+--output <path>` bundles the log files, `config.toml`, the
 system's facts and the App Server's status and metrics into a `tar.gz` for
 the app's support, never `credentials/credentials.json` or a key. No library crate
 prints, and only `tetral` may write to stdout, where a command's result
@@ -166,61 +167,34 @@ each test file of `tests/tests/`. A release
 build enables no test seam, and `tests/tests/release_seams.rs` checks that
 its binary holds none.
 
-## Computer Use
+## Local MCP servers
 
-Computer Use is the local MCP server `cua`: the official, unmodified
-cua-driver release that `UPSTREAM.md` pins, run as `<driver> mcp`.
+`tetral mcp add <name> -- <absolute program> [<argument>...]` records a stdio
+server and `tetral mcp add <name> --url <url>` a Streamable HTTP server on
+`localhost`, `127.0.0.1` or `[::1]`; `tetral mcp remove <name>` and `tetral mcp
+list` complete the set. Each changes or reads `[mcp_servers.<name>]` of
+`config.toml` while no App Server runs, and the next `tetral run` starts with
+the servers then recorded; `crates/mcp/README.md` states how the App Server
+runs them.
 
-- Installing the release authorizes nothing. On a user's computer the
-  developer's app installs it, explains the risks, and the user enables
-  Computer Use and grants the system permissions; on a cloud computer the
-  image installs it and the deployment enables it with no interactive step.
-  Both run `tetral computer-use enable --driver <absolute path of the
-  cua-driver executable>`, and `tetral computer-use disable` to turn it off.
-  On a Mac one `/Applications/CuaDriver.app` serves every program that uses
-  cua-driver, so the developer's app replaces an existing one only after
-  telling the user and the user agrees.
-- Each time `cua` starts, the App Server first runs `<driver> --version` for
-  at most 5 seconds and keeps the `<v>` of a single output line
-  `cua-driver <v>`, or null for any other answer; `cua` starts either way.
-  While `config.toml` records Computer Use enabled, `GET /v1/status` shows
-  `cua_driver` as `{version, tested_version}`; `tested_version` is
-  `CUA_DRIVER_TESTED_VERSION` in `crates/mcp/src/driver_version.rs`, which a
-  test keeps equal to the cua-driver row of `UPSTREAM.md`. A `version` read as
-  other than `tested_version`, null included, writes one warning record,
-  `mcp.driver_version_untested`, with `cua_driver.tested_version`, and
-  `cua_driver.version` when it is not null, and changes nothing else; on a
-  Mac a different version shows that another program's install replaced the
-  tested `CuaDriver.app`.
-- The App Server runs the driver only as `<driver> --version` and
-  `<driver> mcp`, with no other argument, and sets, changes or removes no
-  `CUA_DRIVER_*` variable. The driver's permission mode, risk
-  acknowledgement and policy files come from the environment of the process
-  that owns the driver's runtime, an unset mode being the driver's
-  `standard`: on Linux `<driver> mcp`, whose environment is that of
-  `tetral server run`; on macOS `CuaDriver.app`, as it was launched.
-- On Linux the driver needs a desktop session reachable through that
-  environment. A machine without one, or without the permissions, shows it
-  through the driver itself: a failed start, a shorter tool list or call
-  errors, each reported unchanged.
-- The driver's `session` input is the driver's own lifecycle label. The CLI
-  forwards it inside `arguments` like any other input; it is neither a
-  Tetral Session nor an authorization, which is Engine's decision for each
-  call.
-- Each binding's calls go through its own `<driver> mcp` process, so the
-  driver keeps a session per binding. On Linux each such process runs its own
-  driver, unless the driver's installed configuration routes `mcp` through
-  its own service; on macOS the processes share `CuaDriver.app`. What they
-  share decides by its own rules whether concurrent actions wait for each
-  other, run at once or are refused: on macOS a call that names a window
-  waits on the driver's own locks, a text input into a process that is
-  already receiving one is refused at once with the driver's `input_busy`
-  refusal, and foreground typing into different processes runs one after
-  the other. The CLI adds no lock, never
-  gives one Session the whole desktop and passes the driver's results and
-  errors unchanged. Separate driver sessions are not separate desktops.
-- Desktop effects already made stay after a cancel, a timeout, a disable, a
-  binding close or a disconnection, and no desktop operation is replayed.
+- The App Server opens one connection to each server when it starts and every
+  Session's calls to that server share it. A server that fails to start or
+  exits stays failed until the next start, and its failure ends only its own
+  calls; another server's calls go on.
+- A stdio server runs in `/` in its own process group, outside any sandbox,
+  with the App Server's environment less every variable whose name starts
+  with `TETRAL_` and with no open descriptor but its stdin, stdout and
+  stderr. The strict sandbox keeps every stdio server's program read-only to
+  the commands it runs.
+- A Session's cancel, a binding's close and a timeout send the server
+  `notifications/cancelled` for the call and nothing more: what the server
+  already did stays done.
+- The ready of each new connection names every recorded server in
+  `local_mcp.servers`, `[]` for none, whether or not each runs; Engine keeps
+  the tool lists of those servers only.
+- The program that installs the CLI's configuration, the developer's app on
+  a persistent computer or the Computer Controller on an ephemeral one,
+  decides which servers a machine runs; the CLI ships none of its own.
 
 ## Versions
 

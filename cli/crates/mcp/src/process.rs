@@ -15,10 +15,15 @@ pub(crate) struct Process {
     group: Pid,
 }
 
-/// Spawns `<driver> mcp` in `cwd`, recording its stderr under `server`.
-pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io::Result<Process> {
-    let mut command = Command::new(driver);
-    command.arg("mcp").current_dir(cwd);
+pub(crate) fn spawn(program: &Path, args: &[String], server: &str) -> std::io::Result<Process> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir("/")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     for (name, _) in std::env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"TETRAL_") {
             command.env_remove(name);
@@ -27,17 +32,13 @@ pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io:
     unsafe {
         command.pre_exec(close_inherited_descriptors);
     }
-    let mut child = command
-        .process_group(0)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut child = command.spawn()?;
     let pid = child.id().expect("a child just spawned has its process ID");
     let group = Pid::from_raw(pid as i32).expect("a process ID is positive");
     let stdin = child.stdin.take().expect("stdin is piped");
     let stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");
+    let server = server.to_owned();
     tokio::spawn(async move {
         let mut chunk = vec![0; 8_192];
         while let Ok(read) = stderr.read(&mut chunk).await {
@@ -46,7 +47,7 @@ pub(crate) fn spawn(driver: &Path, cwd: &Path, server: &'static str) -> std::io:
             }
             observe::info!(
                 "mcp.server_stderr",
-                mcp.server = observe::Id(server),
+                mcp.server = observe::Id(&server),
                 mcp.stderr_bytes = read
             );
         }

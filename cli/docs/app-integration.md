@@ -7,9 +7,10 @@ example holds a real key.
 
 ## 1. Roles and steps
 
-Acme runs `tetral` on Alice's machine. Acme's backend acts as a Controller
-with the workspace API key: the key stays on the backend, never ships in the
-app and never reaches Alice's machine. The steps, in order:
+Acme runs `tetral` on Alice's machine, which Sessions use as a persistent
+computer. Acme's backend registers the machine with the workspace API key:
+the key stays on the backend, never ships in the app and never reaches
+Alice's machine. The steps, in order:
 
 | Step | Who | What |
 |---|---|---|
@@ -17,7 +18,7 @@ app and never reaches Alice's machine. The steps, in order:
 | 2 | Acme's backend | Registers the machine and gets its bootstrap |
 | 3 | Acme | Installs the bootstrap with `tetral configure` |
 | 4 | Acme, on a Mac | Enables drives with Alice's consent |
-| 5 | Acme | Starts the App Server with `tetral server run` |
+| 5 | Acme | Starts the App Server with `tetral run` |
 | 6 | The developer | Lists the machine in a Session's computers |
 | 7 | Engine and the CLI | Prepare the Session on the machine |
 | 8 | Engine and the CLI | Run the Session's tool calls on the machine |
@@ -30,15 +31,16 @@ runs steps 2 to 5, step 9 and the stop (section 14).
 
 ## 2. Commands and results
 
-Acme keeps one state root per app account inside its data directory, for
-example `<app data>/tetral/<account id>/`. Every command except
-`tetral --version` needs the root's absolute path in `TETRAL_HOME` and
-`--app acme`; switching Alice's Acme account switches the root, and never
-touches another account's root. `tetral --version` needs neither and writes
+Every command except `tetral --version` works on one state root: the
+absolute path in `TETRAL_HOME` when it is set, otherwise `.tetral` in the
+absolute `HOME`. Acme keeps one state root per Acme account inside its data
+directory, for example `<app data>/tetral/<account id>/`, and passes it in
+`TETRAL_HOME`; switching Alice's Acme account switches the root, and never
+touches another account's root. `tetral --version` reads neither and writes
 `{"cli_version":"<version>"}`.
 
 Each command writes one JSON object to stdout and its records to stderr;
-`server run` also writes them to `$TETRAL_HOME/logs/` (section 13). It exits
+`tetral run` also writes them to `logs/` of the root (section 13). It exits
 0 with its result, or 1 with
 
 ```json
@@ -50,9 +52,8 @@ return:
 
 | `code` | Meaning | Acme's action |
 |---|---|---|
-| `invalid_arguments` | A fault in Acme's call: `TETRAL_HOME` missing or relative, `--app` missing, an unknown command or option, or an invalid value | Fix the call |
-| `app_mismatch` | The root was configured for another app | Fix the call |
-| `io_failed` | Reading or writing the root failed, with its path and system error in `message`; or shutdown interrupted a Computer Use setting, with an explicit later-retry message stating that configuration may already have changed | Show `message` |
+| `invalid_arguments` | A fault in Acme's call: `TETRAL_HOME` relative, or unset with `HOME` missing or relative, an unknown command or option, or an invalid value | Fix the call |
+| `io_failed` | Reading or writing the root failed, with its path and system error in `message` | Show `message` |
 | `unsafe_control_path` naming the socket directory (section 9) | Another user or program controls that directory | Show `message`; Alice removes the directory |
 | `unsafe_control_path` naming a path in the state root | The root is damaged | Delete the root and install a new credential for the same instance in a new root (steps 2 and 3) |
 | `invalid_configuration` returned by `configure` itself | The root is damaged | As above |
@@ -105,7 +106,7 @@ profile acme-tetral /opt/acme/*/tetral flags=(unconfined) {
 }
 ```
 
-and loads it before the first `server run`:
+and loads it before the first `tetral run`:
 
 ```sh
 apparmor_parser -r /etc/apparmor.d/acme-tetral
@@ -114,7 +115,7 @@ apparmor_parser -r /etc/apparmor.d/acme-tetral
 Every `bwrap` that this `tetral` starts can then create its namespaces;
 `tetral` stays otherwise unconfined, and no other program gains the
 permission. AppArmor attaches the profile when `tetral` starts, so a
-`server run` that started before the profile was loaded keeps the
+`tetral run` that started before the profile was loaded keeps the
 restriction until Acme stops it and starts it again (step 5). Without the profile every tool call on that machine is rejected
 `sandbox_unavailable` with the message `bwrap cannot create user namespaces
 on this machine; on Ubuntu, install the AppArmor profile that allows them for
@@ -209,7 +210,7 @@ above:
 ## 5. Step 3: install the bootstrap
 
 ```sh
-printf '%s' "$bootstrap" | TETRAL_HOME="$root" tetral configure --app acme --from-stdin
+printf '%s' "$bootstrap" | TETRAL_HOME="$root" tetral configure --from-stdin
 ```
 
 The bootstrap, at most 64 KiB, comes on stdin and nowhere else: never in an
@@ -231,13 +232,13 @@ agrees. After step 3 and before step 5, while no App Server owns the root, it
 runs:
 
 ```sh
-TETRAL_HOME="$root" tetral drives enable --app acme
+TETRAL_HOME="$root" tetral drives enable
 ```
 
 macOS asks Alice for network-volume access, naming Acme. The command waits
 for her answer with no time limit; meanwhile Acme shows that macOS is
 waiting, with a cancel action that sends SIGINT or SIGTERM to the command.
-`{}` means drives mount from the next `server run`. Acme launches this
+`{}` means drives mount from the next `tetral run`. Acme launches this
 command and the App Server alike, so that macOS keeps attributing the access
 to Acme. Errors besides those of every command:
 
@@ -260,8 +261,11 @@ CLI only on a Mac that no one else logs in to.
 ## 7. Step 5: start the App Server
 
 ```sh
-TETRAL_HOME="$root" tetral server run --app acme
+TETRAL_HOME="$root" tetral run
 ```
+
+`tetral run --from-stdin` first installs a bootstrap from stdin as step 3
+does and then starts, for a machine set up in one command.
 
 Acme runs it, without `--idle-exit`, as a child process that it keeps running
 while Alice is signed in, whether or not a Session uses the machine. It reads
@@ -298,11 +302,11 @@ computer; the next start then counts every earlier process as gone.
 
 ## 8. Steps 6 to 8: Sessions on the machine
 
-The developer lists the machine in a Session's `computers` as
-`{"type": "user", instance_id, working_directory}`, with an optional
+The developer lists the machine in a Session's `computers` as a persistent
+computer, `{instance_id, working_directory}`, with an optional
 `networking` of `{"type": "blocked"}` (the default) or
-`{"type": "unrestricted"}`, alone or beside cloud computers, or adds it to an
-idle Session with
+`{"type": "unrestricted"}`, alone or beside ephemeral computers, or adds it
+to an idle Session with
 `POST /v1/sessions/{session_id}/computers`. The instance need not be online.
 
 Acme takes `working_directory` from the system folder picker, so the folder
@@ -310,8 +314,8 @@ exists. When Alice has picked none, for example in a conversation outside any
 project, Acme creates `<root>/<YYYY-MM-DD>/<conversation name>` under a root
 she chose once in Acme's settings, outside folders that a cloud-storage
 client syncs (such as `Documents` synced by iCloud or OneDrive), and passes
-that: neither Engine nor the CLI has a default working directory for a user
-computer. The CLI checks the folder again when Engine prepares the Session
+that: neither Engine nor the CLI has a default working directory for a
+persistent computer. The CLI checks the folder again when Engine prepares the Session
 there, and Engine then routes the Session's tool calls for that computer to
 the machine.
 
@@ -351,8 +355,7 @@ Server owns the root.
   "expires_at": "<RFC 3339 UTC time>",
   "cli_version": "<version>",
   "protocol_version": 1,
-  "last_error": null,
-  "cua_driver": null
+  "last_error": null
 }
 ```
 
@@ -367,14 +370,6 @@ Server owns the root.
   [`protocol/connection-v1.schema.json`](../../protocol/connection-v1.schema.json)
   describes.
 - `last_error`: `null` or `{code, message}`; it never holds a key.
-- `cua_driver`: `null` unless `config.toml` records Computer Use enabled
-  (section 10); otherwise `{version, tested_version}`. `version` is what the
-  recorded driver's `--version` reported when `cua` last started, `null`
-  before that or when it could not be read; `tested_version` is the
-  cua-driver version this CLI release was tested with. A `version` read as
-  other than `tested_version`, `null` included, does not stop Computer Use;
-  the App Server then writes the warning record `mcp.driver_version_untested`.
-
 A running App Server and an online connection are different facts.
 
 **`GET /v1/sessions`**
@@ -387,29 +382,12 @@ A running App Server and an online connection are different facts.
 `preparing`, `prepared_pending_ack`, `prepared`, `failed`, `closing` or
 `unavailable`. `error` is the latest preparation error or `null`.
 
-**`POST /v1/computer-use`** takes the body `{"enabled": <boolean>,
-"driver": <absolute path or null>}`, which `tetral computer-use` sends.
-`driver` is the driver's absolute path when `enabled` is `true`; otherwise
-the App Server ignores it and keeps the recorded one.
-
-```sh
-curl --unix-socket "$sock" -X POST -d '{"enabled":true,"driver":"/Applications/CuaDriver.app/Contents/MacOS/cua-driver"}' http://localhost/v1/computer-use
-```
-
-| Answer | Meaning |
-|---|---|
-| `200` with `{}` | The change is recorded and applied |
-| `400` with `{"code": "invalid_arguments", "message": "<message>"}` | The body is not one JSON object with exactly these two members; nothing changed |
-| `500` with `{"code": "driver_failed", "message": "<message>"}` | `<driver> mcp` did not start; the setting is recorded |
-| `500` with `{"code": "invalid_configuration", "message": "<message>"}` or a configuration-I/O `{"code": "io_failed", "message": "<message>"}` | `config.toml` does not parse, or could not be read or written; nothing changed. The shutdown `io_failed` below has different semantics |
-| `500` with `{"code": "io_failed", "message": "The App Server is shutting down; retry after it has stopped or restarted. The configuration may already have changed."}` | Shutdown interrupted the setting or the request arrived after shutdown began. Do not infer that the previous configuration remains; reissue the desired setting after stop or restart |
-
 **`POST /v1/cache/clean`** deletes all committed drive content cached on
 the machine and answers `200` with `{"blobs_removed": <count>,
 "bytes_removed": <bytes>}`, or `500` with `{"code": "io_failed", "message":
 "<message>"}` when a cached file could not be listed or deleted. Content
 read again afterwards downloads again; changes not yet committed are not in
-the cache and stay. `tetral cache clean --app acme` sends it and writes the
+the cache and stay. `tetral cache clean` sends it and writes the
 answer, and with no App Server deletes the content itself under the root's
 lock, failing with `server_running` while another process holds the lock.
 Without it the App Server keeps the cache within 10 GiB, at least 5 GiB free
@@ -453,141 +431,48 @@ tetral_tasks_in_progress 0
 tetral_tasks_queued 0
 ```
 
-`tetral server status --app acme` writes the `GET /v1/status` object;
-`tetral server stop --app acme` sends `POST /v1/shutdown` and writes `{}`.
+`tetral status` writes the `GET /v1/status` object; `tetral stop` sends
+`POST /v1/shutdown` and writes `{}`.
 Both fail with `server_not_running` when the socket is absent or refuses the
 connection, and with `server_not_responding` when a complete answer does not
 arrive within five seconds. A successful stop confirms that the App Server
 accepted it; it does not wait for the App Server to release the root.
 
-## 10. Computer Use
+## 10. Local MCP servers
 
-Computer Use is the local MCP server `cua`. It runs the official, unmodified
-cua-driver release that [`cli/UPSTREAM.md`](../UPSTREAM.md) pins; Tetral
-does not build, rebrand or patch it. Installing the driver authorizes
-nothing: Acme explains the risks and Alice turns Computer Use on herself.
-Acme takes these steps in this order.
+The App Server can offer the tools of local MCP servers that Acme chooses.
+While no App Server owns the root, after step 3 and before step 5, Acme
+records each server once:
 
-1. **Install the tested release.** From the GitHub release
-   `cua-driver-rs-v<version>` of `trycua/cua`, with `<version>` the one
-   `cli/UPSTREAM.md` names, Acme downloads the asset for the platform and
-   `SHA256SUMS` into one directory and checks the asset there, as for
-   `tetral` in step 1. On a Mac the asset is
-   `cua-driver-rs-<version>-darwin-universal.tar.gz`:
+```sh
+TETRAL_HOME="$root" tetral mcp add files -- /opt/acme/files-mcp --stdio
+TETRAL_HOME="$root" tetral mcp add notes --url http://127.0.0.1:8765/mcp
+```
 
-   ```sh
-   shasum -a 256 --ignore-missing -c SHA256SUMS
-   ```
+A name is 1 to 64 ASCII letters, digits, `_` or `-`. A stdio server is an
+absolute program path with its arguments; a Streamable HTTP server is an
+`http` URL on `localhost`, `127.0.0.1` or `[::1]` that Acme keeps serving.
+`tetral mcp remove <name>` removes one and `tetral mcp list` writes
+`{"servers": {<name>: {"command", "args"} | {"url"}}}`. `add` and `remove`
+write `{}`; their own failures:
 
-   prints `cua-driver-rs-<version>-darwin-universal.tar.gz: OK` and exits 0;
-   an asset whose digest differs is not installed. Acme extracts it and
-   places its `CuaDriver.app` as `/Applications/CuaDriver.app`. One
-   `/Applications/CuaDriver.app` serves every program on the Mac that uses
-   cua-driver, so when one is already there Acme tells Alice that other
-   programs on her Mac use it and replaces it only once she agrees;
-   otherwise it keeps the one there. The driver executable, `<driver>`
-   below, is
-   `/Applications/CuaDriver.app/Contents/MacOS/cua-driver`. On Linux the
-   asset is the release's Linux build, and `<driver>` is its `cua-driver`.
+| `code` | Meaning | Acme's action |
+|---|---|---|
+| `invalid_arguments` | An invalid name, program or URL, a name already recorded for `add`, or one not recorded for `remove` | Fix the call |
+| `server_running` | An App Server owns the root | Stop it first (step 10), change the servers, then start again |
+| `invalid_configuration` | The root has no `config.toml` | Install the bootstrap first (step 3) |
 
-2. **Explain the risks.** With Computer Use on, an agent reads Alice's
-   screen and types and clicks in her other apps as she would. Sessions
-   share the one desktop: the driver decides whether their actions wait for
-   each other, run at once or are refused, and no Session gets the desktop
-   to itself.
-   What a call has already done stays after a cancel, a timeout, a disable
-   or a disconnection: nothing is undone or replayed.
-
-   When requesting a screenshot file, the caller supplies an absolute path on
-   the selected computer, including for `screenshot_out_file`. To place it in
-   the Session project, construct it from the selected binding's canonical
-   working directory and the chosen output name. The CLI forwards arguments
-   unchanged; it does not resolve relative paths. On macOS the official driver
-   may write from its shared daemon, whose cwd is not set by the binding proxy.
-
-3. **Let Alice turn Computer Use on.** Acme continues only after Alice
-   explicitly enables it.
-
-4. **Choose the driver's permission mode.** The driver fixes its permission
-   mode, its risk acknowledgement and its policy files when its runtime
-   starts; without a choice the mode is the driver's default, `standard`.
-   The CLI runs the driver only as `<driver> --version` and
-   `<driver> mcp`, with no other argument, and never relaxes the mode.
-   - On Linux the runtime is each `<driver> mcp`, which inherits the
-     environment of `tetral server run`: Acme sets
-     `CUA_DRIVER_PERMISSION_MODE` and the related `CUA_DRIVER_*` variables
-     there.
-   - On a Mac the runtime is `CuaDriver.app`, whose environment is not
-     Acme's. A `<driver> mcp` that finds it not running starts it with the
-     default mode, so for another mode Acme starts it first, before each
-     `tetral server run`, through LaunchServices as the driver starts itself:
-
-     ```sh
-     open -n -g /Applications/CuaDriver.app --args serve --permission-mode <mode>
-     ```
-
-     with the related flags that `<driver> serve --help` lists. Running
-     `<driver> serve` as Acme's own child instead would make macOS attribute
-     the driver's grants to Acme. A running `CuaDriver.app` keeps its mode;
-     changing it takes `<driver> stop` and a new start.
-
-5. **Check and request the grants on a Mac.** On a Mac the bindings'
-   `<driver> mcp` processes all reach `CuaDriver.app`, which macOS starts as
-   a standalone app. The App Server neither starts nor stops it and needs no
-   Accessibility or Screen Recording grant of its own; stopping `cua` stops
-   only its `<driver> mcp` processes. The grants belong to `CuaDriver.app`,
-   so macOS names CuaDriver in its prompts, not Acme and not `tetral`, and
-   Alice grants them once per Mac: no later Session asks again. Acme reads
-   the grants without prompting:
-
-   ```sh
-   /Applications/CuaDriver.app/Contents/MacOS/cua-driver permissions status --json
-   ```
-
-   Both are granted when the answer holds `"accessibility": true` and
-   `"screen_recording": true`. Any other answer, including
-   `{"daemon_running": false, "status": "unknown", ...}` while
-   `CuaDriver.app` is not running, means Acme asks Alice to approve them and
-   runs:
-
-   ```sh
-   /Applications/CuaDriver.app/Contents/MacOS/cua-driver permissions grant
-   ```
-
-   which opens `CuaDriver.app` through macOS, so the prompts name
-   CuaDriver. Alice approves both in System Settings > Privacy & Security,
-   and Acme reads the status again. A grant Alice denies or later revokes
-   makes the driver's calls fail with the driver's own errors, which reach
-   the agent unchanged. On Linux the driver needs a desktop session reachable
-   through the environment of `tetral server run`; without one, the driver
-   itself shows it, through a failed start, a shorter tool list or call
-   errors.
-
-6. **Enable Computer Use.**
-
-   ```sh
-   TETRAL_HOME="$root" tetral computer-use enable --app acme --driver /Applications/CuaDriver.app/Contents/MacOS/cua-driver
-   ```
-
-   `--driver` takes the driver's absolute path. On success the command writes
-   `{}`, whether it records the setting while no App Server runs or a running
-   App Server applies it and reports the driver's tools. A request interrupted
-   by shutdown or received after shutdown begins returns `io_failed` and exits
-   1; retry after stop or restart. Configuration may already have changed.
-   Once its App Server answers `GET /v1/status` (section 9) with Computer
-   Use enabled, after this command or after a `tetral server run`, Acme
-   waits 5 seconds, then reads `cua_driver` and tells Alice when `version`
-   differs from `tested_version`: another program's install may have
-   replaced the tested release, and Computer Use keeps running with it. A
-   `version` still `null` then means the driver's version could not be read.
-   `tetral computer-use disable --app acme` turns it off again and writes
-   `{}`: a running `cua` call ends `cancelled`, and later calls are rejected
-   until it is enabled again. Errors besides those of every command:
-
-   | `code` | Meaning | Acme's action |
-   |---|---|---|
-   | `driver_failed` | `<driver> mcp` did not start; the recorded setting stays | Show `message` and check the driver's installation |
-   | `server_running` | The root's lock stayed held for 10 seconds with no App Server answering | Retry once the App Server has started or stopped |
+The next `tetral run` starts every recorded server once and keeps one
+connection to each, which all Sessions on the machine share. A stdio server
+runs in `/` in its own process group, outside any sandbox, without any
+`TETRAL_` variable and with no descriptor but its stdin, stdout and stderr;
+the strict sandbox keeps its program read-only to every command. A server
+that fails to start or exits is reported to Engine with no tools and its
+error, stays failed until the next start, and ends only its own calls. A
+Session's cancel and a call's 300-second timeout send the server
+`notifications/cancelled`; what it did stays done. Each new connection's
+ready names every recorded server, so Engine forgets the tools of a removed
+one.
 
 ## 11. Step 10: upgrades, configuration replacement and removal
 
@@ -606,8 +491,8 @@ admission, including staging and connection opening; `queued` counts staged
 `tool.execute` instructions only. A call that reaches the machine between the check
 and the stop ends, and the agent gets its outcome as unknown. Acme then:
 
-1. stops the App Server with `tetral server stop` or `POST /v1/shutdown`;
-2. waits for `server run` to exit;
+1. stops the App Server with `tetral stop` or `POST /v1/shutdown`;
+2. waits for `tetral run` to exit;
 3. runs step 5 from the new version directory on the same state root.
 
 Commands running on the machine end; Engine prepares its Sessions again, and
@@ -623,7 +508,7 @@ Engine's minimum stops at `cli_upgrade_required`.
 **Configuration replacement**, for a new credential: Acme stops the App
 Server, runs step 3 with the new bootstrap and runs step 5 again at once.
 
-**Uninstall.** Acme runs `tetral server stop` first, where
+**Uninstall.** Acme runs `tetral stop` first, where
 `server_not_running` means that none runs, then removes the binary.
 
 **Removal.** When Alice removes the device, the backend deregisters the
@@ -640,19 +525,19 @@ and the developer gets one `drive_mount_error`, with the drive's `drive_id`
 and the machine's `computer_id`, for each drive a Session binds, at that
 Session's preparation on the Mac. Enabling later is step 4 while the Mac is
 idle, between a stop and a new start, using the metrics and stop procedure in
-section 11. Stopping also ends Computer Use calls.
+section 11. Stopping also ends local MCP calls.
 
 ## 13. Diagnostics
 
 - `TETRAL_LOG_LEVEL` in the environment of a command sets the lowest record
   level written: `debug`, `info` (the default), `warn` or `error`; any other
   value, the empty one included, fails the command with `invalid_arguments`.
-- `server run` writes its records to `$TETRAL_HOME/logs/tetral.log` as well
+- `tetral run` writes its records to `logs/tetral.log` of the root as well
   as to stderr; the directory has mode `0700` and each file `0600`. When a
   record would make the file exceed 10 MiB, `tetral.log.1` becomes
   `tetral.log.2`, `tetral.log` becomes `tetral.log.1`, and a new
   `tetral.log` starts; at most these three files exist.
-- `tetral diag --app acme --output <path>` writes a `tar.gz` bundle, mode
+- `tetral diag --output <path>` writes a `tar.gz` bundle, mode
   `0600`, to `<path>`, an absolute path where no file exists, whether or not
   an App Server runs, and writes `{}`. The bundle holds exactly:
 
@@ -684,7 +569,6 @@ stop. It stands in for the backend in step 2 and for Alice's answer in step
 | Variable | Value | Commands |
 |---|---|---|
 | `TETRAL_HOME` | The state root, an absolute path | All |
-| `TETRAL_APP` | The app identifier passed as `--app`, nonempty | `register`, `start` |
 | `TETRAL_BIN` | The absolute path of an executable `tetral` | `register`, `start` |
 | `TETRAL_BASE_URL` | Engine's base URL, which becomes the bootstrap's `server_url` | `register` |
 | `TETRAL_API_KEY` | The workspace API key | `register` |
@@ -693,7 +577,7 @@ stop. It stands in for the backend in step 2 and for Alice's answer in step
 | Command | What it does |
 |---|---|
 | `register` | Fails with `already_configured` when the root already holds a `config.toml`. Registers the machine under the name `uname -n` prints, installs the bootstrap with `tetral configure`, then, on a Mac with `TETRAL_ENABLE_DRIVES=1`, runs `tetral drives enable`, passing on a SIGINT or SIGTERM the script receives meanwhile. Prints the `instance` object, `configure`'s `{}`, then `drives enable`'s `{}` when it ran |
-| `start` | Replaces itself with `tetral server run`; the caller runs it in the background and ends it with `stop`, SIGINT or SIGTERM. Prints the `server run` object at its exit |
+| `start` | Replaces itself with `tetral run`; the caller runs it in the background and ends it with `stop`, SIGINT or SIGTERM. Prints the `tetral run` object at its exit |
 | `wait-online` | Reads `GET /v1/status` once a second for at most 120 seconds. Prints the `online` status object; `blocked` fails with `last_error.code`; at 120 seconds it fails with `server_not_running` when the socket never answered, otherwise with `not_online` |
 | `status` | Prints `GET /v1/status`, then `GET /v1/sessions` |
 | `stop` | Sends `POST /v1/shutdown`, then checks once a second, for at most 10 seconds, that the socket is gone. Prints `{}`; fails with `stop_timeout` when the socket stays |
@@ -726,7 +610,7 @@ developer deregisters it with `DELETE /v1/instances/{instance_id}`.
 One complete run on Linux:
 
 ```console
-$ export TETRAL_HOME=/home/alice/.local/share/acme/tetral/acct_1 TETRAL_APP=acme \
+$ export TETRAL_HOME=/home/alice/.local/share/acme/tetral/acct_1 \
     TETRAL_BIN=/opt/acme/2.4.0/tetral TETRAL_BASE_URL=https://engine.example.com \
     TETRAL_API_KEY=<workspace API key>
 $ sh app-integration.sh register
@@ -734,9 +618,9 @@ $ sh app-integration.sh register
 {}
 $ sh app-integration.sh start &
 $ sh app-integration.sh wait-online
-{"server_state":"running","connection_state":"online","instance_id":"<instance id>","connection_id":"<connection id>","credential_id":"<credential id>","expires_at":"<RFC 3339 UTC time>","cli_version":"<version>","protocol_version":1,"last_error":null,"cua_driver":null}
+{"server_state":"running","connection_state":"online","instance_id":"<instance id>","connection_id":"<connection id>","credential_id":"<credential id>","expires_at":"<RFC 3339 UTC time>","cli_version":"<version>","protocol_version":1,"last_error":null}
 $ sh app-integration.sh status
-{"server_state":"running","connection_state":"online","instance_id":"<instance id>","connection_id":"<connection id>","credential_id":"<credential id>","expires_at":"<RFC 3339 UTC time>","cli_version":"<version>","protocol_version":1,"last_error":null,"cua_driver":null}
+{"server_state":"running","connection_state":"online","instance_id":"<instance id>","connection_id":"<connection id>","credential_id":"<credential id>","expires_at":"<RFC 3339 UTC time>","cli_version":"<version>","protocol_version":1,"last_error":null}
 {"sessions":[]}
 $ sh app-integration.sh stop
 {}

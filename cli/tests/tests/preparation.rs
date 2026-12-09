@@ -750,7 +750,7 @@ fn a_held_probe_blocks_neither_heartbeats_nor_the_shutdown() {
         app_server, seams, ..
     } = machine;
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object()["connection_state"], "stopped");
     assert_eq!(seams.count("shutdown.waiting"), 1);

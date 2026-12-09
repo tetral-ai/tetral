@@ -1909,7 +1909,11 @@
           }
         },
         "local_mcp": {
-          "schema_version": 1
+          "schema_version": 1,
+          "servers": [
+            "files",
+            "notes"
+          ]
         }
       }
     }
@@ -1959,6 +1963,223 @@
         },
         "local_mcp": {
           "schema_version": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "ready_local_mcp_with_no_servers",
+    "schema": "Ready",
+    "valid": true,
+    "value": {
+      "protocol_version": 1,
+      "connection_id": "conn_example",
+      "message_id": "ready_1",
+      "os": "linux",
+      "arch": "x86_64",
+      "cli_version": "1.4.0",
+      "capabilities": {
+        "session_preparation": true,
+        "drives": {
+          "mount": false
+        },
+        "tool_execution": {
+          "schema_version": 1,
+          "tools": [],
+          "controls": [
+            "cancel"
+          ],
+          "sandbox_policy_versions": [
+            1
+          ],
+          "network_modes": [
+            "disabled"
+          ],
+          "limits": {
+            "metadata_json_bytes": 65536,
+            "tool_input_json_bytes": 4194304,
+            "execute_sse_json_bytes": 4259840,
+            "stdin_utf8_bytes": 32768,
+            "stdin_sse_json_bytes": 262144,
+            "default_message_json_bytes": 65536,
+            "helper_result_json_bytes": 262144,
+            "drive_sync_json_bytes": 65536,
+            "ordinary_tool_status_json_bytes": 327680,
+            "drive_sync_report_json_bytes": 131072,
+            "view_image_decoded_bytes": 10485760,
+            "media_tool_status_json_bytes": 14680064
+          }
+        },
+        "local_mcp": {
+          "schema_version": 1,
+          "servers": []
+        }
+      }
+    }
+  },
+  {
+    "name": "ready_local_mcp_servers_not_an_array",
+    "schema": "Ready",
+    "valid": false,
+    "reason": {
+      "keyword": "type",
+      "path": "/capabilities/local_mcp/servers"
+    },
+    "value": {
+      "protocol_version": 1,
+      "connection_id": "conn_example",
+      "message_id": "ready_1",
+      "os": "linux",
+      "arch": "x86_64",
+      "cli_version": "1.4.0",
+      "capabilities": {
+        "session_preparation": true,
+        "drives": {
+          "mount": false
+        },
+        "tool_execution": {
+          "schema_version": 1,
+          "tools": [],
+          "controls": [
+            "cancel"
+          ],
+          "sandbox_policy_versions": [
+            1
+          ],
+          "network_modes": [
+            "disabled"
+          ],
+          "limits": {
+            "metadata_json_bytes": 65536,
+            "tool_input_json_bytes": 4194304,
+            "execute_sse_json_bytes": 4259840,
+            "stdin_utf8_bytes": 32768,
+            "stdin_sse_json_bytes": 262144,
+            "default_message_json_bytes": 65536,
+            "helper_result_json_bytes": 262144,
+            "drive_sync_json_bytes": 65536,
+            "ordinary_tool_status_json_bytes": 327680,
+            "drive_sync_report_json_bytes": 131072,
+            "view_image_decoded_bytes": 10485760,
+            "media_tool_status_json_bytes": 14680064
+          }
+        },
+        "local_mcp": {
+          "schema_version": 1,
+          "servers": "files"
+        }
+      }
+    }
+  },
+  {
+    "name": "ready_local_mcp_server_name_empty",
+    "schema": "Ready",
+    "valid": false,
+    "reason": {
+      "keyword": "minLength",
+      "path": "/capabilities/local_mcp/servers/0"
+    },
+    "value": {
+      "protocol_version": 1,
+      "connection_id": "conn_example",
+      "message_id": "ready_1",
+      "os": "linux",
+      "arch": "x86_64",
+      "cli_version": "1.4.0",
+      "capabilities": {
+        "session_preparation": true,
+        "drives": {
+          "mount": false
+        },
+        "tool_execution": {
+          "schema_version": 1,
+          "tools": [],
+          "controls": [
+            "cancel"
+          ],
+          "sandbox_policy_versions": [
+            1
+          ],
+          "network_modes": [
+            "disabled"
+          ],
+          "limits": {
+            "metadata_json_bytes": 65536,
+            "tool_input_json_bytes": 4194304,
+            "execute_sse_json_bytes": 4259840,
+            "stdin_utf8_bytes": 32768,
+            "stdin_sse_json_bytes": 262144,
+            "default_message_json_bytes": 65536,
+            "helper_result_json_bytes": 262144,
+            "drive_sync_json_bytes": 65536,
+            "ordinary_tool_status_json_bytes": 327680,
+            "drive_sync_report_json_bytes": 131072,
+            "view_image_decoded_bytes": 10485760,
+            "media_tool_status_json_bytes": 14680064
+          }
+        },
+        "local_mcp": {
+          "schema_version": 1,
+          "servers": [
+            ""
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "ready_local_mcp_server_named_twice",
+    "schema": "Ready",
+    "valid": false,
+    "reason": {
+      "keyword": "uniqueItems",
+      "path": "/capabilities/local_mcp/servers"
+    },
+    "value": {
+      "protocol_version": 1,
+      "connection_id": "conn_example",
+      "message_id": "ready_1",
+      "os": "linux",
+      "arch": "x86_64",
+      "cli_version": "1.4.0",
+      "capabilities": {
+        "session_preparation": true,
+        "drives": {
+          "mount": false
+        },
+        "tool_execution": {
+          "schema_version": 1,
+          "tools": [],
+          "controls": [
+            "cancel"
+          ],
+          "sandbox_policy_versions": [
+            1
+          ],
+          "network_modes": [
+            "disabled"
+          ],
+          "limits": {
+            "metadata_json_bytes": 65536,
+            "tool_input_json_bytes": 4194304,
+            "execute_sse_json_bytes": 4259840,
+            "stdin_utf8_bytes": 32768,
+            "stdin_sse_json_bytes": 262144,
+            "default_message_json_bytes": 65536,
+            "helper_result_json_bytes": 262144,
+            "drive_sync_json_bytes": 65536,
+            "ordinary_tool_status_json_bytes": 327680,
+            "drive_sync_report_json_bytes": 131072,
+            "view_image_decoded_bytes": 10485760,
+            "media_tool_status_json_bytes": 14680064
+          }
+        },
+        "local_mcp": {
+          "schema_version": 1,
+          "servers": [
+            "files",
+            "files"
+          ]
         }
       }
     }

@@ -10,6 +10,11 @@ test-seams = ["state/test-seams"]
 
 [dependencies]
 base64.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
 libc.workspace = true
 observe.workspace = true
 protocol.workspace = true

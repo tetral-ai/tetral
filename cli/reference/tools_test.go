@@ -72,11 +72,10 @@ func viewImageResult(data string, sizeBytes int) map[string]any {
 	return map[string]any{"kind": "execution", "phase": "terminal", "report_seq": 1, "result": envelope}
 }
 
-// mcpCallPayload is an mcp.call of task_1 to the cua tool click.
 func mcpCallPayload() map[string]any {
 	return map[string]any{
 		"session_id": "sess_1", "binding_id": "bind_1", "tool_use_event_id": "call_task_1", "task_id": "task_1",
-		"server": "cua", "tool": "click", "arguments": map[string]any{},
+		"server": "files", "tool": "click", "arguments": map[string]any{},
 	}
 }
 

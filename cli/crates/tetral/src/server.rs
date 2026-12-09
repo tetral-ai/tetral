@@ -12,7 +12,6 @@ use crate::commands::{check_failed, io_failed};
 use crate::output::{Code, CommandError};
 
 pub struct Container {
-    pub app: String,
     pub credentials_from_stdin: bool,
     pub local_api: bool,
     pub run_as: Option<execution::isolation::RunAs>,
@@ -22,12 +21,16 @@ pub fn run(
     root: &StateRoot,
     observer: &observe::Observer,
     idle_exit: Option<Duration>,
+    from_stdin: bool,
     container: Option<Container>,
 ) -> Result<Value, CommandError> {
     let container = match container {
         Some(container) => Some(container_start(root, container)?),
         None => None,
     };
+    if from_stdin {
+        crate::configure::run(root, std::io::stdin().lock())?;
+    }
     if let Err(error) = startup::raise_descriptor_limit() {
         observe::warn!(
             "server.descriptor_limit_not_raised",
@@ -76,7 +79,7 @@ fn container_start(
         let bootstrap = Bootstrap::decode(&input)
             .map_err(|error| CommandError::new(Code::InvalidBootstrap, error.to_string()))?;
         state::files::create_private_dirs(&root.join(paths::RUN)).map_err(io_failed)?;
-        Some((bootstrap, container.app))
+        Some(bootstrap)
     } else {
         None
     };

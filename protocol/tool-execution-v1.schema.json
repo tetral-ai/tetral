@@ -2570,6 +2570,14 @@
       "properties": {
         "schema_version": {
           "const": 1
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
         }
       },
       "required": [

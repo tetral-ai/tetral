@@ -81,14 +81,9 @@ fn a_machine_that_cannot_mount_prepares_without_drives_until_a_start_on_which_it
     );
     machine.kill_and_restart(|machine| {
         if cfg!(target_os = "macos") {
-            let run = tetral_tests::run::Tetral::new([
-                "drives",
-                "enable",
-                "--app",
-                tetral_tests::machine::APP,
-            ])
-            .home(&machine.root)
-            .run();
+            let run = tetral_tests::run::Tetral::new(["drives", "enable"])
+                .home(&machine.root)
+                .run();
             assert_eq!(run.status.code(), Some(0), "{}", run.exit());
         }
     });

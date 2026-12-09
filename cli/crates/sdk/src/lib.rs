@@ -37,8 +37,6 @@ pub enum Error {
     Io(io::Error),
 }
 
-/// The body of an accepted shutdown or computer-use change, the empty
-/// object.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
@@ -132,20 +130,6 @@ impl Client {
         Ok(())
     }
 
-    /// `POST /v1/computer-use` with `{enabled, driver}`, `driver` sent as
-    /// `null` when absent. It returns on the `200`, which an enable gets
-    /// once the driver's `initialize` succeeded, so the call has no deadline
-    /// of its own; the App Server's start bound ends it.
-    pub async fn set_computer_use(&self, enabled: bool, driver: Option<&str>) -> Result<(), Error> {
-        let body = serde_json::json!({ "enabled": enabled, "driver": driver }).to_string();
-        let answer = self
-            .send(Method::POST, "/v1/computer-use", body, StatusCode::OK)
-            .await?;
-        let Empty {} =
-            serde_json::from_slice(&answer).map_err(|error| Error::Decode(error.to_string()))?;
-        Ok(())
-    }
-
     pub async fn cache_clean(&self) -> Result<CacheCleaned, Error> {
         self.call(Method::POST, "/v1/cache/clean", StatusCode::OK)
             .await
@@ -199,18 +183,6 @@ impl Client {
         path: &str,
         success: StatusCode,
     ) -> Result<Vec<u8>, Error> {
-        self.send(method, path, String::new(), success).await
-    }
-
-    /// The body of the answer to `method` `path` with the JSON `body`, which
-    /// must be `success`.
-    async fn send(
-        &self,
-        method: Method,
-        path: &str,
-        body: String,
-        success: StatusCode,
-    ) -> Result<Vec<u8>, Error> {
         let stream =
             UnixStream::connect(&self.socket)
                 .await
@@ -222,15 +194,11 @@ impl Client {
             .await
             .map_err(io_error)?;
         let _connection = ConnectionTask(tokio::spawn(connection));
-        let mut request = Request::builder()
+        let request = Request::builder()
             .method(method)
             .uri(path)
-            .header(hyper::header::HOST, "localhost");
-        if !body.is_empty() {
-            request = request.header(hyper::header::CONTENT_TYPE, "application/json");
-        }
-        let request = request
-            .body(body)
+            .header(hyper::header::HOST, "localhost")
+            .body(String::new())
             .expect("a request of a fixed method and path builds");
         let response = sender.send_request(request).await.map_err(io_error)?;
         let status = response.status();
@@ -277,49 +245,6 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::UnixListener;
     use tokio::sync::oneshot;
-
-    #[tokio::test]
-    async fn a_setting_connection_closed_after_the_request_is_an_io_error() {
-        let root = tempfile::tempdir().unwrap();
-        let socket = root.path().join("server.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let peer = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            loop {
-                let mut byte = [0];
-                stream.read_exact(&mut byte).await.unwrap();
-                request.push(byte[0]);
-                if request.ends_with(b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let head = String::from_utf8(request).unwrap().to_ascii_lowercase();
-            assert!(head.starts_with("post /v1/computer-use http/1.1"));
-            let length: usize = head
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length: "))
-                .unwrap()
-                .parse()
-                .unwrap();
-            let mut body = vec![0; length];
-            stream.read_exact(&mut body).await.unwrap();
-            assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-                serde_json::json!({"enabled":false,"driver":null})
-            );
-        });
-        let client = Client {
-            socket,
-            response_limit: RESPONSE_MAX_BYTES,
-            response_timeout: RESPONSE_TIMEOUT,
-        };
-        assert!(matches!(
-            client.set_computer_use(false, None).await,
-            Err(Error::Io(_))
-        ));
-        peer.await.unwrap();
-    }
 
     #[tokio::test]
     async fn a_client_uses_its_constructed_response_timeout() {
@@ -436,67 +361,6 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn set_computer_use_sends_enabled_and_the_driver_or_null() {
-        for (enabled, driver, sent) in [
-            (
-                true,
-                Some("/opt/cua/cua-driver"),
-                serde_json::json!({ "enabled": true, "driver": "/opt/cua/cua-driver" }),
-            ),
-            (
-                false,
-                None,
-                serde_json::json!({ "enabled": false, "driver": null }),
-            ),
-        ] {
-            let root = tempfile::tempdir().unwrap();
-            let socket = root.path().join("server.sock");
-            let listener = UnixListener::bind(&socket).unwrap();
-            let peer = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                let mut chunk = [0; 2048];
-                let (head, body) = loop {
-                    let read = stream.read(&mut chunk).await.unwrap();
-                    assert!(read > 0, "the request ended early");
-                    request.extend_from_slice(&chunk[..read]);
-                    let Some(end) = request.windows(4).position(|four| four == b"\r\n\r\n") else {
-                        continue;
-                    };
-                    let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
-                    let length: usize = head
-                        .lines()
-                        .find_map(|line| line.strip_prefix("content-length: "))
-                        .expect("a content-length header")
-                        .parse()
-                        .unwrap();
-                    if request.len() >= end + 4 + length {
-                        break (head, request[end + 4..end + 4 + length].to_vec());
-                    }
-                };
-                stream
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-                    .await
-                    .unwrap();
-                (head, body)
-            });
-            let client = Client {
-                socket,
-                response_limit: RESPONSE_MAX_BYTES,
-                response_timeout: RESPONSE_TIMEOUT,
-            };
-            client.set_computer_use(enabled, driver).await.unwrap();
-            let (head, body) = peer.await.unwrap();
-            assert!(head.starts_with("post /v1/computer-use http/1.1"), "{head}");
-            assert!(head.contains("content-type: application/json"), "{head}");
-            assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-                sent
-            );
         }
     }
 

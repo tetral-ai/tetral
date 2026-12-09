@@ -392,7 +392,7 @@ impl Fixture {
                     .collect(),
             }),
             drive_server_port: None,
-            trusted_programs: isolation::trusted_programs(&self.tetral, None, &self.project),
+            trusted_programs: isolation::trusted_programs(&self.tetral, &[], &self.project),
         }
     }
 
@@ -1057,10 +1057,10 @@ fn visible_remote(bytes: &[u8]) -> Vec<Value> {
 async fn real_drives_keep_authorized_reads_and_binding_and_tool_write_limits() {
     for network in ["disabled", "direct"] {
         for (shape, read_only) in [
-            ("cloud", true),
-            ("cloud", false),
-            ("user", true),
-            ("user", false),
+            ("ephemeral", true),
+            ("ephemeral", false),
+            ("persistent", true),
+            ("persistent", false),
             ("reviewer", false),
             ("ancestor", false),
         ] {
@@ -1130,8 +1130,8 @@ async fn real_drives_keep_authorized_reads_and_binding_and_tool_write_limits() {
             let alias = fixture.project.join("drive-link");
             std::os::unix::fs::symlink(&mount, &alias).unwrap();
             let rules = match shape {
-                "cloud" => json!([{ "path": "/", "access": "read_write" }]),
-                "user" => {
+                "ephemeral" => json!([{ "path": "/", "access": "read_write" }]),
+                "persistent" => {
                     json!([{ "path": "/", "access": "read" }, { "path": fixture.project, "access": "read_write" }])
                 }
                 "reviewer" => json!([{ "path": "/", "access": "read" }]),

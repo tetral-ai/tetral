@@ -2,10 +2,10 @@
 
 mod cache;
 mod commands;
-mod computer_use;
 mod configure;
 mod diag;
 mod drives;
+mod mcp_servers;
 mod output;
 mod server;
 

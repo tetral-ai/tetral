@@ -97,7 +97,7 @@ registry, trace context and the startup phases.
   Prometheus text format 0.0.4.
 - `Level::from_env` reads `TETRAL_LOG_LEVEL`; `TraceContext::parse` accepts a
   `traceparent` value.
-- `STARTUP`, one per process, measures the phases of a `server run` start on
+- `STARTUP`, one per process, measures the phases of a `tetral run` start on
   the monotonic clock its caller passes in, each from the end of the one
   before: `config` from the process start to the configuration read,
   `connect` to the first `connected` event, and `ready` to the first send of

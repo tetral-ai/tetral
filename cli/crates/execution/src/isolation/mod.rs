@@ -123,14 +123,14 @@ pub fn planted_launcher() -> Option<String> {
     linux::planted_launcher()
 }
 
-pub fn trusted_programs(tetral: &Path, cua_driver: Option<&Path>, cwd: &Path) -> Vec<PathBuf> {
+pub fn trusted_programs(tetral: &Path, mcp_programs: &[PathBuf], cwd: &Path) -> Vec<PathBuf> {
     let mut programs = vec![tetral.to_path_buf()];
-    if let Some(driver) = cua_driver {
-        let driver = driver
+    for program in mcp_programs {
+        let program = program
             .canonicalize()
-            .unwrap_or_else(|_| driver.to_path_buf());
-        if !programs.contains(&driver) {
-            programs.push(driver);
+            .unwrap_or_else(|_| program.to_path_buf());
+        if !programs.contains(&program) {
+            programs.push(program);
         }
     }
     #[cfg(target_os = "linux")]

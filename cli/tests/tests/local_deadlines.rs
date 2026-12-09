@@ -25,7 +25,7 @@ fn response(command: &str) -> Value {
             "instance_id": "instance", "connection_id": null,
             "credential_id": "credential", "expires_at": "2099-01-01T00:00:00Z",
             "cli_version": env!("CARGO_PKG_VERSION"), "protocol_version": 1,
-            "last_error": null, "cua_driver": null
+            "last_error": null
         })
     }
 }
@@ -48,7 +48,7 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     "expires_at": "2099-01-01T00:00:00Z"
                 }))
                 .unwrap();
-                let configured = Tetral::new(["configure", "--app", "app", "--from-stdin"])
+                let configured = Tetral::new(["configure", "--from-stdin"])
                     .home(&root)
                     .stdin(bootstrap)
                     .run();
@@ -102,10 +102,7 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     );
                 });
                 let seams = Seams::serve(directory.path(), Duration::from_secs(1_000));
-                let mut call = Tetral::new(["server", command, "--app", "app"])
-                    .home(&root)
-                    .seams(&seams)
-                    .spawn();
+                let mut call = Tetral::new([command]).home(&root).seams(&seams).spawn();
                 ready.recv_timeout(WAIT_LIMIT).unwrap();
                 if completes {
                     seams.advance(Duration::from_millis(4_900));
@@ -138,10 +135,7 @@ fn status_and_stop_allow_responses_within_the_deadline_and_close_incomplete_ones
                     case.observe("an incomplete response at the original five-second deadline fails and closes its connection");
                 }
                 fs::remove_file(socket).unwrap();
-                case.command(
-                    &format!("tetral server {command} --app app"),
-                    &result.exit(),
-                );
+                case.command(&format!("tetral {command}"), &result.exit());
                 case.pass();
             }
         }
@@ -206,7 +200,7 @@ fn diagnostic_status_and_metrics_share_the_original_five_second_deadline() {
         });
         let seams = Seams::serve(directory.path(), Duration::from_secs(1_000));
         let output = directory.path().join("diagnostic.tar.gz");
-        let mut child = Tetral::new(["diag", "--app", "app", "--output", output.to_str().unwrap()])
+        let mut child = Tetral::new(["diag", "--output", output.to_str().unwrap()])
             .home(&root)
             .seams(&seams)
             .spawn();

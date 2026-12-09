@@ -12,7 +12,7 @@ use tetral_tests::drives::{
     self, DRIVE, DriveMachine, READ_WRITE, commit, in_drive, outcome, write,
 };
 use tetral_tests::machine::{
-    APP, CREDENTIAL, INSTANCE, KEY, SYSTEM_PATH, answer_fault, bootstrap, credential,
+    CREDENTIAL, INSTANCE, KEY, SYSTEM_PATH, answer_fault, bootstrap, credential,
     one_credential_engine,
 };
 use tetral_tests::run::{INHERITED_DESCRIPTOR, Tetral, finish};
@@ -110,7 +110,7 @@ fn memory_only_credentials_run_every_tool_renew_in_memory_and_keep_the_app_serve
     let record = tetral_tests::record!();
     let directory = tempfile::tempdir().unwrap();
     let mut case = record.case(
-        "server run --container --credentials-from-stdin --no-local-api on a missing root, with TETRAL_TEST_PTRACER_ANY and TETRAL_INHERITED in its environment and descriptor 40 inherited",
+        "run --container --credentials-from-stdin --no-local-api on a missing root, with TETRAL_TEST_PTRACER_ANY and TETRAL_INHERITED in its environment and descriptor 40 inherited",
     );
     let tasks = TaskMachine::start_container(
         &mut case,
@@ -252,13 +252,13 @@ fn a_container_start_without_a_shape_that_keeps_the_credential_from_tools_is_ref
     let directory = tempfile::tempdir().unwrap();
     let engine = one_credential_engine();
     let root = directory.path().join("root");
-    let configured = Tetral::new(["configure", "--app", APP, "--from-stdin"])
+    let configured = Tetral::new(["configure", "--from-stdin"])
         .home(&root)
         .stdin(serde_json::to_vec(&bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY)).unwrap())
         .run();
     assert_eq!(configured.status.code(), Some(0), "{}", configured.exit());
     let refused = |arguments: &[&str], stdin: Vec<u8>| {
-        let mut command_line = vec!["server", "run", "--app", APP];
+        let mut command_line = vec!["run"];
         command_line.extend_from_slice(arguments);
         let mut child = Tetral::new(command_line)
             .home(&root)
@@ -266,7 +266,7 @@ fn a_container_start_without_a_shape_that_keeps_the_credential_from_tools_is_ref
             .stdin(stdin)
             .spawn();
         let readies = engine.received("ready").len();
-        wait_until("the end or the ready of server run", || {
+        wait_until("the end or the ready of run", || {
             child.try_wait().unwrap().is_some() || engine.received("ready").len() > readies
         });
         if child.try_wait().unwrap().is_none() {
@@ -281,18 +281,17 @@ fn a_container_start_without_a_shape_that_keeps_the_credential_from_tools_is_ref
         }
     };
 
-    let mut case = record.case("server run --container on a root whose credential is on disk");
+    let mut case = record.case("run --container on a root whose credential is on disk");
     assert_eq!(
         refused(&["--container"], Vec::new()),
         (Some(1), "invalid_arguments".to_owned()),
         "a container start with the credential on disk and no tool user"
     );
-    case.observe("server run --container exited with invalid_arguments");
+    case.observe("run --container exited with invalid_arguments");
     case.pass();
 
-    let mut case = record.case(
-        "server run --container --credentials-from-stdin on a root that holds credentials.json",
-    );
+    let mut case = record
+        .case("run --container --credentials-from-stdin on a root that holds credentials.json");
     assert_eq!(
         refused(
             &["--container", "--credentials-from-stdin"],
@@ -306,10 +305,17 @@ fn a_container_start_without_a_shape_that_keeps_the_credential_from_tools_is_ref
     case.pass();
 
     let mut case = record.case(
-        "--tool-user from a process that is not root, and the container options without --container",
+        "--tool-user from a process that is not root, --from-stdin with --credentials-from-stdin, and the container options without --container",
     );
     assert_eq!(
         refused(&["--container", "--tool-user", "65534:65534"], Vec::new()),
+        (Some(1), "invalid_arguments".to_owned())
+    );
+    assert_eq!(
+        refused(
+            &["--container", "--from-stdin", "--credentials-from-stdin"],
+            serde_json::to_vec(&bootstrap(&engine.url, INSTANCE, CREDENTIAL, KEY)).unwrap(),
+        ),
         (Some(1), "invalid_arguments".to_owned())
     );
     for option in [

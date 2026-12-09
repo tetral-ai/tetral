@@ -36,7 +36,7 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
     // through its stderr pipe.
     wait_until("the App Server's connection line on the timeline", || {
         timeline::holds(
-            "tetral server run 1 stderr",
+            "tetral run 1 stderr",
             r#""event":"connection.state_changed""#,
         )
     });
@@ -79,7 +79,7 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
             .unwrap_or_else(|| panic!("no line of {source} with {text:?} in\n{timeline}"))
     };
     let connected = first(
-        "tetral server run 1 stderr",
+        "tetral run 1 stderr",
         r#""event":"connection.state_changed""#,
     );
     let ready = first("reference 1", "POST /v1/client/ready arrives");
@@ -117,7 +117,7 @@ fn a_failing_test_leaves_the_app_server_s_output_the_engine_s_traffic_and_the_cl
         "the open stream is listed as served at the failure"
     );
     assert!(first("seams 1", "stands at 1001.500 s") > on_its_join);
-    assert!(first("tetral server run 1", "still runs") > on_its_join);
+    assert!(first("tetral run 1", "still runs") > on_its_join);
     assert!(
         first(
             "sleep 600 1",

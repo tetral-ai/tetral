@@ -16,7 +16,6 @@ use tetral_tests::seams::{Seams, WAIT_LIMIT};
 use tetral_tests::snapshot::snapshot;
 use tetral_tests::socket_directory::{self, socket_dir};
 
-const APP: &str = "app_one";
 const KEY: &str = "tetral_ck_canary_status_4f1d";
 
 const UNREACHABLE_ENGINE: &str = "http://127.0.0.1:1";
@@ -56,10 +55,7 @@ fn command_exit_flush_waits_for_blocked_stderr_and_respects_its_deadline() {
             child.drain_stderr();
         }
         let run = run::finish(child);
-        case.command(
-            "tetral server run --app app_one with a prefilled stderr pipe",
-            &run.exit(),
-        );
+        case.command("tetral run with a prefilled stderr pipe", &run.exit());
         assert_eq!(run.error_code(), "unsafe_control_path");
         let logs: Vec<Value> = std::str::from_utf8(&run.stderr)
             .unwrap()
@@ -115,7 +111,7 @@ fn socket_cleanup_finishes_before_a_successor_can_own_the_root() {
     assert_eq!(accepted.status, 202);
     let (run, _) = successor.exited();
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
-    case.observe("server stop returned successfully while server run still held the root lock; the competing process was refused after unlink and before unlock; the successor then served its own socket");
+    case.observe("tetral stop returned successfully while tetral run still held the root lock; the competing process was refused after unlink and before unlock; the successor then served its own socket");
     case.pass();
 }
 
@@ -175,22 +171,22 @@ fn configured_root(case: &mut Case, directory: &Path) -> PathBuf {
 }
 
 fn configure(case: &mut Case, root: &Path) {
-    let run = Tetral::new(["configure", "--app", APP, "--from-stdin"])
+    let run = Tetral::new(["configure", "--from-stdin"])
         .home(root)
         .stdin(bootstrap())
         .run();
-    case.command("tetral configure --app app_one --from-stdin", &run.exit());
+    case.command("tetral configure --from-stdin", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), json!({}));
 }
 
 fn server(command: &str, root: &Path) -> Tetral {
-    Tetral::new(["server", command, "--app", APP]).home(root)
+    Tetral::new([command]).home(root)
 }
 
 fn start(case: &mut Case, root: &Path) -> AppServer {
     let app_server = AppServer::start(server("run", root), root);
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     app_server
 }
 
@@ -225,7 +221,6 @@ fn expected_status(server_state: &str, connection_state: &str) -> Value {
         "cli_version": env!("CARGO_PKG_VERSION"),
         "protocol_version": 1,
         "last_error": null,
-        "cua_driver": null,
     })
 }
 
@@ -307,7 +302,7 @@ fn status_answers_without_engine_and_shutdown_ends_the_process() {
     runtime.block_on(client.shutdown()).unwrap();
     case.observe("shutdown through the SDK: 202 with the body {}");
     let (run, took) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert!(took < Duration::from_secs(5), "the exit took {took:?}");
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), expected_status("stopping", "stopped"));
@@ -327,7 +322,7 @@ fn status_answers_without_engine_and_shutdown_ends_the_process() {
         let pid = rustix::process::Pid::from_raw(app_server.pid() as i32).unwrap();
         rustix::process::kill_process(pid, signal).unwrap();
         let (run, took) = app_server.exited();
-        case.command(&format!("{name} to tetral server run"), &run.exit());
+        case.command(&format!("{name} to tetral run"), &run.exit());
         assert!(took < Duration::from_secs(5), "the exit took {took:?}");
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
         assert_eq!(run.object(), expected_status("stopping", "stopped"));
@@ -343,7 +338,7 @@ fn one_app_server_owns_a_root_and_others_disturb_nothing() {
     let record = tetral_tests::record!();
     let directory = tempfile::tempdir().unwrap();
 
-    let mut case = record.case("a second server run and configure while an App Server runs");
+    let mut case = record.case("a second tetral run and configure while an App Server runs");
     let root = configured_root(&mut case, directory.path());
     let app_server = start(&mut case, &root);
     let socket_before = fs::symlink_metadata(&app_server.socket).unwrap();
@@ -356,13 +351,10 @@ fn one_app_server_owns_a_root_and_others_disturb_nothing() {
     };
     let files_before = configuration(&root);
     let runs = [
+        ("tetral run (second)", server("run", &root)),
         (
-            "tetral server run --app app_one (second)",
-            server("run", &root),
-        ),
-        (
-            "tetral configure --app app_one --from-stdin while an App Server runs",
-            Tetral::new(["configure", "--app", APP, "--from-stdin"])
+            "tetral configure --from-stdin while an App Server runs",
+            Tetral::new(["configure", "--from-stdin"])
                 .home(&root)
                 .stdin(bootstrap()),
         ),
@@ -396,13 +388,13 @@ fn one_app_server_owns_a_root_and_others_disturb_nothing() {
     let mut case = record.case("configure while the test holds the root's lock");
     let lock = File::open(root.join("run/app-server.lock")).unwrap();
     rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive).unwrap();
-    let configure = Tetral::new(["configure", "--app", APP, "--from-stdin"])
+    let configure = Tetral::new(["configure", "--from-stdin"])
         .home(&root)
         .stdin(bootstrap());
     fails_and_changes_nothing(
         &mut case,
         &root,
-        "tetral configure --app app_one --from-stdin with the lock held",
+        "tetral configure --from-stdin with the lock held",
         configure,
         "server_running",
     );
@@ -413,7 +405,7 @@ fn one_app_server_owns_a_root_and_others_disturb_nothing() {
 fn a_killed_app_server_leaves_a_socket_that_the_next_start_replaces() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
-    let mut case = record.case("SIGKILL, then another server run");
+    let mut case = record.case("SIGKILL, then another tetral run");
     let directory = tempfile::tempdir().unwrap();
     let root = configured_root(&mut case, directory.path());
     let app_server = start(&mut case, &root);
@@ -423,7 +415,7 @@ fn a_killed_app_server_leaves_a_socket_that_the_next_start_replaces() {
     );
     let socket = app_server.socket.clone();
     app_server.kill();
-    case.command("SIGKILL to tetral server run", "killed");
+    case.command("SIGKILL to tetral run", "killed");
     assert!(
         fs::symlink_metadata(&socket)
             .unwrap()
@@ -442,7 +434,7 @@ fn a_killed_app_server_leaves_a_socket_that_the_next_start_replaces() {
         !root.join("outbox").exists(),
         "restart creates no report directory"
     );
-    case.observe("the next server run serves status at the same socket path without creating a report directory");
+    case.observe("the next tetral run serves status at the same socket path without creating a report directory");
     case.pass();
 }
 
@@ -504,12 +496,12 @@ fn server_commands_write_their_results_and_each_failure_code() {
     let record = tetral_tests::record!();
     let directory = tempfile::tempdir().unwrap();
 
-    let mut case = record.case("server run, status and stop succeed");
+    let mut case = record.case("tetral run, status and stop succeed");
     let root = configured_root(&mut case, directory.path());
     fs::write(root.join(".replace-a1b2c3"), "partial").unwrap();
     let app_server = start(&mut case, &root);
     let status = server("status", &root).run();
-    case.command("tetral server status --app app_one", &status.exit());
+    case.command("tetral status", &status.exit());
     assert_eq!(status.status.code(), Some(0), "{}", status.exit());
     assert_eq!(
         while_unreachable(status.object()),
@@ -517,14 +509,14 @@ fn server_commands_write_their_results_and_each_failure_code() {
     );
     assert!(
         !root.join(".replace-a1b2c3").exists(),
-        "server run removes the temporary file of an interrupted replacement"
+        "tetral run removes the temporary file of an interrupted replacement"
     );
     let stop = server("stop", &root).run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     assert_eq!(stop.object(), json!({}));
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), expected_status("stopping", "stopped"));
     case.observe(
@@ -535,84 +527,76 @@ fn server_commands_write_their_results_and_each_failure_code() {
     let mut case = record.case("server_running and server_not_running");
     let app_server = start(&mut case, &root);
     let second = server("run", &root).run();
-    case.command("tetral server run --app app_one (second)", &second.exit());
+    case.command("tetral run (second)", &second.exit());
     assert_eq!(second.error_code(), "server_running");
     drop(app_server);
     for command in ["status", "stop"] {
         fails_and_changes_nothing(
             &mut case,
             &root,
-            &format!("tetral server {command} --app app_one with no App Server"),
+            &format!("tetral {command} with no App Server"),
             server(command, &root),
             "server_not_running",
         );
     }
     case.pass();
 
-    let mut case = record.case("app_mismatch and unsafe_control_path");
+    let mut case = record.case("unsafe_control_path");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     for command in ["run", "status", "stop"] {
         let run = fails_and_changes_nothing(
             &mut case,
             &root,
-            &format!("tetral server {command} --app app_two"),
-            Tetral::new(["server", command, "--app", "app_two"]).home(&root),
-            "app_mismatch",
+            &format!("tetral {command} on a root of mode 0755"),
+            server(command, &root),
+            "unsafe_control_path",
         );
         if command == "run" {
             assert!(
                 records(&run).any(|record| record["event"] == "cold_start.phase_started"
                     && record["cold_start.phase"] == "config"),
-                "server run records the start of its config phase before its checks"
+                "run records the start of its config phase before its checks"
             );
-            case.observe("the refused server run recorded the start of its config phase");
+            case.observe("the refused run recorded the start of its config phase");
         }
-    }
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-    for command in ["run", "status", "stop"] {
-        fails_and_changes_nothing(
-            &mut case,
-            &root,
-            &format!("tetral server {command} --app app_one on a root of mode 0755"),
-            server(command, &root),
-            "unsafe_control_path",
-        );
     }
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     case.pass();
 
     let mut case = record.case("invalid_arguments");
-    let run_with = |arguments: &[&str]| Tetral::new(["server"].iter().chain(arguments)).home(&root);
+    let run_with = |arguments: &[&str]| Tetral::new(arguments).home(&root);
     let rows: Vec<(&str, Tetral)> = vec![
         (
-            "server run with no TETRAL_HOME",
-            Tetral::new(["server", "run", "--app", APP]),
+            "run with neither TETRAL_HOME nor HOME",
+            Tetral::new(["run"]),
         ),
         (
-            "server status with TETRAL_HOME=root, a relative path",
-            Tetral::new(["server", "status", "--app", APP]).env("TETRAL_HOME", "root"),
-        ),
-        ("server stop with no --app", run_with(&["stop"])),
-        (
-            "server run --idle-exit 0s",
-            run_with(&["run", "--app", APP, "--idle-exit", "0s"]),
+            "status with TETRAL_HOME=root, a relative path",
+            Tetral::new(["status"]).env("TETRAL_HOME", "root"),
         ),
         (
-            "server run --idle-exit 15x",
-            run_with(&["run", "--app", APP, "--idle-exit", "15x"]),
+            "stop with HOME=home, a relative path, and no TETRAL_HOME",
+            Tetral::new(["stop"]).env("HOME", "home"),
         ),
         (
-            "server run --idle-exit m",
-            run_with(&["run", "--app", APP, "--idle-exit", "m"]),
+            "run --idle-exit 0s",
+            run_with(&["run", "--idle-exit", "0s"]),
         ),
         (
-            "server run --idle-exit 1.5h",
-            run_with(&["run", "--app", APP, "--idle-exit", "1.5h"]),
+            "run --idle-exit 15x",
+            run_with(&["run", "--idle-exit", "15x"]),
+        ),
+        ("run --idle-exit m", run_with(&["run", "--idle-exit", "m"])),
+        (
+            "run --idle-exit 1.5h",
+            run_with(&["run", "--idle-exit", "1.5h"]),
         ),
         (
-            "server run --idle-exit -5s",
-            run_with(&["run", "--app", APP, "--idle-exit", "-5s"]),
+            "run --idle-exit -5s",
+            run_with(&["run", "--idle-exit", "-5s"]),
         ),
-        ("server restart", run_with(&["restart", "--app", APP])),
+        ("server run", run_with(&["server", "run"])),
+        ("restart", run_with(&["restart"])),
     ];
     for (command, tetral) in rows {
         fails_and_changes_nothing(&mut case, &root, command, tetral, "invalid_arguments");
@@ -620,7 +604,7 @@ fn server_commands_write_their_results_and_each_failure_code() {
     case.pass();
 
     let mut case =
-        record.case("invalid_configuration for server run leaves existing files untouched");
+        record.case("invalid_configuration for tetral run leaves existing files untouched");
     fs::write(root.join("kept.txt"), b"keep").unwrap();
     let credentials = fs::read(root.join(state::paths::CREDENTIALS)).unwrap();
     let config = fs::read_to_string(root.join("config.toml")).unwrap();
@@ -628,7 +612,7 @@ fn server_commands_write_their_results_and_each_failure_code() {
     fails_and_changes_nothing(
         &mut case,
         &root,
-        "tetral server run with credentials.json deleted",
+        "tetral run with credentials.json deleted",
         server("run", &root),
         "invalid_configuration",
     );
@@ -644,7 +628,7 @@ fn server_commands_write_their_results_and_each_failure_code() {
     fails_and_changes_nothing(
         &mut case,
         &root,
-        "tetral server run with config.toml naming instance inst_two",
+        "tetral run with config.toml naming instance inst_two",
         server("run", &root),
         "invalid_configuration",
     );
@@ -652,7 +636,7 @@ fn server_commands_write_their_results_and_each_failure_code() {
     fails_and_changes_nothing(
         &mut case,
         &root,
-        "tetral server run with a config.toml that is not TOML",
+        "tetral run with a config.toml that is not TOML",
         server("run", &root),
         "invalid_configuration",
     );
@@ -660,20 +644,20 @@ fn server_commands_write_their_results_and_each_failure_code() {
     fails_and_changes_nothing(
         &mut case,
         directory.path(),
-        "tetral server run on a root that does not exist",
+        "tetral run on a root that does not exist",
         server("run", &directory.path().join("missing/root")),
         "invalid_configuration",
     );
     case.pass();
 
-    let mut case = record.case("io_failed for server run");
+    let mut case = record.case("io_failed for tetral run");
     if case.runs_as_non_root("root may write into a directory of mode 0500") {
         fs::remove_file(root.join("run/app-server.lock")).unwrap();
         fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o500)).unwrap();
         let run = fails_and_changes_nothing(
             &mut case,
             &root,
-            "tetral server run with run/ of mode 0500 and no lock file",
+            "tetral run with run/ of mode 0500 and no lock file",
             server("run", &root),
             "io_failed",
         );
@@ -711,7 +695,7 @@ fn the_socket_lies_in_a_private_directory_and_stays_fresh() {
     let root = configured_root(&mut case, &long);
     let seams = Seams::serve(directory.path(), Duration::from_secs(1_000));
     let app_server = AppServer::start(server("run", &root).seams(&seams), &root);
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     assert_eq!(app_server.socket, socket_path(&root));
     assert_eq!(mode(&socket_dir()), 0o700);
     assert_eq!(mode(&app_server.socket), 0o600);
@@ -720,7 +704,7 @@ fn the_socket_lies_in_a_private_directory_and_stays_fresh() {
         socket_dir().as_os_str().len() + 22
     );
     let status = server("status", &root).run();
-    case.command("tetral server status --app app_one", &status.exit());
+    case.command("tetral status", &status.exit());
     assert_eq!(status.status.code(), Some(0), "{}", status.exit());
     assert_eq!(
         while_unreachable(status.object()),
@@ -728,7 +712,7 @@ fn the_socket_lies_in_a_private_directory_and_stays_fresh() {
     );
     runtime().block_on(client(&root).status()).unwrap();
     case.observe(format!(
-        "served at {} ({} bytes), S 0700, the socket 0600; server status and the SDK reach it",
+        "served at {} ({} bytes), S 0700, the socket 0600; tetral status and the SDK reach it",
         app_server.socket.display(),
         app_server.socket.as_os_str().len()
     ));
@@ -760,12 +744,12 @@ fn the_socket_lies_in_a_private_directory_and_stays_fresh() {
     }
     case.pass();
 
-    let mut case = record.case("server stop removes the socket and keeps S");
+    let mut case = record.case("tetral stop removes the socket and keeps S");
     let stop = server("stop", &root).run();
-    case.command("tetral server stop --app app_one", &stop.exit());
+    case.command("tetral stop", &stop.exit());
     assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(fs::symlink_metadata(socket_path(&root)).is_err());
     assert_eq!(mode(&socket_dir()), 0o700);
@@ -782,16 +766,16 @@ fn the_socket_lies_in_a_private_directory_and_stays_fresh() {
         assert_eq!(socket, socket_path(&data.root));
         assert!(socket.as_os_str().len() <= 103);
         let status = server("status", &data.root).run();
-        case.command("tetral server status --app app_one", &status.exit());
+        case.command("tetral status", &status.exit());
         assert_eq!(status.status.code(), Some(0), "{}", status.exit());
         runtime().block_on(client(&data.root).status()).unwrap();
         let stop = server("stop", &data.root).run();
-        case.command("tetral server stop --app app_one", &stop.exit());
+        case.command("tetral stop", &stop.exit());
         assert_eq!(stop.status.code(), Some(0), "{}", stop.exit());
         let (run, _) = app_server.exited();
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
         case.observe(format!(
-            "the root {} ({} bytes) served at {} ({} bytes); server status and the SDK reach it",
+            "the root {} ({} bytes) served at {} ({} bytes); tetral status and the SDK reach it",
             data.root.display(),
             data.root.as_os_str().len(),
             socket.display(),
@@ -855,7 +839,7 @@ fn an_unsafe_socket_directory_stops_server_run_and_stays_as_it_is() {
     let run = fails_and_changes_nothing(
         &mut case,
         &root,
-        "tetral server run with S of mode 0755",
+        "tetral run with S of mode 0755",
         server("run", &root),
         "unsafe_control_path",
     );
@@ -872,7 +856,7 @@ fn an_unsafe_socket_directory_stops_server_run_and_stays_as_it_is() {
     fails_and_changes_nothing(
         &mut case,
         &root,
-        "tetral server run with S a symbolic link",
+        "tetral run with S a symbolic link",
         server("run", &root),
         "unsafe_control_path",
     );
@@ -888,7 +872,7 @@ fn an_unsafe_socket_directory_stops_server_run_and_stays_as_it_is() {
                 let run = fails_and_changes_nothing(
                     &mut case,
                     &root,
-                    "tetral server run with S owned by root",
+                    "tetral run with S owned by root",
                     server("run", &root),
                     "unsafe_control_path",
                 );
@@ -911,7 +895,7 @@ fn the_log_file_takes_every_record_of_server_run_or_its_failure_is_recorded() {
     let shutdown = request(&app_server.socket, "POST", "/v1/shutdown").unwrap();
     assert_eq!(shutdown.status, 202);
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert!(
         records(&run).any(|record| record["event"] == "cold_start.phase_started"
@@ -938,7 +922,7 @@ fn the_log_file_takes_every_record_of_server_run_or_its_failure_is_recorded() {
     let shutdown = request(&app_server.socket, "POST", "/v1/shutdown").unwrap();
     assert_eq!(shutdown.status, 202);
     let (run, _) = app_server.exited();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), expected_status("stopping", "stopped"));
     let failures: Vec<Value> = String::from_utf8(run.stderr)
@@ -973,7 +957,7 @@ fn shutdown_ends_the_process_while_a_handler_is_blocked() {
     let root = configured_root(&mut case, directory.path());
     let seams = Seams::serve(directory.path(), Duration::from_secs(1_000));
     let mut app_server = AppServer::start(server("run", &root).seams(&seams), &root);
-    case.command("tetral server run --app app_one", "running");
+    case.command("tetral run", "running");
     let mut half = UnixStream::connect(&app_server.socket).unwrap();
     half.write_all(b"GET /v1/status HTTP/1.1\r\nHost: local")
         .unwrap();
@@ -988,7 +972,7 @@ fn shutdown_ends_the_process_while_a_handler_is_blocked() {
     seams.advance(Duration::from_millis(1));
     let (run, _) = app_server.exited();
     let took = posted.elapsed();
-    case.command("tetral server run --app app_one", &run.exit());
+    case.command("tetral run", &run.exit());
     assert!(took < Duration::from_secs(5), "the exit took {took:?}");
     assert_eq!(run.status.code(), Some(0), "{}", run.exit());
     assert_eq!(run.object(), expected_status("stopping", "stopped"));
@@ -1065,15 +1049,9 @@ fn bundle(path: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
 }
 
 fn diag(root: &Path, output: &Path) -> Run {
-    Tetral::new([
-        "diag".as_ref(),
-        "--app".as_ref(),
-        APP.as_ref(),
-        "--output".as_ref(),
-        output.as_os_str(),
-    ])
-    .home(root)
-    .run()
+    Tetral::new(["diag".as_ref(), "--output".as_ref(), output.as_os_str()])
+        .home(root)
+        .run()
 }
 
 fn holds(bytes: &[u8], needle: &str) -> bool {
@@ -1093,8 +1071,8 @@ fn the_log_file_rotates_into_three_files_and_stderr_accounts_for_every_record() 
     let directory = tempfile::tempdir().unwrap();
     let engine = one_credential_engine();
 
-    let mut case = record.case("server run at debug while records totalling 40 MiB are written");
-    let server_run = Tetral::new(["server", "run", "--app", APP])
+    let mut case = record.case("tetral run at debug while records totalling 40 MiB are written");
+    let server_run = Tetral::new(["run"])
         .current_dir(&tetral_tests::workspace_dir().join("tests"))
         .env("TETRAL_LOG_LEVEL", "debug")
         .output_limit(128 << 20);
@@ -1206,12 +1184,9 @@ fn the_log_file_rotates_into_three_files_and_stderr_accounts_for_every_record() 
     let run = server("run", &directory.path().join("unused"))
         .env("TETRAL_LOG_LEVEL", "verbose")
         .run();
-    case.command(
-        "TETRAL_LOG_LEVEL=verbose tetral server run --app app_one",
-        &run.exit(),
-    );
+    case.command("TETRAL_LOG_LEVEL=verbose tetral run", &run.exit());
     assert_eq!(run.object()["error"]["code"], "invalid_arguments");
-    case.observe("server run failed with invalid_arguments");
+    case.observe("tetral run failed with invalid_arguments");
     case.pass();
 }
 
@@ -1323,10 +1298,7 @@ fn diag_bundles_exactly_its_entries_with_or_without_an_app_server_and_refuses_it
     fs::write(root.join("logs/unrelated.log"), b"not included").unwrap();
     let running = directory.path().join("running.tar.gz");
     let run = diag(&root, &running);
-    case.command(
-        "tetral diag --app app_one --output running.tar.gz",
-        &run.exit(),
-    );
+    case.command("tetral diag --output running.tar.gz", &run.exit());
     assert_eq!(run.object(), json!({}), "{}", run.exit());
     assert_eq!(mode(&running), 0o600);
     let entries = bundle(&running);
@@ -1376,10 +1348,7 @@ fn diag_bundles_exactly_its_entries_with_or_without_an_app_server_and_refuses_it
     drop(seams);
     let stopped = directory.path().join("stopped.tar.gz");
     let run = diag(&root, &stopped);
-    case.command(
-        "tetral diag --app app_one --output stopped.tar.gz",
-        &run.exit(),
-    );
+    case.command("tetral diag --output stopped.tar.gz", &run.exit());
     assert_eq!(run.object(), json!({}), "{}", run.exit());
     let entries = bundle(&stopped);
     assert_eq!(
@@ -1394,20 +1363,17 @@ fn diag_bundles_exactly_its_entries_with_or_without_an_app_server_and_refuses_it
     let before = fs::read(&stopped).unwrap();
     let run = diag(&root, &stopped);
     case.command(
-        "tetral diag --app app_one --output stopped.tar.gz (existing)",
+        "tetral diag --output stopped.tar.gz (existing)",
         &run.exit(),
     );
     assert_eq!(run.object()["error"]["code"], "invalid_arguments");
     assert_eq!(fs::read(&stopped).unwrap(), before);
     let listing = snapshot(directory.path());
-    let run = Tetral::new(["diag", "--app", APP, "--output", "relative.tar.gz"])
+    let run = Tetral::new(["diag", "--output", "relative.tar.gz"])
         .home(&root)
         .current_dir(directory.path())
         .run();
-    case.command(
-        "tetral diag --app app_one --output relative.tar.gz",
-        &run.exit(),
-    );
+    case.command("tetral diag --output relative.tar.gz", &run.exit());
     assert_eq!(run.object()["error"]["code"], "invalid_arguments");
     assert_eq!(snapshot(directory.path()), listing);
     case.observe("both failed with invalid_arguments; the existing file is unchanged and nothing was written");
@@ -1439,7 +1405,7 @@ fn diag_never_bundles_a_key_and_refuses_contaminated_logs() {
         "a log file holding the root's key, which lacks the prefix, then one holding only the prefix",
     );
     let plain = directory.path().join("plain");
-    let configured = Tetral::new(["configure", "--app", APP, "--from-stdin"])
+    let configured = Tetral::new(["configure", "--from-stdin"])
         .home(&plain)
         .stdin(
             serde_json::to_vec(&json!({
@@ -1463,9 +1429,7 @@ fn diag_never_bundles_a_key_and_refuses_contaminated_logs() {
         let planted = directory.path().join("planted.tar.gz");
         let run = diag(&plain, &planted);
         case.command(
-            &format!(
-                "tetral diag --app app_one --output planted.tar.gz ({planted_text} in the log)"
-            ),
+            &format!("tetral diag --output planted.tar.gz ({planted_text} in the log)"),
             &run.exit(),
         );
         let error = run.object()["error"].clone();
@@ -1731,7 +1695,7 @@ fn diag_publishes_only_a_complete_archive_and_removes_a_failed_staging_file() {
         let output = directory.path().join("bundle.tar.gz");
         let seams = Seams::serve(directory.path(), Duration::from_secs(1_000));
         seams.hold("diag.archive_created");
-        let child = Tetral::new(["diag", "--app", APP, "--output", output.to_str().unwrap()])
+        let child = Tetral::new(["diag", "--output", output.to_str().unwrap()])
             .home(&root)
             .seams(&seams)
             .spawn();

@@ -1,40 +1,6 @@
 //! Local MCP calls: an `mcp.call` from the checks that follow its binding's
 //! own to its one final report.
-//!
-//! - Its binding's owner checks the binding, the task's identity and the
-//!   payload ([`check`]), then hands the call over ([`Calls::call`]),
-//!   staged when it waits for its binding's ACK ([`Calls::start`]).
-//! - A call is pending until its `tools/call` is written, then sent until
-//!   its terminal report. Check 4: the server is running and the binding's
-//!   connection to it is open, or opens within its start limit
-//!   (`binding.rs`); check 5: the replay ledger recorded it. A call failing
-//!   either is `rejected` and withdrawn from its binding's registry.
-//! - It then writes one `tools/call {name, arguments}` and waits for the
-//!   answer at most `limits::CALL` from the write on the seam clock
-//!   (counter `mcp.call_checked`); at that bound it sends
-//!   `notifications/cancelled` with reason `request timeout` and reports
-//!   `mcp_timeout`.
-//! - The answer is checked in order: a JSON-RPC error is `mcp_error`, with
-//!   the error bounds of every report and its own last fallback; the result
-//!   must be a `CallToolResult` and its media valid base64, else
-//!   `mcp_invalid_result`; refused images are replaced (`media.rs`); the
-//!   media, the envelope without them and the report must each fit its
-//!   bound, else `mcp_result_too_large` with the three sizes. Otherwise the
-//!   result goes unchanged but for its top-level `_meta`.
-//! - The terminal report takes only the outbox's ordinary capacity; one that
-//!   does not fit is discarded for `resource_exhausted` with its report
-//!   bytes, which the reserve admits, so a full budget ends only that call.
-//! - A `tool.cancel` of a pending call ends it `cancelled` with `sent:
-//!   false`; of a sent one, it sends `notifications/cancelled` with reason
-//!   `cancelled by Engine` and ends it with `sent: true`; a later answer is
-//!   discarded. A call its answer, timeout or connection's end ended stays
-//!   as it ended. Each `tool.cancel` gets its reply.
-//! - A closed binding, a disable, an enable and the shutdown end calls as a
-//!   `tool.cancel` does; an Engine connection's end does too, without any
-//!   report. A server that exits ends its sent calls `mcp_server_exited` and
-//!   rejects the ones waiting for a connection.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,8 +18,9 @@ use protocol::tool::{
 use serde_json::{Value, json};
 
 use crate::limits;
+use crate::server::Opened;
 use crate::transport::{RawAnswer, Writer};
-use crate::{CUA, Manager, McpManager, Message};
+use crate::{Manager, McpManager, Message};
 
 /// A call by its connection, binding and `task_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -84,9 +51,6 @@ pub struct Call {
     pub connection_id: Id,
     pub correlation: Correlation,
     pub payload: McpCallPayload,
-    /// The binding's canonical working directory, where its connection's
-    /// process runs.
-    pub cwd: PathBuf,
     /// Whether the replay ledger recorded the call.
     pub recorded: bool,
     pub traceparent: Option<String>,
@@ -117,7 +81,6 @@ pub struct Cancel {
     pub traceparent: Option<String>,
 }
 
-/// Why a binding's calls and connections end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
     /// The binding closes: each call ends `cancelled`.
@@ -126,7 +89,6 @@ pub enum Release {
     ConnectionEnded,
 }
 
-/// Runs once a released binding's connections' processes have exited.
 pub type Released = Box<dyn FnOnce() + Send>;
 
 /// The calls of the bindings, as their owners hand them to the MCP manager.
@@ -138,8 +100,6 @@ pub trait Calls: Send + Sync + std::fmt::Debug {
     /// final report ends that instruction too.
     fn join(&self, call: CallKey, message_id: Id);
     fn cancel(&self, call: CallKey, cancel: Cancel);
-    /// Ends the binding's calls and closes its connections; `released` runs
-    /// once their processes have exited.
     fn release(&self, binding: BindingKey, release: Release, released: Released);
 }
 
@@ -222,7 +182,6 @@ pub(crate) struct Entry {
     tool: String,
     /// Until its `tools/call` is written.
     arguments: Option<Object>,
-    pub cwd: PathBuf,
     recorded: bool,
     traceparent: Option<String>,
     received: Duration,
@@ -230,15 +189,12 @@ pub(crate) struct Entry {
     withdrawn: Option<Box<dyn FnOnce() + Send>>,
     /// The `message_id`s of the identical calls that joined it.
     joined: Vec<Id>,
-    /// When the call left admission and any staging queue, after its binding
-    /// connection opened and the replay-ledger check passed.
     left_queue: Option<Duration>,
     pub state: State,
 }
 
 pub(crate) enum State {
     Staged,
-    /// Waits for its binding's connection to open.
     Opening,
     /// Its `tools/call`, tagged `tag`, is queued on the connection `key`,
     /// and written at `written`.
@@ -289,7 +245,6 @@ impl Manager {
             server: call.payload.server.as_str().to_owned(),
             tool: call.payload.tool.as_str().to_owned(),
             arguments: Some(call.payload.arguments),
-            cwd: call.cwd,
             recorded: call.recorded,
             traceparent: call.traceparent,
             received: call.received,
@@ -316,24 +271,36 @@ impl Manager {
         }
     }
 
-    /// Check 4: the server, then the binding's connection.
     fn admit(&mut self, key: CallKey) {
         let Some(entry) = self.calls.get_mut(&key) else {
             return;
         };
-        // A server runs once its `initialize` succeeded, not from its spawn.
-        let running = self.run.as_ref().is_some_and(|run| run.open.is_some());
-        if entry.server != CUA || !running {
-            let message = format!("server {} is not running", entry.server);
-            return self.end(
+        let name = entry.server.clone();
+        let mut open = None;
+        let rejected = match self.servers.get_mut(&name) {
+            None => Some(format!("server {name} is not configured")),
+            Some(server) => match (server.key, &server.open) {
+                (Some(connection), Some(opened)) => {
+                    entry.state = State::Opening;
+                    open = Some((connection, opened.writer.clone()));
+                    None
+                }
+                (Some(_), None) => {
+                    entry.state = State::Opening;
+                    server.waiting.push(key.clone());
+                    None
+                }
+                (None, _) => Some(format!("server {name} is not running")),
+            },
+        };
+        if let Some((connection, writer)) = open {
+            self.write(&key, connection, &writer);
+        }
+        if let Some(message) = rejected {
+            self.end(
                 &key,
                 Outcome::Rejected(RejectionCode::McpServerUnavailable, message),
             );
-        }
-        entry.state = State::Opening;
-        let cwd = entry.cwd.clone();
-        if let Some((connection, writer)) = self.binding_connection(&key, cwd) {
-            self.write(&key, connection, &writer);
         }
     }
 
@@ -521,7 +488,12 @@ impl Manager {
         else {
             return;
         };
-        if let Some(writer) = self.writer_of(*connection) {
+        let opened = self
+            .servers
+            .values()
+            .find(|server| server.key == Some(*connection))
+            .and_then(|server| server.open.as_ref());
+        if let Some(Opened { writer, .. }) = opened {
             writer.notify(
                 "notifications/cancelled",
                 json!({ "requestId": Writer::id(*tag), "reason": reason }),
@@ -543,14 +515,16 @@ impl Manager {
         }
     }
 
-    /// The server is no longer running because it exited: each sent call
-    /// ends `mcp_server_exited`, and each one waiting for a connection fails
-    /// check 4.
-    pub(crate) fn server_exited(&mut self) {
+    pub(crate) fn server_exited(&mut self, name: &str) {
+        if let Some(server) = self.servers.get_mut(name) {
+            server.waiting.clear();
+        }
         let keys: Vec<CallKey> = self
             .calls
             .iter()
-            .filter(|(_, entry)| matches!(entry.state, State::Sent { .. } | State::Opening))
+            .filter(|(_, entry)| {
+                entry.server == name && matches!(entry.state, State::Sent { .. } | State::Opening)
+            })
             .map(|(key, _)| key.clone())
             .collect();
         for key in keys {
@@ -558,47 +532,10 @@ impl Manager {
                 Some(State::Sent { .. }) => exited(),
                 _ => Outcome::Rejected(
                     RejectionCode::McpServerUnavailable,
-                    format!("server {CUA} is not running"),
+                    format!("server {name} is not running"),
                 ),
             };
             self.end(&key, outcome);
-        }
-    }
-
-    /// The binding connection `connection` ended without being stopped:
-    /// its sent calls end `mcp_server_exited`, and the calls waiting for it
-    /// to open, when it never did, fail check 4 with `failure`.
-    pub(crate) fn connection_lost(
-        &mut self,
-        connection: u64,
-        waiting: &[CallKey],
-        failure: Option<String>,
-    ) {
-        let sent: Vec<CallKey> = self
-            .calls
-            .iter()
-            .filter(
-                |(_, entry)| matches!(entry.state, State::Sent { key, .. } if key == connection),
-            )
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in sent {
-            self.end(&key, exited());
-        }
-        if let Some(reason) = failure {
-            for key in waiting {
-                if self
-                    .calls
-                    .get(key)
-                    .is_some_and(|entry| matches!(entry.state, State::Opening))
-                {
-                    let message = format!("could not open a connection to server {CUA}: {reason}");
-                    self.end(
-                        key,
-                        Outcome::Rejected(RejectionCode::McpServerUnavailable, message),
-                    );
-                }
-            }
         }
     }
 
@@ -1006,17 +943,21 @@ mod tests {
             fn cancel(&self, _: ReportId) {}
             fn add_final(&self, _: ReportId, _: Id) {}
         }
-        let root = tempfile::tempdir().unwrap();
         let activity = Arc::new(Recorded::default());
+        let mut servers = std::collections::BTreeMap::new();
+        servers.insert(
+            state::config::McpServerName::new("s").unwrap(),
+            state::config::McpServer::stdio("/bin/cat", Vec::new()).unwrap(),
+        );
         let manager = crate::spawn(crate::ManagerConfig {
-            root: state::paths::StateRoot::new(root.path().as_os_str()).unwrap(),
+            servers,
             cli_version: "0.1.0".to_owned(),
             limits: limits::Limits::default(),
             activity: activity.clone(),
         });
         let payload: McpCallPayload = serde_json::from_value(json!({
             "session_id":"sess_1", "binding_id":"bind_1", "task_id":"task_1", "tool_use_event_id":"use_1",
-            "server":"cua", "tool":"click", "arguments":{}
+            "server":"s", "tool":"click", "arguments":{}
         })).unwrap();
         manager.call(Call {
             connection_id: Id::new("conn_1").unwrap(),
@@ -1028,7 +969,6 @@ mod tests {
                 request_message_id: Id::new("message_1").unwrap(),
             },
             payload,
-            cwd: root.path().to_owned(),
             recorded: true,
             traceparent: None,
             received: Duration::ZERO,
@@ -1140,7 +1080,7 @@ mod tests {
                 "mcp_rejected_server_unavailable",
                 Body::Rejected(ProtocolError {
                     code: RejectionCode::McpServerUnavailable,
-                    message: format!("server {CUA} is not running"),
+                    message: "server cua is not running".to_owned(),
                 }),
             ),
         ];
@@ -1255,7 +1195,7 @@ mod tests {
                 "rejected",
                 Body::Rejected(ProtocolError {
                     code: RejectionCode::McpServerUnavailable,
-                    message: format!("could not open a connection to server {CUA}: gone"),
+                    message: "server s is not running".to_owned(),
                 }),
             ),
             (

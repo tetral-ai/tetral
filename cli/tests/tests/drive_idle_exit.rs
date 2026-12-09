@@ -1,4 +1,4 @@
-//! Layer 2. `server run --idle-exit` with a drive, on the real App Server
+//! Layer 2. `tetral run --idle-exit` with a drive, on the real App Server
 //! against the reference control server and through a real mount: what the
 //! exit does with a file written after the last command, with its upload
 //! passing and held.
@@ -45,7 +45,7 @@ fn pass_the_idle_minute(machine: &DriveMachine) {
 fn an_idle_exit_commits_a_file_written_after_the_last_command_before_it_exits() {
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "server run --idle-exit 1m; a process outside the CLI writes a file into the drive after the last command",
+        "tetral run --idle-exit 1m; a process outside the CLI writes a file into the drive after the last command",
     );
     let mut machine = idle_with_a_file(&mut case, "idle.txt", "idle");
     pass_the_idle_minute(&machine);
@@ -92,7 +92,7 @@ fn an_idle_exit_commits_a_file_written_after_the_last_command_before_it_exits() 
 fn an_idle_exit_leaves_a_file_whose_upload_is_held_to_the_next_start() {
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "server run --idle-exit 1m; the upload of a file written after the last command is held",
+        "tetral run --idle-exit 1m; the upload of a file written after the last command is held",
     );
     let mut machine = {
         let machine = DriveMachine::start_with_arguments(

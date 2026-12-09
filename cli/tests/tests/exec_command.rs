@@ -1,16 +1,3 @@
-//! `exec_command` between `tetral server run`, whose ready advertises
-//! `tool_execution`, and the reference control server as separate
-//! processes, each on its own controlled clock, with real restricted
-//! processes and real directories: the reports and their sequence, the
-//! initial wait under `kill` and `detach`, its clamp and a start that never
-//! comes within it, a detached command's lifetime, the working directory, also
-//! one given as a link retargeted after the preparation, and its errors, the
-//! environment, the descriptor limit the App Server raised,
-//! the exit facts, the end of a task's processes, the metrics and the trace
-//! context of a task. The test seams
-//! these tests use are those `tetral_tests::tasks` and
-//! `tetral_tests::machine` name.
-
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::{Duration, Instant};
@@ -107,7 +94,7 @@ fn a_command_inherits_the_raised_descriptor_limit() {
     let _socket_dir = socket_directory::isolated();
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "server run started with a soft descriptor limit of 256, as every App Server of the harness; a command prints its soft limit",
+        "tetral run started with a soft descriptor limit of 256, as every App Server of the harness; a command prints its soft limit",
     );
     let directory = tempfile::tempdir().unwrap();
     let tasks = TaskMachine::start(&mut case, directory.path());

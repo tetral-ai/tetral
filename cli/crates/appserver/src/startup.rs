@@ -1,12 +1,3 @@
-//! The start of `server run` after the command's own checks, in this order:
-//! the state-root lock, the removal of interrupted replacements, the
-//! configuration read under the lock, the entries of `T`
-//! deleted, the records an earlier App Server left in `execution/` read, the
-//! socket directory `S`, and the socket. A failure at any step leaves the
-//! steps before it and touches nothing after it; without the lock, nothing
-//! in `S` is touched, since the lock is what proves that no other App
-//! Server serves the root's socket.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -28,7 +19,7 @@ use crate::lock::{self, LockError, RootLock};
 
 #[derive(Debug, Clone)]
 pub struct Container {
-    pub memory_credentials: Option<(Bootstrap, String)>,
+    pub memory_credentials: Option<Bootstrap>,
     pub local_api: bool,
     pub run_as: Option<RunAs>,
 }
@@ -196,7 +187,7 @@ pub fn serve(
         .as_ref()
         .and_then(|container| container.memory_credentials.as_ref());
     let configuration = match memory {
-        Some((bootstrap, app)) => configuration::in_memory(root, bootstrap, app)?,
+        Some(bootstrap) => configuration::in_memory(root, bootstrap)?,
         None => configuration::read(root)?,
     };
     let memory_credentials = memory.is_some();
@@ -216,7 +207,12 @@ pub fn serve(
         ),
         None => drive::mount::probe(&canonical_root, configuration.config.drives_enabled),
     };
-    let capabilities = capabilities::assemble(&tetral, &mounting, container.is_some())?;
+    let capabilities = capabilities::assemble(
+        &tetral,
+        &mounting,
+        &configuration.config.mcp_servers,
+        container.is_some(),
+    )?;
     observe::STARTUP.config_loaded(state::seams::now());
     private::check_canonical_root_utf8(&canonical_root)?;
     execution::store::clear_task_parent(

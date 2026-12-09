@@ -38,7 +38,6 @@ pub struct ErrorObject {
     pub message: String,
 }
 
-/// `GET /v1/status`, also what `server status` and `server run` print.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Status {
     pub server_state: ServerState,
@@ -51,18 +50,6 @@ pub struct Status {
     pub cli_version: String,
     pub protocol_version: ProtocolVersion,
     pub last_error: Nullable<ErrorObject>,
-    /// `None` unless `config.toml` records Computer Use enabled.
-    pub cua_driver: Nullable<CuaDriver>,
-}
-
-/// The cua-driver version that Computer Use runs and the one this release
-/// was tested with. A difference does not stop Computer Use.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct CuaDriver {
-    /// What the recorded driver's `--version` reported when `cua` last
-    /// started; `None` before that start or when it could not be read.
-    pub version: Nullable<String>,
-    pub tested_version: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -94,16 +81,6 @@ pub struct SessionEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Sessions {
     pub sessions: Vec<SessionEntry>,
-}
-
-/// The body of `POST /v1/computer-use`: exactly these two members.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ComputerUseRequest {
-    pub enabled: bool,
-    /// The cua-driver executable when `enabled`; otherwise ignored, and the
-    /// recorded driver kept.
-    pub driver: Nullable<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

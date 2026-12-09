@@ -4,7 +4,7 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 use tetral_tests::app_server::wait_until;
-use tetral_tests::machine::{APP, CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine};
+use tetral_tests::machine::{CREDENTIAL, INSTANCE, KEY, bootstrap, one_credential_engine};
 use tetral_tests::reference::ReferenceServer;
 
 const IMAGE: &str = "ubuntu:24.04";
@@ -19,7 +19,7 @@ struct Container {
 }
 
 impl Container {
-    fn start(engine: &ReferenceServer, label: &str, fuse: bool, server_run: &str) -> Container {
+    fn start(engine: &ReferenceServer, label: &str, fuse: bool, command_line: &str) -> Container {
         let name = format!(
             "tetral-tests-{label}-{}-{}",
             std::process::id(),
@@ -41,7 +41,7 @@ impl Container {
             "--security-opt",
             "apparmor=unconfined",
             "--env",
-            "TETRAL_HOME=/state/root",
+            "HOME=/state",
             "--volume",
             "/etc/ssl/certs:/etc/ssl/certs:ro",
             "--volume",
@@ -58,7 +58,7 @@ impl Container {
             ]);
         }
         let script = format!(
-            "mkdir -p /state {PROJECT} && chmod 755 /work {PROJECT} && printf readable > {PROJECT}/note.txt && {server_run}"
+            "mkdir -p /state {PROJECT} && chmod 755 /work {PROJECT} && printf readable > {PROJECT}/note.txt && {command_line}"
         );
         command.args([IMAGE, "/bin/sh", "-c", &script]);
         let mut child = command
@@ -100,10 +100,8 @@ impl Drop for Container {
     }
 }
 
-fn configured_server_run(arguments: &str) -> String {
-    format!(
-        "/opt/tetral configure --app {APP} --from-stdin && exec /opt/tetral server run --app {APP} --container {arguments}"
-    )
+fn configured_run(arguments: &str) -> String {
+    format!("exec /opt/tetral run --from-stdin --container {arguments}")
 }
 
 fn last_ready(engine: &ReferenceServer) -> Value {
@@ -182,15 +180,14 @@ fn ran(engine: &ReferenceServer, task_id: &str, cmd: &str) -> (i64, String, Stri
 fn tasks_that_drop_to_another_user_cannot_read_the_credential_and_get_no_mount() {
     let record = tetral_tests::record!();
 
-    let mut case = record.case(
-        "in a container with /dev/fuse, server run --container --credentials-from-stdin as root",
-    );
+    let mut case = record
+        .case("in a container with /dev/fuse, run --container --credentials-from-stdin as root");
     let engine = one_credential_engine();
     let control = Container::start(
         &engine,
         "fuse",
         true,
-        "exec /opt/tetral server run --app app_one --container --credentials-from-stdin",
+        "exec /opt/tetral run --container --credentials-from-stdin",
     );
     let ready = last_ready(&engine);
     assert_eq!(ready["drives"]["mount"], true, "{ready}");
@@ -199,14 +196,14 @@ fn tasks_that_drop_to_another_user_cannot_read_the_credential_and_get_no_mount()
     case.pass();
 
     let mut case = record.case(
-        "in a container with /dev/fuse, configure as root and server run --container --tool-user 65534:65534, with a Session of one drive",
+        "in a container with /dev/fuse, run --from-stdin --container --tool-user 65534:65534 as root, with a Session of one drive",
     );
     let engine = one_credential_engine();
     let _dropped = Container::start(
         &engine,
         "tool-user",
         true,
-        &configured_server_run(&format!("--tool-user {TOOL_USER}")),
+        &configured_run(&format!("--tool-user {TOOL_USER}")),
     );
     let ready = last_ready(&engine);
     assert_eq!(
@@ -228,7 +225,7 @@ fn tasks_that_drop_to_another_user_cannot_read_the_credential_and_get_no_mount()
     let (code, stdout, stderr) = ran(
         &engine,
         "task_credentials",
-        "cat /state/root/credentials/credentials.json",
+        "cat /state/.tetral/credentials/credentials.json",
     );
     assert_eq!(
         (code, stdout.as_str()),
@@ -248,14 +245,14 @@ fn tasks_that_drop_to_another_user_cannot_read_the_credential_and_get_no_mount()
     case.pass();
 
     let mut case = record.case(
-        "in a container without /dev/fuse, server run --container --credentials-from-stdin as root, with a Session of one drive",
+        "in a container without /dev/fuse, run --container --credentials-from-stdin as root, with a Session of one drive",
     );
     let engine = one_credential_engine();
     let _without = Container::start(
         &engine,
         "no-fuse",
         false,
-        "exec /opt/tetral server run --app app_one --container --credentials-from-stdin",
+        "exec /opt/tetral run --container --credentials-from-stdin",
     );
     assert_eq!(last_ready(&engine)["drives"]["mount"], false);
     prepared(

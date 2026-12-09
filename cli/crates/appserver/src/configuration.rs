@@ -80,7 +80,6 @@ pub fn read(root: &StateRoot) -> Result<Configuration, ConfigurationError> {
 pub fn in_memory(
     root: &StateRoot,
     bootstrap: &Bootstrap,
-    app: &str,
 ) -> Result<Configuration, ConfigurationError> {
     for file in [paths::CREDENTIALS, paths::LEGACY_CREDENTIALS] {
         let path = root.join(file);
@@ -89,11 +88,10 @@ pub fn in_memory(
         }
     }
     let config = config::read(root)?.unwrap_or_else(|| Config {
-        app: app.to_owned(),
         server_url: bootstrap.server_url.as_str().to_owned(),
         instance_id: bootstrap.instance_id.as_str().to_owned(),
         drives_enabled: false,
-        computer_use: None,
+        mcp_servers: Default::default(),
     });
     matching(&config, bootstrap)?;
     Ok(Configuration {

@@ -1,14 +1,3 @@
-//! The reports of tool instructions through the Report outbox, between
-//! `tetral server run`, whose ready advertises `tool_execution`, and the
-//! reference control server as separate processes, each on its own
-//! controlled clock: an ACK that names another report and an ACK without
-//! `accepted` release nothing, and the report is sent again with its
-//! `message_id` and bytes until its matching ACK; a media report read
-//! slowly completes within its size-scaled total while heartbeats keep
-//! their timing, and one without an answer fails 10 seconds after its last
-//! byte. The seam counters these tests read are those
-//! `tetral_tests::machine` names.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};

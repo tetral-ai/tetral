@@ -59,6 +59,23 @@ func (server *Server) mcpTools(w http.ResponseWriter, request *http.Request) {
 }
 
 // toolListStates is every row of tool lists, by instance and server.
+func (server *Server) keepToolLists(instanceID string, localMCP wire.Opt[wire.LocalMCPCapability]) {
+	kept := map[string]bool{}
+	if localMCP.Set {
+		if !localMCP.Value.Servers.Set {
+			return
+		}
+		for _, name := range localMCP.Value.Servers.Value {
+			kept[string(name)] = true
+		}
+	}
+	for key := range server.toolLists {
+		if key.instanceID == instanceID && !kept[key.server] {
+			delete(server.toolLists, key)
+		}
+	}
+}
+
 func (server *Server) toolListStates() []ToolListState {
 	var rows []ToolListState
 	for key, row := range server.toolLists {

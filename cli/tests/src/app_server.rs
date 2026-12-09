@@ -1,7 +1,3 @@
-//! A `tetral server run` under test, and its local API reached as any client
-//! reaches it: raw HTTP/1.1 over the socket, whose path is derived here
-//! independently of the code under test.
-
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -112,7 +108,7 @@ pub fn wait_until_within(limit: Duration, what: &str, mut ready: impl FnMut() ->
 /// its limit when it starts.
 pub const START_DESCRIPTOR_LIMIT: u64 = 256;
 
-/// A running `server run`, reaped when dropped. Its owned test parent handles
+/// A running `tetral run`, reaped when dropped. Its owned test parent handles
 /// stale paths after every related process is gone; this guard never unlinks
 /// a socket that a successor may now own. On macOS no task dies with the App
 /// Server, so a drop that kills it also kills the process group of each task
@@ -162,7 +158,7 @@ impl Drop for AppServer {
 }
 
 impl AppServer {
-    /// Starts `tetral`, a `server run` command line, under
+    /// Starts `tetral`, a `tetral run` command line, under
     /// [`START_DESCRIPTOR_LIMIT`] and waits until its socket answers
     /// `GET /v1/status`.
     pub fn start(tetral: Tetral, root: &Path) -> AppServer {
@@ -205,7 +201,7 @@ impl AppServer {
             if let Ok(Some(_)) = server.child.as_mut().unwrap().try_wait() {
                 let run = run::finish(server.child.take().unwrap());
                 panic!(
-                    "server run exited with {}; stdout: {}; stderr: {}",
+                    "tetral run exited with {}; stdout: {}; stderr: {}",
                     run.status,
                     String::from_utf8_lossy(&run.stdout),
                     String::from_utf8_lossy(&run.stderr)
@@ -244,7 +240,7 @@ impl AppServer {
     pub fn exited(mut self) -> (Run, Duration) {
         let start = Instant::now();
         let child = self.child.as_mut().expect("the process runs");
-        wait_until("the exit of server run", || {
+        wait_until("the exit of tetral run", || {
             child
                 .try_wait()
                 .expect("the process can be waited for")

@@ -241,7 +241,7 @@ Ready is `connection-v1.schema.json#/$defs/Ready`, with
 | `capabilities.session_preparation` | `true` |
 | `capabilities.drives.mount` | Whether this machine can mount drives now: `false` on a Mac whose drives are not enabled, on Linux without FUSE and in a container without `/dev/fuse` |
 | `capabilities.tool_execution` | The tool capability ([ready capability declaration](#ready-capability-declaration)). Absent when the CLI executes no tools and proxies no local MCP server; a `tool_execution` that lists no tools requires `local_mcp` |
-| `capabilities.local_mcp` | `{schema_version: 1}`. Absent when the CLI proxies no local MCP server; present only together with a `tool_execution` whose `controls` include `cancel` |
+| `capabilities.local_mcp` | `{schema_version: 1, servers}`, `servers` the name of every local MCP server configured on the machine, each once, `[]` for none ([tool lists](#tool-lists)). Present only together with a `tool_execution` whose `controls` include `cancel`; a CLI that has one always sends it. An older v1 CLI may omit `servers` |
 | `startup` | In every ready an App Server process sends until one of them is accepted, and in none after: `{config_ms, connect_ms, ready_ms}`, integers from 0 to 2,147,483,647 (a longer phase is sent as 2,147,483,647), measured with the monotonic clock: from the process start to its configuration loaded, from then to the first `connected` event, and from that event to sending this ready |
 | `lost_changes` | Only when entries from an unacknowledged Session report remain ([final upload](#final-upload)) |
 
@@ -1821,9 +1821,9 @@ Messages: `tool-execution-v1.schema.json#/$defs/McpCallPayload` (in
 `tool-execution-v1.fixtures.json` for the call, its reports and the capability;
 `connection-v1.fixtures.json` for the tool-list report.
 
-A machine exposes its local MCP server, Computer Use (`cua`), to Engine through
+A machine exposes the local MCP servers configured on it to Engine through
 the CLI. The App Server embeds an MCP client that talks to each local server
-over stdio. Engine learns a server's tools from the tool lists the CLI reports
+over stdio or over Streamable HTTP on the loopback interface. Engine learns a server's tools from the tool lists the CLI reports
 and calls them with `mcp.call` instructions, which the CLI answers with tool
 reports. The proxy needs no inbound port on the machine, and neither JSON-RPC
 nor raw stdio bytes cross the connection to Engine. Engine sends no `initialize`
@@ -1839,37 +1839,27 @@ servers.
 | A remote MCP server that Engine connects to directly | None |
 
 - Local MCP tools, like every MCP tool, are reachable only from the model's Code
-  Mode scripts. Computer Use's tool definitions come from the tool lists the CLI
-  reports. The model never manages MCP connections and never supplies an
+  Mode scripts. Their definitions come from the tool lists the CLI reports. The model never manages MCP connections and never supplies an
   internal server ID.
 - Engine checks the Session's association with, and authorization for, the
   target computer, then routes the call to that computer's current instance,
   connection and binding. Engine removes `computer_id` before the call reaches
   the server, so a server's native input schema is never modified. The CLI keeps
   each tool's provenance and its MCP connection mappings internally.
-- The CLI manages separate MCP connections and driver session mappings for each
-  binding; another binding never borrows them. The underlying server process may
-  be shared. Closing one binding releases its connections, tasks and driver
-  session while other bindings on the shared server continue.
+- The CLI keeps one MCP connection to each local server, which the calls of
+  every binding share. Closing one binding ends its calls; the connection and
+  the other bindings' calls continue.
 - Each instance reports the tools it actually supports. Nothing assumes one
   machine's inventory for every platform.
-- A local MCP call carries no `sandbox_policy`. The CLI starts local servers
-  without a sandbox, and on macOS the system starts `CuaDriver.app`. A server
-  keeps the permissions the user gave it; the control is Engine's per-call
-  decision.
-- Computer Use's tools include `get_desktop_state`, `get_window_state`, `click`
-  and `type_text`. The input of `get_desktop_state` has the optional fields
-  `session`, `screenshot_out_file` and `max_image_dimension`, rejects unknown
-  fields, and contains neither `computer_id` nor a server ID. Its `session` is a
-  driver lifecycle label, not a Tetral Session and not an authorization.
-- When requesting a screenshot file, the caller supplies an absolute path on
-  the selected computer, including for `screenshot_out_file`. To place it in
-  the Session project, the caller constructs that path from the selected
-  binding's canonical working directory and its chosen output name. The CLI
-  preserves the server's native schema and forwards arguments unchanged; it
-  does not resolve relative path arguments. On macOS the official driver may
-  execute the write in its shared daemon, whose cwd is not established by the
-  binding proxy's cwd.
+- A local MCP call carries no `sandbox_policy`. The CLI starts local stdio
+  servers without a sandbox. A server keeps the permissions the machine gave
+  it; the control is Engine's per-call decision.
+- When a tool takes a path, the caller supplies an absolute path on the
+  selected computer. To place a file in the Session project, the caller
+  constructs that path from the selected binding's canonical working
+  directory. The CLI preserves the server's native schema and forwards
+  arguments unchanged; it does not resolve relative path arguments, and a
+  stdio server runs in `/`.
 - Invocation, result acknowledgement and unknown outcomes after a disconnection
   follow [tool execution](#disconnection-and-task-lifecycle). A lost result is
   never replayed automatically, desktop operations are never replayed across
@@ -1877,30 +1867,39 @@ servers.
   already sent. MCP errors stay identifiable as MCP errors in the result.
 
 ```text
-Script: await tools.cua.get_desktop_state({ computer_id: 'computer_2', max_image_dimension: 1280 })
+Script: await tools.files.read_file({ computer_id: 'computer_2', path: '/home/user/notes.txt' })
   -> Engine checks computer_2 and selects the binding on its current instance
-  -> that instance's CLI selects its connection to the cua server
-  -> local MCP: get_desktop_state(max_image_dimension=1280)
+  -> that instance's CLI selects its connection to the files server
+  -> local MCP: read_file(path='/home/user/notes.txt')
 ```
 
-### The local server
+### Local servers
 
-The only local server is `cua`, which the App Server starts as `<driver> mcp`,
-where `<driver>` is the configured Computer Use driver program; no other local
-server can be configured on a machine. The App Server reaches it over the
-server's stdin and stdout. Its MCP client is rmcp `=3.5.1`.
+The local servers are those the machine's configuration names, each a
+stdio program with its arguments or a Streamable HTTP endpoint on
+`localhost`, `127.0.0.1` or `[::1]`. The App Server reaches a stdio server
+over its stdin and stdout, and an HTTP server with one `POST` per message,
+the `Mcp-Session-Id` of its `initialize` answer and one `GET` for the
+server's own event stream. Its MCP client is rmcp `=3.13.0`.
+
+- A stdio server runs in `/` in a process group of its own, with the App
+  Server's environment less every variable whose name starts with
+  `TETRAL_`, and with no open descriptor but its stdin, stdout and stderr.
+  The strict sandbox keeps every stdio server's program read-only to the
+  commands it runs.
+- One server's failed start, failed listing, exit or timeout changes no
+  other server.
 
 - **Start.** On each MCP connection to a server, the client sends `initialize`
   with `protocolVersion: "2025-06-18"`, `clientInfo: {name: "tetral-cli",
   version: <CLI version>}` and `capabilities: {}`, then
   `notifications/initialized`. The server's start fails with `mcp_start_failed`
   when its process does not spawn, when no `initialize` result arrives within 30
-  seconds of the spawn, when initialize returns an error, or when rmcp cannot
+  seconds of the start, when initialize returns an error, or when rmcp cannot
   decode its result. The result's `protocolVersion` is not checked; a different
   answered version is not itself a start failure.
 - **Listing.** After the start, and after each
-  `notifications/tools/list_changed` that the server sends on any of its MCP
-  connections, the App Server calls `tools/list` and follows `nextCursor` to the
+  `notifications/tools/list_changed` that the server sends, the App Server calls `tools/list` and follows `nextCursor` to the
   end, within 30 seconds in total. Notifications that arrive while a listing
   runs make exactly one more listing run after it. A listing fails with
   `mcp_list_failed` on a JSON-RPC error, at the 30-second deadline, on a cursor
@@ -1912,10 +1911,10 @@ server's stdin and stdout. Its MCP client is rmcp `=3.5.1`.
   notifications are ignored. `ping` gets an empty result. `roots/list`,
   `sampling/createMessage` and `elicitation/create` get the JSON-RPC error
   `-32601`.
-- **Exit.** A server whose process ends without the App Server stopping it has
+- **Exit.** A server whose process ends, or whose HTTP request fails or is
+  answered other than `200` or `202`, without the App Server stopping it has
   exited (`mcp_server_exited`). The App Server never restarts a server: it
-  starts one only when the App Server starts and, for `cua`, when Computer Use
-  is enabled.
+  starts each configured server once, when the App Server starts.
 - A failed start, a failed listing and an exit reach Engine only in the server's
   tool list, and fail only the calls that need that server. None of them is a
   developer-visible Session error (`session.error`).
@@ -1928,25 +1927,23 @@ Engine stores local MCP tool lists; it never stores remote ones.
   /v1/client/mcp-tools` (`connection-v1.schema.json#/$defs/McpTools`):
   - after each completed listing;
   - with `tools: []` and an `error` when the server's start or a listing fails,
-    or the server exits;
-  - with `tools: []` and `error: null` when Computer Use is disabled.
+    or the server exits.
 - On each new connection to Engine, the App Server reports every local server
   again with its latest list or error; a resumed stream reports nothing again.
 - The body holds the common fields, `server`, `seq`, `server_info`, `tools` and
   `error`:
-  - `server` is the server's fixed name, the same on every platform and release;
-    Computer Use is `cua`.
+  - `server` is the server's name in the machine's configuration.
   - `seq` is `1` in the first report of that server that the App Server sends on
     the connection, and 1 higher in each later one it sends there.
   - `server_info` is `{name, title, version}` from the `serverInfo` of the
     server's `initialize` result, with `title: null` when the server gives none.
-    It is `null` in a report sent for a failure, an exit or a disable.
+    It is `null` in a report sent for a failure or an exit.
   - `tools` is the server's complete list, at most 2,048 tools. Each entry holds
     those of `name`, `title`, `description`, `inputSchema`, `outputSchema` and
     `annotations` that the server returned, with their values unchanged; the CLI
     drops every other field. Each `name` appears once; Engine answers a report
     that names one tool twice with `400 invalid_message` and changes nothing. It
-    is empty in a report sent for a failure, an exit or a disable.
+    is empty in a report sent for a failure or an exit.
   - `error` is `null`, or `{code, message}` with a code below and the App
     Server's description of the failure as `message`.
 - The App Server keeps at most one report per server in flight and, behind it,
@@ -1964,8 +1961,15 @@ Engine stores local MCP tool lists; it never stores remote ones.
   `seq` and body. A report replaces the row when the row is absent or came from
   another connection, or when the report's `seq` is higher than the row's;
   otherwise it is acknowledged and changes nothing.
-- The row stays while the instance is offline or asleep, and is deleted in the
-  transaction that deregisters the instance.
+- On each accepted ready of a new connection, Engine deletes the instance's
+  rows of the servers that ready does not name: with `local_mcp.servers`,
+  every row of a server not in it, so `[]` deletes them all; with a
+  `local_mcp` that has no `servers`, from an older v1 CLI, none; with no
+  `local_mcp`, all of them. A server that is configured but failed stays in
+  `servers` and keeps its row with `tools: []`. A resumed stream sends no
+  ready and deletes nothing.
+- Otherwise the row stays while the instance is offline or asleep, and is
+  deleted in the transaction that deregisters the instance.
 - A row with `tools: []` offers no tool of that server on that computer: search
   finds none of them, and a call to one is not dispatched.
 - No discovery runs before input delivery, and no input waits for a tool list.
@@ -1975,9 +1979,9 @@ Engine stores local MCP tool lists; it never stores remote ones.
 
 | Tool-list `error.code` (`connection-v1.schema.json#/$defs/McpListError`) | Meaning | Engine |
 |---|---|---|
-| `mcp_start_failed` | The server's process did not spawn, no `initialize` result arrived within 30 seconds of the spawn, initialize returned an error, or rmcp could not decode its result; the answered protocol version is not checked | Stores the empty list: the server's tools are not offered on that computer |
+| `mcp_start_failed` | The server's process did not spawn, no `initialize` result arrived within 30 seconds of the start, initialize returned an error, or rmcp could not decode its result; the answered protocol version is not checked | Stores the empty list: the server's tools are not offered on that computer |
 | `mcp_list_failed` | A listing failed as stated under listing | As above |
-| `mcp_server_exited` | The server's process ended without the App Server stopping it | As above |
+| `mcp_server_exited` | The server's process ended, or its HTTP connection failed, without the App Server stopping it | As above |
 
 ### Call instruction
 
@@ -1995,9 +1999,9 @@ Engine stores local MCP tool lists; it never stores remote ones.
     "binding_id": "bind_example",
     "tool_use_event_id": "call_example",
     "task_id": "task_example",
-    "server": "cua",
-    "tool": "get_desktop_state",
-    "arguments": {"max_image_dimension": 1280}
+    "server": "files",
+    "tool": "read_file",
+    "arguments": {"path": "/home/user/notes.txt"}
   }
 }
 ```
@@ -2010,8 +2014,8 @@ Engine stores local MCP tool lists; it never stores remote ones.
   content. Engine checks `arguments` before dispatch.
 - The payload carries no `limits` and no `sandbox_policy`.
 - The CLI declares local MCP in ready as `capabilities.local_mcp:
-  {schema_version: 1}`, only together with a `tool_execution` capability whose
-  `controls` include `cancel`. Engine sends `mcp.call` only on a connection
+  {schema_version: 1, servers}`, only together with a `tool_execution`
+  capability whose `controls` include `cancel`. Engine sends `mcp.call` only on a connection
   whose ready declared it.
 - A local MCP call is a task of [tool execution](#tool-execution): staging,
   deduplication, acknowledgement, `tool.cancel`, cancellation at turn end and
@@ -2026,13 +2030,14 @@ The App Server checks each `mcp.call` in this order, before any side effect:
 2. It deduplicates the call as for `tool.execute`.
 3. `arguments` must be an object of at most 65,536 bytes; otherwise the call is
    `rejected` with `invalid_input`.
-4. The server must be running, and the binding's MCP connection to it must open
-   within 30 seconds; otherwise the call is `rejected` with
+4. The server must be configured and neither failed nor exited; a call to a
+   server still starting waits for its start, at most 30 seconds. Otherwise,
+   or when that start fails, the call is `rejected` with
    `mcp_server_unavailable`.
 5. A full replay ledger makes the call `rejected` with `resource_exhausted`.
 
 It then writes exactly one `tools/call {name, arguments}`, with no `_meta`, on
-the binding's MCP connection.
+the server's MCP connection.
 
 ### MCP result
 
@@ -2071,7 +2076,8 @@ and `sync_ms` `0`.
 | `tool.cancel` after the answer arrived | Nothing | `cancel` reply with `cancelled: false`, `was_running: false`; the terminal report of the answer stands |
 | 300 seconds after `tools/call` was written, with no answer | Sends `notifications/cancelled {requestId, reason: "request timeout"}` and discards any later answer | Terminal `mcp_timeout` |
 | The MCP connection ends while the call is in flight | Nothing | Terminal `mcp_server_exited` |
-| The binding closes, Computer Use is disabled, or the App Server shuts down | Cancels each in-flight call of that binding, of `cua`, or of every server, as `tool.cancel` does, and closes the MCP connections those calls used | Terminal `cancelled`; after a disable, a later `cua` call is `rejected` with `mcp_server_unavailable` |
+| The binding closes | Cancels each in-flight call of that binding as `tool.cancel` does; the server's connection stays open | Terminal `cancelled` |
+| The App Server shuts down | Cancels every in-flight call as `tool.cancel` does, then stops every server | Terminal `cancelled` |
 | The stream is lost and resumed | Nothing; the call continues | As usual |
 | The connection ends | Cancels each in-flight call as `tool.cancel` does | None on another connection; Engine settles the call as an unknown outcome and dispatches nothing again |
 
@@ -2120,8 +2126,7 @@ result.
   its place, `<N>` being its decoded size. An image here is an `image` block or
   a `resource` blob whose `mimeType` is `image/png`, `image/jpeg`, `image/gif`
   or `image/webp` and whose header shows that format with its width and height.
-  Every other block of the result is kept. Computer Use screenshots follow the
-  same rule.
+  Every other block of the result is kept.
 - **Bounds.** Then the App Server checks the `CallToolResult` against the media
   bounds of [message sizes](#message-sizes-and-encoding):
   - every `data` of an `image` or `audio` block and every `blob` of a `resource`

@@ -151,7 +151,7 @@ the isolated harness tests without starting the CLI.
 - `src/other_user.rs`: a directory that another user owns, `sudo -n` under
   the rule above, and `RootDirectory`, a directory that root makes in
   `/tmp`.
-- `src/app_server.rs`: `AppServer`, a running `server run`, started under a
+- `src/app_server.rs`: `AppServer`, a running `tetral run`, started under a
   soft limit of 256 open descriptors that the process sets and reads back
   before it becomes `tetral`, which on macOS,
   when dropped while it runs, also kills the process groups its task records
@@ -172,7 +172,7 @@ the isolated harness tests without starting the CLI.
 - `src/tasks.rs`: `TaskMachine`, such a machine with one prepared Session,
   also on another `tetral` build and `PATH` (`TaskMachine::start_from`),
   with more environment (`TaskMachine::start_with_environment`, and
-  `start_prepared_with_environment` with `server run` arguments and a step
+  `start_prepared_with_environment` with `tetral run` arguments and a step
   on the root before the App Server starts) or with the platform's isolation unusable
   (`TaskMachine::start_without_isolation`), which
   issues tool instructions, `mcp.call` and controls, reads their reports and
@@ -192,7 +192,7 @@ the isolated harness tests without starting the CLI.
   holds drives on real mounts under a directory of its own (in the host's
   memory for `start_seeded_in_memory`, a `MemoryVolume`, or under
   a directory the test names for `start_seeded_under`), also
-  with more `server run` arguments, or on a machine that cannot mount until
+  with more `tetral run` arguments, or on a machine that cannot mount until
   its App Server starts again (`start_unable_to_mount`), unmounted
   when it ends, which runs commands in the binding and reads their drive sync
   outcome, in the foreground or going on in the background; another writer's
@@ -211,28 +211,31 @@ the isolated harness tests without starting the CLI.
   directories, run through the isolation harness (`World`) or as tool calls
   of an App Server against its own paths (`Served`), and the probe tables and
   network cases that both platforms run.
-- `src/mcp.rs`: `TestDriver`, the test MCP server as a driver: its scenario,
-  which a test may replace for the processes started after, the record of
-  each of its processes (what it started with, the messages it received
-  with their arrival times, the calls it answered) and their control
-  sockets; `online_with`, an App Server with that driver; `tetral
-  computer-use enable` and `disable` against a machine, and
-  `record_before_start` on a root no App Server owns.
-- `src/bin/mcp-test-server.rs`: the test MCP server, a scriptable stdio MCP
-  server run as `<driver> mcp`: its `initialize`, its `tools/list` pages and
-  how it answers each `tools/call`, held at barriers, never answered, by an
-  exit, with an effect file, and with media of given sizes; run as
-  `<driver> --version`, the line it prints and its exit status, or no exit
-  until its parent process ends.
+- `src/mcp.rs`: `TestServer`, the test MCP server as a stdio program or as
+  a Streamable HTTP server on `127.0.0.1:0` that the test starts: its
+  scenario, the record of each of its processes (what it started with, the
+  messages it received with their arrival times and HTTP headers, the calls
+  it answered) and their control sockets, and `add`, its `tetral mcp add`;
+  `online_with`, an App Server with that server as `files`; `remove`, a
+  `tetral mcp remove`; and the tool-list reports of each server.
+- `src/bin/mcp-test-server.rs`: the test MCP server, a scriptable MCP server
+  run as `<scenario>` over stdio or as `--http <scenario>` on a loopback
+  port: its `initialize`, its `tools/list` pages and how it answers each
+  `tools/call`, held at barriers, never answered, by an exit, with an effect
+  file, and with media of given sizes; it records its working directory,
+  its `TETRAL_` variables and its open descriptors above 2 when it starts.
 - `tests/configure.rs`: `tetral configure` and `tetral --version`: the refused
-  arguments, bootstraps, apps and control paths with the root unchanged, the
+  arguments, bootstraps and control paths with the root unchanged, the
   size limit and private modes of a new root, each failure code, configure
   over a broken pair, a newer `config.toml` and interrupted replacements, and
   no key in the output or the argument list; against the reference control
-  server, the credential a `server run` authenticates with after an
+  server, the credential a `tetral run` authenticates with after an
   interrupted configure, configure beside an online App Server, a broken
   configuration that sends no request, and no key in what a connecting
-  `server run` writes or shows.
+  `tetral run` writes or shows.
+- `tests/default_home.rs`: with no `TETRAL_HOME`, `configure`, `run`,
+  `status` and `stop` keep their state in `.tetral` of a private `HOME` and
+  come online.
 - `tests/connection.rs`: the Connection owner against the reference control
   server: refused credentials and versions, an online connection refused
   for its credential or its instance by a heartbeat's answer or by a
@@ -308,7 +311,7 @@ the isolated harness tests without starting the CLI.
   what a command gets when another writer deletes or writes the same file,
   or an upload is refused, while it syncs.
 - `tests/behaviour_cases.rs`: every CLI-direction case of
-  `protocol/behaviour-v1.cases.json` against `tetral server run`, played in
+  `protocol/behaviour-v1.cases.json` against `tetral run`, played in
   the order of its steps: for an event the test makes the reference control
   server send that instruction, which must be the server's next event, and
   for a request it reads the next message `tetral` sent, which must be the
@@ -471,51 +474,30 @@ the isolated harness tests without starting the CLI.
   sends each again in one burst, none run again on the same stream,
   exactly two more admitted once two entries are free, and the refused
   reports accepted later.
-- `tests/computer_use_commands.rs`: `tetral computer-use enable` and
-  `disable` without and with a running App Server: the record each writes,
-  failure codes and their configuration effects, the wait behind a held lock,
-  `POST /v1/computer-use` refusing a malformed body, the test MCP server
-  started and stopped while the App Server keeps its process and connection,
-  and the driver's version in `GET /v1/status` at a start and at enables,
-  with the warning for an untested or unread one and the version read's
-  exit-status rule and bound. Shutdown gives active and queued setting requests
-  explicit retry errors: the active setting may already be written, and the
-  queued one remains unwritten. Neither this error nor a post-connect EOF
-  invokes the offline root-lock write path; explicit reapplication after
-  restart succeeds.
-- `tests/mcp_servers.rs`: local MCP servers with the test MCP server as
-  Computer Use's driver: the tool-list reports, their listing, start and
-  limits, the ready capability, the server's messages and its processes. The
-  local listing byte bound is checked before a valid next cursor is requested.
-- `tests/mcp_calls.rs`: `mcp.call` with the test MCP server as Computer Use's
-  driver: admission before any `tools/call`, the one `tools/call` and one
-  report of each call, results, their media and error bounds,
-  cancellation and the 300-second timeout, an idle exit that waits for a
-  call answered after 90 seconds, a result that does not fit the report
-  budget filled by withheld ACKs beside another binding's running command
-  (about 270 MB of reports), a resume, a resend and an ended
-  connection, a closed binding beside another, a disable during a call, a
-  server exit, a binding connection's opening that its waiting calls share,
-  one that cannot open, and a stdout line over its bound. Public metrics count
-  unfinished admitted MCP calls beside supervised work even without idle exit.
-  Opening time belongs to the queue phase; the run phase and call deadline
-  start at the write. Refused images do not consume the accepted-media budget.
-- `tests/cua_driver.rs`: Computer Use with the pinned cua-driver release.
-  Every test of the file is ignored, because each needs that release, which
-  `TETRAL_TEST_CUA_DRIVER` names (a test fails without it), and two of them
-  a desktop session; so no profile of `scripts/verify-cli.py` runs them. Three are compiled on each system. On a machine that has what a
-  test needs, run them one at a time from `cli/`:
-  `TETRAL_TEST_CUA_DRIVER=<the release's cua-driver> cargo test -p
-  tetral-tests --test cua_driver -- --ignored --test-threads=1`, with a
-  test's name after `--ignored` to run that one. A raise of the release
-  runs them as `UPSTREAM.md` says.
-
-  | Test | System | Needs | What it checks |
-  |---|---|---|---|
-  | `the_releases_tool_list_report_equals_a_direct_listing_after_an_unattended_start` | Linux, macOS | the release | an unattended start whose tool list equals a direct listing of the release and whose status shows the tested version |
-  | `each_binding_has_its_own_driver_and_a_close_ends_only_its_own` | Linux, macOS | the release and a desktop session: on Linux one with `xmessage`; on macOS the installed `CuaDriver.app` with its grants, and TextEdit | a driver process per binding, two bindings' concurrent typing into one process, each answer the driver's own (on Linux both calls succeed; on macOS the release types one and refuses the other with `input_busy`), and a binding's close ending only its process |
-  | `a_disable_during_typing_cancels_the_call_rejects_the_next_and_keeps_the_typed_text` | macOS | as the test above on macOS | a disable during typing that cancels the call, rejects the next and keeps the typed text |
-  | `without_a_desktop_the_report_and_calls_are_the_drivers_own` | Linux | the release; the test starts the App Server without the desktop variables, also on a machine with a desktop | the driver's own answers without a desktop |
+- `tests/mcp_servers.rs`: local MCP servers with the test MCP server: the
+  tool-list reports, their listing, start and limits, the server's messages
+  and its process, which runs in `/` with no `TETRAL_` variable and no
+  inherited descriptor. The local listing byte bound is checked before a
+  valid next cursor is requested.
+- `tests/mcp_calls.rs`: `mcp.call` with the test MCP server: admission
+  before any `tools/call`, the one `tools/call` and one report of each call,
+  results, their media and error bounds, cancellation and the 300-second
+  timeout, an idle exit that waits for a call answered after 90 seconds, a
+  result that does not fit the report budget filled by withheld ACKs beside
+  another binding's running command (about 270 MB of reports), a resume, a
+  resend and an ended connection, a closed binding beside another on the
+  same connection, a shutdown during a call, a server exit, and a server's
+  start that waiting calls share. Public metrics count unfinished admitted
+  MCP calls beside supervised work even without idle exit. Start time
+  belongs to the queue phase; the run phase and call deadline start at the
+  write. Refused images do not consume the accepted-media budget.
+- `tests/mcp_transports.rs`: a stdio and a Streamable HTTP server at once:
+  both bindings' concurrent calls on one connection to each, the HTTP
+  session and protocol-version headers and its event stream, a cancel
+  reaching the HTTP server, a timeout and a crash of one server beside the
+  other, and `local_mcp.servers` of each ready after `tetral mcp remove`,
+  `[]` after the last, with the reference control server keeping only the
+  named servers' tool lists.
 - `tests/capability.rs`: the `tool_execution` that ready advertises from
   the App Server's own startup checks, with all tools and without a shell.
 - `tests/versioned_launch.rs`: on Linux, a normal `current` symlink switch
@@ -576,7 +558,7 @@ the isolated harness tests without starting the CLI.
   one of another boot, on Linux one whose namespace inode a later namespace
   took and one whose first process still runs, and, on macOS, ones whose
   leader ID or group a later process or another user's group took.
-- `tests/container_mode.rs` (Linux): `server run --container` with
+- `tests/container_mode.rs` (Linux): `tetral run --container` with
   memory-only credentials: the ready's `container_permissive`, a root
   created without a credential file, no socket under `--no-local-api`,
   `exec_command`, `edit` and `view_image`, a tool process that gets `EACCES`
@@ -584,7 +566,8 @@ the isolated harness tests without starting the CLI.
   `TETRAL_TEST_PTRACER_ANY` so that only its undumpable state refuses, and
   reads a traceable process's, no `TETRAL_*` variable and no inherited
   descriptor in a tool process, a renewal that writes no credential; the
-  refused starts; every narrow policy refused with `unsupported_policy`; a
+  refused starts, `--from-stdin` beside `--credentials-from-stdin` among
+  them; every narrow policy refused with `unsupported_policy`; a
   start without `bwrap` that refuses with `sandbox_unavailable` only without
   the switch; a task's children and grandchildren in its group ended at
   cancel, at the end of a wait and at the next start after a SIGKILL; a
@@ -592,13 +575,14 @@ the isolated harness tests without starting the CLI.
   names the writing task found by its process group; and no mount and no
   `TETRAL_DRIVES` when `fusermount3` finds no FUSE device. The harness
   starts such an App Server with `ContainerRun` of `tetral_tests::tasks`.
-- `tests/container_tool_user.rs` (Linux, Docker): `server run --container
-  --tool-user 65534:65534` as root in an `ubuntu:24.04` container
-  ([testing](../../docs/testing.md)): a task that runs as that user, gets
+- `tests/container_tool_user.rs` (Linux, Docker): `tetral run --from-stdin
+  --container --tool-user 65534:65534` as root in an `ubuntu:24.04`
+  container ([testing](../../docs/testing.md)), with no `TETRAL_HOME`, so
+  the state root is `.tetral` in `HOME`: a task that runs as that user, gets
   `Permission denied` on `credentials.json`, sees no `TETRAL_DRIVES` and
   writes to its `TMPDIR`, beside a container whose memory-only App Server
   mounts its FUSE probe and one without `/dev/fuse` that offers no mount.
-- `tests/local_service.rs`: `server run`, `server status` and `server stop`
+- `tests/local_service.rs`: `tetral run`, `tetral status` and `tetral stop`
   and the local API: status while Engine is unreachable, the wrong routes,
   shutdown on request, on each signal and with a handler blocked, one owner
   per root, restart after SIGKILL with the stale socket replaced, 16 SDK
@@ -632,8 +616,8 @@ the isolated harness tests without starting the CLI.
   another user, a rule for a regular file and a deny path under one, each
   of them again as `exec_command` calls of an App Server against its own
   paths and, where a probe reads or writes one file, as `view_image` and
-  `edit` calls, and the cua-driver that `config.toml` records, also by an
-  enable on the running App Server;
+  `edit` calls, and every stdio MCP server's program that `config.toml`
+  records;
   `disabled` and `direct` against TCP, UDP and HTTP on the loopback and the
   LAN address, and a `disabled` task across 20 seconds of the clock while
   the heartbeats are ACKed and a `direct` task connects; each unusable
