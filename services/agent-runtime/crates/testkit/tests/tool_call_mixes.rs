@@ -220,7 +220,7 @@ struct Mix<'r, 'c> {
     steps: Arc<Mutex<Vec<String>>>,
     waiting: Option<HeldRequest>,
     stream: Option<OpenStream>,
-    reviews: Vec<HeldReview>,
+    reviews: Vec<(u64, HeldReview)>,
     sent_answers: Vec<agent_runtime::ResolveToolConfirmationRequest>,
     sent_interrupts: Vec<agent_runtime::InterruptRequest>,
     loaded_again: bool,
@@ -232,7 +232,8 @@ struct Mix<'r, 'c> {
     down: bool,
     desk: bool,
     first_admitted: BTreeSet<String>,
-    never_reviewed: Vec<Value>,
+    reviews_asked: u64,
+    last_reviews: BTreeMap<String, (u64, bool)>,
     enabled_for_the_request: Vec<&'static str>,
     disabled_since_taken: BTreeSet<&'static str>,
     made: BTreeMap<String, Made>,
@@ -277,7 +278,8 @@ impl<'r, 'c> Mix<'r, 'c> {
             down: false,
             desk: false,
             first_admitted: BTreeSet::new(),
-            never_reviewed: Vec::new(),
+            reviews_asked: 0,
+            last_reviews: BTreeMap::new(),
             enabled_for_the_request: Vec::new(),
             disabled_since_taken,
             made: BTreeMap::new(),
@@ -688,9 +690,10 @@ impl<'r, 'c> Mix<'r, 'c> {
             self.waiting = Some(model);
         }
         while let Some(review) = self.reviewer.try_next() {
-            let input: Value = serde_json::from_str(&review.input.input).unwrap_or_default();
-            self.never_reviewed.retain(|cancelled| *cancelled != input);
-            self.reviews.push(review);
+            self.reviews_asked += 1;
+            self.last_reviews
+                .insert(review.input.call.0.clone(), (self.reviews_asked, false));
+            self.reviews.push((self.reviews_asked, review));
         }
         self.forget_dropped_reviews(false);
     }
@@ -715,14 +718,17 @@ impl<'r, 'c> Mix<'r, 'c> {
     }
 
     fn forget_dropped_reviews(&mut self, all: bool) {
-        let (dropped, held): (Vec<HeldReview>, Vec<HeldReview>) = std::mem::take(&mut self.reviews)
+        let (dropped, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.reviews)
             .into_iter()
-            .partition(|review| all || review.is_dropped());
+            .partition(|(_, review): &(u64, HeldReview)| all || review.is_dropped());
         self.reviews = held;
-        for review in dropped {
+        for (attempt, review) in dropped {
             self.cells.hit("under review", "its review is cancelled");
-            let input = serde_json::from_str(&review.input.input).unwrap_or_default();
-            self.never_reviewed.push(input);
+            if let Some(last) = self.last_reviews.get_mut(&review.input.call.0)
+                && last.0 == attempt
+            {
+                last.1 = true;
+            }
         }
     }
 
@@ -1102,7 +1108,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 );
             }
             "review" => {
-                let review = self.reviews.swap_remove(0);
+                let (_, review) = self.reviews.swap_remove(0);
                 if self.dice.chance(50) {
                     self.cells.hit("under review", "allowed");
                     review.answer(allowed());
@@ -1272,7 +1278,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 continue;
             }
             if !self.reviews.is_empty() {
-                self.reviews.swap_remove(0).answer(allowed());
+                self.reviews.swap_remove(0).1.answer(allowed());
                 continue;
             }
             if let Some(call) = self.unanswered_calls().first().cloned() {
@@ -1346,10 +1352,13 @@ impl<'r, 'c> Mix<'r, 'c> {
             );
         }
         for call in stored.calls() {
-            let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
+            let cancelled = self
+                .last_reviews
+                .get(&call.call)
+                .is_some_and(|(_, cancelled)| *cancelled);
             assert!(
-                !self.never_reviewed.contains(&input),
-                "the call {} is declared with the input {input} whose last review was cancelled",
+                !cancelled,
+                "the call {} is declared though its last review was cancelled",
                 call.call
             );
             let denied = call.permission == "deny" || call.decision.as_deref() == Some("deny");
