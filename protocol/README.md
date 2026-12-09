@@ -1,7 +1,7 @@
 # CLI–Engine protocol, version 1
 
 This folder defines the protocol between `tetral`, the Rust CLI that runs on a
-user's own computer or on a cloud machine, and Engine, the Tetral server. In
+machine that connects by itself or on a sandbox a Computer Controller starts, and Engine, the Tetral server. In
 Engine, the service `computer-hub` serves every route the CLI calls; its
 replicas are hub replicas, and any hub replica may serve a request or hold a stream.
 
@@ -93,11 +93,11 @@ Messages: the definitions of `connection-v1.schema.json` named below. Fixtures:
 | Term | Meaning |
 |---|---|
 | App Server | The CLI's long-running process on a machine. It holds the connection to Engine, runs tools, serves drives and proxies the local MCP server |
-| Launcher | The program that installs the CLI's configuration and starts and stops the CLI: the developer's app on a user computer, the Controller on a cloud computer |
-| Controller | A system outside Engine (a sandbox vendor, a developer or a product backend) that provisions cloud machines and asks Engine for their credentials. It takes no part in this protocol |
+| Launcher | The program that installs the CLI's configuration and starts and stops the CLI: the developer's app or service manager on a persistent computer, the Computer Controller on an ephemeral computer |
+| Computer Controller | A system outside Engine (a sandbox vendor, a developer or a product backend) that starts the sandboxes of ephemeral computers and asks Engine for their credentials. It takes no part in this protocol |
 | State root | The CLI's private directory, `$TETRAL_HOME`, one per app account |
-| Session | One agent Session. It has any number of cloud computers and user computers |
-| Computer | One machine of one Session: a cloud computer, whose machine a Controller provides, or a user computer, which names a registered instance. Engine records each computer's current instance |
+| Session | One agent Session. It has any number of ephemeral computers and persistent computers |
+| Computer | One machine of one Session: an ephemeral computer, whose sandbox a Computer Controller starts for that Session, or a persistent computer, which names a registered instance that connects by itself and that several Sessions may use at once. A registered instance is `sandboxed`, a whole machine whose CLI confines each command, or `permissive`, a container whose CLI confines none. Engine records each computer's current instance |
 | Instance | One registered real machine in one workspace |
 | Connection | One authenticated connection of an instance, with a server lease. It owns bindings and tasks and outlives any one stream. An instance has at most one live connection |
 | Stream | One SSE response of `GET /v1/client/events`. A stream can end while its connection lives on, and the CLI resumes the connection on a new stream |
@@ -488,7 +488,7 @@ is acknowledged ([registration failure](#registration-failure)).
      A later use of the old credential gets `401 credential_revoked` and is
      recorded as a reuse. A request already in flight during legitimate renewal
      can produce this observation. The record alone does not establish that a
-     credential was copied or compromised; a Controller interprets it with
+     credential was copied or compromised; a Computer Controller interprets it with
      surrounding connection and operational evidence.
 - If the CLI cannot persist the new credential, it keeps the current one and the
   pending credential expires unused. Bindings and tasks stay on the connection
@@ -574,7 +574,7 @@ creation, a computer addition or a drive binding change after which a computer's
 | Field | Rule |
 |---|---|
 | `cwd` | Required, nonempty and absolute: the computer's `working_directory` at its first preparation, and the canonical `cwd` the CLI confirmed at a preparation on an earlier connection |
-| `create_cwd` | `true` for a cloud computer; absent or `false` for a user computer |
+| `create_cwd` | `true` for an ephemeral computer; absent or `false` for a persistent computer |
 | `drives` | Drive bindings `{drive_id, access}`, `access` `read_only` or `read_write`: the drive set of the computer's latest binding on this instance whose `prepared` report Engine stored, when one exists, and otherwise the Session's drive bindings; empty when the set holds none. A `drive_id` appears once. When they differ from the Session's drive bindings, Engine sends `session.drives` once it stores the `prepared` report ([drive binding changes](#drive-binding-changes)) |
 | `drive_exclude` | All of this computer's excluded drive paths ([excluded paths](#excluded-paths)), entries for drives not in `drives` included; an entry takes effect while its drive is bound |
 
