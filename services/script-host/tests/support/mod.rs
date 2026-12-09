@@ -732,6 +732,14 @@ impl Session {
         }
     }
 
+    pub async fn close_within(&self, patience: Duration) -> Result<(), Status> {
+        let mut request = Request::new(proto::CloseSessionRequest {
+            session_id: self.id.clone(),
+        });
+        request.set_timeout(patience);
+        self.client.clone().close_session(request).await.map(|_| ())
+    }
+
     pub async fn close(&self) {
         self.client
             .clone()

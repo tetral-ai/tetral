@@ -85,6 +85,11 @@ this way delivers what the caller had already been sent and then its status
 (`ABORTED` once the session ended or the process exited, the stop's status
 otherwise), and holds the process no longer.
 
+The supervisor forwards a `CloseSession` it has received once and keeps the
+host's answer. A caller that leaves before the answer (it cancels, or its
+deadline passes) gets `CANCELLED`, and the session still ends when the host
+confirms the close. A close the host has not confirmed ends nothing.
+
 ### Stop
 
 On SIGTERM or SIGINT the supervisor writes `scripthost.drain_started`,
@@ -127,9 +132,13 @@ memory. Elsewhere the supervisor refuses to start unless
   `max_heap_size_bytes` ends with `Script exceeded the heap limit of N bytes.`;
   the process and its other sessions go on. V8 lets the host see external
   memory only when it starts a collection, so the script ends at the first
-  collection after it passed the limit: what it allocated before that point
-  (one allocation, or one collection step, at most 64 MiB above a 64 MiB
-  limit as measured) is freed with it.
+  collection after it passed the limit, and what it allocated before that
+  point is freed with it. Measured at a 64 MiB limit, as V8's external memory
+  when the script was ended: memory grown in steps reached 96 MiB (8 MiB
+  buffers), 87 MiB (repeated builtin copies) and 128 MiB (a growing resizable
+  buffer); a single allocation counts whole, so one 1 GiB buffer stood at
+  1 GiB, reserved and not yet written. The host process's own peak resident
+  memory is a separate measure (below 512 MiB in the tests).
 - The host clears `PR_SET_DUMPABLE` before anything else.
 
 ## Records and metrics

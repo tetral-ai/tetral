@@ -15,6 +15,7 @@ const BEAT: Duration = Duration::from_millis(250);
 const SLACK: Duration = Duration::from_millis(1_000);
 const DELIVERY_LIMIT: Duration = Duration::from_secs(5);
 const QUICK_RUNS: usize = 100;
+const CALLER_PATIENCE: Duration = Duration::from_millis(300);
 
 fn short_ms() -> Option<u64> {
     Some(SHORT.as_millis() as u64)
@@ -323,6 +324,77 @@ fn new_child(supervisor: &Supervisor, known: &[u32]) -> u32 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_close_whose_caller_left_ends_the_session_only_when_the_host_confirms_it() {
+    let supervisor = Supervisor::start().await;
+    let tenant = supervisor.narrow_tenant("tenant-left").await;
+    let mut session = tenant.session().await;
+    let host = supervisor.only_child();
+    let _flood = session.stall_tool_calls().await;
+    session.read_events(false);
+    for _ in 0..QUICK_RUNS {
+        assert_eq!(texts(&session.run("text(String(6 * 7))").await), ["42"]);
+    }
+
+    freeze(host).await;
+    let left = session
+        .close_within(CALLER_PATIENCE)
+        .await
+        .expect_err("the frozen host cannot answer the close");
+    assert_eq!(left.code(), Code::Cancelled, "{left:?}");
+    tokio::time::sleep(DELIVERY_LIMIT + SLACK).await;
+    assert_eq!(process_state(host), Some('T'));
+    assert_eq!(
+        supervisor.metric("scripthost_sessions_in_progress").await,
+        1.0,
+        "a close the host has not answered ended the session"
+    );
+
+    signal_process(host, libc::SIGCONT);
+    let resumed = Instant::now();
+    gone(host).await;
+    let held = resumed.elapsed();
+    assert!(
+        held >= DELIVERY_LIMIT - SLACK && held <= DELIVERY_LIMIT + SLACK,
+        "the process ended {held:?} after the host could answer the close"
+    );
+    supervisor
+        .wait_metric("scripthost_sessions_in_progress", 0.0)
+        .await;
+    supervisor
+        .wait_metric("scripthost_cells_in_progress", 0.0)
+        .await;
+
+    session.read_events(true);
+    let events_end = session
+        .ended()
+        .await
+        .expect("the session stream ends with a status");
+    assert_eq!(events_end.code(), Code::Aborted, "{events_end:?}");
+    let calls_end = within("the end of the tool call stream", async {
+        loop {
+            match session.calls.message().await {
+                Ok(Some(_)) => {}
+                Ok(None) => return None,
+                Err(status) => return Some(status),
+            }
+        }
+    })
+    .await
+    .expect("the tool call stream ends with a status");
+    assert_eq!(calls_end.code(), Code::Aborted, "{calls_end:?}");
+}
+
+async fn freeze(pid: u32) {
+    signal_process(pid, libc::SIGSTOP);
+    within("the host's stop", async {
+        while process_state(pid) != Some('T') {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn streams_whose_client_stopped_reading_let_their_process_go_within_the_delivery_limit_of_their_session_end()
  {
     let supervisor = Supervisor::start().await;
@@ -429,13 +501,7 @@ async fn cells_settle_to_zero_after_fast_scripts_and_executes_cancelled_before_o
         assert_eq!(texts(&session.run(r#"text("quick")"#).await), ["quick"]);
     }
 
-    signal_process(host, libc::SIGSTOP);
-    within("the host's stop", async {
-        while process_state(host) != Some('T') {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+    freeze(host).await;
     let request = session.request("await tools.never({});");
     let mut client = session.client.clone();
     let call = tokio::spawn(async move { client.execute(request).await });

@@ -441,14 +441,22 @@ impl CodeModeHost for CodeMode {
         let span = span("CloseSession", &metadata);
         async move {
             let (mut route, session) = self.route(&metadata, &message.session_id)?;
-            let response = route
-                .client
-                .close_session(upstream(&metadata, message))
-                .await?;
-            if let Some(session) = session {
-                session.ended().cancel();
-            }
-            Ok(Response::new(response.into_inner()))
+            let request = upstream(&metadata, message);
+            let closing = self.supervisor.tasks().spawn(
+                async move {
+                    let response = route.client.close_session(request).await?;
+                    if let Some(session) = session {
+                        session.ended().cancel();
+                    }
+                    Ok(Response::new(response.into_inner()))
+                }
+                .in_current_span(),
+            );
+            closing.await.unwrap_or_else(|_| {
+                Err(Status::internal(
+                    "the close of the code-mode session did not finish",
+                ))
+            })
         }
         .instrument(span)
         .await
