@@ -69,6 +69,7 @@ pub(crate) enum Message {
     },
     BindingCurrent(Binding),
     BindingGone,
+    LossesAcknowledged(Vec<protocol::connection::LostChange>),
     Mounted {
         drive_id: Id,
         exclude: Vec<String>,
@@ -291,6 +292,10 @@ impl DriveSync {
 
     pub fn binding_current(&self, binding: Binding) {
         self.send(Message::BindingCurrent(binding));
+    }
+
+    pub fn losses_acknowledged(&self, acked: Vec<protocol::connection::LostChange>) {
+        self.send(Message::LossesAcknowledged(acked));
     }
 
     pub fn binding_gone(&self) {
@@ -566,6 +571,17 @@ pub(crate) fn now_ns() -> i64 {
 
 impl Owner {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
+        let covered: std::collections::BTreeSet<String> = self
+            .state
+            .tables()
+            .abandoned_changes
+            .values()
+            .filter(|mark| mark.covers)
+            .map(|mark| mark.entry.drive_id.as_str().to_owned())
+            .collect();
+        if !covered.is_empty() {
+            self.drop_covered(&covered, None).await;
+        }
         self.retry_faults(None).await;
         self.startup_due = self
             .state
@@ -718,6 +734,7 @@ impl Owner {
                 }
             }
             Message::BindingCurrent(binding) => self.binding_current(binding).await,
+            Message::LossesAcknowledged(acked) => self.losses_acknowledged(acked).await,
             Message::BindingGone => {
                 self.binding.send_replace(None);
                 self.cancel_uploads();

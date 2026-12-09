@@ -30,14 +30,17 @@ The typed client of the App Server's local API belongs here, for apps that run
   `{enabled, driver}`, `driver` as `null` when absent, and has no deadline of
   its own: an enable answers once the driver's `initialize` succeeded or its
   30-second start bound ended it.
+- `cache_clean()` sends `POST /v1/cache/clean` and returns its
+  `CacheCleaned`; it has no deadline of its own, the deletion's time
+  depending on the blobs.
 - A response body is read up to `RESPONSE_MAX_BYTES`, or the limit given to
   `Client::with_response_limit`, and refused past it.
 
 ## Where things are
 
 - `lib.rs`: this documentation, the print lints that `cli/README.md` states,
-  `Client` with `status`, `sessions`, `shutdown`, `status_and_metrics` and
-  `set_computer_use`, and `Error`.
+  `Client` with `status`, `sessions`, `shutdown`, `status_and_metrics`,
+  `set_computer_use` and `cache_clean`, and `Error`.
 
 Status and shutdown cancel their connection driver on completion or timeout.
 A timeout does not establish whether shutdown was accepted or completed.

@@ -139,6 +139,7 @@ async fn repeated_rate_limited_http_uploads_share_one_episode_and_count_every_re
                     limits: Default::default(),
                     activity: std::sync::Arc::new(protocol::ports::NoActivity),
                 }),
+                cache: fixture.cache.clone(),
             }),
         )
         .into_future(),

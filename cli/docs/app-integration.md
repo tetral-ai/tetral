@@ -404,6 +404,18 @@ curl --unix-socket "$sock" -X POST -d '{"enabled":true,"driver":"/Applications/C
 | `500` with `{"code": "invalid_configuration", "message": "<message>"}` or a configuration-I/O `{"code": "io_failed", "message": "<message>"}` | `config.toml` does not parse, or could not be read or written; nothing changed. The shutdown `io_failed` below has different semantics |
 | `500` with `{"code": "io_failed", "message": "The App Server is shutting down; retry after it has stopped or restarted. The configuration may already have changed."}` | Shutdown interrupted the setting or the request arrived after shutdown began. Do not infer that the previous configuration remains; reissue the desired setting after stop or restart |
 
+**`POST /v1/cache/clean`** deletes all committed drive content cached on
+the machine and answers `200` with `{"blobs_removed": <count>,
+"bytes_removed": <bytes>}`, or `500` with `{"code": "io_failed", "message":
+"<message>"}` when a cached file could not be listed or deleted. Content
+read again afterwards downloads again; changes not yet committed are not in
+the cache and stay. `tetral cache clean --app acme` sends it and writes the
+answer, and with no App Server deletes the content itself under the root's
+lock, failing with `server_running` while another process holds the lock.
+Without it the App Server keeps the cache within 10 GiB, at least 5 GiB free
+on the root's volume, and deletes content unread for 7 days; content read
+within the last minute is kept beyond those bounds until its minute ends.
+
 **`POST /v1/shutdown`** answers `202` with `{}`. The App Server then stops
 within one five-second deadline shared by everything it waits for, closes
 its listener, removes the socket while it still holds the root's lock, and

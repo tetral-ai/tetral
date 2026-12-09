@@ -105,3 +105,9 @@ pub struct ComputerUseRequest {
     /// recorded driver kept.
     pub driver: Nullable<String>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct CacheCleaned {
+    pub blobs_removed: u64,
+    pub bytes_removed: u64,
+}

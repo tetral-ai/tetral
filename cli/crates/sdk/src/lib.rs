@@ -10,7 +10,7 @@ use std::time::Duration;
 use hyper::body::{Body, Incoming};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
-use protocol::local::{Sessions, Status};
+use protocol::local::{CacheCleaned, Sessions, Status};
 use serde::de::DeserializeOwned;
 use state::paths::StateRoot;
 use state::private::{self, CheckError};
@@ -144,6 +144,11 @@ impl Client {
         let Empty {} =
             serde_json::from_slice(&answer).map_err(|error| Error::Decode(error.to_string()))?;
         Ok(())
+    }
+
+    pub async fn cache_clean(&self) -> Result<CacheCleaned, Error> {
+        self.call(Method::POST, "/v1/cache/clean", StatusCode::OK)
+            .await
     }
 
     /// One deadline covers connecting, HTTP exchange and the complete body.

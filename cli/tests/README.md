@@ -302,7 +302,9 @@ the isolated harness tests without starting the CLI.
   empty folders, commit bases, thousands of files written outside a command
   and committed at the next sync point, and thousands of deletions; a binding's
   access, added, removed and changed drives, also after a kill and a failed
-  preparation, excluded paths and Git repositories in a drive; and
+  preparation, a drive added with no `drive.changed` after it, whose first
+  listing the next command waits for, excluded paths and Git repositories in
+  a drive; and
   what a command gets when another writer deletes or writes the same file,
   or an upload is refused, while it syncs.
 - `tests/behaviour_cases.rs`: every CLI-direction case of
@@ -374,7 +376,13 @@ the isolated harness tests without starting the CLI.
   never accepted is listed by each next connection's ready until one is
   acknowledged, and a close sent then is answered without it; a close whose
   connection ends in its final upload leaves the change to the close sent on
-  the next connection.
+  the next connection; a kill once a removal's abandonment of 100 new files
+  and a deletion is recorded, and before they are dropped, gives the first
+  ready of the App Server started again the whole loss, 100 paths of 101,
+  which a ready left unacknowledged lists again; the Session prepared again
+  then sends no upload or commit of that drive, shows its files as the drive
+  holds them and commits its other drive's change, and once acknowledged no
+  ready lists the loss, after a kill neither.
 - `tests/drive_mount_points.rs`: after a kill of the App Server the next
   start mounts over a stale mount and over a mount point that holds a file,
   and reports a mount point replaced by a file as a mount failure in its
@@ -404,6 +412,10 @@ the isolated harness tests without starting the CLI.
   less is free, every committed content is deleted and downloaded again at
   its next read. A change no command commits stays as written throughout.
   The test sets the files' last read times itself.
+- `tests/drive_cache_clean.rs`: `cache clean` with the App Server running
+  deletes both cached files, read within the last second, and prints their
+  count and bytes; after a kill it deletes them itself with no App Server;
+  each next read downloads its file again.
 - `tests/drive_no_mount.rs`: on a machine that cannot mount (a Mac without
   `tetral drives enable`, Linux whose `fusermount3` fails as it does without
   `/dev/fuse`) ready says so, a preparation succeeds with each drive as a

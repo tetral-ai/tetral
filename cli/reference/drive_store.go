@@ -153,7 +153,7 @@ func (target *drive) setCurrent(path string, version *driveVersion) {
 	if previous := target.current[path]; previous.isFile() {
 		delete(target.folded, wire.CaseFolded(path))
 		for _, directory := range directories(path) {
-			target.below[directory]--
+			target.below[wire.CaseFolded(directory)]--
 		}
 		target.usedBytes -= previous.size
 		target.usedFiles--
@@ -166,7 +166,7 @@ func (target *drive) setCurrent(path string, version *driveVersion) {
 	if version.isFile() {
 		target.folded[wire.CaseFolded(path)] = path
 		for _, directory := range directories(path) {
-			target.below[directory]++
+			target.below[wire.CaseFolded(directory)]++
 		}
 		target.usedBytes += version.size
 		target.usedFiles++
@@ -193,11 +193,11 @@ func (target *drive) pathRule(path string) string {
 		return "the path differs only in case from another file's"
 	}
 	for _, directory := range directories(path) {
-		if target.current[directory].isFile() {
+		if _, held := target.folded[wire.CaseFolded(directory)]; held {
 			return "the path is below a file"
 		}
 	}
-	if target.below[path] > 0 {
+	if target.below[wire.CaseFolded(path)] > 0 {
 		return "the path is above another file"
 	}
 	return ""

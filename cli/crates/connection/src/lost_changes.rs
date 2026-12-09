@@ -4,10 +4,6 @@
 //! through [`state::files::replace`]. An entry goes when the Report outbox
 //! confirms its report final, or when Engine acknowledges a ready built
 //! while it was kept; until then every ready lists it.
-//!
-//! A failed replacement is recorded and the list in memory still counts, so
-//! only a restart before the acknowledgement loses those entries. A file
-//! unreadable at start is recorded and the list starts empty.
 
 use std::path::PathBuf;
 
@@ -65,19 +61,25 @@ impl KeptLostChanges {
     }
 
     /// Appends a final upload's entries.
-    pub(crate) fn keep(&mut self, entries: Vec<LostChange>) {
-        self.entries.extend(entries);
-        self.store();
+    pub(crate) fn keep(&mut self, entries: Vec<LostChange>) -> bool {
+        for entry in entries {
+            if !self.entries.iter().any(|kept| same_loss(kept, &entry)) {
+                self.entries.push(entry);
+            }
+        }
+        self.store()
     }
 
     /// The report answering `request_message_id` is final.
-    pub(crate) fn report_acked(&mut self, request_message_id: &Id) {
-        let before = self.entries.len();
-        self.entries
-            .retain(|entry| entry.request_message_id != *request_message_id);
-        if self.entries.len() != before {
+    pub(crate) fn report_acked(&mut self, request_message_id: &Id) -> Vec<LostChange> {
+        let (acked, kept) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|entry| entry.request_message_id == *request_message_id);
+        self.entries = kept;
+        if !acked.is_empty() {
             self.store();
         }
+        acked
     }
 
     /// A ready built with `listed`, the entries kept then, was
@@ -94,9 +96,10 @@ impl KeptLostChanges {
         self.store();
     }
 
-    fn store(&self) {
+    fn store(&self) -> bool {
         let bytes = serde_json::to_vec(&self.entries).expect("entries serialize");
-        if let Err(failure) = state::files::replace(&self.path, &bytes) {
+        let stored = state::files::replace(&self.path, &bytes);
+        if let Err(failure) = &stored {
             observe::error!(
                 "lost_changes.not_saved",
                 error.os_code = failure.source.raw_os_error().unwrap_or(0),
@@ -104,7 +107,31 @@ impl KeptLostChanges {
                 error.message = observe::Cause::system(&failure.to_string())
             );
         }
+        stored.is_ok()
     }
+}
+
+fn same_loss(one: &LostChange, other: &LostChange) -> bool {
+    one.request_message_id == other.request_message_id && one.drive_id == other.drive_id
+}
+
+pub(crate) async fn unreported_losses(root: &StateRoot) -> Vec<(PathBuf, Vec<LostChange>)> {
+    let Ok(sessions) = std::fs::read_dir(root.join(state::paths::SESSIONS)) else {
+        return Vec::new();
+    };
+    let mut losses = Vec::new();
+    for session in sessions.filter_map(Result::ok) {
+        let path = session.path().join(drive::state::FILE_NAME);
+        if !path.is_file() {
+            continue;
+        }
+        if let Ok(entries) = drive::state::unreported_losses(&path).await
+            && !entries.is_empty()
+        {
+            losses.push((path, entries));
+        }
+    }
+    losses
 }
 
 /// The file at start is unreadable or holds no entry array; the next

@@ -1,14 +1,3 @@
-//! The Content cache owner: the machine's one writer under
-//! `$TETRAL_HOME/cache/`. `cache/blobs/<sha256>` holds committed content
-//! only, each hash once however many Sessions and drives name it; content
-//! enters only when the whole of it hashes to its name. Downloads write into
-//! `cache/tmp/`, which the owner empties when it starts, and reach the disk
-//! before their rename into `cache/blobs/`. Opening a blob for a
-//! read sets its modification time, its last read time; while the state
-//! root's volume has less than [`FREE_SPACE_MIN`] free, the blobs read
-//! longest ago are deleted, except those read within [`KEPT_AFTER_READ`],
-//! from a listing of the blobs made at most once per [`LISTING_SPACING`].
-//!
 //! The owner also holds the App Server's transfer slots, the pressure points
 //! `tetral_downloads` and `tetral_uploads`: [`DOWNLOADS_MAX`] downloads run
 //! at once, the others wait in one queue for the machine, first come, first
@@ -42,6 +31,12 @@ pub const UPLOADS_MAX: usize = 8;
 /// The free space of the state root's volume that eviction keeps: 5 GiB.
 pub const FREE_SPACE_MIN: u64 = 5_368_709_120;
 
+pub const CAPACITY_MAX: u64 = 10_737_418_240;
+
+pub const EXPIRES_UNREAD: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+pub const EXPIRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
 /// How often the free space is read besides after each added blob.
 pub const EVICTION_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -62,8 +57,10 @@ pub struct Limits {
     pub downloads: usize,
     pub uploads: usize,
     pub free_space: u64,
+    pub capacity: u64,
     pub eviction_interval: Duration,
     pub kept_after_read: Duration,
+    pub expires_unread: Duration,
 }
 
 impl Default for Limits {
@@ -72,8 +69,10 @@ impl Default for Limits {
             downloads: DOWNLOADS_MAX,
             uploads: UPLOADS_MAX,
             free_space: FREE_SPACE_MIN,
+            capacity: CAPACITY_MAX,
             eviction_interval: EVICTION_INTERVAL,
             kept_after_read: KEPT_AFTER_READ,
+            expires_unread: EXPIRES_UNREAD,
         }
     }
 }
@@ -221,6 +220,7 @@ enum Message {
         named: HashSet<Sha256>,
         reply: oneshot::Sender<()>,
     },
+    Clean(oneshot::Sender<io::Result<Cleaned>>),
     UploadSlot {
         session_id: SafeId,
         upload_id: u64,
@@ -271,6 +271,8 @@ impl ContentCache {
             upload_series: Series::new("tetral_uploads", limits.uploads),
             last_listing: None,
             listing_due: false,
+            total: 0,
+            next_expiry: Duration::ZERO,
         };
         tokio::spawn(owner.run(inbox));
         Ok(ContentCache {
@@ -370,6 +372,12 @@ impl ContentCache {
         let (reply, answer) = oneshot::channel();
         self.send(Message::RemoveUnnamed { named, reply });
         let _ = answer.await;
+    }
+
+    pub async fn clean(&self) -> io::Result<Cleaned> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Message::Clean(reply));
+        answer.await.unwrap_or_else(|_| Err(eio()))
     }
 
     /// Asks for an upload slot; the reply is its grant.
@@ -553,13 +561,15 @@ struct Owner {
     download_series: Series,
     upload_series: Series,
     last_listing: Option<Duration>,
-    /// Space was short and the listing waits for [`LISTING_SPACING`].
     listing_due: bool,
+    total: u64,
+    next_expiry: Duration,
 }
 
 impl Owner {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
         let mut next_eviction = self.clock.now() + self.limits.eviction_interval;
+        self.next_expiry = self.clock.now();
         self.evict();
         loop {
             let wake = match self.next_listing() {
@@ -640,6 +650,13 @@ impl Owner {
             Message::RemoveUnnamed { named, reply } => {
                 self.remove_unnamed(&named);
                 let _ = reply.send(());
+            }
+            Message::Clean(reply) => {
+                let cleaned = clean_blobs(&self.blobs);
+                if cleaned.is_ok() {
+                    self.total = 0;
+                }
+                let _ = reply.send(cleaned);
             }
             Message::UploadSlot {
                 session_id,
@@ -866,8 +883,12 @@ impl Owner {
 
     /// Renames `path` to the blob of `sha256`, or deletes it when that blob
     /// is already stored.
-    fn store(&self, path: &Path, sha256: &Sha256) -> io::Result<()> {
-        store(path, &self.blob(sha256))
+    fn store(&mut self, path: &Path, sha256: &Sha256) -> io::Result<()> {
+        let size = fs::metadata(path)?.len();
+        if store(path, &self.blob(sha256))? {
+            self.total += size;
+        }
+        Ok(())
     }
 
     /// The earliest time of the next listing of the blobs.
@@ -875,55 +896,59 @@ impl Owner {
         self.last_listing.map(|last| last + LISTING_SPACING)
     }
 
-    /// Deletes blobs last read more than [`KEPT_AFTER_READ`] ago, in
-    /// ascending modification time, while the volume has less than
-    /// [`FREE_SPACE_MIN`] free. Within [`LISTING_SPACING`] of the last
-    /// listing it only marks the listing due.
     fn evict(&mut self) {
-        let Ok(mut free) = (self.free_space)() else {
-            // A due listing would otherwise wake the owner again at once;
-            // the next store or eviction tick reads the space again.
-            self.listing_due = false;
-            return;
-        };
-        if free >= self.limits.free_space {
+        let now = self.clock.now();
+        let mut free = (self.free_space)().ok();
+        let expiring = now >= self.next_expiry;
+        if !self.short(free) && self.total <= self.limits.capacity && !expiring {
             self.listing_due = false;
             return;
         }
-        let now = self.clock.now();
         if self.next_listing().is_some_and(|listing| now < listing) {
             self.listing_due = true;
             return;
         }
         self.last_listing = Some(now);
         self.listing_due = false;
+        if expiring {
+            self.next_expiry = now + EXPIRY_INTERVAL;
+        }
         let Ok(entries) = fs::read_dir(&self.blobs) else {
             return;
         };
-        let Some(read_before) = SystemTime::now().checked_sub(self.limits.kept_after_read) else {
-            return;
-        };
-        let mut blobs: Vec<(SystemTime, PathBuf)> = entries
+        let wall = SystemTime::now();
+        let read_before = wall.checked_sub(self.limits.kept_after_read);
+        let expired_before = wall.checked_sub(self.limits.expires_unread);
+        let mut blobs: Vec<(SystemTime, u64, PathBuf)> = entries
             .filter_map(Result::ok)
             .filter_map(|entry| {
-                let modified = entry.metadata().ok()?.modified().ok()?;
-                (modified < read_before).then(|| (modified, entry.path()))
+                let metadata = entry.metadata().ok()?;
+                Some((metadata.modified().ok()?, metadata.len(), entry.path()))
             })
             .collect();
+        self.total = blobs.iter().map(|(_, size, _)| size).sum();
         blobs.sort();
-        for (_, path) in blobs {
-            if free >= self.limits.free_space {
+        for (modified, size, path) in blobs {
+            let expired = expired_before.is_some_and(|before| modified < before);
+            let evictable = read_before.is_some_and(|before| modified < before);
+            let needed = self.short(free) || self.total > self.limits.capacity;
+            if !evictable || !(expired || needed) {
                 return;
             }
-            let _ = fs::remove_file(&path);
-            match (self.free_space)() {
-                Ok(now) => free = now,
-                Err(_) => return,
+            if fs::remove_file(&path).is_ok() {
+                self.total = self.total.saturating_sub(size);
+            }
+            if free.is_some() {
+                free = (self.free_space)().ok();
             }
         }
     }
 
-    fn remove_unnamed(&self, named: &HashSet<Sha256>) {
+    fn short(&self, free: Option<u64>) -> bool {
+        free.is_some_and(|free| free < self.limits.free_space)
+    }
+
+    fn remove_unnamed(&mut self, named: &HashSet<Sha256>) {
         let Ok(entries) = fs::read_dir(&self.blobs) else {
             return;
         };
@@ -933,8 +958,9 @@ impl Owner {
                 .to_str()
                 .and_then(|name| Sha256::new(name).ok())
                 .is_some_and(|sha256| named.contains(&sha256));
-            if !kept {
-                let _ = fs::remove_file(entry.path());
+            let size = entry.metadata().map_or(0, |metadata| metadata.len());
+            if !kept && fs::remove_file(entry.path()).is_ok() {
+                self.total = self.total.saturating_sub(size);
             }
         }
     }
@@ -987,11 +1013,39 @@ impl Owner {
 }
 
 /// Renames `path` to `blob`, or deletes it when `blob` exists.
-fn store(path: &Path, blob: &Path) -> io::Result<()> {
+fn store(path: &Path, blob: &Path) -> io::Result<bool> {
     if blob.exists() {
-        return fs::remove_file(path);
+        fs::remove_file(path)?;
+        return Ok(false);
     }
-    fs::rename(path, blob)
+    fs::rename(path, blob)?;
+    Ok(true)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cleaned {
+    pub blobs: u64,
+    pub bytes: u64,
+}
+
+pub fn clean(root: &Path) -> io::Result<Cleaned> {
+    clean_blobs(&root.join("cache/blobs"))
+}
+
+fn clean_blobs(blobs: &Path) -> io::Result<Cleaned> {
+    let entries = match fs::read_dir(blobs) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Cleaned::default()),
+        entries => entries?,
+    };
+    let mut cleaned = Cleaned::default();
+    for entry in entries {
+        let entry = entry?;
+        let size = entry.metadata()?.len();
+        fs::remove_file(entry.path())?;
+        cleaned.blobs += 1;
+        cleaned.bytes += size;
+    }
+    Ok(cleaned)
 }
 
 /// One download's work, apart from the owner.

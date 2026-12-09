@@ -38,7 +38,7 @@ use protocol::id::Id;
 use protocol::ports::ConnectionPort;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::state::Key;
+use crate::state::{AbandonedChange, Key};
 use crate::sync::{DriveSync, Message, Owner, now_ns};
 
 /// What a final upload is asked for.
@@ -409,40 +409,67 @@ impl Owner {
         connection: &dyn ConnectionPort,
     ) -> Vec<LostChange> {
         self.closed.extend(upload.drives.iter().cloned());
-        let mut abandoned: Vec<Key> = self
+        let abandoned = self
             .state
             .tables()
             .pending_changes
             .keys()
             .filter(|(drive, _)| upload.drives.contains(drive))
-            .cloned()
-            .collect();
-        abandoned.sort();
+            .cloned();
         let held = self.refuse_held_writes(&upload.drives);
-        if abandoned.is_empty() && held.is_empty() {
+        let entries = crate::lost_changes::entries(request_message_id, abandoned.chain(held));
+        if entries.is_empty() {
             return Vec::new();
         }
-        let entries =
-            crate::lost_changes::entries(request_message_id, abandoned.iter().cloned().chain(held));
+        let before = self.state.tables().clone();
+        let mut after = before.clone();
+        for entry in &entries {
+            let mark = AbandonedChange {
+                entry: entry.clone(),
+                covers: true,
+                report: true,
+            };
+            after.abandoned_changes.insert(mark.key(), mark);
+        }
+        let _ = self.write(crate::state::diff(&before, &after)).await;
+        state::seams::barrier("drive.abandon_marked").await;
         let (kept, written) = oneshot::channel();
         connection.keep_lost_changes(
             entries.clone(),
-            Box::new(move || {
-                let _ = kept.send(());
+            Box::new(move |saved| {
+                let _ = kept.send(saved);
             }),
         );
-        let _ = written.await;
+        let saved = written.await.unwrap_or(false);
+        let mut covered = upload.drives.clone();
+        covered.extend(
+            after
+                .abandoned_changes
+                .values()
+                .filter(|mark| mark.covers)
+                .map(|mark| mark.entry.drive_id.as_str().to_owned()),
+        );
+        self.drop_covered(&covered, saved.then_some(request_message_id))
+            .await;
+        entries
+    }
 
+    pub(crate) async fn drop_covered(&mut self, drives: &BTreeSet<String>, reported: Option<&Id>) {
         let before = self.state.tables().clone();
         let mut after = before.clone();
+        let abandoned: Vec<Key> = before
+            .pending_changes
+            .keys()
+            .filter(|(drive, _)| drives.contains(drive))
+            .cloned()
+            .collect();
         for key in &abandoned {
             after.pending_changes.remove(key);
         }
         after
             .inflight_commits
-            .retain(|(drive, _), _| !upload.drives.contains(drive));
-        let mut removed = Vec::new();
-        for drive in &upload.drives {
+            .retain(|(drive, _), _| !drives.contains(drive));
+        for drive in drives {
             let paths: Vec<String> = abandoned
                 .iter()
                 .filter(|(each, _)| each == drive)
@@ -453,7 +480,17 @@ impl Owner {
                 after.apply(restored);
             }
         }
-        for drive in &upload.drives {
+        after.abandoned_changes.retain(|_, mark| {
+            if drives.contains(mark.entry.drive_id.as_str()) {
+                mark.covers = false;
+            }
+            if reported == Some(&mark.entry.request_message_id) {
+                mark.report = false;
+            }
+            mark.covers || mark.report
+        });
+        let mut removed = Vec::new();
+        for drive in drives {
             for file_id in crate::commit::removed_content(drive, &before, &after) {
                 removed.push((drive.clone(), file_id));
             }
@@ -463,7 +500,7 @@ impl Owner {
             .await
             .is_err()
         {
-            return entries;
+            return;
         }
         for (drive, file_id) in removed {
             self.remove_content(&drive, file_id);
@@ -477,6 +514,22 @@ impl Owner {
             self.uploads.last_write.remove(&Owner::key(drive, path));
         }
         self.forget_settled();
-        entries
+    }
+
+    pub(crate) async fn losses_acknowledged(&mut self, acked: Vec<LostChange>) {
+        let before = self.state.tables().clone();
+        let mut after = before.clone();
+        after.abandoned_changes.retain(|_, mark| {
+            if acked.iter().any(|loss| {
+                loss.request_message_id == mark.entry.request_message_id
+                    && loss.drive_id == mark.entry.drive_id
+            }) {
+                mark.report = false;
+            }
+            mark.covers || mark.report
+        });
+        if after != before {
+            let _ = self.write(crate::state::diff(&before, &after)).await;
+        }
     }
 }

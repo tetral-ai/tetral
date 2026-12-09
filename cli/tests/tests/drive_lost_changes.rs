@@ -588,3 +588,150 @@ fn a_close_whose_connection_ends_in_its_final_upload_leaves_the_change_to_the_la
     );
     case.pass();
 }
+
+#[test]
+fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_of_them_and_reports_the_whole_loss_until_acknowledged()
+ {
+    let record = tetral_tests::record!();
+    let mut case = record.case(
+        "a drive removed while the server holds the commit of its 100 new files and one deletion, the Session's other drive holding a change whose upload the server holds, and the App Server killed once the removal's abandonment is recorded and before its changes are dropped",
+    );
+    let mut machine = DriveMachine::start_seeded(
+        &mut case,
+        &[(DRIVE, READ_WRITE), (OTHER, READ_WRITE)],
+        |engine| {
+            commit(engine, DRIVE, &[write("seed.txt", "seeded")]);
+        },
+    );
+    for (endpoint, drive) in [("commit", DRIVE), ("upload_content", OTHER)] {
+        answer_fault(
+            &machine.engine,
+            json!({"endpoint": endpoint, "drive_id": drive, "action": "hold_request", "count": 100}),
+        );
+    }
+    let written: Vec<String> = (0..100).map(|index| format!("f{index:03}")).collect();
+    for name in &written {
+        std::fs::write(machine.mount(DRIVE).join(name), name).unwrap();
+    }
+    std::fs::remove_file(machine.mount(DRIVE).join("seed.txt")).unwrap();
+    std::fs::write(machine.mount(OTHER).join("o.txt"), "other").unwrap();
+    let seams = &machine.machine().seams;
+    seams.hold("drive.abandon_marked");
+    let final_uploads = seams.count(FINAL_UPLOAD);
+    let removal = machine.change_drives(SESSION, BINDING, &[(OTHER, READ_WRITE)]);
+    seams.wait_for_count(FINAL_UPLOAD, final_uploads + 1);
+    pass_the_final_upload(&machine);
+    machine
+        .machine()
+        .seams
+        .wait_until_waiting("drive.abandon_marked", 1);
+    assert_eq!(
+        drives::files(&machine.engine, DRIVE),
+        [("seed.txt".to_owned(), sha256(b"seeded"))]
+    );
+    assert_eq!(drives::files(&machine.engine, OTHER), Vec::new());
+    assert_eq!(
+        drives::requests(&machine.engine, "commit", DRIVE),
+        Vec::<Value>::new()
+    );
+    let uploaded = drives::requests(&machine.engine, "upload_content", DRIVE).len();
+    let expected = json!([{
+        "request_message_id": removal, "drive_id": DRIVE,
+        "paths": written, "paths_total": 101,
+    }]);
+    let readies = machine.engine.received("ready").len();
+    machine.kill_and_restart_until("registering", |machine| {
+        answer_fault(&machine.engine, json!({"action": "clear"}));
+        answer_fault(&machine.engine, json!({"action": "release"}));
+        answer_fault(
+            &machine.engine,
+            json!({"endpoint": "ready", "action": "withhold", "count": 1}),
+        );
+    });
+    tetral_tests::machine::wait_for_received(&machine.engine, "ready", readies + 1);
+    assert_eq!(
+        ready_lost_changes(&machine),
+        expected,
+        "the first ready after the restart lists the whole loss"
+    );
+    case.observe(format!(
+        "killed after {uploaded} uploads of the drive, with its commit unanswered and the other drive's change not committed; the first ready of the App Server started again listed the removal's loss of 100 paths of 101: {expected}"
+    ));
+    case.pass();
+
+    let mut case =
+        record.case("that ready not acknowledged, and the Session prepared again with both drives");
+    let seams = &machine.machine().seams;
+    seams.advance(Duration::from_secs(45));
+    machine.machine().wait_for("disconnected");
+    online_again(&machine);
+    assert_eq!(machine.engine.received("ready").len(), readies + 2);
+    assert_eq!(
+        ready_lost_changes(&machine),
+        expected,
+        "the ready after an unacknowledged one lists the loss again"
+    );
+    let commits = drives::requests(&machine.engine, "commit", DRIVE).len();
+    let again = machine.prepare_with(
+        SESSION,
+        "bind_2",
+        &machine.project,
+        &[(DRIVE, READ_WRITE), (OTHER, READ_WRITE)],
+        &[],
+    );
+    let prepared = machine.session_report(&again);
+    assert_eq!(prepared["status"], "prepared", "{prepared}");
+    machine.answers_settled();
+    machine.advance_until(
+        "the other drive's change committed",
+        SECOND,
+        Duration::from_secs(60),
+        || {
+            drives::files(&machine.engine, OTHER)
+                .iter()
+                .any(|(path, _)| path == "o.txt")
+        },
+    );
+    assert_eq!(
+        (
+            drives::requests(&machine.engine, "upload_content", DRIVE).len(),
+            drives::requests(&machine.engine, "commit", DRIVE).len(),
+        ),
+        (uploaded, commits),
+        "an abandoned change was uploaded or committed again"
+    );
+    assert_eq!(
+        drives::files(&machine.engine, DRIVE),
+        [("seed.txt".to_owned(), sha256(b"seeded"))]
+    );
+    assert_eq!(
+        std::fs::read_to_string(machine.mount(DRIVE).join("seed.txt")).unwrap(),
+        "seeded"
+    );
+    assert!(!machine.mount(DRIVE).join("f000").exists());
+    case.observe(
+        "45 seconds without the ACK the App Server gave the connection up, and the next connection's ready listed the same loss and was acknowledged; prepared again, the Session committed the other drive's o.txt, sent no upload or commit of the drive, and its mount shows seed.txt again and none of the 100 files",
+    );
+    case.pass();
+
+    let mut case =
+        record.case("the next connection, and the App Server started again after a kill");
+    machine.end_connection();
+    online_again(&machine);
+    assert_eq!(
+        ready_lost_changes(&machine),
+        Value::Null,
+        "an acknowledged loss is listed again"
+    );
+    machine.kill_and_restart(|_| {});
+    assert_eq!(
+        ready_lost_changes(&machine),
+        Value::Null,
+        "an acknowledged loss is listed after a restart"
+    );
+    assert_eq!(answers(&machine, &removal), Vec::<Value>::new());
+    case.observe(
+        "neither the next connection's ready nor that of the App Server started again listed the loss",
+    );
+    case.pass();
+}

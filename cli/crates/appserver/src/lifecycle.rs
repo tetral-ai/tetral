@@ -360,7 +360,7 @@ pub async fn run(
     })?;
     drive_context.send_replace(Some(Arc::new(DriveContext {
         transfer: connection.drive_transfer(),
-        cache: content_cache,
+        cache: content_cache.clone(),
         mounting,
         registry: Arc::new(connection.clone()),
         clock: state::clock::Clock::seams(),
@@ -392,6 +392,7 @@ pub async fn run(
         leftovers,
         fixed,
         mcp,
+        cache: content_cache,
     };
     let router = local_api::router(sources.clone());
     // The lifecycle task holds the listener before any request is served, so

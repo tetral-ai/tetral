@@ -131,7 +131,7 @@ impl ConnectionPort for Port {
         if let Some(held) = self.hold_kept.lock().unwrap().as_ref() {
             held.send(kept).unwrap();
         } else {
-            kept();
+            kept(true);
         }
     }
     fn owner_idle(&self, _: &SafeId, _: u64) {
@@ -885,7 +885,7 @@ async fn a_close_joined_during_deletion_saves_the_result_for_the_live_connection
     env.owner.connection_ended(id("conn_b"));
     env.close("conn_c", "close_c", "bind_a");
     env.entries().await;
-    kept();
+    kept(true);
     let closed = env.report().await;
     assert_eq!(
         closed["connection_id"], "conn_c",

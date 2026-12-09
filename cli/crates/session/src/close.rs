@@ -255,15 +255,21 @@ impl<S: TaskStarter> SessionOwner<S> {
                 && let Ok(state) =
                     drive::state::SyncState::open(&directory.join(drive::state::FILE_NAME)).await
             {
-                let pending = state.tables().pending_changes.clone();
-                lost = lost_changes::entries(request_message_id, pending.into_keys());
+                let tables = state.tables();
+                let pending = tables.pending_changes.keys().filter(|(drive, _)| {
+                    !tables
+                        .abandoned_changes
+                        .values()
+                        .any(|mark| mark.covers && mark.entry.drive_id.as_str() == drive)
+                });
+                lost = lost_changes::entries(request_message_id, pending.cloned());
                 state.close().await;
             }
             if !lost.is_empty() {
                 let (kept, written) = tokio::sync::oneshot::channel();
                 connection.keep_lost_changes(
                     lost.clone(),
-                    Box::new(move || {
+                    Box::new(move |_| {
                         let _ = kept.send(());
                     }),
                 );

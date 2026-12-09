@@ -228,6 +228,10 @@ impl TaskMachine {
     }
 
     pub fn kill_and_restart(&mut self, between: impl FnOnce(&TaskMachine)) {
+        self.kill_and_restart_until("online", between);
+    }
+
+    pub fn kill_and_restart_until(&mut self, state: &str, between: impl FnOnce(&TaskMachine)) {
         let Machine {
             app_server,
             seams,
@@ -235,7 +239,7 @@ impl TaskMachine {
         } = self.machine.take().expect("the machine runs");
         app_server.kill();
         between(self);
-        self.restart(seams, root);
+        self.restart(seams, root, state);
     }
 
     pub fn stop_and_restart(&mut self) {
@@ -249,10 +253,10 @@ impl TaskMachine {
             .expect("SIGTERM reaches the process");
         let (run, _) = app_server.exited();
         assert_eq!(run.status.code(), Some(0), "{}", run.exit());
-        self.restart(seams, root);
+        self.restart(seams, root, "online");
     }
 
-    fn restart(&mut self, seams: Seams, root: PathBuf) {
+    fn restart(&mut self, seams: Seams, root: PathBuf, state: &str) {
         self.engine.advance(PAST_LEASE);
         let app_server = Machine::run_with_tools(&root, &seams);
         let machine = Machine {
@@ -260,7 +264,7 @@ impl TaskMachine {
             seams,
             root,
         };
-        machine.wait_for("online");
+        machine.wait_for(state);
         self.machine = Some(machine);
         self.connection_began();
     }

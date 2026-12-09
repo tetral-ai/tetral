@@ -231,7 +231,7 @@ mailbox submission; the body owner releases the budget on its last reference.
 | `src/protocol_error.rs` | The classes of protocol errors, their codes and texts, and their reports |
 | `src/attempt.rs` | One attempt's query by its kind, the validity of `connected`, and the task that reads its stream; `ATTEMPT_TOTAL` |
 | `src/ready.rs` | Ready with its startup phases and the kept `lost_changes` entries, the sender check, and the grant of an ACK |
-| `src/lost_changes.rs` | `lost-changes.json` (`KeptLostChanges`): appending on `KeepLostChanges`, removing on a report's `FinalAcked` and on a ready's ACK, and the records `lost_changes.not_saved` and `lost_changes.unreadable` |
+| `src/lost_changes.rs` | `lost-changes.json` (`KeptLostChanges`): appending on `KeepLostChanges`, an entry of a `request_message_id` and drive already kept counting once, and answering whether the file was saved; adopting at the owner's start, before its first ready, every Session's abandonment marks that still hold the duty to report, then clearing that duty in their sync states once the file is saved; removing on a report's `FinalAcked` and on a ready's ACK, which each open drive sync hears; and the records `lost_changes.not_saved`, after which the list in memory still counts, and `lost_changes.unreadable`, a file unreadable at start, after which the list starts empty |
 | `src/heartbeat.rs` | Which heartbeat events start a send and which ACKs may set the deadline |
 | `src/staging.rs` | The staging queue and `STAGING_MAX` |
 | `src/ledger.rs` | The replay ledger, its limits and reserve, and when an entry goes |

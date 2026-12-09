@@ -73,7 +73,10 @@ ones it uses belong here too.
   changing nothing; a setting request still waiting when shutdown starts, or received
   after it starts, gets
   `500 io_failed` with an explicit later-retry message and a warning that
-  configuration may already have changed;
+  configuration may already have changed; and except
+  `POST /v1/cache/clean`, which waits for the Content cache owner to delete
+  every blob and answers `200` with `{blobs_removed, bytes_removed}`, or
+  `500` with `io_failed` when a blob could not be listed or deleted;
   `GET /v1/sessions` lists what the Session binding owners and the
   Connection owner's staging hold, and `GET /v1/metrics` the local metrics
   in the text format 0.0.4 (`observe::render`), with

@@ -830,14 +830,20 @@ old access.
   entry order while they fit, then adds each entry's paths in UTF-8 byte order,
   entry after entry in entry order, until the next path would not fit.
   `paths_total` always counts every abandoned change of its drive.
-- **Carrying entries over.** Until Engine acknowledges that report, the CLI
-  keeps its `lost_changes` entries in the state root outside every Session's
-  directory, where they survive an App Server restart and the deletion of the
-  Session's data. When the connection ends before that acknowledgement, the CLI
-  lists the kept entries in `lost_changes` of the ready of its next connection,
-  in the order it kept them, fitted into the 64 KiB limit by the same rule; an
-  entry that does not fit is dropped. It drops the kept entries once Engine
-  acknowledges that ready. No other report lists them again.
+- **Carrying entries over.** Before it drops an abandoned change, the CLI
+  records the abandonment with its entry in the Session's sync state, and then
+  keeps the entry in the state root outside every Session's directory until
+  Engine acknowledges that report. A kept entry survives an App Server restart
+  and the deletion of the Session's data only when the CLI could write it to
+  its state root. An entry whose write failed survives a restart in the
+  Session's sync state, and once that data is deleted it lasts only as long as
+  the CLI process. When the connection ends before that acknowledgement, or
+  the App Server starts again, the CLI lists the kept entries in
+  `lost_changes` of the ready of its next connection, an entry that both
+  places hold once, in the order it kept them, fitted into the 64 KiB limit by
+  the same rule; an entry that does not fit is dropped. It drops the kept
+  entries once Engine acknowledges that ready. No other report lists them
+  again.
 - **Engine.** `computer-hub` records at most one `drive_changes_lost_error` per
   (`request_message_id`, `drive_id`), in the transaction that stores the close
   or `session.drives` report or the ready that carries the entry, with the
@@ -2027,7 +2033,7 @@ and `sync_ms` `0`.
 | `mcp_error` | The server answered with a JSON-RPC error | `{code, message, data?}`, copied from that error |
 | `mcp_timeout` | No answer 300 seconds after `tools/call` was written | None |
 | `mcp_server_exited` | The MCP connection ended while the call was in flight | None |
-| `cancelled` | A cancellation ended the call | `{sent}`: `true` when `tools/call` was written |
+| `cancelled` | A cancellation ended the call | `{sent}`: `true` when `tools/call` was handed to the writer of the server connection |
 | `mcp_result_too_large` | The result exceeds a [media](#mcp-media) bound | `{media_bytes, envelope_bytes, report_bytes}`, the three measured sizes |
 | `mcp_invalid_result` | The answer is not a valid `CallToolResult`, or one of its media strings is not valid Base64 | None |
 | `resource_exhausted` | The call ran, but its result cannot fit the App Server's report budget ([resource limits](#resource-limits)) | None |
@@ -2036,7 +2042,7 @@ and `sync_ms` `0`.
 
 | Trigger | App Server action | Reports |
 |---|---|---|
-| `tool.cancel` before `tools/call` is written | Writes nothing to the server | `cancel` reply with `cancelled: true`, `was_running: false`; terminal `cancelled` with `sent: false` |
+| `tool.cancel` before `tools/call` is handed to the writer of the server connection | Writes nothing to the server | `cancel` reply with `cancelled: true`, `was_running: false`; terminal `cancelled` with `sent: false` |
 | `tool.cancel` while the answer is awaited | Sends `notifications/cancelled {requestId, reason: "cancelled by Engine"}` and discards any later answer | `cancel` reply with `cancelled: true`, `was_running: true`; terminal `cancelled` with `sent: true` |
 | `tool.cancel` after the answer arrived | Nothing | `cancel` reply with `cancelled: false`, `was_running: false`; the terminal report of the answer stands |
 | 300 seconds after `tools/call` was written, with no answer | Sends `notifications/cancelled {requestId, reason: "request timeout"}` and discards any later answer | Terminal `mcp_timeout` |
@@ -2044,6 +2050,11 @@ and `sync_ms` `0`.
 | The binding closes, Computer Use is disabled, or the App Server shuts down | Cancels each in-flight call of that binding, of `cua`, or of every server, as `tool.cancel` does, and closes the MCP connections those calls used | Terminal `cancelled`; after a disable, a later `cua` call is `rejected` with `mcp_server_unavailable` |
 | The stream is lost and resumed | Nothing; the call continues | As usual |
 | The connection ends | Cancels each in-flight call as `tool.cancel` does | None on another connection; Engine settles the call as an unknown outcome and dispatches nothing again |
+
+A call counts as sent from the moment the CLI hands `tools/call` to the writer
+of the server connection: a `tool.cancel` that arrives after that hand-over is
+answered as a call that may have run, also when no byte has left the socket
+yet.
 
 - The `cancel` reply is a control report
   (`tool-execution-v1.schema.json#/$defs/ControlReport`) whose result envelope
@@ -2251,8 +2262,9 @@ A `429` comes with
 - Applying a record sets its path to that record's state.
 - Seq numbers per drive start at 1, and `after_seq=0` means from the beginning.
 - A change record is listed for 30 days after it is written; a record whose
-  version was removed is still listed, and its content returns `404
-  content_not_found`. A cursor below the drive's newest removed record, that is,
+  version was removed is still listed, and a download of its content returns
+  `404 content_not_found` once no kept, unredacted version of the drive names
+  that hash. A cursor below the drive's newest removed record, that is,
   one from which a removed record would be listed, returns `410
   drive_cursor_expired`; only a reader whose cursor is more than 30 days old
   gets it.
@@ -2279,7 +2291,9 @@ commit's seq.
   conditions above, has a commit and is not deleted.
 - The replica subscribes a stream to drive notices before it sends `connected`.
 - On one stream, the replica writes `drive.changed` notices and instructions in the
-  commit order of the transactions that caused them.
+  commit order of the transactions that caused them. A notice is a high-water
+  mark: it may carry a later seq than the commit of the instruction it is
+  ordered with.
 - The notice fits the 64 KiB (65,536 bytes) SSE default.
 
 ### Upload content
@@ -2521,7 +2535,9 @@ Every write, through the developer API or from a machine, checks its path:
 3. No two paths in one drive that are equal under Unicode full case folding,
    such as `report.md` and `Report.md`, or `Straße.md` and `STRASSE.md`.
 4. No file above or below another file: while `a/b` is a file, `a/b/c` cannot be
-   created, and while `a/b/c` exists, `a/b` cannot be created as a file.
+   created, and while `a/b/c` exists, `a/b` cannot be created as a file. The
+   paths are compared as rule 3 compares them: while `A` is a file, `a/b`
+   cannot be created, and while `A/b` exists, `a` cannot be created as a file.
 
 On a machine, creating or renaming a file or folder fails with `EINVAL` when its
 name is not valid UTF-8 or its path breaks rule 1 or 2, NFC aside (the
@@ -2555,9 +2571,12 @@ pattern can check.
   to the Session whose mount received it. Content is stored once per machine.
 - Drives are never downloaded in full: a listing appears at once and content
   downloads on first read.
-- While free space on the state root's volume is below 5 GiB, the CLI evicts the
-  least recently read drive content that is already committed; an evicted file
-  downloads again on its next read. Changes not yet committed are never evicted.
+- While free space on the state root's volume is below 5 GiB, or the committed
+  drive content it holds is over 10 GiB, the CLI evicts the least recently read
+  of that content, and it evicts content unread for 7 days; content read within
+  the last minute is kept, so that the bound can be exceeded for that minute.
+  An evicted file downloads again on its next read. Changes not yet committed
+  are never evicted. `tetral cache clean` evicts all committed content at once.
 - **`TETRAL_DRIVES`.** The CLI sets `TETRAL_DRIVES` in the environment of every
   command of the Session to `$TETRAL_HOME/sessions/<session_id>/drives` whenever
   the Session binds drives and the machine can mount, even when one drive failed

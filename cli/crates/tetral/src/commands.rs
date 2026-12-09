@@ -25,7 +25,7 @@ use state::paths::{ROOT_VARIABLE, StateRoot};
 use state::private::{self, CheckError};
 
 use crate::output::{Code, CommandError};
-use crate::{computer_use, configure, diag, drives, server};
+use crate::{cache, computer_use, configure, diag, drives, server};
 
 #[derive(Parser)]
 #[command(
@@ -69,6 +69,18 @@ enum Command {
     ComputerUse {
         #[command(subcommand)]
         command: ComputerUseCommand,
+    },
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum CacheCommand {
+    Clean {
+        #[arg(long)]
+        app: Option<String>,
     },
 }
 
@@ -132,6 +144,9 @@ impl Command {
             | Command::ComputerUse {
                 command:
                     ComputerUseCommand::Enable { app, .. } | ComputerUseCommand::Disable { app, .. },
+            }
+            | Command::Cache {
+                command: CacheCommand::Clean { app },
             } => app.as_deref(),
         }
     }
@@ -291,6 +306,9 @@ fn run_checked(
             }
             ComputerUseCommand::Disable { .. } => computer_use::run(root, app, false, None),
         },
+        Command::Cache {
+            command: CacheCommand::Clean { .. },
+        } => cache::clean(root),
     }
 }
 

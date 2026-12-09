@@ -68,14 +68,42 @@ fn a_drive_added_to_an_idle_session_is_applied_and_read_by_the_next_command() {
     );
     let machine = DriveMachine::start(&mut case, &[]);
     commit(&machine.engine, DRIVE, &[write("seed.txt", "seed")]);
+    answer_fault(
+        &machine.engine,
+        json!({"endpoint": "list_files", "drive_id": DRIVE, "action": "hold_request", "count": 1}),
+    );
+    let events = machine.engine.state()["events"].as_array().unwrap().len();
     let issued = machine.change_drives(SESSION, BINDING, &[(DRIVE, READ_WRITE)]);
     let applied = machine.applied(&issued);
     assert_eq!(applied.get("lost_changes"), None, "{applied}");
+    let spawned = machine.machine().seams.count("process.spawn");
+    let task = machine.start_command(&format!("cat {}", in_drive(DRIVE, "seed.txt")));
+    wait_until("the drive's first listing held", || {
+        drives::held(&machine.engine) == 1
+    });
+    std::thread::sleep(PAUSE);
     assert_eq!(
-        machine.output(&format!("cat {}", in_drive(DRIVE, "seed.txt"))),
-        "seed"
+        (
+            machine.machine().seams.count("process.spawn"),
+            machine.reports(&task),
+        ),
+        (spawned, Vec::new()),
+        "the command started before the drive's first listing ended"
     );
-    case.observe("the session.drives was reported applied and the next command read seed.txt from the added drive");
+    answer_fault(&machine.engine, json!({"action": "release"}));
+    let (exit, stdout, _) = outcome(&machine.terminal(&task));
+    assert_eq!((exit, stdout.as_str()), (0, "seed"));
+    let sent: Vec<Value> = machine.engine.state()["events"].as_array().unwrap()[events..]
+        .iter()
+        .map(|event| event["type"].clone())
+        .collect();
+    assert!(
+        !sent.contains(&json!("drive.changed")),
+        "the server sent {sent:?}"
+    );
+    case.observe(format!(
+        "with no drive.changed among the events the server sent after it ({sent:?}), the session.drives was reported applied; the next command waited while the drive's first listing was held and, once it was answered, read seed.txt"
+    ));
     case.pass();
 }
 
