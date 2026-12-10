@@ -12,15 +12,16 @@ use tetral_runtime_kernel::{
 use crate::context::ContextPart;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    ByteCount, CellId, EventId, InvocationId, Milliseconds, NoticeKey, ScriptExecutionId,
-    ScriptSessionId, TokenCount, WaitId,
+    ByteCount, CellId, ComputerId, EventId, InvocationId, Milliseconds, NoticeKey,
+    ScriptExecutionId, ScriptSessionId, TokenCount, WaitId,
 };
+use crate::ports::machine_tool_port::Execution;
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellEnd, CellOutcome,
     CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, Hints, HostCall, HostEvent,
-    ListFailure, ListRead, LossCause, LostScript, OwnCallResult, RemoteResult, RemoteRun, Returned,
-    SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult, ScriptState, ServerList, SessionEnded,
-    SessionLimits, Waited,
+    ListFailure, ListRead, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
+    RemoteRun, Returned, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult, ScriptState,
+    ServerList, SessionEnded, SessionLimits, Waited,
 };
 use crate::ports::turn_port::{ChildRoute, Permission};
 use crate::ports::{
@@ -39,10 +40,15 @@ use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
 use crate::tools::calls::{Decision, Standing};
 use crate::tools::catalog::{GateClass, ScriptDefaults, Tool, ToolFamily};
 use crate::tools::gate::{Gate, ToolPressure};
-use crate::tools::mcp_tools::{entries_of, listed_of, sources, space_of, thrown, unlisted};
-use crate::tools::permission::{GateInput, Judgement, McpJudgement, judge, judge_an_mcp_call};
+use crate::tools::mcp_tools::{
+    Source, TARGET, entries_of, listed_of, local_tools, not_on, sources, space_of, target_conflict,
+    thrown, unlisted,
+};
+use crate::tools::permission::{
+    GateInput, Judgement, McpJudgement, judge, judge_an_mcp_call, target,
+};
 use crate::tools::script_catalog::{
-    CUSTOM, Catalog, Listing, NOT_AVAILABLE, SourceListing, searched, searched_namespace,
+    CUSTOM, Catalog, Listing, NOT_AVAILABLE, SourceListing, path_of, searched, searched_namespace,
 };
 use crate::tools::script_drive_sync::merged;
 use crate::tools::script_result::{Status, failed_with, not_running, not_started, rendered};
@@ -133,6 +139,13 @@ enum Callee {
     Remote {
         policy: PermissionPolicy,
         hints: Hints,
+    },
+    Local {
+        server: Arc<str>,
+        tool: Arc<str>,
+        policy: PermissionPolicy,
+        hints: Hints,
+        machines: Vec<ComputerId>,
     },
     Refused(Arc<str>),
 }
@@ -947,6 +960,106 @@ async fn listed<B: ScriptPort>(
         .unwrap_or(Err(ListFailure::TimedOut))
 }
 
+async fn reported<B: ScriptPort>(
+    calls: B,
+    scope: ThreadScope,
+    servers: Vec<Arc<str>>,
+) -> Result<Vec<LocalReport>, ListFailure> {
+    let reading = calls.list_local(&scope, servers);
+    within(now() + LIST_BOUND, reading)
+        .await
+        .unwrap_or(Err(ListFailure::TimedOut))
+}
+
+enum Wanted {
+    Remote(Arc<str>),
+    Local(Vec<Arc<str>>),
+}
+
+enum Read {
+    Remote(Result<ServerList, ListFailure>),
+    Local(Result<Vec<LocalReport>, ListFailure>),
+}
+
+async fn read<B: ScriptPort>(
+    calls: B,
+    scope: ThreadScope,
+    agent: Option<Arc<str>>,
+    wanted: Wanted,
+) -> Read {
+    match wanted {
+        Wanted::Remote(server) => {
+            Read::Remote(listed(calls, scope, server, agent, ListRead::Cached).await)
+        }
+        Wanted::Local(servers) => Read::Local(reported(calls, scope, servers).await),
+    }
+}
+
+async fn lists_of<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    wanted: &[&Source<'_>],
+) -> Vec<Result<ServerList, ListFailure>>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let agent = agent_of(thread);
+    let locals: Vec<Arc<str>> = wanted
+        .iter()
+        .filter(|source| source.toolset.kind == McpServerKind::Local)
+        .map(|source| Arc::clone(&source.toolset.server))
+        .collect();
+    let mut reads: Vec<_> = wanted
+        .iter()
+        .filter(|source| source.toolset.kind == McpServerKind::Remote)
+        .map(|source| {
+            read(
+                desk.calls.clone(),
+                desk.scope.clone(),
+                agent.clone(),
+                Wanted::Remote(Arc::clone(&source.toolset.server)),
+            )
+        })
+        .collect();
+    if !locals.is_empty() {
+        reads.push(read(
+            desk.calls.clone(),
+            desk.scope.clone(),
+            None,
+            Wanted::Local(locals),
+        ));
+    }
+    let mut remote = VecDeque::new();
+    let mut reports = None;
+    for answer in through(thread, commands, &desk.signal, all(reads)).await {
+        match answer {
+            Read::Remote(list) => remote.push_back(list),
+            Read::Local(read) => reports = Some(read),
+        }
+    }
+    wanted
+        .iter()
+        .map(|source| match (source.toolset.kind, &reports) {
+            (McpServerKind::Remote, _) => {
+                let Some(list) = remote.pop_front() else {
+                    panic!("each remote source of a read has its list or its failure");
+                };
+                list
+            }
+            (McpServerKind::Local, Some(Ok(reports))) => {
+                Ok(local_tools(&source.toolset.server, reports).list)
+            }
+            (McpServerKind::Local, Some(Err(failure))) => Err(*failure),
+            (McpServerKind::Local, None) => {
+                panic!("the local sources of a read have their reports or their failure")
+            }
+        })
+        .collect()
+}
+
 pub(super) async fn listed_sources<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
@@ -959,37 +1072,17 @@ where
 {
     let config = Arc::clone(&thread.config);
     let sources = sources(&config.tool_policy);
-    let agent = agent_of(thread);
-    let reads = sources
-        .iter()
-        .filter(|source| source.toolset.kind == McpServerKind::Remote)
-        .map(|source| {
-            listed(
-                desk.calls.clone(),
-                desk.scope.clone(),
-                Arc::clone(&source.toolset.server),
-                agent.clone(),
-                ListRead::Cached,
-            )
-        })
-        .collect();
-    let mut lists = through(thread, commands, &desk.signal, all(reads))
-        .await
-        .into_iter();
+    let wanted: Vec<&Source<'_>> = sources.iter().collect();
+    let lists = lists_of(desk, thread, commands, &wanted).await;
     sources
         .iter()
-        .map(|source| {
-            let list = match source.toolset.kind {
-                McpServerKind::Remote => lists.next().and_then(Result::ok),
-                McpServerKind::Local => None,
-            };
-            SourceListing {
-                source: Arc::clone(&source.toolset.server),
-                listing: match list {
-                    Some(list) => Listing::Tools(listed_of(source, &list)),
-                    None => Listing::Unlisted,
-                },
-            }
+        .zip(lists)
+        .map(|(source, list)| SourceListing {
+            source: Arc::clone(&source.toolset.server),
+            listing: match list {
+                Ok(list) => Listing::Tools(listed_of(source, &list)),
+                Err(_) => Listing::Unlisted,
+            },
         })
         .collect()
 }
@@ -1009,27 +1102,11 @@ where
     let mut catalog = Catalog::of(&thread.toolbox, &config);
     let scope = searched_namespace(asked);
     let sources = sources(&config.tool_policy);
-    let read: Vec<_> = sources
+    let read: Vec<&Source<'_>> = sources
         .iter()
-        .filter(|source| {
-            source.toolset.kind == McpServerKind::Remote
-                && scope.is_none_or(|namespace| namespace == &*source.namespace)
-        })
+        .filter(|source| scope.is_none_or(|namespace| namespace == &*source.namespace))
         .collect();
-    let agent = agent_of(thread);
-    let reads = read
-        .iter()
-        .map(|source| {
-            listed(
-                desk.calls.clone(),
-                desk.scope.clone(),
-                Arc::clone(&source.toolset.server),
-                agent.clone(),
-                ListRead::Cached,
-            )
-        })
-        .collect();
-    let lists = through(thread, commands, &desk.signal, all(reads)).await;
+    let lists = lists_of(desk, thread, commands, &read).await;
     for (source, list) in read.into_iter().zip(lists) {
         match list {
             Ok(list) => catalog.add_space(space_of(source, &list), entries_of(source, &list)),
@@ -1083,8 +1160,46 @@ where
         name: Arc::clone(&call.name),
         server: Some(Arc::clone(&source.toolset.server)),
     };
-    if !source.toolset.policy.enables(&call.name) || source.toolset.kind == McpServerKind::Local {
+    if !source.toolset.policy.enables(&call.name) {
         return of_the_server(Callee::Refused(NOT_AVAILABLE.into()));
+    }
+    if source.toolset.kind == McpServerKind::Local {
+        let reading = reported(
+            desk.calls.clone(),
+            desk.scope.clone(),
+            vec![Arc::clone(&source.toolset.server)],
+        );
+        let reports = match through(thread, commands, &desk.signal, reading).await {
+            Ok(reports) => reports,
+            Err(failure) => {
+                return of_the_server(Callee::Refused(unlisted(&source.namespace, failure).into()));
+            }
+        };
+        let local = local_tools(&source.toolset.server, &reports);
+        if local.conflicting.contains(&call.name) {
+            let path = path_of(Some(&source.namespace), &call.name);
+            return of_the_server(Callee::Refused(target_conflict(&path).into()));
+        }
+        let hints = local
+            .list
+            .tools
+            .iter()
+            .find(|tool| tool.name == call.name)
+            .map(|tool| tool.hints);
+        let machines = local
+            .machines
+            .into_iter()
+            .find(|(name, _)| *name == call.name);
+        return of_the_server(match (hints, machines) {
+            (Some(hints), Some((_, machines))) => Callee::Local {
+                server: Arc::clone(&source.toolset.server),
+                tool: Arc::clone(&call.name),
+                policy: source.toolset.policy.permission(&call.name),
+                hints,
+                machines,
+            },
+            _ => Callee::Refused(NOT_AVAILABLE.into()),
+        });
     }
     let agent = agent_of(thread);
     for read in [ListRead::Cached, ListRead::Again] {
@@ -1135,35 +1250,56 @@ struct Stand {
     route: CallRoute,
 }
 
-fn stand_of(thread: &Resident, callee: &Callee, input: &Value) -> Stand {
-    let refused_with = |text: &Arc<str>, route| Stand {
+fn refused_with(text: &Arc<str>, route: CallRoute) -> Stand {
+    Stand {
         permission: Permission::Deny,
         standing: Standing::Denied,
         evaluation: None,
         deny_message: Some(Arc::clone(text)),
         route,
+    }
+}
+
+fn stand_of_an_mcp_call(policy: PermissionPolicy, hints: Hints, route: CallRoute) -> Stand {
+    let judged = judge_an_mcp_call(policy, hints, None);
+    let evaluation = judged.evaluation.map(|evaluation| evaluation.json().into());
+    let (permission, standing, deny_message) = match judged.judgement {
+        McpJudgement::Run => (Permission::Allow, Standing::Runnable, None),
+        McpJudgement::Ask => (Permission::Ask, Standing::AwaitsAnswer, None),
+        McpJudgement::Deny(denial) => (Permission::Deny, Standing::Denied, Some(denial.message)),
+        McpJudgement::Review => return refused_with(&Arc::from(NOT_AVAILABLE), route),
     };
+    Stand {
+        permission,
+        standing,
+        evaluation,
+        deny_message,
+        route,
+    }
+}
+
+fn stand_of(thread: &Resident, callee: &Callee, input: &Map<String, Value>) -> Stand {
     let refused = |route| refused_with(&Arc::from(NOT_AVAILABLE), route);
     match callee {
         Callee::Refused(text) => refused_with(text, CallRoute::Unrouted),
         Callee::Remote { policy, hints } => {
-            let judged = judge_an_mcp_call(*policy, *hints, None);
-            let evaluation = judged.evaluation.map(|evaluation| evaluation.json().into());
-            let (permission, standing, deny_message) = match judged.judgement {
-                McpJudgement::Run => (Permission::Allow, Standing::Runnable, None),
-                McpJudgement::Ask => (Permission::Ask, Standing::AwaitsAnswer, None),
-                McpJudgement::Deny(denial) => {
-                    (Permission::Deny, Standing::Denied, Some(denial.message))
-                }
-                McpJudgement::Review => return refused(CallRoute::RemoteMcp),
+            stand_of_an_mcp_call(*policy, *hints, CallRoute::RemoteMcp)
+        }
+        Callee::Local {
+            policy,
+            hints,
+            machines,
+            ..
+        } => {
+            let machine = match target(input, &thread.machine_table) {
+                Ok(machine) => machine,
+                Err(text) => return refused_with(&text.into(), CallRoute::LocalMcp),
             };
-            Stand {
-                permission,
-                standing,
-                evaluation,
-                deny_message,
-                route: CallRoute::RemoteMcp,
+            if !machines.contains(&machine.computer_id) {
+                let text = not_on(&machine.computer_id);
+                return refused_with(&text.into(), CallRoute::LocalMcp);
             }
+            stand_of_an_mcp_call(*policy, *hints, CallRoute::LocalMcp)
         }
         Callee::Custom => Stand {
             permission: Permission::Ask,
@@ -1180,7 +1316,7 @@ fn stand_of(thread: &Resident, callee: &Callee, input: &Value) -> Stand {
                 machines: &thread.machine_table,
                 processes: thread.stored.calls.processes(),
                 tool: tool.name(),
-                input,
+                input: &Value::Object(input.clone()),
                 review: None,
             });
             let evaluation = judged.evaluation.map(|evaluation| evaluation.json().into());
@@ -1265,7 +1401,7 @@ where
         Value::Object(input) => input.clone(),
         _ => Map::new(),
     };
-    let stand = stand_of(thread, &named.callee, &Value::Object(input.clone()));
+    let stand = stand_of(thread, &named.callee, &input);
     let declaration = CallDeclaration {
         execution: call.execution.clone(),
         invocation: call.invocation.clone(),
@@ -1559,7 +1695,7 @@ where
         {
             let class = match &call.callee {
                 Callee::BuiltIn(tool) => tool.class(),
-                Callee::Remote { .. } => GateClass::Exclusive,
+                Callee::Remote { .. } | Callee::Local { .. } => GateClass::Exclusive,
                 Callee::Custom | Callee::Refused(_) => GateClass::Shared,
             };
             let wait = observe(GATE_WAIT, &fields(&desk.scope));
@@ -1582,6 +1718,11 @@ where
                 start_remote(desk, thread, started);
                 continue;
             }
+            Callee::Local { server, tool, .. } => {
+                let launch = local_launch(started.clone(), &server, &tool, &call.input);
+                start(desk, thread, started, launch);
+                continue;
+            }
             Callee::Custom | Callee::Refused(_) => {
                 panic!("only a call that Engine runs passes the script gate")
             }
@@ -1602,6 +1743,23 @@ where
         }
     }
     settle_held(desk, thread, commands).await
+}
+
+fn local_launch(call: EventId, server: &str, tool: &str, input: &Map<String, Value>) -> Launch {
+    let Some(computer) = input.get(TARGET).and_then(Value::as_str) else {
+        panic!("a call of a local tool that passed its gate names its computer");
+    };
+    let mut arguments = input.clone();
+    arguments.shift_remove(TARGET);
+    Launch::Execute(Execution {
+        call,
+        computer: ComputerId(computer.to_owned()),
+        tool: "mcp".into(),
+        input_json: json!({"server": server, "tool": tool, "arguments": arguments})
+            .to_string()
+            .into(),
+        sandbox_policy_json: "".into(),
+    })
 }
 
 fn start<B, M, R>(desk: &Desk<B, M, R>, thread: &Resident, call: EventId, launch: Launch)

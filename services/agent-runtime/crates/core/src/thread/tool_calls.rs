@@ -205,11 +205,15 @@ pub(super) fn record_unless_retried_out(scope: &ThreadScope, failure: &RuntimeFa
     }
 }
 
-fn oversized(part: OversizedPart) -> Option<&'static str> {
+fn oversized(part: OversizedPart) -> Option<(&'static str, &'static str)> {
+    const NOT_RUN: &str = "The tool call was not executed";
+    const INVALID: &str = "Invalid input";
     match part {
-        OversizedPart::Input => Some("the input"),
-        OversizedPart::Chars => Some("chars"),
-        OversizedPart::Stdin => Some("the stdin message"),
+        OversizedPart::Input => Some((NOT_RUN, "the input")),
+        OversizedPart::Chars => Some((NOT_RUN, "chars")),
+        OversizedPart::Stdin => Some((NOT_RUN, "the stdin message")),
+        OversizedPart::Arguments => Some((INVALID, "arguments")),
+        OversizedPart::Instruction => Some((INVALID, "the instruction")),
         OversizedPart::Metadata => None,
     }
 }
@@ -243,8 +247,8 @@ pub(super) async fn run_call<B: MachineToolPort>(
         }
         Ok(Admission::TooLarge { part, limit }) => {
             return CallEnd::NotExecuted(match oversized(part) {
-                Some(part) => format!(
-                    "The tool call was not executed: {part} is larger than the limit of {} bytes.",
+                Some((lead, part)) => format!(
+                    "{lead}: {part} is larger than the limit of {} bytes.",
                     limit.0
                 )
                 .into(),

@@ -498,10 +498,19 @@ its path and the first sentence of its description, the paths in the order of
 their UTF-8 bytes. The sources share 200 tool lines: a source whose tools do
 not fit in what is left is the one line `<source>: <n> tools; use search()`.
 The list is built again with every prompt, the one after a compaction
-included (`thread/scripts.rs`, `listed_sources`): the remote servers are read
-at once, each within 3 seconds, and a server whose read fails or passes its
-bound is the line `<source>: tools not listed now; use search()`. A read that
-fails holds no request back.
+included (`thread/scripts.rs`, `listed_sources`): each remote server and, in
+one read, the local servers are read at once, each read within 3 seconds, and
+a server whose read fails or passes its bound is the line `<source>: tools
+not listed now; use search()`. A read that fails holds no request back.
+
+The tools of a local server are what the Session's computers reported
+(`ScriptPort::list_local`), merged by `local_tools`. Of a tool that several
+computers report, the report with the latest `reported_at` gives its title,
+description, schemas and annotations, the lowest computer ID on a tie, and
+the tool's computers are those whose report has the same input schema, output
+schema and annotations. Its input schema gets the required `computer_id` as
+its last property, the IDs of those computers. A tool whose own input schema
+has a `computer_id` is left out of the list and of every search.
 
 `search` reads the sources in its scope, the one source its `namespace`
 names or every source, and writes no event. When a read fails, the search
@@ -517,6 +526,8 @@ A call of a script is named before it is declared (`named`):
 | a built-in tool | `agent.tool_use` | as a call of a reply |
 | a custom tool of the config | `agent.custom_tool_use` | the client's answer |
 | a tool of a remote server, found in the server's list or in the list read again | `agent.mcp_tool_use` with the server's name | below |
+| a tool of a local server that a computer reports | `agent.mcp_tool_use` with the server's name and the input as given, `computer_id` included | below |
+| a tool of a local server with a `computer_id` of its own | `agent.mcp_tool_use`, denied | thrown: `<path> cannot be called: its own parameter computer_id conflicts with the computer_id that names the call's computer.` |
 | a tool that neither list holds, a tool its toolset disables, a tool of a server whose list cannot be read | `agent.mcp_tool_use`, denied | thrown: `tool not available`, or the text of the failed read |
 | a namespace of no source, `custom` with no such tool | `agent.tool_use` named `<namespace>.<name>`, denied | thrown: `tool not available` |
 
@@ -548,6 +559,19 @@ A call that got no answer is not sent again. A Connector that reports lost
 custody, or a result read that answers `stale`, ends the thread's work in
 this process; a binding token that cannot be refreshed before the call loads
 the thread again.
+
+A call of a local server's tool names its computer as a machine tool does. A
+missing or unknown `computer_id` denies it with the text of a machine tool's
+target, and a computer of the Session that is not one of the tool's computers
+with `tool not available on <computer_id>`, both before its policy is read.
+It is then judged as a remote call is, runs alone at the script's gate, and
+is admitted as the tool `mcp` with the input `{server, tool, arguments}`, the
+arguments being the call's input without `computer_id`, with no sandbox
+policy and no limits. It is awaited and settled as a machine call, and Agent
+Controller answers what the script receives. An admission that answers
+`too_large` throws `Invalid input: arguments is larger than the limit of
+<n> bytes.` or `Invalid input: the instruction is larger than the limit of
+<n> bytes.`
 
 ## Errors and retries
 

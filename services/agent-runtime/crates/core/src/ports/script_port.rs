@@ -155,6 +155,7 @@ pub enum CallRoute {
     SubAgent(crate::ports::turn_port::ChildRoute),
     Custom,
     RemoteMcp,
+    LocalMcp,
     Unrouted,
 }
 
@@ -207,6 +208,18 @@ pub struct ListedTool {
 pub struct ServerList {
     pub title: Option<Arc<str>>,
     pub tools: Vec<ListedTool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReportedAt(pub i128);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalReport {
+    pub computer: ComputerId,
+    pub server: Arc<str>,
+    pub title: Option<Arc<str>>,
+    pub tools: Vec<ListedTool>,
+    pub reported_at: ReportedAt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -406,6 +419,12 @@ pub trait ScriptPort: Clone + Send + Sync + 'static {
         agent: Option<&str>,
         read: ListRead,
     ) -> impl Future<Output = Result<ServerList, ListFailure>> + Send;
+
+    fn list_local(
+        &self,
+        scope: &ThreadScope,
+        servers: Vec<Arc<str>>,
+    ) -> impl Future<Output = Result<Vec<LocalReport>, ListFailure>> + Send;
 
     fn run_remote(
         &self,

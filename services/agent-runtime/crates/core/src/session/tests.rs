@@ -2,9 +2,9 @@ use crate::ids::{CellId, InvocationId, ScriptExecutionId, ScriptSessionId};
 use crate::ports::ScriptPort;
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallSettlement as ScriptCallSettlement, CellWait,
-    Completed, Completion, ExecuteStart, Executed, HostEvent, ListFailure, ListRead, LossCause,
-    LostScript, OwnCallResult, RemoteResult, RemoteRun, ScriptResult, ServerList, SessionEnded,
-    SessionLimits, Waited,
+    Completed, Completion, ExecuteStart, Executed, HostEvent, ListFailure, ListRead, LocalReport,
+    LossCause, LostScript, OwnCallResult, RemoteResult, RemoteRun, ScriptResult, ServerList,
+    SessionEnded, SessionLimits, Waited,
 };
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -530,6 +530,14 @@ impl ScriptPort for CannedAgentController {
         _agent: Option<&str>,
         _read: ListRead,
     ) -> Result<ServerList, ListFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn list_local(
+        &self,
+        _: &ThreadScope,
+        _: Vec<Arc<str>>,
+    ) -> Result<Vec<LocalReport>, ListFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 

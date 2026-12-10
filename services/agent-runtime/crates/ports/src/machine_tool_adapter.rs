@@ -44,6 +44,8 @@ fn too_large(refused: &agent_controller::ToolCallTooLarge) -> Result<Admission, 
         "chars" => OversizedPart::Chars,
         "stdin" => OversizedPart::Stdin,
         "metadata" => OversizedPart::Metadata,
+        "arguments" => OversizedPart::Arguments,
+        "instruction" => OversizedPart::Instruction,
         _ => return Err(MALFORMED),
     };
     let limit = u64::try_from(refused.limit_bytes).map_err(|_| MALFORMED)?;

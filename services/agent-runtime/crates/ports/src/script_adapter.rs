@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 use tetral_runtime_core::context::ContextPart;
@@ -8,32 +10,88 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::ports::ScriptPort;
 use tetral_runtime_core::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellWait, Completed,
-    Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, HostEvent, ListFailure,
-    ListRead, LossCause, LostScript, OwnCallResult, RemoteResult, RemoteRun, ResultItem, Returned,
-    ScriptResult, ScriptState, ServerList, SessionEnded, SessionLimits, SettledCall, StoredResult,
-    Waited,
+    Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, Hints, HostEvent, ListFailure,
+    ListRead, ListedTool, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
+    RemoteRun, ReportedAt, ResultItem, Returned, ScriptResult, ScriptState, ServerList,
+    SessionEnded, SessionLimits, SettledCall, StoredResult, Waited,
 };
 use tetral_runtime_core::ports::turn_port::{ChildRoute, Permission, WriteAnswer, WriteResult};
 use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_kernel::{QueueSender, Spawner};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
-    read_mcp_tool_result_response, script_call_outcome, script_result_state,
-    settle_lost_script_response, settle_machine_call_result_response, settle_tool_result_response,
-    write_event_response,
+    list_local_mcp_tools_response, read_mcp_tool_result_response, script_call_outcome,
+    script_result_state, settle_lost_script_response, settle_machine_call_result_response,
+    settle_tool_result_response, write_event_response,
 };
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::agent_controller_adapter::AgentControllerAdapter;
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
-    ReadMcpToolResult, RefreshRuntimeBindingToken, SettleLostScript, SettleMachineCallResult,
-    SettleToolResult, WriteEvent,
+    ListLocalMcpTools, ReadMcpToolResult, RefreshRuntimeBindingToken, SettleLostScript,
+    SettleMachineCallResult, SettleToolResult, WriteEvent,
 };
 use crate::scope_wire::wire_scope;
 use crate::tool_results::stored_tool_result;
 use crate::turn_adapter::general;
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
+
+fn local_tool(tool: &Value) -> Option<ListedTool> {
+    let hint = |name: &str| {
+        tool.get("annotations")
+            .and_then(|annotations| annotations.get(name))
+            .and_then(Value::as_bool)
+    };
+    Some(ListedTool {
+        name: tool.get("name")?.as_str()?.into(),
+        title: tool
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|title| !title.is_empty())
+            .map(Arc::from),
+        description: tool
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into(),
+        input_schema: tool.get("inputSchema")?.to_string().into(),
+        output_schema: tool
+            .get("outputSchema")
+            .filter(|schema| !schema.is_null())
+            .map(|schema| schema.to_string().into()),
+        hints: Hints {
+            read_only: hint("readOnlyHint"),
+            destructive: hint("destructiveHint"),
+            idempotent: hint("idempotentHint"),
+            open_world: hint("openWorldHint"),
+        },
+    })
+}
+
+fn local_report(list: agent_controller::LocalMcpToolList) -> Option<LocalReport> {
+    let tools: Vec<Value> = serde_json::from_str(list.tools_json.as_deref()?).ok()?;
+    let title = list
+        .server_info_json
+        .as_deref()
+        .and_then(|info| serde_json::from_str::<Value>(info).ok())
+        .and_then(|info| {
+            info.get("title")
+                .and_then(Value::as_str)
+                .filter(|title| !title.is_empty())
+                .map(Arc::from)
+        });
+    let reported_at = OffsetDateTime::parse(&list.reported_at, &Rfc3339).ok()?;
+    Some(LocalReport {
+        computer: ComputerId(list.computer_id),
+        server: list.server.into(),
+        title,
+        tools: tools.iter().map(local_tool).collect::<Option<_>>()?,
+        reported_at: ReportedAt(reported_at.unix_timestamp_nanos()),
+    })
+}
 
 fn entries(wire: Vec<agent_controller::ScriptDriveSyncEntry>) -> Vec<DriveSyncEntry> {
     wire.into_iter()
@@ -105,6 +163,7 @@ fn route_name(route: CallRoute) -> &'static str {
         CallRoute::SubAgent(ChildRoute::List) => "child_list",
         CallRoute::Custom => "custom_tool",
         CallRoute::RemoteMcp => "mcp_execute",
+        CallRoute::LocalMcp => "machine_mcp",
         CallRoute::Unrouted => "unrouted",
     }
 }
@@ -438,6 +497,31 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
         read: ListRead,
     ) -> Result<ServerList, ListFailure> {
         self.connector.list(scope, server, agent, read).await
+    }
+
+    async fn list_local(
+        &self,
+        scope: &ThreadScope,
+        servers: Vec<Arc<str>>,
+    ) -> Result<Vec<LocalReport>, ListFailure> {
+        let request = agent_controller::ListLocalMcpToolsRequest {
+            scope: Some(wire_scope(scope)),
+            servers: servers.iter().map(|server| server.to_string()).collect(),
+        };
+        let answered = self
+            .calls
+            .call::<ListLocalMcpTools>(request, None)
+            .await
+            .map_err(|_| ListFailure::Unreadable)?;
+        let Some(list_local_mcp_tools_response::Outcome::Listed(listed)) = answered.outcome else {
+            return Err(ListFailure::Unreadable);
+        };
+        listed
+            .lists
+            .into_iter()
+            .map(local_report)
+            .collect::<Option<Vec<_>>>()
+            .ok_or(ListFailure::Unreadable)
     }
 
     async fn run_remote(

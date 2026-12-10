@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::ports::script_port::{Hints, RunFailure};
+use crate::ids::ComputerId;
+use crate::ports::script_port::{Hints, ListedTool, LocalReport, ReportedAt, RunFailure};
 use crate::session_config::{SessionConfig, parse_session_config};
 
 fn hex(digest: [u8; 32]) -> String {
@@ -247,5 +248,160 @@ fn a_failed_call_throws_what_its_failure_tells_of_whether_it_ran() {
             "The MCP tool request conflicts with an existing execution. Check the external service before retrying.",
             "The MCP tool outcome could not be confirmed. Check the external service before retrying.",
         ]
+    );
+}
+
+fn reported(name: &str, input_schema: &str, hints: Hints) -> ListedTool {
+    ListedTool {
+        name: name.into(),
+        title: None,
+        description: format!("Does {name}.").into(),
+        input_schema: input_schema.into(),
+        output_schema: None,
+        hints,
+    }
+}
+
+fn report(
+    computer: &str,
+    server: &str,
+    title: Option<&str>,
+    at: i128,
+    tools: Vec<ListedTool>,
+) -> LocalReport {
+    LocalReport {
+        computer: ComputerId(computer.to_owned()),
+        server: server.into(),
+        title: title.map(Arc::from),
+        tools,
+        reported_at: ReportedAt(at),
+    }
+}
+
+#[test]
+fn the_reports_of_a_local_server_merge_into_the_latest_version_of_each_tool_and_the_computers_that_hold_it()
+ {
+    let old = r#"{"type":"object","properties":{"x":{"type":"integer"}}}"#;
+    let new = r#"{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"}},"required":["x"]}"#;
+    let reordered = r#"{"required":["x"],"properties":{"x":{"type":"integer"},"y":{"type":"integer"}},"type":"object"}"#;
+    let own_target = r#"{"type":"object","properties":{"computer_id":{"type":"string"}}}"#;
+    let read_only = Hints {
+        read_only: Some(true),
+        ..Hints::default()
+    };
+    let reports = [
+        report(
+            "cmp_a",
+            "cua",
+            Some("Old title"),
+            1,
+            vec![
+                reported("click", old, Hints::default()),
+                reported("only_a", "not a schema", Hints::default()),
+            ],
+        ),
+        report(
+            "cmp_c",
+            "cua",
+            None,
+            3,
+            vec![
+                reported("click", reordered, Hints::default()),
+                reported("look", new, read_only),
+                reported("own", own_target, Hints::default()),
+            ],
+        ),
+        report(
+            "cmp_b",
+            "cua",
+            Some("Computer Use"),
+            3,
+            vec![
+                reported("click", new, Hints::default()),
+                reported("look", new, Hints::default()),
+            ],
+        ),
+        report(
+            "cmp_d",
+            "other",
+            Some("Another server"),
+            9,
+            vec![reported("click", old, Hints::default())],
+        ),
+    ];
+    let targeted = |schema: &str, machines: &[&str]| -> Arc<str> {
+        let mut schema: Value = serde_json::from_str(schema).unwrap_or(json!({"type": "object"}));
+        schema["properties"]["computer_id"] = json!({"enum": machines});
+        let mut required = schema["required"].as_array().cloned().unwrap_or_default();
+        required.push(json!("computer_id"));
+        schema["required"] = Value::Array(required);
+        schema.to_string().into()
+    };
+    let machines = |ids: &[&str]| -> Vec<ComputerId> {
+        ids.iter().map(|id| ComputerId((*id).to_owned())).collect()
+    };
+    assert_eq!(
+        (
+            local_tools("cua", &reports),
+            local_tools("absent", &reports)
+        ),
+        (
+            LocalTools {
+                list: ServerList {
+                    title: Some("Computer Use".into()),
+                    tools: vec![
+                        ListedTool {
+                            input_schema: targeted(new, &["cmp_b", "cmp_c"]),
+                            ..reported("click", new, Hints::default())
+                        },
+                        ListedTool {
+                            input_schema: targeted(new, &["cmp_b"]),
+                            ..reported("look", new, Hints::default())
+                        },
+                        ListedTool {
+                            input_schema: targeted(r#"{"type":"object"}"#, &["cmp_a"]),
+                            ..reported("only_a", "not a schema", Hints::default())
+                        },
+                    ],
+                },
+                machines: vec![
+                    ("click".into(), machines(&["cmp_b", "cmp_c"])),
+                    ("look".into(), machines(&["cmp_b"])),
+                    ("only_a".into(), machines(&["cmp_a"])),
+                ],
+                conflicting: vec!["own".into()],
+            },
+            LocalTools::default(),
+        )
+    );
+}
+
+#[test]
+fn the_signature_of_a_local_tool_ends_with_the_computers_that_hold_it() {
+    let reports = [report(
+        "cmp_a",
+        "cua",
+        None,
+        1,
+        vec![reported(
+            "click",
+            r#"{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]}"#,
+            Hints::default(),
+        )],
+    )];
+    let config = config(
+        &["cua"],
+        json!([{"type": "mcp_toolset", "mcp_server_name": "cua"}]),
+    );
+    let sources = sources(&config.tool_policy);
+    let entries = entries_of(&sources[0], &local_tools("cua", &reports).list);
+    let schemas: Vec<&Value> = entries.iter().map(|entry| &entry.input_schema).collect();
+    assert_eq!(
+        schemas,
+        [&json!({
+            "type": "object",
+            "properties": {"x": {"type": "integer"}, "computer_id": {"enum": ["cmp_a"]}},
+            "required": ["x", "computer_id"],
+        })]
     );
 }

@@ -31,6 +31,8 @@ pub enum OversizedPart {
     Chars,
     Stdin,
     Metadata,
+    Arguments,
+    Instruction,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

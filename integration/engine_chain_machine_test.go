@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
@@ -29,6 +30,7 @@ type connectedMachine struct {
 	noticed   map[string][]int64
 	mounted   [][]string
 	renewals  []string
+	mcpLists  atomic.Int64
 }
 
 func (c *engineChain) connectMachine(key, name string) *connectedMachine {
@@ -84,6 +86,12 @@ func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey
 
 func (c *engineChain) connectWith(name, instance, credential, connectionKey string, execution protocol.ToolExecutionCapability) *connectedMachine {
 	c.t.Helper()
+	return c.connectDeclaring(name, instance, credential, connectionKey, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true},
+		ToolExecution: protocol.Some(execution)})
+}
+
+func (c *engineChain) connectDeclaring(name, instance, credential, connectionKey string, capabilities protocol.Capabilities) *connectedMachine {
+	c.t.Helper()
 	cli := enginetest.NewCLI(c.t)
 	cli.BaseURL = c.entry
 	cli.InstanceID = instance
@@ -91,8 +99,7 @@ func (c *engineChain) connectWith(name, instance, credential, connectionKey stri
 	cli.Key = connectionKey
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256), noticed: map[string][]int64{},
-		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true},
-			ToolExecution: protocol.Some(execution)})}
+		machine: enginetest.NewMachine(cli, capabilities)}
 	if err := m.machine.Connect(ctx); err != nil {
 		cancel()
 		c.t.Fatalf("connect the machine %s: %v", name, err)
@@ -143,7 +150,7 @@ func (m *connectedMachine) serves() {
 					m.closed = append(m.closed, closing.SessionID)
 					m.mu.Unlock()
 				}
-			case protocol.ExecutePayload, protocol.StdinPayload, protocol.CancelPayload:
+			case protocol.ExecutePayload, protocol.StdinPayload, protocol.CancelPayload, protocol.McpCallPayload:
 				m.tools <- instruction
 			case protocol.DriveChangedPayload:
 				m.mu.Lock()

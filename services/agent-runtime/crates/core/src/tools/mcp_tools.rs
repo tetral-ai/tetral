@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
-use crate::ports::script_port::{ListFailure, ListedTool, RunFailure, ServerList};
+use crate::ids::ComputerId;
+use crate::ports::script_port::{
+    Hints, ListFailure, ListedTool, LocalReport, RunFailure, ServerList,
+};
 use crate::session_config::{McpToolset, ToolPolicy};
 use crate::tools::catalog::Tool;
 use crate::tools::script_catalog::{CUSTOM, Entry, Listed, Space, path_of, returns_of_mcp};
@@ -254,6 +257,128 @@ pub fn listed_of(source: &Source<'_>, list: &ServerList) -> Vec<Listed> {
         .collect();
     listed.sort_by(|one, other| one.path.as_bytes().cmp(other.path.as_bytes()));
     listed
+}
+
+pub const TARGET: &str = "computer_id";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalTools {
+    pub list: ServerList,
+    pub machines: Vec<(Arc<str>, Vec<ComputerId>)>,
+    pub conflicting: Vec<Arc<str>>,
+}
+
+fn schema_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
+}
+
+fn version_of(tool: &ListedTool) -> (Value, Option<Value>, Hints) {
+    (
+        schema_of(&tool.input_schema),
+        tool.output_schema.as_deref().map(schema_of),
+        tool.hints,
+    )
+}
+
+fn names_the_target(tool: &ListedTool) -> bool {
+    schema_of(&tool.input_schema)
+        .get("properties")
+        .and_then(|properties| properties.get(TARGET))
+        .is_some()
+}
+
+fn targeted(schema: &str, machines: &[ComputerId]) -> Arc<str> {
+    let ids: Vec<Value> = machines
+        .iter()
+        .map(|machine| Value::String(machine.0.clone()))
+        .collect();
+    let target = json!({ "enum": ids });
+    let mut schema = match schema_of(schema) {
+        Value::Object(schema) => schema,
+        _ => Map::new(),
+    };
+    schema
+        .entry("type")
+        .or_insert_with(|| Value::String("object".to_owned()));
+    match schema
+        .entry("properties")
+        .or_insert_with(|| Value::Object(Map::new()))
+    {
+        Value::Object(properties) => {
+            properties.insert(TARGET.to_owned(), target);
+        }
+        other => *other = json!({ TARGET: target }),
+    }
+    match schema
+        .entry("required")
+        .or_insert_with(|| Value::Array(Vec::new()))
+    {
+        Value::Array(required) => required.push(Value::String(TARGET.to_owned())),
+        other => *other = json!([TARGET]),
+    }
+    Value::Object(schema).to_string().into()
+}
+
+pub fn local_tools(server: &str, reports: &[LocalReport]) -> LocalTools {
+    let mut latest: Vec<&LocalReport> = reports
+        .iter()
+        .filter(|report| &*report.server == server)
+        .collect();
+    latest.sort_by(|one, other| {
+        other
+            .reported_at
+            .cmp(&one.reported_at)
+            .then_with(|| one.computer.0.cmp(&other.computer.0))
+    });
+    let mut local = LocalTools {
+        list: ServerList {
+            title: latest.iter().find_map(|report| report.title.clone()),
+            tools: Vec::new(),
+        },
+        ..LocalTools::default()
+    };
+    for report in &latest {
+        for tool in &report.tools {
+            let seen = local.conflicting.contains(&tool.name)
+                || local.machines.iter().any(|(name, _)| *name == tool.name);
+            if seen {
+                continue;
+            }
+            if names_the_target(tool) {
+                local.conflicting.push(Arc::clone(&tool.name));
+                continue;
+            }
+            let version = version_of(tool);
+            let mut machines: Vec<ComputerId> = latest
+                .iter()
+                .filter(|other| {
+                    other
+                        .tools
+                        .iter()
+                        .any(|held| held.name == tool.name && version_of(held) == version)
+                })
+                .map(|other| other.computer.clone())
+                .collect();
+            machines.sort_by(|one, other| one.0.cmp(&other.0));
+            machines.dedup();
+            local.list.tools.push(ListedTool {
+                input_schema: targeted(&tool.input_schema, &machines),
+                ..tool.clone()
+            });
+            local.machines.push((Arc::clone(&tool.name), machines));
+        }
+    }
+    local
+}
+
+pub fn target_conflict(path: &str) -> String {
+    format!(
+        "{path} cannot be called: its own parameter computer_id conflicts with the computer_id that names the call's computer."
+    )
+}
+
+pub fn not_on(computer: &ComputerId) -> String {
+    format!("tool not available on {}", computer.0)
 }
 
 pub fn unlisted(namespace: &str, failure: ListFailure) -> String {
