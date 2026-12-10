@@ -1,6 +1,7 @@
 pub mod fake_agent_controller;
 pub mod fake_gateway;
 pub mod fake_reviewer;
+pub mod fake_script_host;
 pub mod held_server;
 pub mod mix_groups;
 pub mod role_keys;

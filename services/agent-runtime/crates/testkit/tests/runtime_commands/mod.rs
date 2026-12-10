@@ -24,6 +24,7 @@ use tetral_runtime_core::session::{
 use tetral_runtime_core::thread::task::{ThreadHandle, ThreadHoldings};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, Task};
+use tetral_runtime_ports::script_host::ScriptHost;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_server::config::agent_controller_method_policies;
@@ -203,14 +204,53 @@ fn start_taking(
     )
 }
 
+pub fn start_with_a_script_host(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    scripts: ScriptHost,
+) -> Harness {
+    start_scripted(
+        recorded,
+        settings,
+        (RUNTIME_ID, PROCESS),
+        None,
+        None,
+        (review_settings(), fake_gateway()),
+        (|reviewer| reviewer, scripts),
+    )
+}
+
 fn start_under<R: ReviewerPort>(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    identity: (&str, &str),
+    turn_writes: Option<TurnWrites>,
+    policy: Option<std::path::PathBuf>,
+    review: (ReviewSettings, (FakeGatewayStreams, FakeGateway)),
+    reviewer: impl FnOnce(Reviewer<FakeAgentControllerCalls, FakeGatewayStreams>) -> R,
+) -> Harness {
+    start_scripted(
+        recorded,
+        settings,
+        identity,
+        turn_writes,
+        policy,
+        review,
+        (reviewer, ScriptHost::absent()),
+    )
+}
+
+fn start_scripted<R: ReviewerPort>(
     recorded: &Recorded,
     settings: RegistrySettings,
     (runtime, process): (&str, &str),
     turn_writes: Option<TurnWrites>,
     policy: Option<std::path::PathBuf>,
     (review, (streams, gateway)): (ReviewSettings, (FakeGatewayStreams, FakeGateway)),
-    reviewer: impl FnOnce(Reviewer<FakeAgentControllerCalls, FakeGatewayStreams>) -> R,
+    (reviewer, scripts): (
+        impl FnOnce(Reviewer<FakeAgentControllerCalls, FakeGatewayStreams>) -> R,
+        ScriptHost,
+    ),
 ) -> Harness {
     let root = Scope::root();
     let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
@@ -226,6 +266,7 @@ fn start_under<R: ReviewerPort>(
     let policy = tetral_runtime_ports::policy_file::PolicyFile::kept_in(&root.spawner(), policy);
     let (agent_controller_port, model, real) =
         tetral_runtime_testkit::session_ports_reading(calls, streams, policy, review);
+    let agent_controller_port = agent_controller_port.with_script_host(scripts);
     let registry = SessionRegistry::start(
         &root.spawner(),
         (agent_controller_port, model, reviewer(real)),

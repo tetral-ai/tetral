@@ -42,6 +42,7 @@ const CONFIRMATION: &str = "tool_confirmation";
 const TASK_NOTIFICATION: &str = "task_notification";
 const INTERRUPT: &str = "interrupt_control";
 const AGENT_MAIL: &str = "agent_mail";
+const CUSTOM_RESULT: &str = "custom_tool_result";
 const DRIVE_SYNC: &str = "drive_sync";
 const PARKED: &str = "parked";
 const CLOSED: &str = "closed_for_runtime";
@@ -134,6 +135,19 @@ impl StoredCall {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredScriptCall {
+    pub event: String,
+    pub execution: String,
+    pub tool: String,
+    pub kind: i32,
+    pub permission: String,
+    pub route: String,
+    pub server: Option<String>,
+    pub input: String,
+    write: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackgroundCommand {
     pub session: i64,
     pub task: String,
@@ -187,6 +201,7 @@ pub struct StoredThread {
     prompt: Option<agent_controller::LoadedThreadPrompt>,
     rows: BTreeMap<String, InboxRow>,
     calls: Vec<StoredCall>,
+    script_calls: Vec<StoredScriptCall>,
     commands: Vec<BackgroundCommand>,
     refusals: BTreeMap<String, AdmissionAnswer>,
     awaiting: Vec<(String, HeldCall)>,
@@ -377,6 +392,32 @@ impl StoredThread {
             answer["deny_message"] = json!(message);
         }
         self.place_row(input, order, CONFIRMATION, json!([answer]).to_string());
+    }
+
+    pub fn place_custom_result(
+        &mut self,
+        input: &str,
+        order: i64,
+        event: &str,
+        content: &str,
+        is_error: bool,
+    ) {
+        assert!(
+            self.script_calls
+                .iter()
+                .any(|call| call.event == event && call.route == "custom_tool"),
+            "the client answers a custom tool call that a script declared, and {event} is not"
+        );
+        let answer = json!([{
+            "custom_tool_use_id": event,
+            "content": parsed(content),
+            "is_error": is_error,
+        }]);
+        self.place_row(input, order, CUSTOM_RESULT, answer.to_string());
+    }
+
+    pub fn script_calls(&self) -> &[StoredScriptCall] {
+        &self.script_calls
     }
 
     fn place_row(&mut self, input: &str, order: i64, kind: &'static str, content: String) {
@@ -759,6 +800,9 @@ impl StoredThread {
         let Some(declaration) = asked.tool_declaration.clone() else {
             panic!("a declaration carries the call that it declares");
         };
+        if declaration.model_tool_call_id.is_empty() && declaration.script_execution_id.is_some() {
+            return self.declare_script_call(held, asked, declaration);
+        }
         let encoded = declaration.encode_to_vec();
         let committed = |event_id: &str, sequence: i64| agent_controller::WriteEventResponse {
             outcome: Some(write_event_response::Outcome::Committed(
@@ -812,6 +856,7 @@ impl StoredThread {
                         | "child_close"
                         | "child_resume"
                         | "child_list"
+                        | "script"
                 )
                 && (declaration.evaluated_permission == "deny")
                     == declaration.deny_message.is_some(),
@@ -875,6 +920,45 @@ impl StoredThread {
         });
     }
 
+    fn declare_script_call(
+        &mut self,
+        held: HeldCall,
+        asked: agent_controller::WriteEventRequest,
+        declaration: agent_controller::RuntimeToolDeclaration,
+    ) {
+        let known = self
+            .script_calls
+            .iter()
+            .find(|call| call.write == asked.runtime_write_id)
+            .map(|call| call.event.clone());
+        let event_id = match known {
+            Some(event) => event,
+            None => {
+                let event = self.event();
+                self.script_calls.push(StoredScriptCall {
+                    event: event.clone(),
+                    execution: declaration.script_execution_id.unwrap_or_default(),
+                    tool: declaration.tool_name,
+                    kind: declaration.event_kind,
+                    permission: declaration.evaluated_permission,
+                    route: declaration.route_capability,
+                    server: declaration.mcp_server_name,
+                    input: declaration.public_execution_input_json,
+                    write: asked.runtime_write_id,
+                });
+                event
+            }
+        };
+        let _ = held.answer(&agent_controller::WriteEventResponse {
+            outcome: Some(write_event_response::Outcome::Committed(
+                agent_controller::WriteEventCommitted {
+                    event_id,
+                    assigned_message_sequence: None,
+                },
+            )),
+        });
+    }
+
     fn settle_own(&mut self, held: HeldCall) {
         let asked = held.request::<agent_controller::SettleToolResultRequest>();
         let Some(settlement) = asked.settlement else {
@@ -912,7 +996,10 @@ impl StoredThread {
             }
             Some(output) => {
                 assert!(
-                    call.may_run() && (settlement.is_error || call.route.starts_with("child_")),
+                    call.may_run()
+                        && (settlement.is_error
+                            || call.route.starts_with("child_")
+                            || call.route == "script"),
                     "the Runtime's own result is the error of a call that may run, or what a call about a sub-agent found: {}",
                     call.event
                 );
@@ -1625,6 +1712,17 @@ impl StoredThread {
                                 assigned_context_sequences,
                                 ..Default::default()
                             },
+                        )
+                    }
+                    None if self
+                        .rows
+                        .get(&asked.runtime_input_id)
+                        .is_some_and(|row| row.kind == CUSTOM_RESULT) =>
+                    {
+                        self.settled.insert(asked.runtime_input_id.clone());
+                        self.committed.push(asked.runtime_input_id.clone());
+                        commit_inputs_committed::Application::Context(
+                            agent_controller::CommitInputsContextApplication::default(),
                         )
                     }
                     None => {

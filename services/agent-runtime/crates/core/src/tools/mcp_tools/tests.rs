@@ -405,3 +405,82 @@ fn the_signature_of_a_local_tool_ends_with_the_computers_that_hold_it() {
         })]
     );
 }
+
+fn listed(name: &str, input_schema: Value, output_schema: Option<Value>) -> ListedTool {
+    ListedTool {
+        name: name.into(),
+        title: None,
+        description: format!("Does {name}.").into(),
+        input_schema: input_schema.to_string().into(),
+        output_schema: output_schema.map(|schema| schema.to_string().into()),
+        hints: Hints::default(),
+    }
+}
+
+fn signatures_of(server: &str, tools: Vec<ListedTool>) -> Vec<String> {
+    let config = config(
+        &[server],
+        json!([{"type": "mcp_toolset", "mcp_server_name": server}]),
+    );
+    let sources = sources(&config.tool_policy);
+    let list = ServerList { title: None, tools };
+    entries_of(&sources[0], &list)
+        .iter()
+        .map(crate::tools::script_catalog::signature)
+        .collect()
+}
+
+#[test]
+fn a_cyclic_reference_in_a_tools_schemas_is_followed_six_objects_deep_and_then_shown_as_unknown() {
+    let input = json!({"type": "object", "properties": {"next": {"$ref": "#"}}});
+    let output = json!({
+        "$defs": {
+            "node": {
+                "type": "object",
+                "properties": {"child": {"$ref": "#/$defs/node"}},
+                "required": ["child"],
+            },
+        },
+        "$ref": "#/$defs/node",
+    });
+    assert_eq!(
+        signatures_of("graph", vec![listed("walk", input, Some(output))]),
+        [concat!(
+            "tools.graph.walk(input: ",
+            "{ next?: { next?: { next?: { next?: { next?: { next?: unknown } } } } } }",
+            "): Promise<CallToolResult<",
+            "{ child: { child: { child: { child: { child: { child: unknown } } } } } }",
+            ">>"
+        )]
+    );
+}
+
+#[test]
+fn a_signature_of_sixteen_kibibytes_is_shown_whole_and_one_byte_longer_is_shown_with_unknown_types()
+{
+    let named = |length: usize| {
+        let name = "a".repeat(length);
+        json!({"type": "object", "properties": {name.clone(): {"type": "string"}}, "required": [name]})
+    };
+    let shown = signatures_of(
+        "big",
+        vec![
+            listed("call", named(16_296), None),
+            listed("over", named(16_297), None),
+        ],
+    );
+    let lengths: Vec<usize> = shown.iter().map(String::len).collect();
+    assert_eq!(
+        (lengths, shown),
+        (
+            vec![16_384, 48],
+            vec![
+                format!(
+                    "tools.big.call(input: {{ {}: string }}): Promise<CallToolResult<{{ [key: string]: unknown }}>>",
+                    "a".repeat(16_296)
+                ),
+                "tools.big.over(input: unknown): Promise<unknown>".to_owned(),
+            ],
+        )
+    );
+}
