@@ -1,0 +1,151 @@
+package integration
+
+import (
+	"fmt"
+	"maps"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func withTheirThread(events []map[string]any) []string {
+	lines := timeless(transcript(events))
+	for i, event := range events {
+		if thread, marked := event["session_thread_id"].(string); marked {
+			lines[i] += " @" + thread
+		}
+	}
+	return lines
+}
+
+func TestACallOfAChildsScriptThatAClientAnswersIsShownOnTheSessionWithItsThreadAndItsOtherCallsOnTheChildAlone(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled"), "tools": []any{
+		toolset("always_allow", map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}),
+		map[string]any{"type": "custom", "name": "lookup", "description": "Looks an order up.",
+			"input_schema": map[string]any{"type": "object", "properties": map[string]any{"order": map[string]any{"type": "string"}}, "required": []any{"order"}}},
+	}})
+	session, computers := c.createSessionOn(v.key, agent, onTheLaptop(laptop))
+	beforeTheFeed := eventIDs(c.sessionEvents(v.key, session))
+	feed := c.follow(v.key, session)
+
+	code := fmt.Sprintf(`await tools.exec_command({cmd: "ls", computer_id: %[1]q});
+const found = await tools.custom.lookup({order: "A-7"});
+await tools.edit({path: "a.txt", old_string: "x", new_string: "y", computer_id: %[1]q});
+text("child read " + found.content[0].text);`, computers[0])
+	v.provider.expect(providerExpectation{ID: "splits", Thread: "main", Contains: "split the work", Answer: calls(spawn("worker", map[string]any{"fork_turns": "none"}))})
+	v.provider.expect(providerExpectation{ID: "runs", Thread: "worker", Held: true, Answer: calls(scriptOf(code))})
+	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of worker", Answer: textReply("Waiting.")})
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Contains: "child read", Answer: textReply("Done by worker.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Done by worker.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "split the work")
+	v.provider.reached("runs", "arrived", 60*time.Second)
+	worker := c.childrenByName(v.key, session, "worker")["worker"]
+	workerPath := "/v1/sessions/" + session + "/threads/" + worker
+	beforeTheChilds := eventIDs(c.eventsAt(v.key, workerPath+"/events"))
+	onTheChild := c.followStream(v.key, workerPath+"/stream?beta=true")
+	v.provider.release("runs")
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+	asked := c.customToolUse(v.key, session, 30*time.Second)
+	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
+		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}},
+	}})
+	if answer.status != http.StatusOK {
+		t.Fatalf("the client's answer of the custom tool = %d %s; want 200", answer.status, answer.body)
+	}
+	var edit string
+	c.eventually("the Session shows the edit that waits for its client", 30*time.Second, func() (bool, string) {
+		for _, event := range c.sessionEvents(v.key, session) {
+			if event["type"] == "agent.tool_use" && event["name"] == "edit" {
+				edit, _ = event["id"].(string)
+			}
+		}
+		return edit != "", ""
+	})
+	if answer := c.answerCall(v.key, session, edit, "allow", nil); answer.status != http.StatusOK {
+		t.Fatalf("the allow of the edit = %d %s", answer.status, answer.body)
+	}
+	laptop.edits(laptop.nextTool(30 * time.Second))
+	v.provider.reached("notes", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+
+	onTheSession, onTheThread := c.sessionEvents(v.key, session), c.eventsAt(v.key, workerPath+"/events")
+	mark := " @" + worker
+	var ofTheChild []string
+	for _, line := range withTheirThread(onTheSession) {
+		if strings.HasSuffix(line, mark) {
+			ofTheChild = append(ofTheChild, strings.TrimSuffix(line, mark))
+		}
+	}
+	if want := []string{
+		"session.thread_created",
+		"session.thread_status_running",
+		"agent.custom_tool_use",
+		"session.thread_status_idle",
+		"user.custom_tool_result",
+		"session.thread_status_running",
+		"agent.tool_use edit ask",
+		"session.thread_status_idle",
+		"user.tool_confirmation allow",
+		"session.thread_status_running",
+		"session.thread_status_idle",
+	}; !reflect.DeepEqual(ofTheChild, want) {
+		t.Fatalf("the Session shows of the child\n%s\nwant the two calls its client answers with their answers, and no other call of its script\n%s", strings.Join(ofTheChild, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := withoutScriptTimes(timeless(transcript(onTheThread))), []string{
+		"session.thread_created",
+		"agent.thread_message_received",
+		"session.thread_status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
+		"agent.custom_tool_use",
+		"session.thread_status_idle",
+		"user.custom_tool_result",
+		"session.thread_status_running",
+		"agent.tool_use edit ask",
+		"session.thread_status_idle",
+		"user.tool_confirmation allow",
+		"session.thread_status_running",
+		"agent.tool_result ok Edited a.txt\nReplacements: 1\nBytes written: 5",
+		"agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|child read shipped",
+		"span.model_request_start",
+		"agent.message Done by worker.",
+		"span.model_request_end is_error=false",
+		"session.thread_status_idle",
+		"agent.thread_message_sent",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the child's thread shows\n%s\nwant every call of its script\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	shared := 0
+	for _, copied := range onTheSession {
+		kind, _ := copied["type"].(string)
+		if copied["session_thread_id"] != worker || strings.HasPrefix(kind, "session.") {
+			continue
+		}
+		shared++
+		original := map[string]any{}
+		for _, event := range onTheThread {
+			if event["id"] == copied["id"] {
+				original = maps.Clone(event)
+			}
+		}
+		original["session_thread_id"] = worker
+		if !reflect.DeepEqual(copied, original) {
+			t.Fatalf("the Session shows the child's event %v; want the event of the child's thread %v with its thread", copied, original)
+		}
+	}
+	if shared != 4 {
+		t.Fatalf("the Session shares %d events with the child's thread; want its two calls and their two answers", shared)
+	}
+	feed.givesEachListed("the Session's stream", func() []map[string]any { return c.sessionEvents(v.key, session) }, beforeTheFeed)
+	onTheChild.givesAsListed("the child's stream", func() []map[string]any { return c.eventsAt(v.key, workerPath+"/events") }, beforeTheChilds)
+	laptop.wasSentNoOtherTool()
+}

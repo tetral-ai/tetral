@@ -95,6 +95,8 @@ text(JSON.stringify(read));
 text(JSON.stringify(closed));`
 	v.provider.expect(providerExpectation{ID: "runs", Contains: "look at issue 7", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}})
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "Issue 7 is locked.", Answer: textReply("It is open and locked.")})
+	before := eventIDs(c.sessionEvents(v.key, session))
+	feed := c.follow(v.key, session)
 	c.sendMessage(v.key, session, "look at issue 7")
 
 	first := v.provider.reached("runs", "finished", 30*time.Second)
@@ -149,6 +151,7 @@ text(JSON.stringify(closed));`
 	if want := []string{"get_issue map[number:7] token-of-github", "close-issue map[number:7] token-of-github"}; !reflect.DeepEqual(sent, want) {
 		t.Fatalf("the server was called with %q; want %q", sent, want)
 	}
+	feed.givesAsListed("the Session's stream", func() []map[string]any { return c.sessionEvents(v.key, session) }, before)
 }
 
 const scriptAttempts = `const said = [];

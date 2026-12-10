@@ -39,6 +39,18 @@ func eventIDs(events []map[string]any) []string {
 
 func (f *followedEvents) givesAsListed(what string, listed func() []map[string]any, before []string) {
 	f.c.t.Helper()
+	f.gives(what, listed, before, slices.Equal[[]string])
+}
+
+func (f *followedEvents) givesEachListed(what string, listed func() []map[string]any, before []string) {
+	f.c.t.Helper()
+	f.gives(what, listed, before, func(streamed, listed []string) bool {
+		return slices.Equal(slices.Sorted(slices.Values(streamed)), slices.Sorted(slices.Values(listed)))
+	})
+}
+
+func (f *followedEvents) gives(what string, listed func() []map[string]any, before []string, same func(streamed, listed []string) bool) {
+	f.c.t.Helper()
 	var streamed, after []map[string]any
 	f.c.eventually(what+" gives each event its list holds after it opened", 30*time.Second, func() (bool, string) {
 		streamed, after = f.inOrder(), nil
@@ -47,7 +59,7 @@ func (f *followedEvents) givesAsListed(what string, listed func() []map[string]a
 				after = append(after, event)
 			}
 		}
-		return slices.Equal(eventIDs(streamed), eventIDs(after)), fmt.Sprintf("streamed %v, listed %v", eventIDs(streamed), eventIDs(after))
+		return same(eventIDs(streamed), eventIDs(after)), fmt.Sprintf("streamed %v, listed %v", eventIDs(streamed), eventIDs(after))
 	})
 	for _, event := range after {
 		var last map[string]any
