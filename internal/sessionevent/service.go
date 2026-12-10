@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/eventwire"
+	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage"
 
@@ -87,6 +88,11 @@ func (s *Service) AppendClientEvents(ctx context.Context, workspaceID workspace.
 	prepared, err := prepareIncomingEvents(request, s.limits)
 	if err != nil {
 		return nil, err
+	}
+	for _, event := range prepared {
+		if err := refuseUndeliverable(workspaceID, sessionID, event); err != nil {
+			return nil, err
+		}
 	}
 	now := s.clock().UTC()
 	for index := range prepared {
@@ -291,6 +297,49 @@ func prepareCustomToolResult(event IncomingEvent) (preparedEvent, error) {
 		toolUseEventID: customToolUseID,
 		isError:        event.IsError,
 	}, nil
+}
+
+func refuseUndeliverable(workspaceID workspace.ID, sessionID string, event preparedEvent) error {
+	references := make([]imagestore.Reference, len(event.attachments))
+	for index, attachment := range event.attachments {
+		references[index] = imagestore.Reference{AttachmentID: imagestore.NewAttachmentID(), MediaType: attachment.mediaType, SizeBytes: int64(len(attachment.data))}
+	}
+	content := storedContent(event.content, event.attachments, references)
+	fits := true
+	switch event.eventType {
+	case EventTypeUserMessage:
+		item, err := json.Marshal(messagePayload{Content: content})
+		if err != nil {
+			return err
+		}
+		if fits, err = runtimecontrol.AdmittedMessageFitsOneDelivery(string(workspaceID), sessionID, item); err != nil {
+			return err
+		}
+	case EventTypeUserCustomToolResult:
+		payload, err := json.Marshal(customToolResultPayload{CustomToolUseID: event.toolUseEventID, Content: content, IsError: event.isError})
+		if err != nil {
+			return err
+		}
+		script, err := scriptContentOfCustomToolResult(payload)
+		if err != nil {
+			return err
+		}
+		var delivered struct {
+			Content json.RawMessage `json:"content"`
+		}
+		if err := json.Unmarshal(script, &delivered); err != nil {
+			return err
+		}
+		contentJSON, err := json.Marshal(delivered.Content)
+		if err != nil {
+			return err
+		}
+		fits = runtimecontrol.AdmittedCustomToolResultFitsOneDelivery(string(workspaceID), sessionID, event.toolUseEventID, len(contentJSON), event.isError)
+	}
+	if !fits {
+		return &ValidationError{Message: fmt.Sprintf("the content of a %s is too large once encoded as JSON; shorten its text", event.eventType)}
+	}
+	return nil
 }
 
 func prepareAppendIdempotency(rawKey string, request AppendRequest) (appendIdempotency, error) {

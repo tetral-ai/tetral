@@ -429,6 +429,7 @@ names its limit:
 | Document source | `{type: "base64", media_type: "application/pdf", data}` or `{type: "text", media_type: "text/plain", data}`; another source → `400`. |
 | PDF | decoded bytes at most 10,485,760, opened by `pdfcount.Count` without encryption or password; a larger, encrypted or unreadable PDF → `400`. |
 | Event text | the text blocks and the `data` of the `text/plain` documents of one event sum to at most 1,000,000 UTF-8 bytes → else `400`. |
+| Encoded size | the event, as Engine will hand it to its thread, fits one runtime command of 4,194,304 bytes with every identifier Engine adds at its widest; text JSON escapes counts at its escaped length. A `user.message` or `user.custom_tool_result` that does not → `400 invalid_request_error` "the content of a <type> is too large once encoded as JSON; shorten its text". |
 | Batch size | ≤ `TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST` (default 32) events → `400` "events exceeds the per-request limit". |
 | Body bytes | ≤ `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (default 32,000,000) → `413 request_too_large` "request body exceeds the limit of N bytes", the answer of every route to a body over its limit. |
 

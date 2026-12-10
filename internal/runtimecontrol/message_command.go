@@ -46,7 +46,13 @@ func WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID string)
 	}
 }
 
-func (shape MessageCommandShape) EncodedBytes() int {
+func WidestAdmittedMessageCommand(workspaceID, sessionID string) MessageCommandShape {
+	shape := WidestUnboundMessageCommand(workspaceID, sessionID, "")
+	shape.SessionThreadIDBytes = widestRuntimeIDBytes
+	return shape
+}
+
+func (shape MessageCommandShape) addressBytes() int {
 	return protoStringField(shape.WorkspaceIDBytes) +
 		protoStringField(shape.SessionIDBytes) +
 		protoStringField(shape.SessionThreadIDBytes) +
@@ -55,13 +61,42 @@ func (shape MessageCommandShape) EncodedBytes() int {
 		protoStringField(shape.TargetRuntimeIDBytes) +
 		protoStringField(shape.RuntimeInputIDBytes) +
 		protoInt64Field(shape.InputOrder) +
+		protoStringField(shape.RuntimeProcessIDBytes)
+}
+
+func (shape MessageCommandShape) EncodedBytes() int {
+	return shape.addressBytes() +
 		1 + protoVarintBytes(uint64(shape.MessagesJSONBytes)) + shape.MessagesJSONBytes +
-		protoStringField(shape.RuntimeProcessIDBytes) +
 		protoInt64Field(shape.StoredContentBytes)
 }
 
 func (shape MessageCommandShape) FitsOneDelivery() bool {
 	return shape.EncodedBytes() <= RuntimeCommandDeliveryBytes
+}
+
+func AdmittedMessageFitsOneDelivery(workspaceID, sessionID string, item json.RawMessage) (bool, error) {
+	draft, err := UserMessageDraftJSON(item)
+	if err != nil {
+		return false, err
+	}
+	stored, err := StoredJSON(item)
+	if err != nil {
+		return false, err
+	}
+	shape := WidestAdmittedMessageCommand(workspaceID, sessionID)
+	shape.MessagesJSONBytes = emptyMessagesCommandJSON + len(draft)
+	shape.StoredContentBytes = int64(emptyInputContentJSON + len(stored))
+	return shape.FitsOneDelivery(), nil
+}
+
+func AdmittedCustomToolResultFitsOneDelivery(workspaceID, sessionID, customToolUseEventID string, contentJSONBytes int, isError bool) bool {
+	encoded := WidestAdmittedMessageCommand(workspaceID, sessionID).addressBytes() +
+		protoStringField(len(customToolUseEventID)) +
+		protoStringField(contentJSONBytes)
+	if isError {
+		encoded += 2
+	}
+	return encoded <= RuntimeCommandDeliveryBytes
 }
 
 func protoStringField(length int) int {

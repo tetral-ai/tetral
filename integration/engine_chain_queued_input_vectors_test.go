@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
@@ -75,7 +74,6 @@ type queuedInputs struct {
 	loads    int
 	pages    int
 	vector   replayVector
-	events   []string
 }
 
 type deliveredCommand struct {
@@ -209,7 +207,7 @@ func (q *queuedInputs) delivered(role, row, said string) deliveredCommand {
 	return q.taken(role, q.arrived(role, row), said)
 }
 
-func (q *queuedInputs) post(messages ...sizedMessage) (events, rows []string) {
+func (q *queuedInputs) post(messages ...sizedMessage) (rows []string) {
 	q.c.t.Helper()
 	sent := make([]any, 0, len(messages))
 	for _, message := range messages {
@@ -224,10 +222,10 @@ func (q *queuedInputs) post(messages ...sizedMessage) (events, rows []string) {
 	if answer.status != http.StatusOK || json.Unmarshal(answer.body, &body) != nil || len(body.Data) != len(messages) {
 		q.c.t.Fatalf("the API's answer to %d messages = %d: %.300s", len(messages), answer.status, answer.body)
 	}
+	events := make([]string, 0, len(body.Data))
 	for _, event := range body.Data {
 		events = append(events, event.ID)
 	}
-	q.events = append(q.events, events...)
 	found, err := q.c.admin.Query(`SELECT runtime_input_id FROM session_runtime_inbox
 		WHERE session_id=$1 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(event_ids_json::jsonb) e WHERE e = ANY($2::text[]))
 		ORDER BY accept_order`, q.session, "{"+strings.Join(events, ",")+"}")
@@ -242,7 +240,7 @@ func (q *queuedInputs) post(messages ...sizedMessage) (events, rows []string) {
 		}
 		rows = append(rows, row)
 	}
-	return events, rows
+	return rows
 }
 
 func (q *queuedInputs) carriesItsStoredBytes(role string, command deliveredCommand) {
@@ -265,34 +263,37 @@ func (q *queuedInputs) rowState(row string) string {
 	return state
 }
 
-func (q *queuedInputs) undelivered(row string) {
+func (q *queuedInputs) refused(messages ...sizedMessage) {
 	q.c.t.Helper()
-	if state := q.rowState(row); state != "messages dead_lettered runtime_command_payload_too_large" {
-		q.c.t.Fatalf("the row of the message that cannot fit = %s; want it ended for the size of its command", state)
+	sent := make([]any, 0, len(messages))
+	for _, message := range messages {
+		sent = append(sent, message.event())
 	}
-	var failures, entries int
-	if err := q.c.admin.QueryRow(`SELECT (SELECT count(*) FROM session_events WHERE session_id=$1 AND type='session.error'),
-		(SELECT count(*) FROM session_messages WHERE session_id=$1 AND input_key LIKE $2)`, q.session, row+"%").Scan(&failures, &entries); err != nil {
+	var before, rows int
+	if err := q.c.admin.QueryRow(`SELECT (SELECT count(*) FROM session_events WHERE session_id=$1), (SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1)`, q.session).Scan(&before, &rows); err != nil {
 		q.c.t.Fatal(err)
 	}
-	if failures != 0 || entries != 0 {
-		q.c.t.Fatalf("the message that cannot fit left %d session.error events and %d history entries; want none", failures, entries)
+	answer := q.c.call(http.MethodPost, "/v1/sessions/"+q.session+"/events", apiKey(q.key), map[string]any{"events": sent})
+	var body struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
 	}
-	q.vector.Steps = append(q.vector.Steps, replayStep{Undelivered: row})
+	const want = "the content of a user.message is too large once encoded as JSON; shorten its text"
+	if json.Unmarshal(answer.body, &body) != nil || answer.status != http.StatusBadRequest || body.Error.Type != "invalid_request_error" || body.Error.Message != want {
+		q.c.t.Fatalf("the API's answer to %d messages, one too large to deliver = %d: %.300s; want 400 invalid_request_error %q", len(messages), answer.status, answer.body, want)
+	}
+	var after, rowsAfter int
+	if err := q.c.admin.QueryRow(`SELECT (SELECT count(*) FROM session_events WHERE session_id=$1), (SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1)`, q.session).Scan(&after, &rowsAfter); err != nil {
+		q.c.t.Fatal(err)
+	}
+	if after != before || rowsAfter != rows {
+		q.c.t.Fatalf("the refused request left the Session %d events and %d inputs; want the %d events and %d inputs it had", after, rowsAfter, before, rows)
+	}
 }
 
-func (q *queuedInputs) undeliveredBefore(tooLarge, before, after string) {
-	q.c.t.Helper()
-	q.delivered("A", before, "message A")
-	command := q.arrived("C", after)
-	if command.seen != "dead_lettered runtime_command_payload_too_large" {
-		q.c.t.Fatalf("after A the Runtime was sent C while the row of B was %q; want C sent only after B ended for its size", command.seen)
-	}
-	q.undelivered(tooLarge)
-	q.taken("C", command, "message C")
-}
-
-func (q *queuedInputs) commandSized(letter byte, target int) sizedMessage {
+func (q *queuedInputs) widestCommandSized(letter byte, target int) sizedMessage {
 	t := q.c.t
 	t.Helper()
 	messagesBytes := func(m sizedMessage) int {
@@ -309,16 +310,7 @@ func (q *queuedInputs) commandSized(letter byte, target int) sizedMessage {
 		}
 		return len(stored)
 	}
-	const runtimeID = "runtime-1"
-	process, _, _ := q.c.currentProcess(runtimeID)
-	if process == "" {
-		t.Fatal("the Runtime holds no current process")
-	}
-	shape := runtimecontrol.MessageCommandShape{
-		WorkspaceIDBytes: len(q.c.workspaceOf(q.session)), SessionIDBytes: len(q.session), SessionThreadIDBytes: len(q.c.mainThread(q.session)),
-		BindingIDBytes: len(id.New("bind_")), BindingGeneration: 1, TargetRuntimeIDBytes: len(runtimeID),
-		RuntimeProcessIDBytes: len(process), RuntimeInputIDBytes: len(id.New("rin_")), InputOrder: 1,
-	}
+	shape := runtimecontrol.WidestAdmittedMessageCommand(q.c.workspaceOf(q.session), q.session)
 	bare := messagesBytes(sizedMessage{})
 	perBlock := messagesBytes(sizedMessage{oneByteBlocks: 1}) - bare
 	shape.MessagesJSONBytes = bare
@@ -345,46 +337,6 @@ func (q *queuedInputs) commandSized(letter byte, target int) sizedMessage {
 	return m
 }
 
-func (q *queuedInputs) onlyUndelivered(undelivered string) {
-	q.c.t.Helper()
-	listed := map[string]*string{}
-	for page := ""; ; {
-		path := "/v1/sessions/" + q.session + "/events?limit=100"
-		if page != "" {
-			path += "&page=" + page
-		}
-		answer := q.c.call(http.MethodGet, path, apiKey(q.key), nil)
-		var body struct {
-			Data []struct {
-				ID             string  `json:"id"`
-				DeliveryStatus *string `json:"delivery_status"`
-			} `json:"data"`
-			NextPage *string `json:"next_page"`
-		}
-		if answer.status != http.StatusOK || json.Unmarshal(answer.body, &body) != nil {
-			q.c.t.Fatalf("list events = %d %.300s", answer.status, answer.body)
-		}
-		for _, event := range body.Data {
-			listed[event.ID] = event.DeliveryStatus
-		}
-		for _, internal := range []string{"4194304", "payload_too_large", "dead_lettered", "runtime_command"} {
-			if strings.Contains(string(answer.body), internal) {
-				q.c.t.Fatalf("the event list holds %q", internal)
-			}
-		}
-		if body.NextPage == nil || *body.NextPage == "" {
-			break
-		}
-		page = *body.NextPage
-	}
-	for _, event := range q.events {
-		status, found := listed[event]
-		if !found || (status != nil) != (event == undelivered) || (status != nil && *status != "undelivered") {
-			q.c.t.Fatalf("the listed event %s carries delivery_status %v (listed %v); want undelivered on %s alone", event, status, found, undelivered)
-		}
-	}
-}
-
 func (q *queuedInputs) pin(name string) {
 	q.c.t.Helper()
 	encoded, err := json.Marshal(q.vector)
@@ -394,7 +346,7 @@ func (q *queuedInputs) pin(name string) {
 	testvector.PinJSON(q.c.t, "services/agent-runtime/testdata/queued-input/"+name+".json", numberTimes(numberContinuations(numberProcessesAndModelRequests(numberIDs(encoded, map[string]string{})))))
 }
 
-func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder(t *testing.T) {
+func TestTheLargestMessageTheEntryTakesFitsOneDeliveryAndOneByteMoreIsRefusedWithNothingStored(t *testing.T) {
 	t.Parallel()
 	limit := sessionrpc.MaxRuntimeCommandGRPCMessageBytes
 	run := func(letter string) string { return strings.Repeat(letter, 64) }
@@ -403,7 +355,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		besideOtherTests(t)
 		q := newQueuedInputs(t)
 		five := []sizedMessage{{text: strings.Repeat("a", 1_000_000)}, {text: strings.Repeat("b", 1_000_000)}, {text: strings.Repeat("c", 1_000_000)}, {text: strings.Repeat("d", 1_000_000)}, {text: strings.Repeat("e", 1_000_000)}}
-		_, fiveRows := q.post(five...)
+		fiveRows := q.post(five...)
 		if len(fiveRows) != 2 {
 			t.Fatalf("five messages of a megabyte make the rows %v; want two", fiveRows)
 		}
@@ -418,63 +370,22 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 			}
 		}
 
-		_, largeRows := q.post(sizedMessage{text: strings.Repeat("l", 900_000), oneByteBlocks: 60_000})
+		largeRows := q.post(sizedMessage{text: strings.Repeat("l", 900_000), oneByteBlocks: 60_000})
 		q.vector.name("large", largeRows[0])
 		q.summarizedBefore("large")
 		if command := q.delivered("large", largeRows[0], run("l")); len(command.request.GetMessagesJson()) <= 2_097_152 || proto.Size(command.request) > limit {
 			t.Fatalf("the large message's command holds %d bytes of messages in %d; want over 2,097,152 within one delivery", len(command.request.GetMessagesJson()), proto.Size(command.request))
 		}
 
-		events, rows := q.post(sizedMessage{text: "message A"}, q.commandSized('B', limit+1), sizedMessage{text: "message C"})
-		if len(rows) != 3 {
-			t.Fatalf("the request of A, B and C makes the rows %v; want three", rows)
-		}
-		q.vector.name("A", rows[0])
-		q.vector.name("B", rows[1])
-		q.vector.name("C", rows[2])
-		q.summarizedBefore("A")
-		q.undeliveredBefore(rows[1], rows[0], rows[2])
-		q.onlyUndelivered(events[1])
+		q.refused(sizedMessage{text: "message A"}, q.widestCommandSized('B', limit+1), sizedMessage{text: "message C"})
 		q.pin("in-memory")
 	})
 
-	t.Run("held, one byte over", func(t *testing.T) {
+	t.Run("held, the largest message", func(t *testing.T) {
 		besideOtherTests(t)
 		q := newQueuedInputs(t)
-		events, rows := q.post(sizedMessage{text: "message A"}, q.commandSized('B', limit+1), sizedMessage{text: "message C"})
-		if len(rows) != 3 {
-			t.Fatalf("the request of A, B and C makes the rows %v; want three", rows)
-		}
-		q.vector.name("A", rows[0])
-		q.vector.name("B", rows[1])
-		q.vector.name("C", rows[2])
-		q.undeliveredBefore(rows[1], rows[0], rows[2])
-
-		q.v.restartRuntime()
-		_, later := q.post(sizedMessage{text: "message after the new binding"})
-		q.vector.name("D", later[0])
-		command := q.delivered("D", later[0], "message after the new binding")
-		if len(command.loads) != 1 {
-			t.Fatalf("the new binding's first command came with %d loads; want one", len(command.loads))
-		}
-		for _, input := range command.loads[0].context.GetInputs() {
-			if input.GetRuntimeInputId() == rows[1] {
-				t.Fatal("the load under the new binding holds B's row")
-			}
-		}
-		for _, entry := range command.loads[0].context.GetEntries() {
-			if strings.HasPrefix(entry.GetInputKey(), rows[1]) {
-				t.Fatal("the load under the new binding holds an entry for B")
-			}
-		}
-		q.onlyUndelivered(events[1])
-		q.pin("held-one-byte-over")
-	})
-
-	t.Run("held, exactly one delivery", func(t *testing.T) {
-		besideOtherTests(t)
-		q := newQueuedInputs(t)
-		_, rows := q.post(sizedMessage{text: "message A"}, q.commandSized('B', limit), sizedMessage{text: "message C"})
+		q.refused(q.widestCommandSized('B', limit+1))
+		rows := q.post(sizedMessage{text: "message A " + strings.Repeat("a", 256)}, q.widestCommandSized('B', limit), sizedMessage{text: "message C " + strings.Repeat("c", 256)})
 		if len(rows) != 3 {
 			t.Fatalf("the request of A, B and C makes the rows %v; want three", rows)
 		}
@@ -483,13 +394,12 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		q.vector.name("C", rows[2])
 		q.delivered("A", rows[0], "message A")
 		q.summarizedBefore("B")
-		if command := q.delivered("B", rows[1], run("B")); proto.Size(command.request) != limit {
-			t.Fatalf("B's command is %d bytes; want exactly %d", proto.Size(command.request), limit)
+		if command := q.delivered("B", rows[1], run("B")); proto.Size(command.request) > limit || limit-proto.Size(command.request) > 1024 {
+			t.Fatalf("B's command is %d bytes; want at most %d and within 1024 bytes of it", proto.Size(command.request), limit)
 		}
 		q.summarizedBefore("C")
 		q.delivered("C", rows[2], "message C")
-		q.onlyUndelivered("")
-		q.pin("held-exactly-one-delivery")
+		q.pin("held-largest-message")
 	})
 }
 
@@ -504,9 +414,8 @@ type replayLoad struct {
 }
 
 type replayStep struct {
-	Command     json.RawMessage `json:"command,omitempty"`
-	Loads       []replayLoad    `json:"loads,omitempty"`
-	Undelivered string          `json:"undelivered,omitempty"`
+	Command json.RawMessage `json:"command,omitempty"`
+	Loads   []replayLoad    `json:"loads,omitempty"`
 }
 
 type replayVector struct {

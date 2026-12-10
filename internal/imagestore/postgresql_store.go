@@ -18,6 +18,10 @@ import (
 
 const uploadCheckDelay = time.Hour
 
+func NewAttachmentID() string {
+	return id.New("att_")
+}
+
 func Upload(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, mediaType string, data []byte, pdfPageCount *int32) (Uploaded, error) {
 	if !mediaTypes[mediaType] {
 		return Uploaded{}, fmt.Errorf("imagestore: unsupported media type %q", mediaType)
@@ -49,7 +53,7 @@ func Store(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, upload Upload
 	if err := checkPDFPageCount(upload.MediaType, upload.PDFPageCount); err != nil {
 		return Reference{}, err
 	}
-	reference := Reference{AttachmentID: id.New("att_"), MediaType: upload.MediaType, SizeBytes: upload.SizeBytes}
+	reference := Reference{AttachmentID: NewAttachmentID(), MediaType: upload.MediaType, SizeBytes: upload.SizeBytes}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_attachments (workspace_id,attachment_id,session_id,session_thread_id,media_type,size_bytes,content_sha256,pdf_page_count)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, string(ws), reference.AttachmentID, sessionID, threadID, upload.MediaType, upload.SizeBytes, upload.ContentSHA256, upload.PDFPageCount); err != nil {
 		return Reference{}, err

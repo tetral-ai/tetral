@@ -13,9 +13,14 @@ a row ends before a message that would bring the row's command above one
 delivery of a runtime command (`runtimecontrol.RuntimeCommandDeliveryBytes`,
 4 MiB). The writer knows no binding, so it measures the command with every
 field of the binding and the runtime input ID at the widest that the Runtime
-accepts; a row it cuts fits under every binding. A message whose own command
-cannot fit stands alone in its row, which Agent Controller then ends. So the cut by
-size never moves a boundary of the cut by 512 alone. Each row has its own runtime input ID and sequence
+accepts; a row it cuts fits under every binding. Before any upload or row,
+`refuseUndeliverable` (`service.go`) refuses with 400 a `user.message` or a
+`user.custom_tool_result` whose own command would not fit, measured the same
+way with the Thread ID at the widest as well and each attachment named by an
+ID as long as the one it will get (`runtimecontrol.AdmittedMessageFitsOneDelivery`,
+`runtimecontrol.AdmittedCustomToolResultFitsOneDelivery`); so every admitted
+message fits a row of its own, and the cut by size never moves a boundary of
+the cut by 512 alone. Each row has its own runtime input ID and sequence
 range, so an interrupt, a commit, a hand-back or an end at the limit acts on
 each row of a request as on its own input. The row names the Workspace,
 Session, Thread, source event IDs, ledger sequence range and input kind, and

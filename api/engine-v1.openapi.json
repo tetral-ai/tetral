@@ -18258,6 +18258,7 @@
         ]
       },
       "BetaManagedAgentsUserMessageEventParams": {
+        "description": "Refused with 400 invalid_request_error, nothing of the request stored, when its content is too large to reach its thread: encoded as JSON, each character JSON escapes counted at its escaped length, it must stay under 4,194,304 bytes with room for Engine's own fields.",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -22351,7 +22352,7 @@
         ]
       },
       "BetaManagedAgentsUserCustomToolResultEventParams": {
-        "description": "The answer to an agent.custom_tool_use that still waits. An answer to a call that is unknown, already answered, closed, or not a custom tool call is refused with 409 and changes nothing.",
+        "description": "The answer to an agent.custom_tool_use that still waits. An answer to a call that is unknown, already answered, closed, or not a custom tool call is refused with 409 and changes nothing. Refused with 400 invalid_request_error, nothing of the request stored, when its content is too large to reach its thread: encoded as JSON, each character JSON escapes counted at its escaped length, it must stay under 4,194,304 bytes with room for Engine's own fields.",
         "type": "object",
         "additionalProperties": false,
         "properties": {

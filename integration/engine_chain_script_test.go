@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 )
 
 var (
@@ -185,7 +187,7 @@ func (c *engineChain) customToolUse(key, session string, within time.Duration) m
 	return asked
 }
 
-func TestAScriptCallsACustomToolTheClientAnswersAndReadsTheAnswerAsItsData(t *testing.T) {
+func TestAScriptCallsACustomToolTheClientAnswersAndReadsTheAnswerAsItsDataAfterAnAnswerTooLargeToDeliverIsRefused(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -203,6 +205,23 @@ func TestAScriptCallsACustomToolTheClientAnswersAndReadsTheAnswerAsItsData(t *te
 	c.sendMessage(v.key, session, "where is it")
 
 	asked := c.customToolUse(v.key, session, 30*time.Second)
+	escaped := strings.Repeat("\x01", sessionevent.EventTextByteLimit)
+	for _, event := range []map[string]any{
+		{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": escaped}}},
+		{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": escaped}}},
+	} {
+		refused := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{event}})
+		var body struct {
+			Error struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		want := "the content of a " + event["type"].(string) + " is too large once encoded as JSON; shorten its text"
+		if json.Unmarshal(refused.body, &body) != nil || refused.status != http.StatusBadRequest || body.Error.Type != "invalid_request_error" || body.Error.Message != want {
+			t.Fatalf("a %s of %d bytes of text that JSON escapes sixfold = %d %.300s; want 400 invalid_request_error %q", event["type"], len(escaped), refused.status, refused.body, want)
+		}
+	}
 	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
 		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}},
 	}})

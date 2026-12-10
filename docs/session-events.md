@@ -47,6 +47,12 @@ that the agent had not yet taken up, and Engine gives up a message whose
 deliveries to the agent run out. Such a message holds `processed_at` and is
 not part of the agent's history.
 
+A `user.message` or `user.custom_tool_result` too large to reach its thread
+is refused when it is sent: the API answers 400 `invalid_request_error` and
+stores nothing of the request. Its content, encoded as JSON with each
+character JSON escapes counted at its escaped length, must stay under
+4,194,304 bytes with room for Engine's own fields.
+
 A `user.message` that Engine could not deliver to its thread at all arrives
 again with `delivery_status: "undelivered"` beside `processed_at`. Engine keeps
 the message, never adds it to the agent's history, and delivers the messages

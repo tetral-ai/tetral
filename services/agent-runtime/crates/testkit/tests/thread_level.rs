@@ -2313,7 +2313,6 @@ fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_an
 #[derive(Debug, PartialEq, Eq)]
 enum Replayed {
     Answered(&'static str, Vec<String>),
-    Undelivered(String),
 }
 
 fn answer_name(answer: &Answer<agent_runtime::AcceptInputResponse>) -> &'static str {
@@ -2355,10 +2354,6 @@ async fn replay(
         .as_array()
         .expect("a vector lists its steps")
     {
-        if let Some(undelivered) = step["undelivered"].as_str() {
-            replayed.push(Replayed::Undelivered(role(undelivered)));
-            continue;
-        }
         let command = accept_input_request(&step["command"]);
         let binding = (command.binding_id.clone(), command.binding_generation);
         if harness.as_ref().is_none_or(|(_, held)| *held != binding) {
@@ -2421,7 +2416,7 @@ async fn replay(
 }
 
 #[test]
-fn the_runtime_given_agent_controllers_recorded_commands_and_loads_never_takes_the_message_that_cannot_fit()
+fn the_runtime_given_agent_controllers_recorded_commands_and_loads_takes_each_message_once_in_order()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -2434,20 +2429,11 @@ fn the_runtime_given_agent_controllers_recorded_commands_and_loads_never_takes_t
         };
         let expected = vec![
             (
-                "held-exactly-one-delivery.json",
+                "held-largest-message.json",
                 vec![
-                    Replayed::Answered("accepted", roles(&["A"])),
-                    Replayed::Answered("accepted", roles(&["A", "B"])),
                     Replayed::Answered("accepted", roles(&["A", "B", "C"])),
-                ],
-            ),
-            (
-                "held-one-byte-over.json",
-                vec![
-                    Replayed::Answered("accepted", roles(&["A"])),
-                    Replayed::Undelivered("B".to_owned()),
-                    Replayed::Answered("accepted", roles(&["A", "C"])),
-                    Replayed::Answered("accepted", roles(&["D"])),
+                    Replayed::Answered("accepted", roles(&["A", "B", "C"])),
+                    Replayed::Answered("accepted", roles(&["A", "B", "C"])),
                 ],
             ),
             (
@@ -2456,9 +2442,6 @@ fn the_runtime_given_agent_controllers_recorded_commands_and_loads_never_takes_t
                     Replayed::Answered("accepted", roles(&["five-1", "five-2"])),
                     Replayed::Answered("accepted", roles(&["five-1", "five-2"])),
                     Replayed::Answered("accepted", roles(&["five-1", "five-2", "large"])),
-                    Replayed::Answered("accepted", roles(&["five-1", "five-2", "large", "A"])),
-                    Replayed::Undelivered("B".to_owned()),
-                    Replayed::Answered("accepted", roles(&["five-1", "five-2", "large", "A", "C"])),
                 ],
             ),
         ];
