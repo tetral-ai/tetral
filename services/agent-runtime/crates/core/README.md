@@ -454,6 +454,11 @@ with its change, the creation of a child, a mail and the settlement of a call
 that was begun before its thread was read, it hands back to the thread's task,
 which sends that write in turn with its other writes.
 
+A wait ends at once only for a child that is neither at work nor owes a turn.
+A child that Agent Controller lists as idle but owing a turn, such as a child
+just opened whose prompt has not yet begun its first turn, is waited for as one
+at work: until that turn ends, the wait's timeout, or an interrupt.
+
 | The call | Result |
 | --- | --- |
 | `spawn_agent` | Agent Controller's stored result; an error when the name is taken or the limit of open children is reached |

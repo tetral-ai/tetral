@@ -1434,6 +1434,7 @@ export interface ChildThreadFact {
   taskName: string;
   status: string;
   agentName: string;
+  owesATurn: boolean;
 }
 
 export interface DeliverInterAgentMailRequest {
@@ -17680,7 +17681,16 @@ export const ListChildThreadsCompleted: MessageFns<ListChildThreadsCompleted> = 
 };
 
 function createBaseChildThreadFact(): ChildThreadFact {
-  return { childThreadId: "", parentThreadId: "", role: "", visibility: "", taskName: "", status: "", agentName: "" };
+  return {
+    childThreadId: "",
+    parentThreadId: "",
+    role: "",
+    visibility: "",
+    taskName: "",
+    status: "",
+    agentName: "",
+    owesATurn: false,
+  };
 }
 
 export const ChildThreadFact: MessageFns<ChildThreadFact> = {
@@ -17705,6 +17715,9 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
     }
     if (message.agentName !== "") {
       writer.uint32(66).string(message.agentName);
+    }
+    if (message.owesATurn !== false) {
+      writer.uint32(72).bool(message.owesATurn);
     }
     return writer;
   },
@@ -17772,6 +17785,14 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
           message.agentName = reader.string();
           continue;
         }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.owesATurn = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -17806,6 +17827,11 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
         : isSet(object.agent_name)
         ? globalThis.String(object.agent_name)
         : "",
+      owesATurn: isSet(object.owesATurn)
+        ? globalThis.Boolean(object.owesATurn)
+        : isSet(object.owes_a_turn)
+        ? globalThis.Boolean(object.owes_a_turn)
+        : false,
     };
   },
 
@@ -17832,6 +17858,9 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
     if (message.agentName !== "") {
       obj.agentName = message.agentName;
     }
+    if (message.owesATurn !== false) {
+      obj.owesATurn = message.owesATurn;
+    }
     return obj;
   },
 
@@ -17847,6 +17876,7 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
     message.taskName = object.taskName ?? "";
     message.status = object.status ?? "";
     message.agentName = object.agentName ?? "";
+    message.owesATurn = object.owesATurn ?? false;
     return message;
   },
 };

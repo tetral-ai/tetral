@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 func TestAScriptCallsEachToolAboutASubAgentAndReadsEachResultAsItsData(t *testing.T) {
@@ -171,5 +175,49 @@ text(said.join("\n"));`
 	}
 	if children := c.childrenByName(v.key, session, "copy"); children["copy"] == "" {
 		t.Fatalf("the Session has the children %v; want the copy alone", children)
+	}
+}
+
+func TestAScriptThatWaitsForTheChildItJustOpenedReadsTheChildsFirstAnswerAndNotAnIdleChild(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	main := c.mainThread(session)
+	starting := v.controller.holdEvery("WriteEvent", func(request []byte) bool {
+		var write agentcontrollerv1.WriteEventRequest
+		return proto.Unmarshal(request, &write) == nil && write.GetScope().GetSessionThreadId() != main && len(write.GetRunInputIds()) > 0
+	})
+	prompt := named("worker", "do the part of worker")
+	opens := scriptAttempts + `await attempt("opened", () => tools.spawn_agent({task_name: "worker", prompt: "` + prompt + `", fork_turns: "none"}));
+await attempt("waited", () => tools.wait_agent({task_name: "worker", timeout_ms: 60000}));
+text(said.join("\n"));`
+	v.provider.expect(providerExpectation{ID: "opens", Thread: "main", Contains: "start it", Answer: calls(scriptOf(opens))})
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Answer: textReply("Worked.")})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "waited returned", Answer: textReply("Done.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Done.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "start it")
+	starting.await(30 * time.Second)
+	c.eventually("the script waits for the child whose first turn has not begun", 30*time.Second, func() (bool, string) {
+		lines := transcript(c.sessionEvents(v.key, session))
+		return lines[len(lines)-1] == "agent.tool_use wait_agent allow", strings.Join(lines, "\n")
+	})
+	starting.release()
+	ended := v.provider.reached("ends", "finished", 60*time.Second).asked(t)
+	v.provider.reached("notes", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+
+	worker := c.childrenByName(v.key, session, "worker")["worker"]
+	about := func(status string) string {
+		return `"session_thread_id":"` + worker + `","status":"` + status + `","task_name":"worker"`
+	}
+	mail := "Message Type: FINAL_ANSWER\nTask name: main\nSender: worker\nPayload:\nWorked."
+	said := "opened returned {" + about("delivered") + "}\nwaited returned " + `{"final_message":` + quoted(mail) + `,` + about("idle") + `,"timed_out":false}`
+	if got, want := withoutScriptTimes(ended.history), []string{
+		"user: start it",
+		callLine("execute", map[string]any{"code": opens}),
+		resultLine("execute", "Script completed\nWall time N seconds\nOutput:\n", said),
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model reads\n%s\nwant the wait to end with the child's first answer\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

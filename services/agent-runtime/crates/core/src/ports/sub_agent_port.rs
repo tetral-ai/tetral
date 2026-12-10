@@ -21,6 +21,13 @@ pub struct Child {
     pub task_name: TaskName,
     pub status: Arc<str>,
     pub agent: Arc<str>,
+    pub next_turn: NextTurn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextTurn {
+    Owed,
+    NotOwed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

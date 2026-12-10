@@ -10681,6 +10681,7 @@ type ChildThreadFact struct {
 	TaskName       string                 `protobuf:"bytes,5,opt,name=task_name,json=taskName,proto3" json:"task_name,omitempty"`
 	Status         string                 `protobuf:"bytes,7,opt,name=status,proto3" json:"status,omitempty"`
 	AgentName      string                 `protobuf:"bytes,8,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
+	OwesATurn      bool                   `protobuf:"varint,9,opt,name=owes_a_turn,json=owesATurn,proto3" json:"owes_a_turn,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -10762,6 +10763,13 @@ func (x *ChildThreadFact) GetAgentName() string {
 		return x.AgentName
 	}
 	return ""
+}
+
+func (x *ChildThreadFact) GetOwesATurn() bool {
+	if x != nil {
+		return x.OwesATurn
+	}
+	return false
 }
 
 type DeliverInterAgentMailRequest struct {
@@ -18723,7 +18731,7 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\tcompleted\x18\x01 \x01(\v25.tetral.agent_controller.v1.ListChildThreadsCompletedH\x00R\tcompletedB\t\n" +
 	"\aoutcome\"d\n" +
 	"\x19ListChildThreadsCompleted\x12G\n" +
-	"\bchildren\x18\x01 \x03(\v2+.tetral.agent_controller.v1.ChildThreadFactR\bchildren\"\xfd\x01\n" +
+	"\bchildren\x18\x01 \x03(\v2+.tetral.agent_controller.v1.ChildThreadFactR\bchildren\"\x9d\x02\n" +
 	"\x0fChildThreadFact\x12&\n" +
 	"\x0fchild_thread_id\x18\x01 \x01(\tR\rchildThreadId\x12(\n" +
 	"\x10parent_thread_id\x18\x02 \x01(\tR\x0eparentThreadId\x12\x12\n" +
@@ -18734,7 +18742,8 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\ttask_name\x18\x05 \x01(\tR\btaskName\x12\x16\n" +
 	"\x06status\x18\a \x01(\tR\x06status\x12\x1d\n" +
 	"\n" +
-	"agent_name\x18\b \x01(\tR\tagentNameJ\x04\b\x06\x10\aR\n" +
+	"agent_name\x18\b \x01(\tR\tagentName\x12\x1e\n" +
+	"\vowes_a_turn\x18\t \x01(\bR\towesATurnJ\x04\b\x06\x10\aR\n" +
 	"agent_type\"\xfb\x01\n" +
 	"\x1cDeliverInterAgentMailRequest\x12>\n" +
 	"\x05scope\x18\x01 \x01(\v2(.tetral.agent_controller.v1.RuntimeScopeR\x05scope\x12\x1f\n" +

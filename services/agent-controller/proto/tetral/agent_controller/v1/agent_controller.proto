@@ -1084,6 +1084,7 @@ message ChildThreadFact {
   reserved "agent_type";
   string status = 7;
   string agent_name = 8;
+  bool owes_a_turn = 9;
 }
 
 message DeliverInterAgentMailRequest {

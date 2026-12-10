@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 use crate::context::{ContextPart, UserSource};
 use crate::ids::SessionThreadId;
+use crate::ports::sub_agent_port::NextTurn;
 use crate::session_config::parse_session_config;
 
 fn config(agents: Value, inline_agents: bool) -> SessionConfig {
@@ -243,6 +244,7 @@ fn held(status: &str) -> Child {
         task_name: TaskName("a".to_owned()),
         status: status.into(),
         agent: "Reviewer".into(),
+        next_turn: NextTurn::NotOwed,
     }
 }
 

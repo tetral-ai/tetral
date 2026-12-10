@@ -7,7 +7,7 @@ use tetral_runtime_core::ids::{EventId, SessionThreadId, TaskName};
 use tetral_runtime_core::ports::SubAgentPort;
 use tetral_runtime_core::ports::sub_agent_port::{
     CallSettlement, Child, ChildAgent, ChildCommand, CommandAdmission, CommandId, Created,
-    Creation, Mail, Mailed, OpenChildLimit, Resumed, Resumption, TargetOutcome, Written,
+    Creation, Mail, Mailed, NextTurn, OpenChildLimit, Resumed, Resumption, TargetOutcome, Written,
 };
 use tetral_runtime_core::retry_policies::machine_call_retry_policy;
 use tetral_runtime_core::scope::ThreadScope;
@@ -108,6 +108,11 @@ impl<B: AgentControllerCalls> SubAgentPort for AgentControllerAdapter<B> {
                     task_name: TaskName(child.task_name),
                     status: child.status.into(),
                     agent: child.agent_name.into(),
+                    next_turn: if child.owes_a_turn {
+                        NextTurn::Owed
+                    } else {
+                        NextTurn::NotOwed
+                    },
                 })
             })
             .collect()

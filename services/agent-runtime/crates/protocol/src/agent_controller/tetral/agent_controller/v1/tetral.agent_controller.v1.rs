@@ -1584,6 +1584,8 @@ pub struct ChildThreadFact {
     pub status: ::prost::alloc::string::String,
     #[prost(string, tag="8")]
     pub agent_name: ::prost::alloc::string::String,
+    #[prost(bool, tag="9")]
+    pub owes_a_turn: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeliverInterAgentMailRequest {

@@ -10,7 +10,7 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::ports::SubAgentPort;
 use tetral_runtime_core::ports::script_port::{CallOutcome, Returned};
 use tetral_runtime_core::ports::sub_agent_port::{
-    Child, ChildAgent, ChildCommand, CommandId, Created, Creation, Mail, Mailed, Written,
+    Child, ChildAgent, ChildCommand, CommandId, Created, Creation, Mail, Mailed, NextTurn, Written,
 };
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_kernel::{Scope, Spawner, sleep};
@@ -334,6 +334,7 @@ fn an_answer_about_a_child_that_lacks_its_outcome_or_a_part_of_it_is_malformed_a
                         task_name: TaskName("digger".to_owned()),
                         status: "idle".into(),
                         agent: "worker".into(),
+                        next_turn: NextTurn::NotOwed,
                     }]),
                     None
                 ),

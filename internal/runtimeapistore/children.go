@@ -392,7 +392,7 @@ func (s *PostgreSQLStore) ListChildThreads(ctx context.Context, request *agentco
 			return err
 		}
 		rows, err := tx.Query(ctx,
-			`SELECT id, parent_thread_id, role, visibility, status, agent_json, task_name
+			`SELECT id, parent_thread_id, role, visibility, status, agent_json, task_name, `+childOwesATurnSQL+`
 			   FROM session_threads
 			  WHERE workspace_id = $1
 			    AND session_id = $2
@@ -1791,7 +1791,7 @@ func (s *PostgreSQLStore) readChildThreadFact(ctx context.Context, scope *agentc
 		}
 		var err error
 		child, err = scanChildThreadFact(tx.QueryRow(ctx,
-			`SELECT id, parent_thread_id, role, visibility, status, agent_json, task_name
+			`SELECT id, parent_thread_id, role, visibility, status, agent_json, task_name, `+childOwesATurnSQL+`
 			   FROM session_threads
 			  WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), childThreadID,
@@ -1803,10 +1803,16 @@ func (s *PostgreSQLStore) readChildThreadFact(ctx context.Context, scope *agentc
 	return child, nil
 }
 
+const childOwesATurnSQL = `(session_threads.status = 'idle' AND EXISTS (
+	SELECT 1 FROM session_runtime_inbox inbox
+	 WHERE inbox.workspace_id = session_threads.workspace_id AND inbox.session_id = session_threads.session_id
+	   AND inbox.session_thread_id = session_threads.id AND inbox.status IN ('queued', 'delivering', 'accepted')
+	   AND inbox.input_kind IN ('messages', 'rejection', 'agent_mail', 'task_notification', 'tool_confirmation', 'custom_tool_result')))`
+
 func scanChildThreadFact(scanner interface{ Scan(dest ...any) error }) (*agentcontrollerv1.ChildThreadFact, error) {
 	var child agentcontrollerv1.ChildThreadFact
 	var parentID, taskName, agentJSON sql.NullString
-	if err := scanner.Scan(&child.ChildThreadId, &parentID, &child.Role, &child.Visibility, &child.Status, &agentJSON, &taskName); dbconnect.IsNoRows(err) {
+	if err := scanner.Scan(&child.ChildThreadId, &parentID, &child.Role, &child.Visibility, &child.Status, &agentJSON, &taskName, &child.OwesATurn); dbconnect.IsNoRows(err) {
 		return nil, status.Error(codes.NotFound, "child thread not found")
 	} else if err != nil {
 		return nil, err

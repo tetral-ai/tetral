@@ -9,7 +9,7 @@ use crate::ids::{ContextSequence, EventId, Milliseconds, TaskName};
 use crate::ports::SubAgentPort;
 use crate::ports::sub_agent_port::{
     CallSettlement, Child, ChildCommand, CommandAdmission, Created, Creation, Mail, Mailed,
-    Resumed, TargetOutcome, Written,
+    NextTurn, Resumed, TargetOutcome, Written,
 };
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
@@ -287,7 +287,7 @@ async fn wait<B: SubAgentPort>(
         let Some(child) = children.iter().find(|child| child.task_name == *task_name) else {
             return Ok(refused(no_such_child(task_name)));
         };
-        if !is_at_work(&child.status) {
+        if !is_at_work(&child.status) && child.next_turn == NextTurn::NotOwed {
             let mail = if was_terminated(&child.status) {
                 None
             } else {
