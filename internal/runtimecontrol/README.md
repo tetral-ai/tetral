@@ -392,7 +392,12 @@ Session with a binding and sets nothing for one without.
 call that a thread's `requires_action` names and that waits for the client's
 approval or holds an answer no run has started on (`pending` or `resolving`,
 `ask`, no result): an unanswered or allowed call gets the no-effect result, a
-denied call the client's denial text. The archive is refused once the answer's
+denied call the client's denial text. Before those calls, each script still
+running in such a thread is closed out with the cause `lost`
+(`CloseThreadScriptsTx`), as at a termination: its custom tool call that
+waits for the client becomes `cancelled`, an answer accepted and not yet
+consumed stays its one result, and its calls that wait for the client's
+approval are closed with it. The archive is refused once the answer's
 run has started, since the Session is then `running`. It writes each such
 thread's idle anew and
 then one further `session.status_idle`; a repeated archive closes nothing and

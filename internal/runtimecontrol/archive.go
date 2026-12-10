@@ -148,6 +148,10 @@ func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *age
 	if thread.StopReason != StopReasonRequiresAction || len(thread.StopReasonEventIDs) == 0 {
 		return false, nil
 	}
+	scripts, err := CloseThreadScriptsTx(ctx, tx, scope, thread.MutationScope(), ScriptCauseLost, now)
+	if err != nil {
+		return false, err
+	}
 	var approvals []string
 	if err := tx.QueryRow(ctx,
 		`SELECT COALESCE(array_agg(tool_use_event_id ORDER BY created_at, tool_use_event_id), '{}')
@@ -159,17 +163,19 @@ func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *age
 	).Scan(pgtype.NewMap().SQLScanner(&approvals)); err != nil {
 		return false, err
 	}
-	if len(approvals) == 0 {
+	if len(approvals) == 0 && len(scripts) == 0 {
 		return false, nil
 	}
-	calls, err := UnfinishedCallsTx(ctx, tx, scope, approvals)
-	if err != nil {
-		return false, err
-	}
 	writeID := StableRuntimeID("archive", scope.GetSessionId(), scope.GetSessionThreadId())
-	for _, call := range calls {
-		if _, err := CloseOutCallTx(ctx, tx, scope, thread.MutationScope(), call, CancelArchive, true, writeID, now); err != nil {
+	if len(approvals) > 0 {
+		calls, err := UnfinishedCallsTx(ctx, tx, scope, approvals)
+		if err != nil {
 			return false, err
+		}
+		for _, call := range calls {
+			if _, err := CloseOutCallTx(ctx, tx, scope, thread.MutationScope(), call, CancelArchive, true, writeID, now); err != nil {
+				return false, err
+			}
 		}
 	}
 	waiting, err := pendingNamedCallsTx(ctx, tx, scope, thread.StopReasonEventIDs)

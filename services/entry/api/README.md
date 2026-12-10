@@ -358,7 +358,7 @@ as it was.
 | --- | --- |
 | a thread that is not `idle` (`running` or `rescheduling`) | `409 invalid_request_error` `session thread must be idle to be archived` |
 | primary thread (`sessions.main_thread_id`) while the Session is not `idle` | `409 invalid_request_error` `the primary session thread can be archived only while the session is idle` |
-| an idle thread with inputs it has not started, or with calls that wait for the client's approval | archived: its mailbox rows `queued`, `delivering`, `accepted` and `parked` become `cancelled` (`runtimecontrol.VoidThreadInputsTx`), and the waiting approvals are closed out as at a Session's archive (`runtimecontrol.CloseOutArchivedThreadApprovalsTx`) |
+| an idle thread with inputs it has not started, or with calls that wait for the client's approval | archived: its mailbox rows `queued`, `delivering`, `accepted` and `parked` become `cancelled` (`runtimecontrol.VoidThreadInputsTx`), and the waiting approvals and the scripts still running with their calls that wait for the client are closed out as at a Session's archive (`runtimecontrol.CloseOutArchivedThreadApprovalsTx`) |
 | already archived | idempotent — returns the current archived thread DTO |
 | missing or invisible | `404 not_found_error` |
 
