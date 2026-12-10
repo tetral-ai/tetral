@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod all;
 mod clock;
 mod defect;
 mod either;
@@ -12,6 +13,7 @@ mod scope;
 mod shared;
 mod stop;
 
+pub use all::all;
 pub use clock::{DeadlinePassed, Instant, now, sleep, sleep_until, wall_now, within};
 pub use defect::{Defect, capture_panic_location, install_panic_hook, write_task_defect};
 pub use either::{Either, either};

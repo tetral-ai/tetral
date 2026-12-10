@@ -37,6 +37,8 @@ missing, out of its bounds or of another form fails the parse with a
 | `TETRAL_RUNTIME_APPROVAL_REVIEW_SCRIPT_RESULT_TOKENS`, `TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES` | 6000, 8000000 | a positive integer of at most 2147483647: the bounds of a review list's entry and of the list |
 | `TETRAL_RUNTIME_SCRIPT_HOST_ADDR` | required | 1 to 512 bytes: where the script host listens for gRPC |
 | `TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS` | 30000 | a positive integer of at most 2147483647: how often the Runtime tells the script host that a Session with an open code-mode session is still held |
+| `TETRAL_MCP_CONNECTOR_GRPC_ADDR` | required | 1 to 512 bytes: where the MCP Connector listens for gRPC |
+| `TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS` | 190000 | a positive integer of at most 2147483647: how long the Runtime waits for the MCP Connector's answer to one call of a remote MCP tool |
 | `TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS`, `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS` | 10000, 300000 | a positive integer of at most 2147483647, the first at most the second: how long `execute` and `wait` wait for a script before they yield when the model names no time, and the longest time the model may name |
 | `TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS` | 10000 | a positive integer of at most 2147483647: the tokens of a script result's text when the model names none |
 | `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT` | 8 | a positive integer of at most 2147483647: the tools one `search()` returns when the script names no limit |

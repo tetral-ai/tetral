@@ -154,22 +154,19 @@ pub(super) fn build_prompt(
     }
 }
 
-pub(super) fn script_offer(defaults: ScriptDefaults, config: &SessionConfig) -> ScriptOffer {
+pub(super) fn script_offer(
+    defaults: ScriptDefaults,
+    config: &SessionConfig,
+    servers: Vec<SourceListing>,
+) -> ScriptOffer {
     ScriptOffer {
         defaults,
-        tool_list: tool_list(&listed_sources(config)).into(),
+        tool_list: tool_list(&with_custom(config, servers)).into(),
     }
 }
 
-fn listed_sources(config: &SessionConfig) -> Vec<SourceListing> {
-    let mut sources: Vec<SourceListing> = config
-        .tool_policy
-        .mcp_sources()
-        .map(|toolset| SourceListing {
-            source: Arc::clone(&toolset.server),
-            listing: Listing::Unlisted,
-        })
-        .collect();
+fn with_custom(config: &SessionConfig, servers: Vec<SourceListing>) -> Vec<SourceListing> {
+    let mut sources = servers;
     if !config.tool_policy.custom.is_empty() {
         sources.push(SourceListing {
             source: CUSTOM.into(),

@@ -139,7 +139,9 @@ func transcript(events []map[string]any) []string {
 			lines = append(lines, line)
 		case "agent.tool_use":
 			lines = append(lines, fmt.Sprintf("%s %v %v", kind, event["name"], event["evaluated_permission"]))
-		case "agent.tool_result":
+		case "agent.mcp_tool_use":
+			lines = append(lines, fmt.Sprintf("%s %v.%v %v", kind, event["mcp_server_name"], event["name"], event["evaluated_permission"]))
+		case "agent.tool_result", "agent.mcp_tool_result":
 			outcome := "ok"
 			if event["is_error"] == true {
 				outcome = "error"

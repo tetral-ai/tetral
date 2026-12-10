@@ -249,3 +249,92 @@ fn a_childs_call_about_a_sub_agent_is_not_refused_by_the_gate_whatever_it_holds(
         [runs(), runs()]
     );
 }
+
+fn hints(read_only: Option<bool>, destructive: Option<bool>, open_world: Option<bool>) -> Hints {
+    Hints {
+        read_only,
+        destructive,
+        idempotent: None,
+        open_world,
+    }
+}
+
+#[test]
+fn under_auto_an_mcp_call_runs_unreviewed_only_when_it_reads_or_is_neither_destructive_nor_open() {
+    let judged = |hints| judge_an_mcp_call(PermissionPolicy::Auto, hints, None).judgement;
+    let yes = Some(true);
+    let no = Some(false);
+    assert_eq!(
+        [
+            judged(hints(yes, yes, yes)),
+            judged(hints(yes, None, None)),
+            judged(hints(no, yes, no)),
+            judged(hints(None, yes, no)),
+            judged(hints(no, no, no)),
+            judged(hints(None, no, no)),
+            judged(hints(no, no, yes)),
+            judged(hints(no, no, None)),
+            judged(hints(no, None, no)),
+            judged(hints(None, None, None)),
+        ],
+        [
+            McpJudgement::Run,
+            McpJudgement::Run,
+            McpJudgement::Review,
+            McpJudgement::Review,
+            McpJudgement::Run,
+            McpJudgement::Run,
+            McpJudgement::Review,
+            McpJudgement::Review,
+            McpJudgement::Review,
+            McpJudgement::Review,
+        ]
+    );
+}
+
+#[test]
+fn an_mcp_call_follows_its_policy_and_under_auto_the_answer_of_its_review() {
+    let destructive = hints(None, Some(true), None);
+    let denied = Review::Deny {
+        reason_code: ReasonCode::HighRisk,
+        message: "too risky".into(),
+    };
+    assert_eq!(
+        [
+            judge_an_mcp_call(PermissionPolicy::AlwaysAllow, destructive, None),
+            judge_an_mcp_call(PermissionPolicy::AlwaysAsk, destructive, None),
+            judge_an_mcp_call(PermissionPolicy::Auto, hints(Some(true), None, None), None),
+            judge_an_mcp_call(PermissionPolicy::Auto, destructive, None),
+            judge_an_mcp_call(PermissionPolicy::Auto, destructive, Some(&Review::Allow)),
+            judge_an_mcp_call(PermissionPolicy::Auto, destructive, Some(&denied)),
+        ],
+        [
+            McpJudged {
+                judgement: McpJudgement::Run,
+                evaluation: Some(Evaluation::AlwaysAllow),
+            },
+            McpJudged {
+                judgement: McpJudgement::Ask,
+                evaluation: Some(Evaluation::AlwaysAsk),
+            },
+            McpJudged {
+                judgement: McpJudgement::Run,
+                evaluation: Some(Evaluation::AutoAllow),
+            },
+            McpJudged {
+                judgement: McpJudgement::Review,
+                evaluation: None,
+            },
+            McpJudged {
+                judgement: McpJudgement::Run,
+                evaluation: Some(Evaluation::AutoAllow),
+            },
+            McpJudged {
+                judgement: McpJudgement::Deny(Denial {
+                    message: "too risky".into(),
+                }),
+                evaluation: Some(Evaluation::AutoDeny(ReasonCode::HighRisk)),
+            },
+        ]
+    );
+}

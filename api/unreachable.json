@@ -2,8 +2,6 @@
   "operations": {},
   "errors": {},
   "events": {
-    "agent.mcp_tool_use": "No process writes it: the Agent Runtime has no MCP tool calls and never calls CommitMcpToolResult, whose store is kept for the MCP connector chain that is not wired yet.",
-    "agent.mcp_tool_result": "No process writes it: the Agent Runtime has no MCP tool calls and never calls CommitMcpToolResult, whose store is kept for the MCP connector chain that is not wired yet.",
     "event_start": "A preview frame of the Session stream that comes only from an optional NATS subscription; the launcher starts no NATS, so the four processes give no preview.",
     "event_delta": "A preview frame of the Session stream that comes only from an optional NATS subscription; the launcher starts no NATS, so the four processes give no preview."
   }

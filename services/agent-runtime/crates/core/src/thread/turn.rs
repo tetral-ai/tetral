@@ -706,7 +706,8 @@ where
         Ok(settings) => settings,
         Err(failure) => return Ok(Readiness::Unready(failure)),
     };
-    let offer = script_offer(thread.scripts.defaults(), &config);
+    let servers = scripts::listed_sources(desk, thread, commands).await;
+    let offer = script_offer(thread.scripts.defaults(), &config, servers);
     let frozen = build_prompt(&config, &machine_table, &settings, &thread.toolbox, &offer);
     let announced = current_state(&config, &machine_table, &thread.toolbox);
     let stored = through(

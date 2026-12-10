@@ -8,23 +8,26 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::ports::ScriptPort;
 use tetral_runtime_core::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellWait, Completed,
-    Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, HostEvent, LossCause,
-    LostScript, OwnCallResult, ResultItem, Returned, ScriptResult, ScriptState, SessionEnded,
-    SessionLimits, SettledCall, StoredResult, Waited,
+    Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, HostEvent, ListFailure,
+    ListRead, LossCause, LostScript, OwnCallResult, RemoteResult, RemoteRun, ResultItem, Returned,
+    ScriptResult, ScriptState, ServerList, SessionEnded, SessionLimits, SettledCall, StoredResult,
+    Waited,
 };
 use tetral_runtime_core::ports::turn_port::{ChildRoute, Permission, WriteAnswer, WriteResult};
 use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_kernel::{QueueSender, Spawner};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
-    script_call_outcome, script_result_state, settle_lost_script_response,
-    settle_machine_call_result_response, settle_tool_result_response, write_event_response,
+    read_mcp_tool_result_response, script_call_outcome, script_result_state,
+    settle_lost_script_response, settle_machine_call_result_response, settle_tool_result_response,
+    write_event_response,
 };
 
 use crate::agent_controller_adapter::AgentControllerAdapter;
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
-    SettleLostScript, SettleMachineCallResult, SettleToolResult, WriteEvent,
+    ReadMcpToolResult, RefreshRuntimeBindingToken, SettleLostScript, SettleMachineCallResult,
+    SettleToolResult, WriteEvent,
 };
 use crate::scope_wire::wire_scope;
 use crate::tool_results::stored_tool_result;
@@ -101,6 +104,7 @@ fn route_name(route: CallRoute) -> &'static str {
         CallRoute::SubAgent(ChildRoute::Resume) => "child_resume",
         CallRoute::SubAgent(ChildRoute::List) => "child_list",
         CallRoute::Custom => "custom_tool",
+        CallRoute::RemoteMcp => "mcp_execute",
         CallRoute::Unrouted => "unrouted",
     }
 }
@@ -196,12 +200,10 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
         scope: &ThreadScope,
         declaration: CallDeclaration,
     ) -> WriteResult<CallDeclared> {
-        let kind = match declaration.route {
-            CallRoute::Custom => agent_controller::RuntimeToolEventKind::Custom,
-            CallRoute::MachineTool
-            | CallRoute::MachineControl
-            | CallRoute::SubAgent(_)
-            | CallRoute::Unrouted => agent_controller::RuntimeToolEventKind::Tool,
+        let kind = match (declaration.route, &declaration.server) {
+            (CallRoute::Custom, _) => agent_controller::RuntimeToolEventKind::Custom,
+            (_, Some(_)) => agent_controller::RuntimeToolEventKind::Mcp,
+            (_, None) => agent_controller::RuntimeToolEventKind::Tool,
         };
         let request = agent_controller::WriteEventRequest {
             scope: Some(wire_scope(scope)),
@@ -222,7 +224,7 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
                 }
                 .to_owned(),
                 route_capability: route_name(declaration.route).to_owned(),
-                mcp_server_name: None,
+                mcp_server_name: declaration.server.map(|held| held.to_string()),
                 leading_reasoning: Vec::new(),
                 evaluation_json: declaration.evaluation.map(|held| held.to_string()),
                 deny_message: declaration.deny_message.map(|held| held.to_string()),
@@ -271,7 +273,7 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
         result: OwnCallResult,
     ) -> WriteResult<CallOutcome> {
         let (output_json, script_data_json, is_error) = match result {
-            OwnCallResult::OfItsDenial => (None, None, false),
+            OwnCallResult::OfItsDenial | OwnCallResult::Stored => (None, None, false),
             OwnCallResult::Data(data) => (
                 Some(json!(&*data).to_string()),
                 Some(data.to_string()),
@@ -424,6 +426,55 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
                 Ok(LostScript::LeftToItsInterrupt)
             }
             Some(settle_lost_script_response::Outcome::Stale(_)) => Ok(LostScript::Stale),
+            None => Err(MALFORMED),
+        }
+    }
+
+    async fn list_remote(
+        &self,
+        scope: &ThreadScope,
+        server: &str,
+        agent: Option<&str>,
+        read: ListRead,
+    ) -> Result<ServerList, ListFailure> {
+        self.connector.list(scope, server, agent, read).await
+    }
+
+    async fn run_remote(
+        &self,
+        scope: &ThreadScope,
+        call: &EventId,
+        agent: Option<&str>,
+    ) -> RemoteRun {
+        let refresh = agent_controller::RefreshRuntimeBindingTokenRequest {
+            scope: Some(wire_scope(scope)),
+        };
+        let token = match self
+            .calls
+            .call::<RefreshRuntimeBindingToken>(refresh, None)
+            .await
+        {
+            Ok(answered) => answered.runtime_binding_token,
+            Err(RuntimeFailure::CustodyLost) => return RemoteRun::CustodyLost,
+            Err(_) => return RemoteRun::Unproven,
+        };
+        self.connector.run(scope, call, agent, token).await
+    }
+
+    async fn read_remote_result(
+        &self,
+        scope: &ThreadScope,
+        call: &EventId,
+    ) -> Result<RemoteResult, RuntimeFailure> {
+        let request = agent_controller::ReadMcpToolResultRequest {
+            scope: Some(wire_scope(scope)),
+            tool_use_event_id: call.0.clone(),
+        };
+        let answered = self.calls.call::<ReadMcpToolResult>(request, None).await?;
+        match answered.outcome {
+            Some(read_mcp_tool_result_response::Outcome::Stored(_)) => Ok(RemoteResult::Held),
+            Some(read_mcp_tool_result_response::Outcome::None(_)) => Ok(RemoteResult::None),
+            Some(read_mcp_tool_result_response::Outcome::Stale(_)) => Ok(RemoteResult::Stale),
             None => Err(MALFORMED),
         }
     }

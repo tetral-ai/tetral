@@ -479,6 +479,76 @@ A child's task builds its completion mail when its run ends
 failed run, under the lines `Message Type: FINAL_ANSWER`, `Task name: main`,
 `Sender: <task_name>` and `Payload:`. The idle write carries it.
 
+### Tools of a script
+
+A script reaches its tools through the names the script host gives it:
+a built-in tool as `tools.<name>`, a custom tool as `tools.custom.<name>` and
+a tool of an MCP server as `tools.<namespace>.<name>` (`tools/mcp_tools.rs`).
+A server's namespace is its name with every character outside `[A-Za-z0-9_]`
+replaced by `_`, and `_` before a leading digit. A namespace that is a
+built-in tool's name, `custom` or the namespace of another server gets `_`
+and the first six lower hex digits of the SHA-256 of the server's name; of
+two servers that meet, the one whose name is its own namespace keeps it. A
+toolset that leaves no tool enabled is no source.
+
+The description of `execute` ends with the tools by source
+(`tools/script_catalog.rs`, `tool_list`): the MCP servers in the order of the
+agent's toolsets, then `custom`. A source is its name and one line a tool,
+its path and the first sentence of its description, the paths in the order of
+their UTF-8 bytes. The sources share 200 tool lines: a source whose tools do
+not fit in what is left is the one line `<source>: <n> tools; use search()`.
+The list is built again with every prompt, the one after a compaction
+included (`thread/scripts.rs`, `listed_sources`): the remote servers are read
+at once, each within 3 seconds, and a server whose read fails or passes its
+bound is the line `<source>: tools not listed now; use search()`. A read that
+fails holds no request back.
+
+`search` reads the sources in its scope, the one source its `namespace`
+names or every source, and writes no event. When a read fails, the search
+throws `tools.<namespace> cannot be listed now: <reason>`, the reason being
+`the MCP server could not be reached`, `MCP authorization is unavailable`,
+`timed out`, `the MCP server returned an invalid tool list` or `the tool list
+could not be read`.
+
+A call of a script is named before it is declared (`named`):
+
+| The call names | It is declared as | Its end |
+| --- | --- | --- |
+| a built-in tool | `agent.tool_use` | as a call of a reply |
+| a custom tool of the config | `agent.custom_tool_use` | the client's answer |
+| a tool of a remote server, found in the server's list or in the list read again | `agent.mcp_tool_use` with the server's name | below |
+| a tool that neither list holds, a tool its toolset disables, a tool of a server whose list cannot be read | `agent.mcp_tool_use`, denied | thrown: `tool not available`, or the text of the failed read |
+| a namespace of no source, `custom` with no such tool | `agent.tool_use` named `<namespace>.<name>`, denied | thrown: `tool not available` |
+
+A call of a remote server is judged by its toolset's policy for the tool
+(`tools/permission.rs`, `judge_an_mcp_call`): `always_allow` runs it,
+`always_ask` waits for the developer, and `auto` runs it when the server
+says `readOnlyHint: true`, or `destructiveHint: false` with `openWorldHint:
+false`, and denies it otherwise. It runs alone at the script's gate.
+The MCP Connector runs it (`ScriptPort::run_remote`) and stores its result
+with Agent Controller, and the Runtime then settles the call with no result
+of its own, so the script receives what Agent Controller holds. What a failed
+call throws (`thrown`):
+
+| The Connector's answer | Thrown |
+| --- | --- |
+| the result is too large | `ran; result could not be returned: <message>` |
+| a failure before the call was sent | `The tool call was not executed: <message>` |
+| a failure after the call was sent | `<message without its final period>: the call may have run; check effects before retrying.` |
+| the server refused the input | the Connector's message |
+| no authorization | `MCP authorization is unavailable. Reconnect the integration and try again.` |
+| the result was not stored | `The MCP tool may have completed, but its result could not be confirmed. Check the external service before retrying.` |
+| another run of the call is in flight | `The MCP tool execution is still in progress. Check the external service before retrying.` |
+| the call's claim conflicts | `The MCP tool request conflicts with an existing execution. Check the external service before retrying.` |
+| any other failure | `The MCP tool outcome could not be confirmed. Check the external service before retrying.` |
+| a refusal of the request itself | `The tool call was not executed.` |
+| no answer within the call's limit | the result Agent Controller holds, and with none `The tool did not answer: the call may have run; check effects before retrying.` |
+
+A call that got no answer is not sent again. A Connector that reports lost
+custody, or a result read that answers `stale`, ends the thread's work in
+this process; a binding token that cannot be refreshed before the call loads
+the thread again.
+
 ## Errors and retries
 
 `TurnWriteError` has the codes `unavailable`, `timeout`, `unknown`,

@@ -437,6 +437,13 @@ fn bare_namespace(namespace: &str) -> &str {
     namespace.strip_prefix("tools.").unwrap_or(namespace)
 }
 
+pub fn searched_namespace(input: &Value) -> Option<&str> {
+    input
+        .get("namespace")
+        .and_then(Value::as_str)
+        .map(bare_namespace)
+}
+
 pub fn searched(catalog: &Catalog, input: &Value, default_limit: u32) -> Result<Value, String> {
     let empty = Map::new();
     let input = input.as_object().unwrap_or(&empty);

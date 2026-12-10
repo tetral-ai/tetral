@@ -10,6 +10,7 @@ mod context_adapter;
 pub mod gateway_client;
 pub mod load_assembly;
 mod machine_tool_adapter;
+pub mod mcp_connector;
 pub mod model_adapter;
 pub mod policy_file;
 mod process_adapter;

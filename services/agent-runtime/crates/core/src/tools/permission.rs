@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use crate::ids::{ComputerId, ModelSessionId, TaskId};
 use crate::machine_table::MachineRow;
 use crate::ports::reviewer_port::{ReasonCode, Review, ReviewSubject};
+use crate::ports::script_port::Hints;
 use crate::session_config::{PermissionPolicy, SessionConfig};
 use crate::thread::snapshot::ThreadRole;
 use crate::tools::catalog::{
@@ -241,6 +242,67 @@ fn judge_a_machine_call(input: &GateInput<'_>, tool: Tool) -> Judged {
             }),
         ) => Judged {
             judgement: Judgement::Deny(Denial {
+                message: Arc::clone(message),
+            }),
+            evaluation: Some(Evaluation::AutoDeny(*reason_code)),
+        },
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpJudgement {
+    Run,
+    Ask,
+    Review,
+    Deny(Denial),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpJudged {
+    pub judgement: McpJudgement,
+    pub evaluation: Option<Evaluation>,
+}
+
+fn runs_unreviewed(hints: Hints) -> bool {
+    hints.read_only == Some(true)
+        || (hints.destructive == Some(false) && hints.open_world == Some(false))
+}
+
+pub fn judge_an_mcp_call(
+    policy: PermissionPolicy,
+    hints: Hints,
+    review: Option<&Review>,
+) -> McpJudged {
+    match (policy, review) {
+        (PermissionPolicy::AlwaysAllow, _) => McpJudged {
+            judgement: McpJudgement::Run,
+            evaluation: Some(Evaluation::AlwaysAllow),
+        },
+        (PermissionPolicy::AlwaysAsk, _) => McpJudged {
+            judgement: McpJudgement::Ask,
+            evaluation: Some(Evaluation::AlwaysAsk),
+        },
+        (PermissionPolicy::Auto, None) if runs_unreviewed(hints) => McpJudged {
+            judgement: McpJudgement::Run,
+            evaluation: Some(Evaluation::AutoAllow),
+        },
+        (PermissionPolicy::Auto, None) => McpJudged {
+            judgement: McpJudgement::Review,
+            evaluation: None,
+        },
+        (PermissionPolicy::Auto, Some(Review::Allow)) => McpJudged {
+            judgement: McpJudgement::Run,
+            evaluation: Some(Evaluation::AutoAllow),
+        },
+        (
+            PermissionPolicy::Auto,
+            Some(Review::Deny {
+                reason_code,
+                message,
+                ..
+            }),
+        ) => McpJudged {
+            judgement: McpJudgement::Deny(Denial {
                 message: Arc::clone(message),
             }),
             evaluation: Some(Evaluation::AutoDeny(*reason_code)),

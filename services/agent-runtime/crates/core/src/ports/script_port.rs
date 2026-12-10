@@ -154,6 +154,7 @@ pub enum CallRoute {
     MachineControl,
     SubAgent(crate::ports::turn_port::ChildRoute),
     Custom,
+    RemoteMcp,
     Unrouted,
 }
 
@@ -167,6 +168,7 @@ pub struct CallDeclaration {
     pub evaluation: Option<Arc<str>>,
     pub deny_message: Option<Arc<str>>,
     pub route: CallRoute,
+    pub server: Option<Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,8 +180,93 @@ pub enum CallDeclared {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnCallResult {
     OfItsDenial,
+    Stored,
     Data(Arc<str>),
     Thrown(Arc<str>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hints {
+    pub read_only: Option<bool>,
+    pub destructive: Option<bool>,
+    pub idempotent: Option<bool>,
+    pub open_world: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedTool {
+    pub name: Arc<str>,
+    pub title: Option<Arc<str>>,
+    pub description: Arc<str>,
+    pub input_schema: Arc<str>,
+    pub output_schema: Option<Arc<str>>,
+    pub hints: Hints,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerList {
+    pub title: Option<Arc<str>>,
+    pub tools: Vec<ListedTool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListFailure {
+    ServerUnavailable,
+    CredentialUnavailable,
+    TimedOut,
+    ManifestInvalid,
+    Unreadable,
+}
+
+impl ListFailure {
+    pub fn message(self) -> &'static str {
+        match self {
+            ListFailure::ServerUnavailable => "the MCP server could not be reached",
+            ListFailure::CredentialUnavailable => "MCP authorization is unavailable",
+            ListFailure::TimedOut => "timed out",
+            ListFailure::ManifestInvalid => "the MCP server returned an invalid tool list",
+            ListFailure::Unreadable => "the tool list could not be read",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListRead {
+    Cached,
+    Again,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunFailure {
+    BeforeTheCall,
+    AfterTheCall,
+    InvalidInput,
+    Authorization,
+    CommitFailed,
+    InFlight,
+    ClaimConflict,
+    ResultTooLarge,
+    Unconfirmed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteRun {
+    Completed,
+    Failed {
+        failure: RunFailure,
+        message: Arc<str>,
+    },
+    Refused,
+    CustodyLost,
+    Unanswered,
+    Unproven,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteResult {
+    Held,
+    None,
+    Stale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -311,4 +398,25 @@ pub trait ScriptPort: Clone + Send + Sync + 'static {
         execution: &ScriptExecutionId,
         cause: LossCause,
     ) -> impl Future<Output = Result<LostScript, RuntimeFailure>> + Send;
+
+    fn list_remote(
+        &self,
+        scope: &ThreadScope,
+        server: &str,
+        agent: Option<&str>,
+        read: ListRead,
+    ) -> impl Future<Output = Result<ServerList, ListFailure>> + Send;
+
+    fn run_remote(
+        &self,
+        scope: &ThreadScope,
+        call: &EventId,
+        agent: Option<&str>,
+    ) -> impl Future<Output = RemoteRun> + Send;
+
+    fn read_remote_result(
+        &self,
+        scope: &ThreadScope,
+        call: &EventId,
+    ) -> impl Future<Output = Result<RemoteResult, RuntimeFailure>> + Send;
 }

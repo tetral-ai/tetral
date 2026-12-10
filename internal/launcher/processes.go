@@ -134,6 +134,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT",
 			"TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES",
 			"TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS",
+			"TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS",
 		}, env: map[string]string{
 			"TETRAL_RUNTIME_ID":                 runtime.ID,
 			"TETRAL_RUNTIME_GRPC_ADDR":          runtime.GRPCAddress,
@@ -142,6 +143,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR": p.addr(portAgentControllerGRPC),
 			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR": p.addr(portProviderGatewayGRPC),
 			"TETRAL_RUNTIME_SCRIPT_HOST_ADDR":   p.addr(portScriptHostGRPC),
+			"TETRAL_MCP_CONNECTOR_GRPC_ADDR":    p.addr(portMCPConnectorGRPC),
 		}})
 	}
 	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", inherit: []string{"TETRAL_OPERATOR_API_KEY"}, env: map[string]string{

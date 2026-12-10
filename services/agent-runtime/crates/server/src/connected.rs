@@ -5,6 +5,7 @@ use tetral_observability::{Cause, Metrics};
 use tetral_runtime_kernel::{ProcessIdentity, run_process};
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
+use tetral_runtime_ports::mcp_connector::McpConnector;
 use tetral_runtime_ports::script_host::ScriptHost;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
@@ -66,6 +67,9 @@ fn connected_level(
     let scripts = internal_channel(&config.script_host_address)
         .map(|channel| ScriptHost::at(channel, tokens.clone(), config.script_host_heartbeat))
         .map_err(|error| dependency(Cause::of(&error)))?;
+    let connector = internal_channel(&config.mcp_connector_address)
+        .map(|channel| McpConnector::at(channel, tokens.clone(), config.mcp_call_timeout))
+        .map_err(|error| dependency(Cause::of(&error)))?;
     Ok(ServerLevel::new(
         config,
         ServerPorts {
@@ -73,6 +77,7 @@ fn connected_level(
             tokens,
             gateway,
             scripts,
+            connector,
         },
         metrics,
     ))

@@ -70,7 +70,7 @@ func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity i
 		"TETRAL_BLOB_DIRECTORY=" + filepath.Join(c.home, "objects"),
 		"TETRAL_RUNTIME_ID=" + id, "TETRAL_RUNTIME_GRPC_ADDR=" + address(grpcOffset), "TETRAL_RUNTIME_HTTP_ADDR=" + address(httpOffset),
 		"TETRAL_RUNTIME_CAPACITY=" + strconv.Itoa(capacity), "TETRAL_AGENT_CONTROLLER_GRPC_ADDR=" + address(10), "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR=" + address(12),
-		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR=" + address(15),
+		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR=" + address(15), "TETRAL_MCP_CONNECTOR_GRPC_ADDR=" + address(14),
 	}, settings...)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {

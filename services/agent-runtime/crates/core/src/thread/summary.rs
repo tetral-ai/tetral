@@ -46,6 +46,7 @@ use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::inputs::{AcceptedInput, InputContent, MessagePart};
 use crate::thread::prompt_build::{build_prompt, current_state, script_offer};
+use crate::thread::scripts;
 use crate::thread::snapshot::{
     IdleStop, OpenRequest, RequestOutcomeKind, StoredSummary, ThreadRole, ThreadSnapshot,
     ThreadStatus,
@@ -850,7 +851,8 @@ where
             };
         }
     };
-    let offer = script_offer(thread.scripts.defaults(), &config);
+    let servers = scripts::listed_sources(desk, thread, commands).await;
+    let offer = script_offer(thread.scripts.defaults(), &config, servers);
     let frozen = build_prompt(&config, &machine_table, &settings, &thread.toolbox, &offer);
     let announced = current_state(&config, &machine_table, &thread.toolbox);
     let Some(expected) = thread.stored.prompt.as_ref().map(|prompt| prompt.version) else {

@@ -91,19 +91,21 @@ secrets stay valid.
   `TETRAL_AGENT_CONTROLLER_STORE_SUMMARY_TIMEOUT_MS`,
   `TETRAL_AGENT_CONTROLLER_COMMIT_COMPACTION_TIMEOUT_MS`,
   `TETRAL_AGENT_CONTROLLER_VOID_SUMMARY_TIMEOUT_MS` and
-  `TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS`, and the six
+  `TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS`, and the seven
   settings of its scripts: `TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS`,
   `TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS`,
   `TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS`,
   `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT`,
-  `TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES` and
-  `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS`. It starts every program
+  `TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES`,
+  `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS` and
+  `TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS`. It starts every program
   detached, in its own session, with its log and PID file, and waits up to
   120 s for each readiness address (the entry: its port accepting); if one
   fails it stops the ones it started and fails. Ports are the settings' base
   plus a fixed offset per service (0 the entry, the public API; 15 and 16 the
   script host's gRPC and HTTP); a Runtime listens where its file says and
-  gets the script host's address as `TETRAL_RUNTIME_SCRIPT_HOST_ADDR`.
+  gets the script host's address as `TETRAL_RUNTIME_SCRIPT_HOST_ADDR` and
+  the MCP Connector's as `TETRAL_MCP_CONNECTOR_GRPC_ADDR`.
 - `stop` sends SIGTERM together to each process named by a PID file whose
   program name still matches, and nothing else, sends SIGKILL to each one
   still running when its own grace, written in its PID file at start, has

@@ -5,7 +5,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tetral_observability::{Cause, FieldValue, observe, write_failure};
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, Scope, Spawner, bounded_queue, now,
+    DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, Scope, Spawner, all, bounded_queue,
+    now, within,
 };
 
 use crate::context::ContextPart;
@@ -16,16 +17,19 @@ use crate::ids::{
 };
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellEnd, CellOutcome,
-    CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, HostCall, HostEvent,
-    LossCause, LostScript, OwnCallResult, Returned, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark,
-    ScriptResult, ScriptState, SessionEnded, SessionLimits, Waited,
+    CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, Hints, HostCall, HostEvent,
+    ListFailure, ListRead, LossCause, LostScript, OwnCallResult, RemoteResult, RemoteRun, Returned,
+    SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult, ScriptState, ServerList, SessionEnded,
+    SessionLimits, Waited,
 };
 use crate::ports::turn_port::{ChildRoute, Permission};
 use crate::ports::{
     ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
 };
 use crate::scope::ThreadScope;
+use crate::session_config::{McpServerKind, PermissionPolicy};
 use crate::thread::inputs::ClientAnswer;
+use crate::thread::snapshot::ThreadAgent;
 use crate::thread::task::{Resident, ThreadExit, through};
 use crate::thread::tool_calls::{
     CallEnd, Launch, NOT_EXECUTED, Work, give_result, machine_launch, record_unless_retried_out,
@@ -35,8 +39,11 @@ use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
 use crate::tools::calls::{Decision, Standing};
 use crate::tools::catalog::{GateClass, ScriptDefaults, Tool, ToolFamily};
 use crate::tools::gate::{Gate, ToolPressure};
-use crate::tools::permission::{GateInput, Judgement, judge};
-use crate::tools::script_catalog::{CUSTOM, Catalog, NOT_AVAILABLE, searched};
+use crate::tools::mcp_tools::{entries_of, listed_of, sources, space_of, thrown, unlisted};
+use crate::tools::permission::{GateInput, Judgement, McpJudgement, judge, judge_an_mcp_call};
+use crate::tools::script_catalog::{
+    CUSTOM, Catalog, Listing, NOT_AVAILABLE, SourceListing, searched, searched_namespace,
+};
 use crate::tools::script_drive_sync::merged;
 use crate::tools::script_result::{Status, failed_with, not_running, not_started, rendered};
 
@@ -52,6 +59,9 @@ const MOST_RUNNING_CALLS: usize = 64;
 const MOST_UNANSWERED_CALLS: usize = 64;
 const MOST_EARLY_CANCELS: usize = 1024;
 const CONFIRMATION_LIMIT: Duration = Duration::from_secs(10);
+const LIST_BOUND: Duration = Duration::from_millis(3_000);
+const DID_NOT_ANSWER: &str =
+    "The tool did not answer: the call may have run; check effects before retrying.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeMode {
@@ -86,6 +96,7 @@ pub(super) enum News {
     Host { epoch: u64, event: HostEvent },
     Outcome(Reported),
     CallEnded { call: EventId, end: CallEnd },
+    RemoteEnded { call: EventId, run: RemoteRun },
 }
 
 pub(super) struct Reported {
@@ -119,7 +130,11 @@ struct Script {
 enum Callee {
     BuiltIn(Tool),
     Custom,
-    Missing,
+    Remote {
+        policy: PermissionPolicy,
+        hints: Hints,
+    },
+    Refused(Arc<str>),
 }
 
 struct ScriptCall {
@@ -698,6 +713,9 @@ where
             outcome(desk, thread, commands, work, reported).await?;
         }
         News::CallEnded { call, end } => ended(desk, thread, commands, call, end).await?,
+        News::RemoteEnded { call, run } => {
+            remote_ended(desk, thread, commands, call, run).await?;
+        }
     }
     advance_calls(desk, thread, commands).await
 }
@@ -906,25 +924,192 @@ pub(super) async fn interrupted<B, M, R>(
 struct Named {
     callee: Callee,
     name: Arc<str>,
+    server: Option<Arc<str>>,
 }
 
-fn named(thread: &Resident, call: &HostCall) -> Named {
-    match call.namespace.as_deref() {
-        None => Named {
+fn agent_of(thread: &Resident) -> Option<Arc<str>> {
+    match &thread.stored.facts.agent {
+        ThreadAgent::Predefined { name } => Some(name.as_str().into()),
+        ThreadAgent::Main | ThreadAgent::SelfCopy | ThreadAgent::Inline { .. } => None,
+    }
+}
+
+async fn listed<B: ScriptPort>(
+    calls: B,
+    scope: ThreadScope,
+    server: Arc<str>,
+    agent: Option<Arc<str>>,
+    read: ListRead,
+) -> Result<ServerList, ListFailure> {
+    let reading = calls.list_remote(&scope, &server, agent.as_deref(), read);
+    within(now() + LIST_BOUND, reading)
+        .await
+        .unwrap_or(Err(ListFailure::TimedOut))
+}
+
+pub(super) async fn listed_sources<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+) -> Vec<SourceListing>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let config = Arc::clone(&thread.config);
+    let sources = sources(&config.tool_policy);
+    let agent = agent_of(thread);
+    let reads = sources
+        .iter()
+        .filter(|source| source.toolset.kind == McpServerKind::Remote)
+        .map(|source| {
+            listed(
+                desk.calls.clone(),
+                desk.scope.clone(),
+                Arc::clone(&source.toolset.server),
+                agent.clone(),
+                ListRead::Cached,
+            )
+        })
+        .collect();
+    let mut lists = through(thread, commands, &desk.signal, all(reads))
+        .await
+        .into_iter();
+    sources
+        .iter()
+        .map(|source| {
+            let list = match source.toolset.kind {
+                McpServerKind::Remote => lists.next().and_then(Result::ok),
+                McpServerKind::Local => None,
+            };
+            SourceListing {
+                source: Arc::clone(&source.toolset.server),
+                listing: match list {
+                    Some(list) => Listing::Tools(listed_of(source, &list)),
+                    None => Listing::Unlisted,
+                },
+            }
+        })
+        .collect()
+}
+
+async fn catalog_for<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    asked: &Value,
+) -> Result<Catalog, String>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let config = Arc::clone(&thread.config);
+    let mut catalog = Catalog::of(&thread.toolbox, &config);
+    let scope = searched_namespace(asked);
+    let sources = sources(&config.tool_policy);
+    let read: Vec<_> = sources
+        .iter()
+        .filter(|source| {
+            source.toolset.kind == McpServerKind::Remote
+                && scope.is_none_or(|namespace| namespace == &*source.namespace)
+        })
+        .collect();
+    let agent = agent_of(thread);
+    let reads = read
+        .iter()
+        .map(|source| {
+            listed(
+                desk.calls.clone(),
+                desk.scope.clone(),
+                Arc::clone(&source.toolset.server),
+                agent.clone(),
+                ListRead::Cached,
+            )
+        })
+        .collect();
+    let lists = through(thread, commands, &desk.signal, all(reads)).await;
+    for (source, list) in read.into_iter().zip(lists) {
+        match list {
+            Ok(list) => catalog.add_space(space_of(source, &list), entries_of(source, &list)),
+            Err(failure) => return Err(unlisted(&source.namespace, failure)),
+        }
+    }
+    Ok(catalog)
+}
+
+async fn named<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    call: &HostCall,
+) -> Named
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let Some(namespace) = call.namespace.as_deref() else {
+        return Named {
             callee: Tool::named(&call.name)
                 .filter(|tool| tool.family() != ToolFamily::Script)
-                .map_or(Callee::Missing, Callee::BuiltIn),
+                .map_or(Callee::Refused(NOT_AVAILABLE.into()), Callee::BuiltIn),
             name: Arc::clone(&call.name),
-        },
-        Some(CUSTOM) if thread.config.tool_policy.custom_tool(&call.name).is_some() => Named {
+            server: None,
+        };
+    };
+    if namespace == CUSTOM && thread.config.tool_policy.custom_tool(&call.name).is_some() {
+        return Named {
             callee: Callee::Custom,
             name: Arc::clone(&call.name),
-        },
-        Some(namespace) => Named {
-            callee: Callee::Missing,
-            name: format!("{namespace}.{}", call.name).into(),
-        },
+            server: None,
+        };
     }
+    let config = Arc::clone(&thread.config);
+    let sources = sources(&config.tool_policy);
+    let Some(source) = sources
+        .iter()
+        .find(|source| &*source.namespace == namespace)
+    else {
+        return Named {
+            callee: Callee::Refused(NOT_AVAILABLE.into()),
+            name: format!("{namespace}.{}", call.name).into(),
+            server: None,
+        };
+    };
+    let of_the_server = |callee| Named {
+        callee,
+        name: Arc::clone(&call.name),
+        server: Some(Arc::clone(&source.toolset.server)),
+    };
+    if !source.toolset.policy.enables(&call.name) || source.toolset.kind == McpServerKind::Local {
+        return of_the_server(Callee::Refused(NOT_AVAILABLE.into()));
+    }
+    let agent = agent_of(thread);
+    for read in [ListRead::Cached, ListRead::Again] {
+        let reading = listed(
+            desk.calls.clone(),
+            desk.scope.clone(),
+            Arc::clone(&source.toolset.server),
+            agent.clone(),
+            read,
+        );
+        match through(thread, commands, &desk.signal, reading).await {
+            Err(failure) => {
+                return of_the_server(Callee::Refused(unlisted(&source.namespace, failure).into()));
+            }
+            Ok(list) => {
+                if let Some(tool) = list.tools.iter().find(|tool| tool.name == call.name) {
+                    return of_the_server(Callee::Remote {
+                        policy: source.toolset.policy.permission(&call.name),
+                        hints: tool.hints,
+                    });
+                }
+            }
+        }
+    }
+    of_the_server(Callee::Refused(NOT_AVAILABLE.into()))
 }
 
 fn route_of(tool: Tool) -> CallRoute {
@@ -951,15 +1136,35 @@ struct Stand {
 }
 
 fn stand_of(thread: &Resident, callee: &Callee, input: &Value) -> Stand {
-    let refused = |route| Stand {
+    let refused_with = |text: &Arc<str>, route| Stand {
         permission: Permission::Deny,
         standing: Standing::Denied,
         evaluation: None,
-        deny_message: Some(Arc::from(NOT_AVAILABLE)),
+        deny_message: Some(Arc::clone(text)),
         route,
     };
+    let refused = |route| refused_with(&Arc::from(NOT_AVAILABLE), route);
     match callee {
-        Callee::Missing => refused(CallRoute::Unrouted),
+        Callee::Refused(text) => refused_with(text, CallRoute::Unrouted),
+        Callee::Remote { policy, hints } => {
+            let judged = judge_an_mcp_call(*policy, *hints, None);
+            let evaluation = judged.evaluation.map(|evaluation| evaluation.json().into());
+            let (permission, standing, deny_message) = match judged.judgement {
+                McpJudgement::Run => (Permission::Allow, Standing::Runnable, None),
+                McpJudgement::Ask => (Permission::Ask, Standing::AwaitsAnswer, None),
+                McpJudgement::Deny(denial) => {
+                    (Permission::Deny, Standing::Denied, Some(denial.message))
+                }
+                McpJudgement::Review => return refused(CallRoute::RemoteMcp),
+            };
+            Stand {
+                permission,
+                standing,
+                evaluation,
+                deny_message,
+                route: CallRoute::RemoteMcp,
+            }
+        }
         Callee::Custom => Stand {
             permission: Permission::Ask,
             standing: Standing::AwaitsAnswer,
@@ -1029,9 +1234,12 @@ where
         .map_or(Ok(Value::Null), serde_json::from_str::<Value>)
         .unwrap_or(Value::Null);
     if call.namespace.as_deref() == Some(SEARCH_NAMESPACE) && &*call.name == SEARCH_NAME {
-        let catalog = Catalog::of(&thread.toolbox, &thread.config);
         let limit = thread.scripts.settings.defaults.search_limit;
-        let completion = match searched(&catalog, &parsed, limit) {
+        let found = match catalog_for(desk, thread, commands, &parsed).await {
+            Ok(catalog) => searched(&catalog, &parsed, limit),
+            Err(thrown) => Err(thrown),
+        };
+        let completion = match found {
             Ok(found) => Completion::Succeeded(found.to_string().into()),
             Err(thrown) => Completion::Failed(thrown.into()),
         };
@@ -1048,7 +1256,11 @@ where
         let refusal = Completion::Failed(TOO_MANY_CALLS.into());
         return complete(desk, thread, commands, about, refusal).await;
     }
-    let named = named(thread, &call);
+    let named = named(desk, thread, commands, &call).await;
+    if thread.scripts.script(&call.execution).is_none() {
+        let refusal = Completion::Failed(CELL_IS_CLOSED.into());
+        return complete(desk, thread, commands, about, refusal).await;
+    }
     let input = match &parsed {
         Value::Object(input) => input.clone(),
         _ => Map::new(),
@@ -1063,6 +1275,7 @@ where
         evaluation: stand.evaluation,
         deny_message: stand.deny_message,
         route: stand.route,
+        server: named.server,
     };
     let declared = through(
         thread,
@@ -1276,6 +1489,47 @@ where
     }
 }
 
+async fn remote_ended<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    call: EventId,
+    run: RemoteRun,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    if !thread.scripts.calls.iter().any(|held| held.event == call) {
+        return Ok(());
+    }
+    let result = match run {
+        RemoteRun::Completed => OwnCallResult::Stored,
+        RemoteRun::Failed { failure, message } => {
+            OwnCallResult::Thrown(thrown(failure, &message).into())
+        }
+        RemoteRun::Refused => OwnCallResult::Thrown(NOT_EXECUTED.into()),
+        RemoteRun::CustodyLost => return Err(Halt::Leaves(ThreadExit::CustodyLost)),
+        RemoteRun::Unproven => return Err(Halt::Leaves(ThreadExit::Reload)),
+        RemoteRun::Unanswered => {
+            let reading = desk.calls.read_remote_result(&desk.scope, &call);
+            match through(thread, commands, &desk.signal, reading).await {
+                Ok(RemoteResult::Held) => OwnCallResult::Stored,
+                Ok(RemoteResult::None) => OwnCallResult::Thrown(DID_NOT_ANSWER.into()),
+                Ok(RemoteResult::Stale) | Err(RuntimeFailure::CustodyLost) => {
+                    return Err(Halt::Leaves(ThreadExit::CustodyLost));
+                }
+                Err(failure) => {
+                    record_unless_retried_out(&desk.scope, &failure);
+                    return Err(Halt::Leaves(ThreadExit::Reload));
+                }
+            }
+        }
+    };
+    own(desk, thread, commands, &call, result).await
+}
+
 pub(super) async fn advance_calls<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
@@ -1305,7 +1559,8 @@ where
         {
             let class = match &call.callee {
                 Callee::BuiltIn(tool) => tool.class(),
-                Callee::Custom | Callee::Missing => GateClass::Shared,
+                Callee::Remote { .. } => GateClass::Exclusive,
+                Callee::Custom | Callee::Refused(_) => GateClass::Shared,
             };
             let wait = observe(GATE_WAIT, &fields(&desk.scope));
             scripts.gate.join(call.event.clone(), class, wait);
@@ -1321,8 +1576,15 @@ where
             panic!("a call that the script gate starts is one of the thread's script calls");
         };
         call.standing = Standing::Admitted;
-        let Callee::BuiltIn(tool) = call.callee.clone() else {
-            panic!("only a call of a built-in tool passes the script gate");
+        let tool = match call.callee.clone() {
+            Callee::BuiltIn(tool) => tool,
+            Callee::Remote { .. } => {
+                start_remote(desk, thread, started);
+                continue;
+            }
+            Callee::Custom | Callee::Refused(_) => {
+                panic!("only a call that Engine runs passes the script gate")
+            }
         };
         let input = call.input.clone();
         match machine_launch(thread, &started, tool, &input) {
@@ -1354,5 +1616,20 @@ where
     thread.scripts.spawn(async move {
         let end = run_call(&calls, &owner, &scope, &call, launch).await;
         News::CallEnded { call, end }
+    });
+}
+
+fn start_remote<B, M, R>(desk: &Desk<B, M, R>, thread: &Resident, call: EventId)
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let calls = desk.calls.clone();
+    let scope = desk.scope.clone();
+    let agent = agent_of(thread);
+    thread.scripts.spawn(async move {
+        let run = calls.run_remote(&scope, &call, agent.as_deref()).await;
+        News::RemoteEnded { call, run }
     });
 }

@@ -25,6 +25,7 @@ fn environment(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
         ("TETRAL_AGENT_CONTROLLER_GRPC_ADDR", "127.0.0.1:9090"),
         ("TETRAL_PROVIDER_GATEWAY_GRPC_ADDR", "127.0.0.1:9091"),
         ("TETRAL_RUNTIME_SCRIPT_HOST_ADDR", "127.0.0.1:9092"),
+        ("TETRAL_MCP_CONNECTOR_GRPC_ADDR", "127.0.0.1:9093"),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value.to_owned()))

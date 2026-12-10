@@ -19,6 +19,7 @@ use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
 use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
 use tetral_runtime_ports::gateway_client::ProviderStreams;
+use tetral_runtime_ports::mcp_connector::McpConnector;
 use tetral_runtime_ports::model_adapter::GatewayModel;
 use tetral_runtime_ports::policy_file::PolicyFile;
 use tetral_runtime_ports::script_host::ScriptHost;
@@ -42,6 +43,7 @@ pub struct ServerPorts<B, T, G> {
     pub tokens: T,
     pub gateway: G,
     pub scripts: ScriptHost,
+    pub connector: McpConnector,
 }
 
 pub struct ServerLevel<B, T, G> {
@@ -184,7 +186,8 @@ where
         EncodedBytes(runtime_command_message_bytes() as u64),
         config.approval_review.developer_message_budget(),
     )
-    .with_script_host(ports.scripts);
+    .with_script_host(ports.scripts)
+    .with_mcp_connector(ports.connector);
     let reviewer = ApprovalReviewer::new(
         agent_controller.clone(),
         model.clone(),

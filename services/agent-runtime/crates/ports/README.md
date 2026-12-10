@@ -117,6 +117,33 @@ the call and its tool, then the decision's four fields or the failure's kind
 and message. `FAILED_PRECONDITION` of `CloseApprovalReviewer` reads as
 refused; every other failure is the call's.
 
+## Scripts
+
+`AgentControllerAdapter` implements `ScriptPort` (`script_adapter.rs`) over
+three seams: the script host (`script_host.rs`) for a script's session, its
+cells and the answers to its calls; Agent Controller for the rows and events
+of a script and of its calls; and the MCP Connector (`mcp_connector.rs`) for
+the tools of a remote MCP server.
+
+| Operation | Method | Answer |
+| --- | --- | --- |
+| `declare_call` | `WriteEvent` of `agent.tool_use`, `agent.custom_tool_use` or, when the call names a server, `agent.mcp_tool_use` with `mcp_server_name`; the route of a remote MCP call is `mcp_execute` | the write's result with the event |
+| `write_call_result` | `SettleToolResult`; a denial and a result that Agent Controller holds are sent with no output, a thrown text as an error output | the write's result with the call's outcome |
+| `list_remote` | the Connector's `ListMcpTools` with the server, the thread's agent when it is a listed agent, and `refresh` for a list read again | the server's title and tools, or the kind of the failure |
+| `run_remote` | `RefreshRuntimeBindingToken`, then the Connector's `RunMcpTool` with that token, bounded by `TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS` | completed, the failure with its message, refused, custody lost, unanswered, or unproven when the token was not refreshed |
+| `read_remote_result` | `ReadMcpToolResult` | the result held, none, or stale |
+
+A request to the Connector carries the Runtime's bearer token,
+`tetral-runtime-id`, `x-tetral-session-id` and `traceparent`. A failed list
+is read by its trailing metadata `tetral-mcp-failure-kind`:
+`server_unavailable`, `credential_unavailable`, `discovery_timeout` or
+`manifest_invalid`; any other failure is unreadable and writes one
+`tool.mcp_fault`. Of a run, `INVALID_ARGUMENT`, `PERMISSION_DENIED`,
+`UNAUTHENTICATED` and `FAILED_PRECONDITION` are a refusal, which writes
+`tool.mcp_fault`; every other status and a passed limit are no answer. A
+failure the Connector reports in its answer is read by its `error_kind` and,
+for a connection failure or a timeout, by `call_sent`.
+
 ## Gateway
 
 `ProviderStreams` is the one seam to `ProviderGatewayService`:

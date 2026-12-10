@@ -56,6 +56,8 @@ const REVIEW_SCRIPT_RESULT_TOKENS: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_SCRIPT
 const REVIEW_LIST_MAX_BYTES: &str = "TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES";
 const SCRIPT_HOST_ADDR: &str = "TETRAL_RUNTIME_SCRIPT_HOST_ADDR";
 const SCRIPT_HOST_HEARTBEAT: &str = "TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS";
+const MCP_CONNECTOR_ADDR: &str = "TETRAL_MCP_CONNECTOR_GRPC_ADDR";
+const MCP_CALL_TIMEOUT: &str = "TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS";
 const CODE_MODE_YIELD_TIME: &str = "TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS";
 const CODE_MODE_MAX_OUTPUT_TOKENS: &str = "TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS";
 const CODE_MODE_SEARCH_LIMIT: &str = "TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT";
@@ -94,6 +96,8 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (REVIEW_LIST_MAX_BYTES, Some("8000000")),
     (SCRIPT_HOST_ADDR, None),
     (SCRIPT_HOST_HEARTBEAT, Some("30000")),
+    (MCP_CONNECTOR_ADDR, None),
+    (MCP_CALL_TIMEOUT, Some("190000")),
     (CODE_MODE_YIELD_TIME, Some("10000")),
     (CODE_MODE_MAX_OUTPUT_TOKENS, Some("10000")),
     (CODE_MODE_SEARCH_LIMIT, Some("8")),
@@ -143,6 +147,8 @@ pub struct RuntimeConfig {
     pub background_summaries: BackgroundSummaries,
     pub script_host_address: String,
     pub script_host_heartbeat: Duration,
+    pub mcp_connector_address: String,
+    pub mcp_call_timeout: Duration,
     pub code_mode: CodeMode,
     pub drain_timeout: Duration,
     pub approval_review: ReviewSettings,
@@ -443,6 +449,8 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
     let drain_timeout = Duration::from_millis(environment.positive(DRAIN_TIMEOUT)?);
     let script_host_address = environment.address(SCRIPT_HOST_ADDR)?;
     let script_host_heartbeat = Duration::from_millis(environment.positive(SCRIPT_HOST_HEARTBEAT)?);
+    let mcp_connector_address = environment.address(MCP_CONNECTOR_ADDR)?;
+    let mcp_call_timeout = Duration::from_millis(environment.positive(MCP_CALL_TIMEOUT)?);
     let longest_yield = Milliseconds(environment.positive(CODE_MODE_MAX_YIELD_TIME)?);
     let yield_time = Milliseconds(environment.positive(CODE_MODE_YIELD_TIME)?);
     if yield_time > longest_yield {
@@ -504,6 +512,8 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         background_summaries,
         script_host_address,
         script_host_heartbeat,
+        mcp_connector_address,
+        mcp_call_timeout,
         code_mode,
         drain_timeout,
         approval_review,

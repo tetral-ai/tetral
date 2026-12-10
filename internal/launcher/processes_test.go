@@ -41,6 +41,7 @@ var codeModeSettings = map[string]string{
 	"TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT":      "24",
 	"TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES":    "268435425",
 	"TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS": "300026",
+	"TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS":         "190027",
 }
 
 func settingsOfARuntime() map[string]string {
@@ -72,8 +73,8 @@ func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewOfTheContextCompacti
 	if len(compactionSettings) != 5 {
 		t.Fatalf("the test holds %d settings of the context compaction; want five", len(compactionSettings))
 	}
-	if len(codeModeSettings) != 6 {
-		t.Fatalf("the test holds %d settings of the scripts; want six", len(codeModeSettings))
+	if len(codeModeSettings) != 7 {
+		t.Fatalf("the test holds %d settings of the scripts; want seven", len(codeModeSettings))
 	}
 	settings := settingsOfARuntime()
 	seen := map[string]bool{}

@@ -1277,6 +1277,29 @@
       "level": "ERROR",
       "log_type": "app"
     },
+    "tool.mcp_fault": {
+      "audience": "operators",
+      "errors": {
+        "mcp_fault": {
+          "class": "mcp_connector",
+          "message_safe": "the MCP connector refused a request of the Runtime",
+          "cause": true
+        }
+      },
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "message": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    },
     "workload.started": {
       "audience": "operators",
       "fields": {
