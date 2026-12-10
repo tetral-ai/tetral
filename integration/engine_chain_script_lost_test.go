@@ -75,9 +75,10 @@ func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheM
 				v.provider.expect(providerExpectation{ID: "after", Contains: "no longer running", Answer: textReply("Lost then.")})
 				c.sendMessage(v.key, session, "start it")
 				laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
-				c.eventually("the wait for the script is declared", 30*time.Second, func() (bool, string) {
+				c.eventually("the wait for the script is declared and the request of its reply has ended", 30*time.Second, func() (bool, string) {
 					lines := transcript(c.sessionEvents(v.key, session))
-					return slices.Contains(lines, "agent.tool_use wait allow"), fmt.Sprintf("%q", lines)
+					waits := slices.Index(lines, "agent.tool_use wait allow")
+					return waits >= 0 && slices.Contains(lines[waits:], "span.model_request_end is_error=false"), fmt.Sprintf("%q", lines)
 				})
 				gone := "Script error:\nNo script with cell ID 1 is running."
 				events = slices.Concat(opening, []string{
@@ -159,13 +160,14 @@ func TestARuntimeLostWhileAChildWaitsForItsScriptTellsTheChildsModelOnceAndTheMa
 	c.sendMessage(v.key, session, "split the work")
 	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
 	worker := ""
-	c.eventually("the child's wait for its script is declared", 30*time.Second, func() (bool, string) {
+	c.eventually("the child's wait for its script is declared and the request of its reply has ended", 30*time.Second, func() (bool, string) {
 		if worker == "" {
 			worker = c.childrenByName(v.key, session, "worker")["worker"]
 			return false, "the child is not listed"
 		}
 		lines := transcript(c.threadEvents(v.key, session, worker))
-		return slices.Contains(lines, "agent.tool_use wait allow"), fmt.Sprintf("%q", lines)
+		waits := slices.Index(lines, "agent.tool_use wait allow")
+		return waits >= 0 && slices.Contains(lines[waits:], "span.model_request_end is_error=false"), fmt.Sprintf("%q", lines)
 	})
 	v.killRuntime()
 	v.startRuntime()
