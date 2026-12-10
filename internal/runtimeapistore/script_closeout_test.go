@@ -467,6 +467,41 @@ func TestAScriptLostWhileItsFirstPartRunsWhileAWaitIsOpenOrAfterItYieldedEndsIts
 	}
 }
 
+func TestAScriptLostUnderACellIDAnEarlierScriptOfItsThreadHadIsGivenItsOwnResultsAndNoneOfTheEarlierScriptsWaits(t *testing.T) {
+	t.Parallel()
+	s := closingScriptOf(newEngineBench(t), "lost_cell_again")
+	s.yields()
+	earlier := s.waits(2)
+	if answered, err := s.settlesLost(s.caller); err != nil || answered.GetSettled() == nil {
+		t.Fatalf("the settlement of the first lost script answered %v, %v", answered, err)
+	}
+	s.execution = "exec_again_" + s.thread
+	again := declared{Model: "toolu_execute_again", Tool: runtimecontrol.ToolExecute, Input: `{"code":"await tools.cua.click({})"}`, Permission: "allow", Route: runtimecontrol.RouteScript}
+	s.openRequest()
+	write := again.message(s.request)
+	write.ToolDeclaration.ScriptExecutionId = &s.execution
+	write.Scope = s.scope
+	s.reportsItsProcess()
+	written, err := s.store.WriteEvent(s.caller, write)
+	if err != nil || written.GetCommitted() == nil {
+		t.Fatalf("the declaration of the second script: %v, %v", written, err)
+	}
+	s.execute = written.GetCommitted().GetEventId()
+	s.endRequest("tool_calls")
+	s.yields()
+	answered, err := s.settlesLost(s.caller)
+	if err != nil || answered.GetSettled() == nil {
+		t.Fatalf("the settlement of the second lost script answered %v, %v", answered, err)
+	}
+	var got []string
+	for _, result := range answered.GetSettled().GetResults() {
+		got = append(got, result.GetToolUseEventId())
+	}
+	if want := []string{s.execute}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the second script under cell 1 was given the results of %q, with the first script's waits %q settled; want %q", got, earlier, want)
+	}
+}
+
 func TestTheCallListOfAScriptNamesItsLatestFortyCallsInOrderAndCutsALongInputOrResultAtItsBound(t *testing.T) {
 	t.Parallel()
 	s := closingScriptOf(newEngineBench(t), "call_list")

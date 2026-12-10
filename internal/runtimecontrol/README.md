@@ -662,7 +662,9 @@ run took it. A mailbox row that a run took is left to that run.
   time since its declaration and `Script error:\nNo script with cell ID <n> is
   running.`, and the notice is stored:
   `Script with cell ID <n> is no longer running.\n<stop text>`, followed by
-  `\n<list>` when the script made calls.
+  `\n<list>` when the script made calls. A cell ID returns in a thread once
+  its host session was lost, so the waits of a script are those of its cell
+  declared after its own `execute` (`scriptWaitCallsTx`).
 
 | Cause | Stop text |
 | --- | --- |

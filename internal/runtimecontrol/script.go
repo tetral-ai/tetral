@@ -257,7 +257,7 @@ func ScriptOwnResultsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	}
 	owned := []string{script.ExecuteToolUseEventID}
 	if script.CellID != "" {
-		waits, err := scriptWaitCallsTx(ctx, tx, scope, script.CellID, true)
+		waits, err := scriptWaitCallsTx(ctx, tx, scope, script, true)
 		if err != nil {
 			return nil, "", false, err
 		}
@@ -287,7 +287,7 @@ func ScriptOwnsResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	if script.CellID == "" {
 		return false, nil
 	}
-	waits, err := scriptWaitCallsTx(ctx, tx, scope, script.CellID, false)
+	waits, err := scriptWaitCallsTx(ctx, tx, scope, script, false)
 	return slices.Contains(waits, toolUseEventID), err
 }
 
@@ -299,19 +299,22 @@ func ScriptCallListOfTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	return ScriptCallListTx(ctx, tx, scope, script.CallEventIDs)
 }
 
-func scriptWaitCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, cellID string, settled bool) ([]string, error) {
+func scriptWaitCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, script Script, settled bool) ([]string, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT call.tool_use_event_id
 		   FROM session_tool_calls call
 		   JOIN session_events declared
 		     ON declared.workspace_id = call.workspace_id AND declared.session_id = call.session_id AND declared.event_id = call.tool_use_event_id
+		   JOIN session_events executed
+		     ON executed.workspace_id = call.workspace_id AND executed.session_id = call.session_id AND executed.event_id = $8
 		  WHERE call.workspace_id = $1 AND call.session_id = $2 AND call.session_thread_id = $3
 		    AND call.tool_name = $4 AND call.route_capability = $5 AND call.model_request_id IS NOT NULL
 		    AND (call.result_event_id IS NOT NULL) = $7
 		    AND call.canonical_execution_input::jsonb ->> 'cell_id' = $6
+		    AND declared.sequence > executed.sequence
 		  ORDER BY declared.sequence
 		  FOR UPDATE OF call`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), ToolWait, RouteScript, cellID, settled,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), ToolWait, RouteScript, script.CellID, settled, script.ExecuteToolUseEventID,
 	)
 	if err != nil {
 		return nil, err
@@ -419,7 +422,7 @@ func tellScriptStopTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrol
 	if script.CellID == "" {
 		return "", nil
 	}
-	waits, err := scriptWaitCallsTx(ctx, tx, scope, script.CellID, false)
+	waits, err := scriptWaitCallsTx(ctx, tx, scope, script, false)
 	if err != nil {
 		return "", err
 	}
