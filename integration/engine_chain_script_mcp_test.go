@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -531,5 +532,203 @@ text(said.join("\n"));`
 	}
 	if want := []string{"get_issue map[number:7]", "close_issue map[number:7]"}; !reflect.DeepEqual(sent, want) {
 		t.Fatalf("the server was called with %q; want %q, the denied call never sent", sent, want)
+	}
+}
+
+func TestARemoteMCPServerIsReachedOverOneConnectionAndItsToolsAreListedAgainWhenItSaysTheyChangedOrACallNamesOneTheListLacks(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	mcp, session := v.remoteMcpSession("with a server that changes", []any{mcpToolset(remoteMcpGitHub, "always_allow")}, remoteMcpGitHub)
+	tool := func(name string) mcpTool {
+		return mcpTool{Name: name, Description: "The tool " + name + ".", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}}
+	}
+	mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first")})
+	for _, result := range []mcpResult{{ID: "once", Tool: "first"}, {ID: "twice", Tool: "first"}, {ID: "second", Tool: "second"}, {ID: "third", Tool: "third"}} {
+		result.Answer = mcpTextResult("by " + result.ID)
+		mcp.script(remoteMcpGitHub, result)
+	}
+	listed := `text(JSON.stringify((await search({namespace: "tools.github"})).items.map((item) => item.path)));
+`
+	turns := []struct{ message, code, read string }{
+		{"turn one", scriptAttempts + listed + `await attempt("once", () => tools.github.first({}));
+await attempt("twice", () => tools.github.first({}));
+text(said.join("\n"));`, "twice returned"},
+		{"turn two", scriptAttempts + listed + `await attempt("second", () => tools.github.second({}));
+text(said.join("\n"));`, "second returned"},
+		{"turn three", scriptAttempts + listed + `await attempt("third", () => tools.github.third({}));
+await attempt("nowhere", () => tools.github.nowhere({}));
+` + listed + `text(said.join("\n"));`, "nowhere threw"},
+	}
+	for at, turn := range turns {
+		v.provider.expect(providerExpectation{ID: turn.message, Contains: turn.message, Answer: calls(scriptOf(turn.code))})
+		v.provider.expect(providerExpectation{ID: turn.message + " read", Contains: turn.read, Answer: textReply("Read.")})
+		switch at {
+		case 1:
+			if open := mcp.awaitStreams(remoteMcpGitHub, 1, 10*time.Second); open != 1 {
+				t.Fatalf("the Engine holds %d notification streams of the server; want one", open)
+			}
+			mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first"), tool("second")})
+			if told := mcp.listChanged(remoteMcpGitHub); told != 1 {
+				t.Fatalf("the server told %d streams that its tools changed; want one", told)
+			}
+			c.eventually("the Engine lists the tools of the server that said they changed", 10*time.Second, func() (bool, string) {
+				lists := 0
+				for _, made := range mcp.record(remoteMcpGitHub) {
+					if made.Method == "tools/list" {
+						lists++
+					}
+				}
+				return lists == 2, fmt.Sprintf("it listed them %d times", lists)
+			})
+		case 2:
+			mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first"), tool("second"), tool("third")})
+		}
+		c.sendMessage(v.key, session, turn.message)
+		c.awaitIdle(v.key, session, at+1)
+	}
+
+	var shown []string
+	for _, line := range withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session)))) {
+		if strings.HasPrefix(line, "agent.mcp_tool_") || strings.HasPrefix(line, "agent.tool_result") {
+			shown = append(shown, line)
+		}
+	}
+	heading := "agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|"
+	returned := func(name string) string {
+		return name + ` returned {"content":[{"text":"by ` + name + `","type":"text"}]}`
+	}
+	if want := []string{
+		"agent.mcp_tool_use github.first allow", "agent.mcp_tool_result ok by once", "agent.mcp_tool_use github.first allow", "agent.mcp_tool_result ok by twice",
+		heading + `["tools.github.first"]|` + returned("once") + "\n" + returned("twice"),
+		"agent.mcp_tool_use github.second allow", "agent.mcp_tool_result ok by second",
+		heading + `["tools.github.first","tools.github.second"]|` + returned("second"),
+		"agent.mcp_tool_use github.third allow", "agent.mcp_tool_result ok by third", "agent.mcp_tool_use github.nowhere deny", "agent.mcp_tool_result error tool not available",
+		heading + `["tools.github.first","tools.github.second"]|["tools.github.first","tools.github.second","tools.github.third"]|` + returned("third") + "\nnowhere threw tool not available",
+	}; !reflect.DeepEqual(shown, want) {
+		t.Fatalf("the three scripts called and read\n%s\nwant\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
+	}
+	var received []string
+	for _, made := range mcp.record(remoteMcpGitHub) {
+		line := made.HTTPMethod + " " + made.Method
+		if made.Method == "tools/call" {
+			line += fmt.Sprintf(" %v", made.Params["name"])
+		}
+		received = append(received, strings.TrimSpace(line)+" in "+made.Session)
+	}
+	want := []string{
+		"POST initialize", "POST notifications/initialized", "GET", "POST tools/list", "POST tools/call first", "POST tools/call first",
+		"POST tools/list", "POST tools/call second",
+		"POST tools/list", "POST tools/call third", "POST tools/list",
+	}
+	for at := range want {
+		want[at] += " in github-session-1"
+	}
+	if !reflect.DeepEqual(received, want) {
+		t.Fatalf("the server received\n%s\nwant, all in the one session it gave\n%s", strings.Join(received, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+var shownPicture = regexp.MustCompile(`image image/png sha256:[0-9a-f]{64}`)
+
+func TestAScriptReadsTheStoredPicturesOfARemoteMCPResultAndATextForEachPartThatIsNotStoredAndAResultOverItsMediaBoundThrows(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	mcp, session := v.remoteMcpSession("with a server of pictures", []any{mcpToolset(remoteMcpGitHub, "always_allow")}, remoteMcpGitHub)
+	mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{
+		{Name: "draw", Description: "Draws.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+		{Name: "tree", Description: "Walks a tree.", InputSchema: mcpCyclicSchema()},
+	})
+	mcp.script(remoteMcpGitHub, mcpResult{ID: "kinds", Tool: "draw", Answer: mcpContentResult(false,
+		mcpText("drawn"),
+		mcpGeneratedPNG(20, 20, 0),
+		mcpGeneratedPNG(30, 30, 0),
+		mcpGeneratedPNGBlob("file:///a.png", 40, 40),
+		mcpGeneratedBinary("audio", "audio/wav", 64, "RIFF"),
+		mcpGeneratedBlob("file:///a.pdf", "application/pdf", 128, "%PDF-1.4"),
+		mcpGeneratedBinary("image", "image/svg+xml", 50, "<svg"),
+		mcpGeneratedBinary("image", "image/png", 64, "JFIF"),
+	)})
+	mcp.script(remoteMcpGitHub, mcpResult{ID: "wide", Tool: "draw", Answer: mcpContentResult(false, mcpGeneratedPNG(9000, 100, 0), mcpGeneratedPNG(5600, 5600, 0))})
+	mcp.script(remoteMcpGitHub, mcpResult{ID: "heavy", Tool: "draw", Answer: mcpContentResult(false, mcpGeneratedBinary("audio", "audio/wav", 10485761, "RIFF"))})
+	mcp.script(remoteMcpGitHub, mcpResult{ID: "full", Tool: "draw", Answer: mcpContentResult(false, mcpGeneratedBinary("audio", "audio/wav", 10485760, "RIFF"))})
+
+	code := scriptAttempts + `text(JSON.stringify((await search({query: "tools.github.tree"})).items.map((item) => item.signature)));
+let kinds;
+await attempt("kinds", async () => { kinds = await tools.github.draw({}); return kinds; });
+await attempt("wide", () => tools.github.draw({}));
+await attempt("heavy", () => tools.github.draw({}));
+await attempt("full", () => tools.github.draw({}));
+text(said.join("\n"));
+image(kinds.content[1]);
+image(kinds.content[2]);
+image({type: "image", attachment_ref: kinds.content[3].resource.attachment_ref});`
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "draw them", Answer: calls(scriptOf(code))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "kinds returned", Answer: textReply("Seen.")})
+	c.sendMessage(v.key, session, "draw them")
+
+	heading := "Script completed\nWall time N seconds\nOutput:\n"
+	tree := `["tools.github.tree(input: { root?: { child?: { child?: { child?: { child?: { child?: unknown } } } } } }): Promise<CallToolResult<{ [key: string]: unknown }>>"]`
+	omitted := func(mimeType string, bytes int) string {
+		return fmt.Sprintf("[Binary MCP content omitted: %s, %d bytes]", mimeType, bytes)
+	}
+	tooLarge := func(bytes int, width, height int) string {
+		return fmt.Sprintf("Image omitted: it is %d bytes and %dx%d pixels, larger than the supported models accept (at most 7500000 bytes, 8000 pixels per side and 30000 patches of 32x32 pixels).", bytes, width, height)
+	}
+	textPart := func(text string) string {
+		encoded, _ := json.Marshal(text)
+		return `{"text":` + string(encoded) + `,"type":"text"}`
+	}
+	stored := `{"attachment_ref":"att_N","mimeType":"image/png","size_bytes":69,"type":"image"}`
+	heavy := "ran; result could not be returned: MCP tool result is too large: the result's media decode to 10485761 bytes; the limit is 10485760 bytes."
+	said := strings.Join([]string{
+		`kinds returned {"content":[` + strings.Join([]string{
+			textPart("drawn"), stored, stored,
+			`{"resource":{"attachment_ref":"att_N","mimeType":"image/png","size_bytes":69,"uri":"file:///a.png"},"type":"resource"}`,
+			textPart(omitted("audio/wav", 64)), textPart(omitted("application/pdf", 128)), textPart(omitted("image/svg+xml", 50)), textPart(omitted("image/png", 64)),
+		}, ",") + `]}`,
+		`wide returned {"content":[` + textPart(tooLarge(189, 9000, 100)) + "," + textPart(tooLarge(3884, 5600, 5600)) + `]}`,
+		"heavy threw " + heavy,
+		`full returned {"content":[` + textPart(omitted("audio/wav", 10485760)) + `]}`,
+	}, "\n")
+	var pictures []string
+	withoutPictures := func(lines []string) []string {
+		out := make([]string, len(lines))
+		for i, line := range lines {
+			if found := shownPicture.FindAllString(line, -1); len(found) > 0 {
+				pictures = found
+			}
+			out[i] = shownPicture.ReplaceAllString(attachmentID.ReplaceAllString(line, "att_N"), "a picture")
+		}
+		return out
+	}
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message draw them",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.mcp_tool_use github.draw allow",
+		"agent.mcp_tool_result ok drawn|<image>|<image>|<image>|" + omitted("audio/wav", 64) + "|" + omitted("application/pdf", 128) + "|" + omitted("image/svg+xml", 50) + "|" + omitted("image/png", 64),
+		"agent.mcp_tool_use github.draw allow",
+		"agent.mcp_tool_result ok " + tooLarge(189, 9000, 100) + "|" + tooLarge(3884, 5600, 5600),
+		"agent.mcp_tool_use github.draw allow",
+		"agent.mcp_tool_result error " + heavy,
+		"agent.mcp_tool_use github.draw allow",
+		"agent.mcp_tool_result ok " + omitted("audio/wav", 10485760),
+		"agent.tool_result ok " + heading + "|" + tree + "|" + said + "|<image>|<image>|<image>",
+		"span.model_request_start",
+		"agent.message Seen.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: draw them",
+		callLine("execute", map[string]any{"code": code}),
+		resultLine("execute", heading, tree, said) + " + a picture + a picture + a picture",
+	}, withoutPictures)
+	if len(pictures) != 3 || pictures[0] == pictures[1] || pictures[1] == pictures[2] || pictures[0] == pictures[2] {
+		t.Fatalf("the model was shown the pictures %q; want the three the server drew, each its own", pictures)
 	}
 }

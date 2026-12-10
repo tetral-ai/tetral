@@ -1,9 +1,7 @@
 package integration
 
 import (
-	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,15 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
-
-	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
-	"github.com/tetral-ai/tetral/internal/launcher"
-	"github.com/tetral-ai/tetral/internal/roletoken"
-	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
 const (
@@ -27,7 +16,6 @@ const (
 	remoteMcpSlack       = "slack"
 	remoteMcpGitHubURL   = "https://api.githubcopilot.com/mcp/"
 	remoteMcpSlackURL    = "https://mcp.slack.com/mcp"
-	mcpConnectorOffset   = 14
 	remoteMcpAddressFile = "mcp-addresses"
 )
 
@@ -266,55 +254,10 @@ func (c *engineChain) remoteMcpID(object map[string]any) string {
 	return id
 }
 
-func remoteMcpServers(names ...string) (servers, toolsets []any) {
-	for _, name := range names {
-		endpoint := remoteMcpGitHubURL
-		if name == remoteMcpSlack {
-			endpoint = remoteMcpSlackURL
-		}
-		servers = append(servers, map[string]any{"type": "url", "name": name, "url": endpoint})
-		toolsets = append(toolsets, map[string]any{"type": "mcp_toolset", "mcp_server_name": name, "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}})
-	}
-	return servers, toolsets
-}
-
-func (c *engineChain) createRemoteMcpAgent(key, name string, extra map[string]any, servers ...string) string {
-	c.t.Helper()
-	mcpServers, toolsets := remoteMcpServers(servers...)
-	agent := map[string]any{"name": name, "model": anthropicModel, "mcp_servers": mcpServers, "tools": toolsets}
-	for field, value := range extra {
-		agent[field] = value
-	}
-	return c.createAgentAs(key, agent)
-}
-
 func (c *engineChain) createSessionWithVaults(key, agent string, vaults ...string) string {
 	c.t.Helper()
 	if vaults == nil {
 		vaults = []string{}
 	}
 	return c.remoteMcpID(objectOf(c.t, "create the Session with its vaults", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{"agent": agent, "vault_ids": vaults}), http.StatusOK))
-}
-
-func (c *engineChain) mcpConnector() providergatewayv1.McpConnectorServiceClient {
-	c.t.Helper()
-	conn, err := grpc.NewClient(net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+mcpConnectorOffset)), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	c.t.Cleanup(func() { _ = conn.Close() })
-	return providergatewayv1.NewMcpConnectorServiceClient(conn)
-}
-
-func (c *engineChain) asRuntime(ctx context.Context, runtimeID string) context.Context {
-	c.t.Helper()
-	secrets, err := launcher.Home{Dir: c.home}.ReadSecrets()
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	token, err := roletoken.Sign(secrets.RolePrivateKey, roletoken.RoleRuntime)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	return metadata.AppendToOutgoingContext(ctx, "authorization", "bearer "+token, internalgrpcauth.RuntimeIDMetadataKey, runtimeID)
 }
