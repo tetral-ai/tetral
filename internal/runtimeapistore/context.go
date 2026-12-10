@@ -70,7 +70,7 @@ func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrol
 			return err
 		}
 		phase = "script_closeout"
-		if err := closeLoadedThreadScriptsTx(ctx, tx, request.GetScope(), s.Logger, s.now()); err != nil {
+		if err := closeLoadedThreadScriptsTx(ctx, tx, request.GetScope(), s.now()); err != nil {
 			return err
 		}
 		phase = "durable_rows"

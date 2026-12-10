@@ -2,7 +2,6 @@ package runtimeapistore
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -30,7 +29,6 @@ func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentco
 	}
 	now := s.now()
 	response := &agentcontrollerv1.SettleLostScriptResponse{}
-	closed := false
 	if err := s.withScopeTx(ctx, scope, "runtimeapi.settle_lost_script", func(tx *dbconnect.Tx) error {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId()); err != nil {
 			return err
@@ -63,7 +61,7 @@ func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentco
 				return nil
 			}
 		}
-		if closed, err = runtimecontrol.CloseScriptTx(ctx, tx, scope, threadScope, executionID, cause, now); err != nil {
+		if _, err := runtimecontrol.CloseScriptTx(ctx, tx, scope, threadScope, executionID, cause, now); err != nil {
 			return err
 		}
 		settled, err := lostScriptSettledTx(ctx, tx, scope, executionID)
@@ -74,9 +72,6 @@ func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentco
 		return nil
 	}); err != nil {
 		return nil, err
-	}
-	if closed {
-		logScriptClosed(s.Logger, scope, executionID, cause)
 	}
 	return response, nil
 }
@@ -99,7 +94,7 @@ func lostScriptSettledTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcont
 	return settled, nil
 }
 
-func closeLoadedThreadScriptsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, logger *slog.Logger, now time.Time) error {
+func closeLoadedThreadScriptsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) error {
 	var running bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM session_scripts
@@ -112,16 +107,8 @@ func closeLoadedThreadScriptsTx(ctx context.Context, tx *dbconnect.Tx, scope *ag
 	if err != nil {
 		return err
 	}
-	closed, err := runtimecontrol.CloseLostThreadScriptsTx(ctx, tx, scope, threadScope, now)
-	if err != nil {
-		return err
-	}
-	tx.AfterCommit(func() {
-		for _, executionID := range closed {
-			logScriptClosed(logger, scope, executionID, runtimecontrol.ScriptCauseLost)
-		}
-	})
-	return nil
+	_, err = runtimecontrol.CloseLostThreadScriptsTx(ctx, tx, scope, threadScope, now)
+	return err
 }
 
 func scriptNoticesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]*agentcontrollerv1.ScriptNotice, error) {
@@ -134,20 +121,4 @@ func scriptNoticesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroll
 		wire = append(wire, &agentcontrollerv1.ScriptNotice{ExecutionId: notice.ExecutionID, Notice: notice.Notice})
 	}
 	return wire, nil
-}
-
-func logScriptClosed(logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, executionID, cause string) {
-	if logger == nil || scope == nil {
-		return
-	}
-	logger.Info("runtimeapi.script_closed",
-		slog.String("operation", "script_closeout"),
-		slog.String("event.kind", "script_closed"),
-		slog.String("component", runtimecontrol.AgentControllerName),
-		slog.String("workspace.id", scope.GetWorkspaceId()),
-		slog.String("session.id", scope.GetSessionId()),
-		slog.String("thread.id", scope.GetSessionThreadId()),
-		slog.String("script.execution_id", executionID),
-		slog.String("script.close_cause", cause),
-	)
 }

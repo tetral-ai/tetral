@@ -200,8 +200,6 @@ var approvedDiagnosticFields = map[string]bool{
 	"runtime_input.kind":                  true,
 	"schema.step":                         true,
 	"schema.version":                      true,
-	"script.close_cause":                  true,
-	"script.execution_id":                 true,
 	"service.instance.id":                 true,
 	"service.name":                        true,
 	"service.version":                     true,
