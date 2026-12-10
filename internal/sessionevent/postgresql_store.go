@@ -492,12 +492,14 @@ func sessionInterruptTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, work
 	for rows.Next() {
 		var threadID string
 		if err := rows.Scan(&threadID); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		children = append(children, threadID)
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
