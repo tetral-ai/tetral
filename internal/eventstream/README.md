@@ -58,8 +58,9 @@ holds the signed `session_events` page token.
 - A Session read marks an event of a thread other than the main thread with
   that thread (`Event.SubAgentThreadOnSessionFeed`); a Thread read marks none.
   `eventwire.MarshalSessionStreamEvent` serves the mark as `session_thread_id`
-  on an `agent.tool_use`, an `agent.mcp_tool_use` and a
-  `user.tool_confirmation`, the events of a call that waits for the client.
+  on an `agent.tool_use`, an `agent.mcp_tool_use`, a
+  `user.tool_confirmation`, an `agent.custom_tool_use` and a
+  `user.custom_tool_result`, the events of a call that waits for the client.
 - Non-public and `approval_reviewer` Threads are excluded per row by the Session
   reads, through the `session_threads` join, and once per read by the Thread
   reads, where such a Thread reads as not found (`ensureReadableThreadTx`).

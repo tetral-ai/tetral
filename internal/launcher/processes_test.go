@@ -34,13 +34,21 @@ var compactionSettings = map[string]string{
 	"TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS": "3014",
 }
 
+var codeModeSettings = map[string]string{
+	"TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS":    "30021",
+	"TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS":     "10022",
+	"TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS": "10023",
+	"TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT":      "24",
+	"TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES":    "268435425",
+	"TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS": "300026",
+}
+
 func settingsOfARuntime() map[string]string {
 	settings := map[string]string{}
-	for name, value := range reviewSettings {
-		settings[name] = value
-	}
-	for name, value := range compactionSettings {
-		settings[name] = value
+	for _, group := range []map[string]string{reviewSettings, compactionSettings, codeModeSettings} {
+		for name, value := range group {
+			settings[name] = value
+		}
 	}
 	return settings
 }
@@ -57,12 +65,15 @@ func variables(lines []string) map[string]string {
 	return held
 }
 
-func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewAndOfTheContextCompactionFromTheLaunchersEnvironmentAndWithNoneThatIsNotListed(t *testing.T) {
+func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewOfTheContextCompactionAndOfItsScriptsFromTheLaunchersEnvironmentAndWithNoneThatIsNotListed(t *testing.T) {
 	if len(reviewSettings) != 12 {
 		t.Fatalf("the test holds %d settings of the approval review; want twelve", len(reviewSettings))
 	}
 	if len(compactionSettings) != 5 {
 		t.Fatalf("the test holds %d settings of the context compaction; want five", len(compactionSettings))
+	}
+	if len(codeModeSettings) != 6 {
+		t.Fatalf("the test holds %d settings of the scripts; want six", len(codeModeSettings))
 	}
 	settings := settingsOfARuntime()
 	seen := map[string]bool{}

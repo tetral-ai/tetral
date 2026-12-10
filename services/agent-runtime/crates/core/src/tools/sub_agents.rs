@@ -160,7 +160,12 @@ pub fn call_of(
             task_name: task_name()?,
         },
         Tool::ListAgents => SubAgentCall::List,
-        Tool::ExecCommand | Tool::WriteStdin | Tool::Edit | Tool::ViewImage => return None,
+        Tool::ExecCommand
+        | Tool::WriteStdin
+        | Tool::Edit
+        | Tool::ViewImage
+        | Tool::Execute
+        | Tool::Wait => return None,
     })
 }
 

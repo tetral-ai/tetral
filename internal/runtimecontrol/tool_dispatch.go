@@ -245,7 +245,7 @@ func AdmitToolCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission,
 			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
 			normalized_input_hash, tool_name, input_json, ack_status, model_tool_call_id,
 			execution_state, task_id, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,'machine_tool',$5,$6,$7,'committed',$8,'pending',$9,clock_timestamp(),clock_timestamp())`,
+		) VALUES ($1,$2,$3,$4,'machine_tool',$5,$6,$7,'committed',NULLIF($8,''),'pending',$9,clock_timestamp(),clock_timestamp())`,
 		string(ws), a.Key.SessionID, a.Key.SessionThreadID, a.Key.ToolUseEventID,
 		call.identity, a.Tool, string(call.input), a.ModelToolCallID, taskID); err != nil {
 		return AdmissionOutcome{}, err
@@ -591,7 +591,7 @@ func AdmitToolControlTx(ctx context.Context, tx *dbconnect.Tx, c ToolControlAdmi
 			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
 			normalized_input_hash, tool_name, input_json, ack_status, model_tool_call_id,
 			execution_state, task_id, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,'machine_control',$5,'write_stdin',$6,'committed',$7,'pending',$8,clock_timestamp(),clock_timestamp())`,
+		) VALUES ($1,$2,$3,$4,'machine_control',$5,'write_stdin',$6,'committed',NULLIF($7,''),'pending',$8,clock_timestamp(),clock_timestamp())`,
 		string(ws), c.Key.SessionID, c.Key.SessionThreadID, c.Key.ToolUseEventID,
 		c.identity(), controlInput, c.ModelToolCallID, c.TaskID); err != nil {
 		return AdmissionOutcome{}, err

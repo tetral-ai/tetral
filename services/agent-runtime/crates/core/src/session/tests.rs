@@ -1,3 +1,10 @@
+use crate::ids::{CellId, InvocationId, ScriptExecutionId, ScriptSessionId};
+use crate::ports::ScriptPort;
+use crate::ports::script_port::{
+    CallDeclaration, CallDeclared, CallOutcome, CallSettlement as ScriptCallSettlement, CellWait,
+    Completed, Completion, ExecuteStart, Executed, HostEvent, LossCause, LostScript, OwnCallResult,
+    ScriptResult, SessionEnded, SessionLimits, Waited,
+};
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -418,6 +425,104 @@ impl ModelStream for NoModelStream {
     }
 }
 
+impl ScriptPort for CannedAgentController {
+    fn fresh_token(&self) -> String {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn open(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _limits: SessionLimits,
+        _events: QueueSender<HostEvent>,
+    ) -> Result<ScriptSessionId, SessionEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn execute(
+        &self,
+        _scope: &ThreadScope,
+        _start: ExecuteStart,
+    ) -> Result<Executed, SessionEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn wait(&self, _scope: &ThreadScope, _wait: CellWait) -> Result<Waited, SessionEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn terminate_cell(
+        &self,
+        _scope: &ThreadScope,
+        _session: &ScriptSessionId,
+        _cell: &CellId,
+    ) -> Result<Waited, SessionEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn complete(
+        &self,
+        _scope: &ThreadScope,
+        _session: &ScriptSessionId,
+        _invocation: &InvocationId,
+        _completion: Completion,
+    ) -> Result<Completed, SessionEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn close(&self, _scope: &ThreadScope, _session: &ScriptSessionId) {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn declare_call(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _declaration: CallDeclaration,
+    ) -> WriteResult<CallDeclared> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn write_call_result(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+        _result: OwnCallResult,
+    ) -> WriteResult<CallOutcome> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn settle_call(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+    ) -> Result<ScriptCallSettlement, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn write_script_result(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _result: ScriptResult,
+    ) -> WriteResult<ContextPart> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn settle_lost_script(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _execution: &ScriptExecutionId,
+        _cause: LossCause,
+    ) -> Result<LostScript, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
 impl ModelPort for CannedAgentController {
     type Stream = NoModelStream;
 
@@ -675,6 +780,7 @@ impl Harness {
             provider_stream_limit: Duration::from_millis(1_800_000),
             developer_message_budget: crate::ids::ByteCount(80_000),
             background_summaries: BackgroundSummaries::Enabled,
+            code_mode: crate::thread::scripts::CodeMode::standard(),
         };
         let registry = Registry::new(
             &root.spawner(),

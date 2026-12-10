@@ -187,7 +187,7 @@ func InputContentItems(contentJSON string) ([]json.RawMessage, error) {
 }
 
 func InputEntries(scope *agentcontrollerv1.RuntimeScope, inputKind string, runtimeInputID string, contentJSON string, now time.Time) ([]HistoryEntry, error) {
-	if inputKind == "interrupt_control" {
+	if inputKind == "interrupt_control" || inputKind == "custom_tool_result" {
 		return nil, nil
 	}
 	items, err := InputContentItems(contentJSON)

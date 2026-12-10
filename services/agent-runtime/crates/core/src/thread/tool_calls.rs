@@ -1,3 +1,5 @@
+use crate::thread::scripts::{self, News};
+use serde_json::Map;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,7 +19,9 @@ use crate::ports::machine_tool_port::{
     Admission, Awaited, Control, Execution, OversizedPart, Settlement,
 };
 use crate::ports::turn_port::{OwnResult, ToolResultWrite};
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
+use crate::ports::{
+    ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
+};
 use crate::scope::ThreadScope;
 use crate::thread::inputs::{AcceptedInput, InputContent};
 use crate::thread::snapshot::ThreadRole;
@@ -55,7 +59,7 @@ struct Report {
     end: CallEnd,
 }
 
-enum CallEnd {
+pub(super) enum CallEnd {
     Settled { process: Option<TaskId> },
     ChildWrite(ChildWrite),
     Answered(Arc<str>),
@@ -64,7 +68,7 @@ enum CallEnd {
     Unproven,
 }
 
-enum Launch {
+pub(super) enum Launch {
     Execute(Execution),
     Control(Control),
     Await(Option<TaskId>),
@@ -93,6 +97,10 @@ impl Work {
         !self.gate.is_empty()
     }
 
+    pub(super) fn runs_none_but(&self, calls: &[EventId]) -> bool {
+        self.gate.running() == calls.iter().filter(|call| self.gate.holds(call)).count()
+    }
+
     fn enqueue<B, M, R>(&mut self, desk: &Desk<B, M, R>, thread: &Resident) {
         let begun = |standing| {
             thread
@@ -103,7 +111,7 @@ impl Work {
                 .filter(move |call| call.standing == standing)
         };
         for call in begun(Standing::Admitted).chain(begun(Standing::Runnable)) {
-            if self.gate.holds(&call.event) {
+            if self.gate.holds(&call.event) || thread.scripts.hold(&call.event) {
                 continue;
             }
             let class = Tool::named(&call.tool).map_or(GateClass::Shared, Tool::class);
@@ -116,7 +124,7 @@ impl Work {
         self.gate.start_next()
     }
 
-    fn release(&mut self, call: &EventId) {
+    pub(super) fn release(&mut self, call: &EventId) {
         self.gate.release(call);
     }
 
@@ -206,7 +214,7 @@ fn oversized(part: OversizedPart) -> Option<&'static str> {
     }
 }
 
-async fn run_call<B: MachineToolPort>(
+pub(super) async fn run_call<B: MachineToolPort>(
     calls: &B,
     owner: &Spawner,
     scope: &ThreadScope,
@@ -326,11 +334,23 @@ fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<
             parent_entries,
         }));
     }
+    machine_launch(thread, event, tool, &input)
+}
+
+pub(super) fn machine_launch(
+    thread: &Resident,
+    event: &EventId,
+    tool: Tool,
+    input: &Map<String, Value>,
+) -> Result<Launch, Arc<str>> {
+    if tool.family() != ToolFamily::Machine {
+        return Err(NOT_EXECUTED.into());
+    }
     if tool == Tool::WriteStdin {
-        let Some(task) = process_of(&input, thread.stored.calls.processes()) else {
-            return Err(unknown_process(&input).into());
+        let Some(task) = process_of(input, thread.stored.calls.processes()) else {
+            return Err(unknown_process(input).into());
         };
-        let sent = stdin(&input);
+        let sent = stdin(input);
         return Ok(Launch::Control(Control {
             call: event.clone(),
             task: task.clone(),
@@ -338,8 +358,8 @@ fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<
             wait: sent.wait,
         }));
     }
-    let machine = target(&input, &thread.machine_table).map_err(Arc::<str>::from)?;
-    let escalation = if asks_escalation(&input) {
+    let machine = target(input, &thread.machine_table).map_err(Arc::<str>::from)?;
+    let escalation = if asks_escalation(input) {
         Escalation::Approved
     } else {
         Escalation::Within
@@ -348,7 +368,7 @@ fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<
     Ok(Launch::Execute(execution(
         event.clone(),
         tool,
-        &input,
+        input,
         machine,
         &sandbox,
         WaitExpiry::Detach,
@@ -420,7 +440,7 @@ async fn write_own<B, M, R>(
     result: OwnResult,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -448,7 +468,7 @@ async fn finish<B, M, R>(
     report: Report,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -515,7 +535,7 @@ pub(super) async fn commit<B, M, R>(
     input: &AcceptedInput,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -558,10 +578,17 @@ where
                 thread.stored.history.place(entry);
             }
             thread.stored.inputs.confirm(&input.id);
-            if let InputContent::Confirmation { call, decision } = &input.content {
-                thread.stored.calls.answer(call, *decision);
+            match &input.content {
+                InputContent::Confirmation { call, decision } => {
+                    thread.stored.calls.answer(call, *decision);
+                    thread.scripts.answer(call, *decision);
+                    Ok(())
+                }
+                InputContent::CustomResult { call, answer } => {
+                    scripts::answered(desk, thread, commands, call, answer).await
+                }
+                _ => Ok(()),
             }
-            Ok(())
         }
         Ok(InputCommit::BarrierStale) => Err(Halt::Barrier),
         Ok(InputCommit::Stale) => Err(Halt::Leaves(ThreadExit::CustodyLost)),
@@ -576,7 +603,7 @@ pub(super) async fn tend<B, M, R>(
     work: &mut Work,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -614,6 +641,18 @@ where
         let Some(started) = work.start_next() else {
             break;
         };
+        let script_tool = thread
+            .stored
+            .calls
+            .find(&started)
+            .and_then(|call| Tool::named(&call.tool))
+            .filter(|tool| tool.family() == ToolFamily::Script);
+        if let Some(tool) = script_tool {
+            if !thread.scripts.in_flight().contains(&started) {
+                scripts::launch(desk, thread, commands, work, &started, tool).await?;
+            }
+            continue;
+        }
         match launch_of(thread, &desk.scope, &started) {
             Ok(launch) => work.spawn(desk, started, launch),
             Err(text) => {
@@ -622,7 +661,16 @@ where
             }
         }
     }
+    if thread.interrupt.is_none() {
+        scripts::advance_calls(desk, thread, commands).await?;
+    }
     Ok(())
+}
+
+enum Stir {
+    Report(Report),
+    News(News),
+    Stopped,
 }
 
 pub(super) async fn attend<B, M, R, W>(
@@ -634,19 +682,40 @@ pub(super) async fn attend<B, M, R, W>(
     yielding: Yielding,
 ) -> Result<Woke<W::Output>, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
     W: Future,
 {
-    let reported = either(work.reports.receive(&desk.signal), wait);
-    let woken = until_stirred(thread, commands, &desk.signal, reported, yielding).await;
+    let mut news = thread.scripts.take_news();
+    let woken = {
+        let stirred = async {
+            match either(
+                work.reports.receive(&desk.signal),
+                news.receive(&desk.signal),
+            )
+            .await
+            {
+                Either::First(Ok(Some(report))) => Stir::Report(report),
+                Either::Second(Ok(Some(news))) => Stir::News(news),
+                Either::First(Ok(None) | Err(_)) | Either::Second(Ok(None) | Err(_)) => {
+                    Stir::Stopped
+                }
+            }
+        };
+        let reported = either(stirred, wait);
+        until_stirred(thread, commands, &desk.signal, reported, yielding).await
+    };
+    thread.scripts.put_news(news);
     match woken {
         Ok(Either::Second(output)) => return Ok(Woke::Output(output)),
-        Ok(Either::First(Ok(Some(report)))) => {
+        Ok(Either::First(Stir::Report(report))) => {
             finish(desk, thread, commands, work, report).await?;
         }
-        Ok(Either::First(Ok(None) | Err(_))) => return Ok(Woke::Cut(Cut::Stopped)),
+        Ok(Either::First(Stir::News(news))) => {
+            scripts::heard(desk, thread, commands, Some(work), news).await?;
+        }
+        Ok(Either::First(Stir::Stopped)) => return Ok(Woke::Cut(Cut::Stopped)),
         Err(Pause::Cut(cut)) => return Ok(Woke::Cut(cut)),
         Err(Pause::Yielded) => return Ok(Woke::Yielded),
         Err(Pause::Stirred) => {}

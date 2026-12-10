@@ -33,6 +33,22 @@ const CALL_DURATION: (&str, &str) = (
     "runtime_tool_call_duration_seconds",
     "Time of each tool call from its thread holding it to its result.",
 );
+const SCRIPT_IN_PROGRESS: (&str, &str) = (
+    "runtime_script_calls_in_progress",
+    "Tool calls of scripts that hold a place at a script gate.",
+);
+const SCRIPT_QUEUED: (&str, &str) = (
+    "runtime_script_calls_queued",
+    "Tool calls of scripts that wait for a place at a script gate.",
+);
+const SCRIPT_OLDEST_QUEUED: (&str, &str) = (
+    "runtime_script_calls_oldest_queued_seconds",
+    "Age of the script's call that has waited longest for a place at a script gate.",
+);
+const SCRIPT_QUEUE_WAIT: (&str, &str) = (
+    "runtime_script_calls_queue_wait_seconds",
+    "Wait of each tool call of a script from joining a script gate's queue to holding a place.",
+);
 const SUCCESS: &str = "success";
 const ERROR: &str = "error";
 
@@ -54,6 +70,27 @@ impl ToolPressure {
             queued: registry.gauge(QUEUED.0, QUEUED.1, &[]),
             oldest_queued: registry.oldest_wait(OLDEST_QUEUED.0, OLDEST_QUEUED.1, &[]),
             queue_wait: registry.histogram(QUEUE_WAIT.0, QUEUE_WAIT.1, &[]),
+            calls: registry.counter(CALLS.0, CALLS.1, &["tool", "outcome"]),
+            call_duration: registry.histogram(CALL_DURATION.0, CALL_DURATION.1, &["tool"]),
+        };
+        pressure.in_progress.add(0.0, &[]);
+        pressure.queued.add(0.0, &[]);
+        pressure.oldest_queued.show(&[]);
+        pressure.queue_wait.show(&[]);
+        pressure
+    }
+
+    pub fn of_scripts(metrics: &Metrics) -> ToolPressure {
+        let registry = metrics.registry();
+        let pressure = ToolPressure {
+            in_progress: registry.gauge(SCRIPT_IN_PROGRESS.0, SCRIPT_IN_PROGRESS.1, &[]),
+            queued: registry.gauge(SCRIPT_QUEUED.0, SCRIPT_QUEUED.1, &[]),
+            oldest_queued: registry.oldest_wait(
+                SCRIPT_OLDEST_QUEUED.0,
+                SCRIPT_OLDEST_QUEUED.1,
+                &[],
+            ),
+            queue_wait: registry.histogram(SCRIPT_QUEUE_WAIT.0, SCRIPT_QUEUE_WAIT.1, &[]),
             calls: registry.counter(CALLS.0, CALLS.1, &["tool", "outcome"]),
             call_duration: registry.histogram(CALL_DURATION.0, CALL_DURATION.1, &["tool"]),
         };
@@ -135,6 +172,18 @@ impl Gate {
         if self.running.len() < before {
             self.pressure.in_progress.add(-1.0, &[]);
         }
+    }
+
+    pub fn leave(&mut self, call: &EventId) {
+        let before = self.queue.len();
+        self.queue.retain(|waiting| waiting.call != *call);
+        self.pressure
+            .queued
+            .add(-((before - self.queue.len()) as f64), &[]);
+    }
+
+    pub fn running(&self) -> usize {
+        self.running.len()
     }
 
     pub fn holds(&self, call: &EventId) -> bool {

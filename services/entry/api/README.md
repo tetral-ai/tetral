@@ -393,12 +393,28 @@ this README does not restate that matrix.
 | --- | --- |
 | `user.message` | Supported. Writes `session_events` and the `session_runtime_inbox` row (`input_kind = messages`) in the same transaction. Targets `sessions.main_thread_id`. |
 | `user.interrupt` | Supported. Writes `input_kind = interrupt_control` work in the same transaction. Target resolution below. |
-| `user.tool_confirmation` | Supported only when it resolves a current pending approval row; `input_kind = tool_confirmation`. |
-| `user.custom_tool_result` | `400 invalid_request_error` "custom tools are not supported in this stage". |
-| any other type (includes `user.tool_result`, `user.define_outcome`, `system.message`) | `400 invalid_request_error` "event type must be user.message, user.interrupt, or user.tool_confirmation". |
+| `user.tool_confirmation` | Supported only when it resolves a current pending approval row; `input_kind = tool_confirmation`. A custom tool call is no approval: `409` "pending approval not found". |
+| `user.custom_tool_result` | Supported only when it answers a `custom_tool` call row that is still `pending`; the row becomes `resolving` with no decision and the answer is owed as `input_kind = custom_tool_result`. An approval, an unknown call or a call that is not a custom tool call → `409` "pending custom tool call not found"; a custom tool call already answered or closed by its script → `409` "custom tool call is not pending". |
+| any other type (includes `user.tool_result`, `user.define_outcome`, `system.message`) | `400 invalid_request_error` "event type must be user.message, user.interrupt, user.tool_confirmation, or user.custom_tool_result". |
 
 A rejected input writes no `session_events` row, pending-approval row or
 mailbox row.
+
+`user.custom_tool_result` is `{custom_tool_use_id, content?, is_error?}`;
+an absent or `null` `content` is `[]` and an absent or `null` `is_error` is
+`false`. Its blocks are `text` (non-empty), `image` (the `user.message`
+image rules), `document` (only the base64 `application/pdf` source and the
+`user.message` PDF rules) and `search_result` `{source, title, content:
+[text…], citations?: {enabled}}` with a non-empty source, title and at least
+one non-empty text block; any other block, source or field → `400`. Its text
+blocks and the texts of its search results count toward the event text limit.
+Images and PDFs are uploaded and stored as for `user.message`, for the
+Session and the thread of the answered call. The mailbox row's `content_json`
+is `[{"custom_tool_use_id", "content", "is_error"}]`, whose `content` names
+each image as `{"type": "image", "attachment_ref", "size_bytes",
+"mimeType"}` and each PDF as `{"type": "document", "attachment_ref",
+"mimeType": "application/pdf"}` and holds text and search results as sent;
+its `event_ids_json` names the one answering event.
 
 `user.message` content is the SDK block array of `text`, `image` and
 `document` blocks. Every check runs before anything is stored; a size reason
@@ -454,6 +470,7 @@ Target resolution:
 | `user.interrupt` with `session_thread_id` | that one thread, validated `visibility = 'public'` (`resolveInterruptTargetThreadID`). |
 | `user.interrupt` without `session_thread_id` | `sessions.main_thread_id`; one Stop creates one main-Thread interrupt custody and fences only that Thread's delivery and mutation. |
 | `user.tool_confirmation` | `session_thread_id` resolved from the referenced pending approval row — never client-chosen. |
+| `user.custom_tool_result` | `session_thread_id` resolved from the referenced pending custom tool call row — never client-chosen. |
 
 `Idempotency-Key` law:
 
@@ -481,7 +498,7 @@ per-event thread selector, tool-use references, types, payloads); and the
 complete admitted response events — ID, Thread, sequence, type, payload and
 creation time — that a replay returns. The selector
 in that hash is the interrupt *intent* (`session`, `thread:<id>`,
-`tool_use:<id>`, or `primary`), never a resolved database identifier —
+`tool_use:<id>`, `custom_tool_use:<id>`, or `primary`), never a resolved database identifier —
 idempotency lookup precedes main-thread resolution, so a bare interrupt replays identically
 regardless of threads added or archived between attempts. The idempotency row
 is written in the same transaction as the events, after the session fence, so a
@@ -491,9 +508,10 @@ Events API errors use the shared SDK envelope:
 
 | Situation | HTTP status and error type |
 | --- | --- |
-| Unsupported event type, invalid batch shape, invalid content block or attachment, text over its total, over-count batch, or a Cloud-rejected `user.tool_result` / `user.custom_tool_result` | `400 invalid_request_error` |
+| Unsupported event type, invalid batch shape, invalid content block or attachment, text over its total, over-count batch, or a Cloud-rejected `user.tool_result` | `400 invalid_request_error` |
 | Missing or invisible session, thread, or referenced event | `404 not_found_error` |
 | Pending approval missing, expired, already `resolving`, or the thread blocked by an unresolved external wait | `409 invalid_request_error` |
+| Custom tool call missing, not a custom tool call, already answered or closed by its script | `409 invalid_request_error` |
 | `Idempotency-Key` reused with a different canonical request | `409 invalid_request_error` |
 | Request body over `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` | `413 request_too_large` |
 | Admission transaction or any write in it fails | `500 api_error` `internal error` |

@@ -80,6 +80,7 @@ pub fn registry_settings() -> RegistrySettings {
         provider_stream_limit: PROVIDER_STREAM_LIMIT,
         developer_message_budget: DEVELOPER_MESSAGE_BUDGET,
         background_summaries: BackgroundSummaries::Enabled,
+        code_mode: tetral_runtime_core::thread::scripts::CodeMode::standard(),
     }
 }
 

@@ -225,7 +225,7 @@ func TestACommandTheModelCallsRunsOnceOnTheUsersComputerInItsSandboxAndItsResult
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the model was asked again with the history %q; want %q", got, want)
 	}
-	if want := []string{"exec_command", "write_stdin", "edit", "view_image"}; !reflect.DeepEqual(asked.tools, want) {
+	if want := []string{"exec_command", "write_stdin", "edit", "view_image", "execute", "wait"}; !reflect.DeepEqual(asked.tools, want) {
 		t.Fatalf("the model was offered the tools %q; want %q", asked.tools, want)
 	}
 	laptop.wasSentNoOtherTool()

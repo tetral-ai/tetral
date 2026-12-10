@@ -9995,7 +9995,7 @@
             }
           },
           "409": {
-            "description": "Session archived, terminated, closing or in a lifecycle transition; no pending approval; Idempotency-Key reused with another body.",
+            "description": "Session archived, terminated, closing or in a lifecycle transition; no pending approval; no custom tool call that waits for the answer; Idempotency-Key reused with another body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10115,6 +10115,9 @@
             "content": {
               "text/event-stream": {
                 "x-events": {
+                  "agent.custom_tool_use": {
+                    "$ref": "#/components/schemas/BetaManagedAgentsAgentCustomToolUseEvent"
+                  },
                   "agent.mcp_tool_result": {
                     "$ref": "#/components/schemas/BetaManagedAgentsAgentMcpToolResultEvent"
                   },
@@ -10186,6 +10189,9 @@
                   },
                   "span.model_request_start": {
                     "$ref": "#/components/schemas/BetaManagedAgentsSpanModelRequestStartEvent"
+                  },
+                  "user.custom_tool_result": {
+                    "$ref": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEvent"
                   },
                   "user.interrupt": {
                     "$ref": "#/components/schemas/BetaManagedAgentsUserInterruptEvent"
@@ -11093,6 +11099,9 @@
             "content": {
               "text/event-stream": {
                 "x-events": {
+                  "agent.custom_tool_use": {
+                    "$ref": "#/components/schemas/BetaManagedAgentsAgentCustomToolUseEvent"
+                  },
                   "agent.mcp_tool_result": {
                     "$ref": "#/components/schemas/BetaManagedAgentsAgentMcpToolResultEvent"
                   },
@@ -11164,6 +11173,9 @@
                   },
                   "span.model_request_start": {
                     "$ref": "#/components/schemas/BetaManagedAgentsSpanModelRequestStartEvent"
+                  },
+                  "user.custom_tool_result": {
+                    "$ref": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEvent"
                   },
                   "user.interrupt": {
                     "$ref": "#/components/schemas/BetaManagedAgentsUserInterruptEvent"
@@ -15131,7 +15143,8 @@
           "mapping": {
             "user.message": "#/components/schemas/BetaManagedAgentsUserMessageEventParams",
             "user.interrupt": "#/components/schemas/BetaManagedAgentsUserInterruptEventParams",
-            "user.tool_confirmation": "#/components/schemas/BetaManagedAgentsUserToolConfirmationEventParams"
+            "user.tool_confirmation": "#/components/schemas/BetaManagedAgentsUserToolConfirmationEventParams",
+            "user.custom_tool_result": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEventParams"
           }
         },
         "oneOf": [
@@ -15143,6 +15156,9 @@
           },
           {
             "$ref": "#/components/schemas/BetaManagedAgentsUserToolConfirmationEventParams"
+          },
+          {
+            "$ref": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEventParams"
           }
         ]
       },
@@ -15236,7 +15252,8 @@
           "mapping": {
             "user.message": "#/components/schemas/BetaManagedAgentsUserMessageEvent",
             "user.interrupt": "#/components/schemas/BetaManagedAgentsUserInterruptEvent",
-            "user.tool_confirmation": "#/components/schemas/BetaManagedAgentsUserToolConfirmationEvent"
+            "user.tool_confirmation": "#/components/schemas/BetaManagedAgentsUserToolConfirmationEvent",
+            "user.custom_tool_result": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEvent"
           }
         },
         "oneOf": [
@@ -15248,6 +15265,9 @@
           },
           {
             "$ref": "#/components/schemas/BetaManagedAgentsUserToolConfirmationEvent"
+          },
+          {
+            "$ref": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEvent"
           }
         ]
       },
@@ -16685,6 +16705,7 @@
         "discriminator": {
           "propertyName": "type",
           "mapping": {
+            "agent.custom_tool_use": "#/components/schemas/BetaManagedAgentsAgentCustomToolUseEvent",
             "agent.mcp_tool_result": "#/components/schemas/BetaManagedAgentsAgentMcpToolResultEvent",
             "agent.mcp_tool_use": "#/components/schemas/BetaManagedAgentsAgentMcpToolUseEvent",
             "agent.message": "#/components/schemas/BetaManagedAgentsAgentMessageEvent",
@@ -16709,12 +16730,16 @@
             "session.updated": "#/components/schemas/BetaManagedAgentsSessionUpdatedEvent",
             "span.model_request_end": "#/components/schemas/BetaManagedAgentsSpanModelRequestEndEvent",
             "span.model_request_start": "#/components/schemas/BetaManagedAgentsSpanModelRequestStartEvent",
+            "user.custom_tool_result": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEvent",
             "user.interrupt": "#/components/schemas/BetaManagedAgentsUserInterruptEvent",
             "user.message": "#/components/schemas/BetaManagedAgentsUserMessageEvent",
             "user.tool_confirmation": "#/components/schemas/BetaManagedAgentsUserToolConfirmationEvent"
           }
         },
         "oneOf": [
+          {
+            "$ref": "#/components/schemas/BetaManagedAgentsAgentCustomToolUseEvent"
+          },
           {
             "$ref": "#/components/schemas/BetaManagedAgentsAgentMcpToolResultEvent"
           },
@@ -16786,6 +16811,9 @@
           },
           {
             "$ref": "#/components/schemas/BetaManagedAgentsSpanModelRequestStartEvent"
+          },
+          {
+            "$ref": "#/components/schemas/BetaManagedAgentsUserCustomToolResultEvent"
           },
           {
             "$ref": "#/components/schemas/BetaManagedAgentsUserInterruptEvent"
@@ -22109,6 +22137,256 @@
             "description": "1 to 256 Unicode code points after trimming; no U+0000."
           }
         }
+      },
+      "SessionSearchResultBlock": {
+        "description": "A search result: the URL or name it came from, its title and its text. Its text counts toward the event's 1,000,000 bytes of text.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "source",
+          "title",
+          "content"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "search_result"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/SessionTextBlock"
+            }
+          },
+          "citations": {
+            "description": "Absent when none was sent.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "SessionPDFDocumentBlock": {
+        "description": "A document: base64 of an unencrypted application/pdf of at most 10,485,760 bytes.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "source"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "document"
+            ]
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "media_type",
+              "data"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "base64"
+                ]
+              },
+              "media_type": {
+                "type": "string",
+                "enum": [
+                  "application/pdf"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "contentEncoding": "base64"
+              }
+            }
+          }
+        }
+      },
+      "SessionCustomToolResultContentBlock": {
+        "type": "object",
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "text": "#/components/schemas/SessionTextBlock",
+            "image": "#/components/schemas/SessionImageBlock",
+            "document": "#/components/schemas/SessionPDFDocumentBlock",
+            "search_result": "#/components/schemas/SessionSearchResultBlock"
+          }
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SessionTextBlock"
+          },
+          {
+            "$ref": "#/components/schemas/SessionImageBlock"
+          },
+          {
+            "$ref": "#/components/schemas/SessionPDFDocumentBlock"
+          },
+          {
+            "$ref": "#/components/schemas/SessionSearchResultBlock"
+          }
+        ],
+        "description": "A block of a custom tool's result."
+      },
+      "BetaManagedAgentsAgentCustomToolUseEvent": {
+        "description": "A script of the agent called one of the Agent's custom tools. The client runs the tool and answers with user.custom_tool_result; the call waits for that answer with no time limit while its script runs.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id",
+          "name",
+          "input",
+          "processed_at"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "agent.custom_tool_use"
+            ]
+          },
+          "id": {
+            "description": "Unique identifier for this event; the custom_tool_use_id of its answer.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name of the custom tool.",
+            "type": "string"
+          },
+          "input": {
+            "description": "Input parameters for the tool call.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BetaManagedAgentsStruct"
+              }
+            ]
+          },
+          "processed_at": {
+            "$ref": "#/components/schemas/BetaTimestamp"
+          },
+          "session_thread_id": {
+            "type": "string",
+            "description": "The thread the event belongs to, when that thread is not the Session's primary thread. Present on the Session's stream and absent on the thread's own stream."
+          }
+        }
+      },
+      "BetaManagedAgentsUserCustomToolResultEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "user.custom_tool_result"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "processed_at": {
+            "description": "Null until the agent has taken the event up.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BetaTimestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "custom_tool_use_id": {
+            "type": "string"
+          },
+          "content": {
+            "description": "An image or a PDF reads back as base64 while its stored copy lives; after that it reads back as the text block [image expired] or [document expired].",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionCustomToolResultContentBlock"
+            }
+          },
+          "is_error": {
+            "type": "boolean"
+          },
+          "session_thread_id": {
+            "type": "string",
+            "description": "The thread the event belongs to, when that thread is not the Session's primary thread. Present on the Session's stream and absent on the thread's own stream."
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "processed_at",
+          "custom_tool_use_id",
+          "content",
+          "is_error"
+        ]
+      },
+      "BetaManagedAgentsUserCustomToolResultEventParams": {
+        "description": "The answer to an agent.custom_tool_use that still waits. An answer to a call that is unknown, already answered, closed, or not a custom tool call is refused with 409 and changes nothing.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "user.custom_tool_result"
+            ]
+          },
+          "custom_tool_use_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "content": {
+            "description": "Absent or null means no blocks.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SessionCustomToolResultContentBlock"
+            }
+          },
+          "is_error": {
+            "description": "Absent or null means false. A result with is_error true is data the script receives, not a failure of the call.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "custom_tool_use_id"
+        ]
       }
     },
     "securitySchemes": {

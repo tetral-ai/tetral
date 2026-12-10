@@ -91,8 +91,26 @@ func ResolvePendingToolConfirmationTx(ctx context.Context, tx *dbconnect.Tx, wor
 		  WHERE workspace_id = $1
 		    AND session_id = $2
 		    AND tool_use_event_id = $3
-		    AND status = 'pending'`,
-		workspaceID, sessionID, toolUseEventID, decision, denyMessage, now,
+		    AND status = 'pending'
+		    AND route_capability <> $7`,
+		workspaceID, sessionID, toolUseEventID, decision, denyMessage, now, RouteCustomTool,
+	)
+	if err != nil {
+		return false, err
+	}
+	return RowsAffected(result), nil
+}
+
+func AcceptCustomToolResultTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, toolUseEventID string, now time.Time) (bool, error) {
+	result, err := tx.Exec(ctx,
+		`UPDATE session_tool_calls
+		    SET status = 'resolving', updated_at = $4
+		  WHERE workspace_id = $1
+		    AND session_id = $2
+		    AND tool_use_event_id = $3
+		    AND status = 'pending'
+		    AND route_capability = $5`,
+		workspaceID, sessionID, toolUseEventID, now, RouteCustomTool,
 	)
 	if err != nil {
 		return false, err

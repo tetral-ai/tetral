@@ -1,15 +1,16 @@
 # fakeprovider
 
-The model provider of the whole-system tests. A test that needs a model's
-reply starts this program beside the four real processes and tells it, request
-by request, what to answer. No test reaches a real provider.
+The model provider and the remote MCP servers of the whole-system tests. A
+test that needs a model's reply or a remote MCP tool starts this program beside
+the four real processes and tells it, request by request, what to answer. No
+test reaches a real provider or a real MCP server.
 
 It has two parts.
 
 | Part | What it is |
 | --- | --- |
-| `src/` | the fake provider: an HTTP server on loopback that answers the Anthropic Messages, OpenAI Responses and OpenAI Chat Completions routes, and the OpenAI sign-in's token route (`openai-oauth-token`, a path ending in `/oauth/token`), as a test scripted them |
-| `gateway/` | the Gateway's test bundle: the production assembly with one change, which sends each provider request to the fake provider's address |
+| `src/` | the fake provider: an HTTP server on loopback that answers the Anthropic Messages, OpenAI Responses and OpenAI Chat Completions routes, and the OpenAI sign-in's token route (`openai-oauth-token`, a path ending in `/oauth/token`), as a test scripted them; and two fake remote MCP servers (`src/mcp.ts`), one for each MCP server of the catalogue |
+| `gateway/` | the Gateway's test bundle: the production assembly with two changes, which send each provider request to the fake provider's address and each MCP request to the fake MCP servers |
 
 The replies' wire frames are made by [`emulate`](https://www.npmjs.com/package/emulate)
 `0.15.0`, pinned exactly. `test/wire-formats.test.ts` reads each format's
@@ -19,10 +20,15 @@ pinned version is proven by that test.
 ## The Gateway's test bundle
 
 `bun gateway/build.ts <outfile>` bundles `services/gateway/packages/gateway/src/command.ts`,
-the entry of the production `gateway.js`, and replaces one module on the way:
-where the assembly imports the provider transport it gets
-`gateway/loopback-transport.ts`. The build fails unless exactly that one
-import was replaced. No file under `services/gateway/` differs for a test.
+the entry of the production `gateway.js`, and replaces two modules on the way:
+
+| Production module | Replaced by | The one import that is replaced |
+| --- | --- | --- |
+| `provider-gateway/src/providers/transport.ts` | `gateway/loopback-transport.ts` | the one of `provider-gateway/src/dependencies.ts` |
+| `mcp-connector/src/http-fetch.ts` | `gateway/mcp-loopback-fetch.ts` | the one of `mcp-connector/src/client.ts` |
+
+The build fails unless each module was replaced for exactly its one import.
+No file under `services/gateway/` differs for a test.
 
 The loopback transport makes the production transport and sends every request
 through it. It changes only where the request physically goes:
@@ -39,6 +45,18 @@ Gateway's own checks stay in front of it: the allowlist of provider addresses
 and the check of each redirect run on the address the Gateway asked for, so a
 redirect to an address outside the allowlist is refused before a second
 request is sent (`test/loopback-transport.test.ts`).
+
+The MCP fetch makes the production fetch and sends every MCP request through
+it. At each request it reads the file `mcp-addresses` beside the bundle: a
+JSON object from a catalogue endpoint to an HTTP origin on `127.0.0.1`, the
+answer of `GET /_control/mcp/addresses` written as it is. The request goes to
+the origin of the endpoint it asked for, with that endpoint in the header
+`x-tetral-test-asked-url`; method, headers, body and the cancel signal pass
+through. A request for an endpoint the file does not name, or from a bundle
+with no such file, fails as a connection that could not be made, so a test
+that uses no MCP server needs no file. The Connector's own checks stay in
+front of it: a configured server must resolve to a catalogue endpoint before
+any request is made (`test/mcp.test.ts`).
 
 ## Scripting the fake provider
 
@@ -154,6 +172,73 @@ it has open, and in about a fifth one escalated command alone, so its own
 review is asked while its children work. A reviewed Session's commands carry the count of the
 attempt after the first, so each escalated command of a Session is named once.
 
+## The fake MCP servers
+
+The fake provider also runs two remote MCP servers that speak streamable HTTP,
+each on a loopback port the system gives it:
+
+| Server | Catalogue endpoint it stands for |
+| --- | --- |
+| `github` | `https://api.githubcopilot.com/mcp/` |
+| `slack` | `https://mcp.slack.com/mcp` |
+
+Each answers `initialize` (with the protocol version the client asked for,
+the capability `tools.listChanged`, and `serverInfo.title` when one is set),
+`ping`, `tools/list` (every tool on one page), `tools/call`, the client's
+notifications (202), a `GET` notification stream and a `DELETE` of the
+session. Each `initialize` starts a session named `<server>-session-<n>`.
+
+A test drives them under `/_control/mcp`:
+
+| Call | What it does |
+| --- | --- |
+| `GET /_control/mcp/addresses` | `{"https://api.githubcopilot.com/mcp/": "http://127.0.0.1:<port>", "https://mcp.slack.com/mcp": "http://127.0.0.1:<port>"}`, the text of `mcp-addresses` |
+| `PUT /_control/mcp/<server>/tools` | `{"tools": [...], "server_title": "..."}` sets the tools as they are, in MCP's own shape (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`), and the server title, none when left out. No notification is sent, so a tool added this way stays unseen by a client that holds a list |
+| `POST /_control/mcp/<server>/list-changed` | sends `notifications/tools/list_changed` on every open notification stream and answers `{"streams": n}`; 409 when none is open |
+| `GET /_control/mcp/<server>/streams?at_least=<n>&within_ms=<ms>` | waits until at least `n` notification streams are open and answers `{"open": k}`; 408 at the limit |
+| `POST /_control/mcp/<server>/results` | adds a result: see below |
+| `POST /_control/mcp/<server>/results/<id>/release` | lets a held call be answered |
+| `GET /_control/mcp/<server>/results/<id>/arrival?reached=<state>&within_ms=<ms>` | waits until the result's call has `arrived`, `finished` (its answer was given) or `disconnected` (its caller left first) and answers its record; 408 at the limit, 409 at once when a violation is recorded |
+| `POST /_control/mcp/<server>/refuse` | stops the server's listener: every connection is refused and open streams end |
+| `POST /_control/mcp/<server>/accept` | listens again on the same port and answers `{"address": "http://127.0.0.1:<port>"}` |
+| `GET /_control/mcp/<server>/record` | `{"requests": [...]}`, every request the server received, in order |
+
+A result is `{"id": ..., "tool": ..., "held": true|false, "answer": ...}`. A
+`tools/call` takes the first result of its tool that no call took before; a
+held one waits for its release or for its caller to leave, so a held result
+never released is a call that is not answered within any limit. The answer is
+one of:
+
+- `{"kind": "result", "result": {...}}`: the `CallToolResult` sent as it is
+  (`content`, `structuredContent`, `isError`, `_meta`);
+- `{"kind": "error", "code": n, "message": "..."}`: a JSON-RPC error;
+- `{"kind": "close"}`: the call is accepted and its connection closed
+  without an answer.
+
+A content block of a result may carry `generate` in place of its bytes: an
+`image` or `audio` block gets its `data` made, a `resource` block its
+`resource.blob`. `{"width": w, "height": h}` with `mimeType` `image/png` makes
+a real PNG of that size, and with `"bytes": n` one of exactly `n` bytes,
+padded by an ancillary chunk; `{"bytes": n, "prefix": "..."}` makes `n` bytes
+that begin with the prefix, such as `%PDF-1.4`. With `"json_bytes": n` beside
+the result, the last text block (one is added when there is none) is padded
+with `a` until the result is exactly `n` bytes of compact JSON measured as the
+MCP Connector measures its bound: `content`, `structuredContent` and `isError`
+in that order, with every `data` and `blob` emptied. A result that cannot be
+made, such as a PNG asked to be smaller than it can be, is refused with 400
+and the reason.
+
+A record holds `sequence`, `at` (milliseconds), `http_method`, `method` (the
+JSON-RPC method, empty for a `GET` or `DELETE`), `session`,
+`protocol_version`, `credential` (the bearer token), `asked_url`, `headers`,
+`params`, `script` (the result a call took), `answered` and `disconnected`.
+
+The fake MCP servers are as strict as the fake provider: a `tools/call` with
+no result left for its tool is answered with a JSON-RPC error and recorded as
+a violation, and a result no call took is listed among the unmet
+expectations of `GET /_control/state` as `mcp <server> <id>`, so a test's
+cleanup fails on either.
+
 ## The model
 
 A test that sends many Sessions through many turns does not script each
@@ -222,6 +307,8 @@ none, which reads its output.
 About three calls in ten are out of bounds on purpose: a computer the Session
 has not, no computer, a process that ended or never was, an input of `{}`, a
 required input left out, a tool the request did not declare.
+The model calls neither `execute` nor `wait` of its own choice, also where
+the Session's `tools` name them.
 
 The main thread of a Session with `sub_agents` also calls the seven tools: it
 opens children (with no more than the two required inputs, with `fork_turns`

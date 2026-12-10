@@ -258,6 +258,23 @@ func (v *conversation) holdsThePoint(laptop *connectedMachine, session string) *
 		loads: len(v.loadsOf(session)), requests: len(v.gateway.callsOf("StreamProviderRequest"))}
 }
 
+func (c *engineChain) awaitTheEndOfEachModelRequest(key, session string) {
+	c.t.Helper()
+	c.eventually("each model request of the Session has its end stored", 30*time.Second, func() (bool, string) {
+		lines := transcript(c.sessionEvents(key, session))
+		open := 0
+		for _, line := range lines {
+			switch {
+			case line == "span.model_request_start":
+				open++
+			case strings.HasPrefix(line, "span.model_request_end"):
+				open--
+			}
+		}
+		return open == 0, strings.Join(lines, ", ")
+	})
+}
+
 func (p *comparedPoint) wasContinuedInMemory() {
 	p.v.c.t.Helper()
 	if loads := len(p.v.loadsOf(p.session)); loads != p.loads {
@@ -470,6 +487,7 @@ func TestTheLastEditsOfAReplyAreFollowedByTheSameModelRequestFromTheRuntimeThatH
 	}
 	laptop.isSent(second, uses[1], map[string]any{"path": "b.txt", "old_string": "x", "new_string": "y"})
 	laptop.wasSentNoOtherTool()
+	c.awaitTheEndOfEachModelRequest(v.key, session)
 	point := v.holdsThePoint(laptop, session)
 
 	finished := func(expectation string) providerArrival {

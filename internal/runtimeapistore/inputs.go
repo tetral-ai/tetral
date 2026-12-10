@@ -328,7 +328,7 @@ func cancelAcceptedApprovalReviewInputsTx(
 
 func commitInputsKindUsesRuntimeInbox(inputKind string) bool {
 	switch inputKind {
-	case "messages", "interrupt_control", "tool_confirmation", "agent_mail", "approval_review", "rejection":
+	case "messages", "interrupt_control", "tool_confirmation", "custom_tool_result", "agent_mail", "approval_review", "rejection":
 		return true
 	default:
 		return false

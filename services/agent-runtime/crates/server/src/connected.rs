@@ -5,6 +5,7 @@ use tetral_observability::{Cause, Metrics};
 use tetral_runtime_kernel::{ProcessIdentity, run_process};
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
+use tetral_runtime_ports::script_host::ScriptHost;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
 
@@ -62,12 +63,16 @@ fn connected_level(
     let gateway = internal_channel(&config.gateway_address)
         .map(|channel| GrpcGatewayClient::new(channel, tokens.clone()))
         .map_err(|error| dependency(Cause::of(&error)))?;
+    let scripts = internal_channel(&config.script_host_address)
+        .map(|channel| ScriptHost::at(channel, tokens.clone(), config.script_host_heartbeat))
+        .map_err(|error| dependency(Cause::of(&error)))?;
     Ok(ServerLevel::new(
         config,
         ServerPorts {
             calls,
             tokens,
             gateway,
+            scripts,
         },
         metrics,
     ))

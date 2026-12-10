@@ -1,3 +1,4 @@
+use crate::ids::ScriptExecutionId;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
@@ -82,6 +83,7 @@ pub struct InterruptReceipt {
     pub committed: Vec<Arc<ContextEntry>>,
     pub closed: Vec<ClosedCall>,
     pub thread: InterruptedThread,
+    pub script_notices: Vec<ScriptExecutionId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

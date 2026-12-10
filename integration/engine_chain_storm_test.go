@@ -999,7 +999,7 @@ type stormOutcome struct {
 
 func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	t.Helper()
-	every := []string{"edit", "exec_command", "view_image", "write_stdin"}
+	every := []string{"edit", "exec_command", "view_image", "write_stdin", "execute", "wait"}
 	asksBeforeAnEdit := map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}
 	withoutImages := map[string]map[string]any{"view_image": {"enabled": false}}
 	shapes := []struct {
@@ -1016,7 +1016,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		{toolset: toolset("always_allow", nil), tools: every},
 		{toolset: toolset("always_ask", nil), tools: every},
 		{toolset: toolset("always_allow", asksBeforeAnEdit), tools: every},
-		{toolset: toolset("always_allow", withoutImages), tools: []string{"edit", "exec_command", "write_stdin"}},
+		{toolset: toolset("always_allow", withoutImages), tools: []string{"edit", "exec_command", "write_stdin", "execute", "wait"}},
 		{toolset: toolset("always_allow", nil), tools: every, leads: true},
 		{toolset: toolset("always_ask", nil), tools: every, leads: true},
 		{toolset: toolset("always_allow", nil), tools: every, ephemeral: true},

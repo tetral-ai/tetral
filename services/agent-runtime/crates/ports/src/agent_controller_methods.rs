@@ -36,6 +36,7 @@ agent_controller_methods! {
     CancelToolCall: CancelToolCallRequest => CancelToolCallResponse;
     AwaitToolCall: AwaitToolCallRequest => AwaitToolCallResponse;
     SettleMachineCallResult: SettleMachineCallResultRequest => SettleMachineCallResultResponse;
+    SettleLostScript: SettleLostScriptRequest => SettleLostScriptResponse;
     CommitRuntimeTermination: CommitRuntimeTerminationRequest => CommitRuntimeTerminationResponse;
     RegisterRuntimeProcess: RegisterRuntimeProcessRequest => RegisterRuntimeProcessResponse;
     ReportRuntimeProcess: ReportRuntimeProcessRequest => ReportRuntimeProcessResponse;

@@ -34,6 +34,8 @@ export type Decided =
   | { readonly session: string; readonly violation: string };
 
 export const SubAgentTools = ["close_agent", "interrupt_agent", "list_agents", "resume_agent", "send_message", "spawn_agent", "wait_agent"] as const;
+export const ScriptTools = ["execute", "wait"] as const;
+const NeverPicked: readonly string[] = ["write_stdin", ...SubAgentTools, ...ScriptTools];
 
 interface Asked {
   readonly system?: unknown;
@@ -380,7 +382,7 @@ function escalated(speaker: Speaker, mark: string): Made {
 function callOnAMachine(speaker: Speaker, mark: string, writesToRunning: boolean, only?: string): Made {
   const { random, declared, session, computers, known } = speaker;
   const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
-  const candidates = session.tools.filter((name) => name !== "write_stdin" && !(SubAgentTools as readonly string[]).includes(name));
+  const candidates = session.tools.filter((name) => !NeverPicked.includes(name));
   const name = only ?? (candidates.length === 0 ? "exec_command" : pick(candidates));
   const computer = computers.length === 0 ? UnknownComputer : pick(computers);
   const built: Record<string, unknown> =

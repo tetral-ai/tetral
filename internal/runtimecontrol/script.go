@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -172,7 +173,7 @@ func lockScriptTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv
 		  WHERE workspace_id = $1 AND session_id = $2 AND execution_id = $3 AND session_thread_id = $4
 		  FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), executionID, scope.GetSessionThreadId(),
-	).Scan(&script.ExecuteToolUseEventID, &cellID, &script.Status, &script.CallEventIDs, &notice)
+	).Scan(&script.ExecuteToolUseEventID, &cellID, &script.Status, pgtype.NewMap().SQLScanner(&script.CallEventIDs), &notice)
 	if dbconnect.IsNoRows(err) {
 		return Script{}, false, nil
 	}
@@ -503,28 +504,34 @@ func closeScriptCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontro
 }
 
 func cancelUndeliveredAnswerTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, inputKind, identityField, toolUseEventID string, now time.Time) (bool, error) {
-	var runtimeInputID string
+	var runtimeInputID, eventIDsJSON string
 	var runID sql.NullString
 	err := tx.QueryRow(ctx,
-		`SELECT runtime_input_id, run_id FROM session_runtime_inbox
+		`SELECT runtime_input_id, run_id, event_ids_json FROM session_runtime_inbox
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND input_kind = $4
 		    AND status IN ('queued', 'delivering', 'accepted', 'parked')
 		    AND content_json::jsonb -> 0 ->> $5 = $6
 		  FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), inputKind, identityField, toolUseEventID,
-	).Scan(&runtimeInputID, &runID)
+	).Scan(&runtimeInputID, &runID, &eventIDsJSON)
 	if dbconnect.IsNoRows(err) {
 		return false, nil
 	}
 	if err != nil || runID.Valid {
 		return err == nil, err
 	}
-	_, err = tx.Exec(ctx,
+	if _, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox SET status = 'cancelled', updated_at = $3
 		  WHERE workspace_id = $1 AND runtime_input_id = $2`,
 		scope.GetWorkspaceId(), runtimeInputID, now,
-	)
-	return err == nil, err
+	); err != nil {
+		return false, err
+	}
+	var eventIDs []string
+	if err := json.Unmarshal([]byte(eventIDsJSON), &eventIDs); err != nil {
+		return false, status.Error(codes.Internal, "the events of a cancelled answer are malformed")
+	}
+	return true, MarkEventsProcessedTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), eventIDs, now)
 }
 
 func closeCustomToolCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, call scriptCallRow, now time.Time) error {
@@ -540,6 +547,36 @@ func closeCustomToolCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentco
 		return err
 	}
 	return ResolveCustomToolCallTx(ctx, tx, scope, call.ToolUseEventID, now)
+}
+
+func resolveAnsweredCustomToolCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, mailbox MailboxRow, now time.Time) error {
+	var answers []struct {
+		CustomToolUseID string `json:"custom_tool_use_id"`
+	}
+	if json.Unmarshal([]byte(mailbox.ContentJSON.String), &answers) != nil || len(answers) != 1 || answers[0].CustomToolUseID == "" {
+		return status.Error(codes.Internal, "custom tool answer is malformed")
+	}
+	var callStatus string
+	err := tx.QueryRow(ctx,
+		`SELECT status FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4 AND route_capability = $5
+		  FOR UPDATE`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), answers[0].CustomToolUseID, RouteCustomTool,
+	).Scan(&callStatus)
+	if dbconnect.IsNoRows(err) {
+		return status.Error(codes.Internal, "custom tool answer names no custom tool call")
+	}
+	if err != nil {
+		return err
+	}
+	switch callStatus {
+	case "resolving":
+		return ResolveCustomToolCallTx(ctx, tx, scope, answers[0].CustomToolUseID, now)
+	case "resolved":
+		return nil
+	default:
+		return status.Error(codes.FailedPrecondition, "custom tool call does not wait for its committed answer")
+	}
 }
 
 func ResolveCustomToolCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string, now time.Time) error {

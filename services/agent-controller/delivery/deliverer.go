@@ -46,6 +46,7 @@ type RuntimeCommandSender interface {
 	AcceptNonStartingInput(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error)
 	Interrupt(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error)
 	ResolveToolConfirmation(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error)
+	ResolveCustomToolResult(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.ResolveCustomToolResultRequest) (*agentruntimev1.ResolveCustomToolResultResponse, error)
 	ApplyRuntimeConfig(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error)
 	CleanupSession(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error)
 }
@@ -81,6 +82,9 @@ func sendPlan(ctx context.Context, p deliverystore.RuntimeCommandPlan, sender Ru
 	case p.ToolConfirmation != nil:
 		response, err := sender.ResolveToolConfirmation(ctx, p.Target, p.ToolConfirmation)
 		return runtimeResultFromToolConfirmation(response), err
+	case p.CustomToolResult != nil:
+		response, err := sender.ResolveCustomToolResult(ctx, p.Target, p.CustomToolResult)
+		return runtimeResultFromCustomToolResult(response), err
 	case p.RuntimeConfig != nil:
 		response, err := sender.ApplyRuntimeConfig(ctx, p.Target, p.RuntimeConfig)
 		return runtimeResultFromRuntimeConfig(response), err
@@ -230,6 +234,21 @@ func runtimeResultFromToolConfirmation(response *agentruntimev1.ResolveToolConfi
 		return rejectedRuntimeResponse(runtimeFailureKind(rejected.GetReason().String()), rejected.GetRetryable())
 	}
 	return invalidRuntimeResponse()
+}
+
+func runtimeResultFromCustomToolResult(response *agentruntimev1.ResolveCustomToolResultResponse) deliverystore.RuntimeDeliveryResult {
+	switch outcome := response.GetOutcome().(type) {
+	case *agentruntimev1.ResolveCustomToolResultResponse_Accepted:
+		return runtimeResultFromToolConfirmation(&agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Accepted{Accepted: outcome.Accepted}})
+	case *agentruntimev1.ResolveCustomToolResultResponse_Duplicate:
+		return runtimeResultFromToolConfirmation(&agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Duplicate{Duplicate: outcome.Duplicate}})
+	case *agentruntimev1.ResolveCustomToolResultResponse_Stale:
+		return runtimeResultFromToolConfirmation(&agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Stale{Stale: outcome.Stale}})
+	case *agentruntimev1.ResolveCustomToolResultResponse_Rejected:
+		return runtimeResultFromToolConfirmation(&agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Rejected{Rejected: outcome.Rejected}})
+	default:
+		return invalidRuntimeResponse()
+	}
 }
 
 func runtimeResultFromRuntimeConfig(response *agentruntimev1.ApplyRuntimeConfigResponse) deliverystore.RuntimeDeliveryResult {

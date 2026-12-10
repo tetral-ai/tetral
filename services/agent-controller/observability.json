@@ -735,6 +735,21 @@
         "workspace.id": "string"
       }
     },
+    "runtimeapi.script_closed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "script.close_cause": "string",
+        "script.execution_id": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
     "runtimeapi.transient_attachment.gc_completed": {
       "level": "INFO",
       "log_type": "app",

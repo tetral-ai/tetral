@@ -23,7 +23,8 @@ use crate::machine_table::{
 use crate::ports::context_port::{LoadCause, SessionFacts, SessionLoad, ThreadLoad};
 use crate::ports::process_port::{BindingAddress, BindingPresence, BindingRelease};
 use crate::ports::{
-    ContextPort, MachineToolPort, ModelPort, ProcessPort, ReviewerPort, SubAgentPort, TurnPort,
+    ContextPort, MachineToolPort, ModelPort, ProcessPort, ReviewerPort, ScriptPort, SubAgentPort,
+    TurnPort,
 };
 use crate::retry_policies::{
     FailedReloads, a_thread_read_that_failed_is_asked_again, wait_before_a_thread_is_read_again,
@@ -33,6 +34,7 @@ use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
+use crate::thread::scripts::CodeMode;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::task::{
     Departure, FirstTurn, NoticeReach, ThreadEnd, ThreadExit, ThreadHandle, ThreadSetup,
@@ -152,6 +154,7 @@ pub struct RegistrySettings {
     pub provider_stream_limit: Duration,
     pub developer_message_budget: ByteCount,
     pub background_summaries: BackgroundSummaries,
+    pub code_mode: CodeMode,
 }
 
 #[derive(Clone)]
@@ -576,7 +579,7 @@ impl SessionRegistry {
         settings: RegistrySettings,
     ) -> SessionRegistry
     where
-        B: ContextPort + ProcessPort + TurnPort + MachineToolPort + SubAgentPort,
+        B: ContextPort + ProcessPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
         M: ModelPort,
         R: ReviewerPort,
     {
@@ -685,6 +688,7 @@ impl SessionRegistry {
 struct Shared {
     toolbox: Arc<Toolbox>,
     pressure: ToolPressure,
+    script_pressure: ToolPressure,
     active_threads: Gauge,
 }
 
@@ -726,7 +730,7 @@ struct Registry<B, M, R> {
 
 impl<B, M, R> Registry<B, M, R>
 where
-    B: ContextPort + ProcessPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + ProcessPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -744,6 +748,7 @@ where
             shared: Shared {
                 toolbox: Arc::new(Toolbox::embedded()),
                 pressure: ToolPressure::of(metrics),
+                script_pressure: ToolPressure::of_scripts(metrics),
                 active_threads: active_threads(metrics),
             },
             root: root.clone(),
@@ -1589,7 +1594,7 @@ async fn load_session<B, M, R>(
     settings: RegistrySettings,
 ) -> Result<LoadedSession, ReadinessFailure>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1622,7 +1627,7 @@ fn install<B, M, R>(
     loaded: SessionLoad<B::First>,
 ) -> Result<LoadedSession, RuntimeFailure>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1727,7 +1732,7 @@ struct Session<B: ContextPort, M, R> {
 
 impl<B, M, R> Session<B, M, R>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -2014,6 +2019,8 @@ where
             reviewer: self.reviewer.clone(),
             toolbox: Arc::clone(&self.shared.toolbox),
             pressure: self.shared.pressure.clone(),
+            script_pressure: self.shared.script_pressure.clone(),
+            code_mode: self.settings.code_mode,
             child_statuses: self.child_statuses.clone(),
             developer_messages: self.developer_messages.clone(),
             owner: owner.clone(),

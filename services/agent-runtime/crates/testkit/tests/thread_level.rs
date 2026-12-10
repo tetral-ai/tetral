@@ -135,6 +135,7 @@ fn held(thread: &ThreadSnapshot) -> Held {
                     InputContent::Messages(_) => "messages",
                     InputContent::Rejection => "rejection",
                     InputContent::Confirmation { .. } => "tool_confirmation",
+                    InputContent::CustomResult { .. } => "custom_tool_result",
                     InputContent::TaskNotification => "task_notification",
                     InputContent::AgentMail(_) => "agent_mail",
                     InputContent::Stored { kind } => text(kind),
@@ -499,6 +500,8 @@ fn thread_alone(
         reviewer,
         toolbox: std::sync::Arc::new(Toolbox::embedded()),
         pressure: ToolPressure::of(metrics),
+        script_pressure: ToolPressure::of_scripts(metrics),
+        code_mode: tetral_runtime_core::thread::scripts::CodeMode::standard(),
         child_statuses: ChildStatuses::kept_in(&root.spawner()),
         developer_messages: tetral_runtime_core::review::messages::DeveloperMessages::kept_in(
             &root.spawner(),

@@ -143,6 +143,11 @@ func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroller
 	if !moved {
 		return CommittedInput{}, errRuntimeInputNotDeliverable
 	}
+	if mailbox.InputKind == "custom_tool_result" {
+		if err := resolveAnsweredCustomToolCallTx(ctx, tx, scope, mailbox, now); err != nil {
+			return CommittedInput{}, err
+		}
+	}
 	if err := MarkEventsProcessedTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), mailbox.EventIDs, now); err != nil {
 		return CommittedInput{}, err
 	}
@@ -154,6 +159,12 @@ func insertInputEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcon
 	content := mailbox.ContentJSON.String
 	if !mailbox.ContentJSON.Valid {
 		content = "[]"
+	}
+	if mailbox.InputKind == "tool_confirmation" {
+		ofAScript, err := answersAScriptCallTx(ctx, tx, scope, content)
+		if err != nil || ofAScript {
+			return err
+		}
 	}
 	entries, err := InputEntries(scope, mailbox.InputKind, mailbox.RuntimeInputID, content, now)
 	if err != nil {
@@ -168,6 +179,25 @@ func insertInputEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcon
 		committed.Inserted = committed.Inserted || inserted
 	}
 	return nil
+}
+
+func answersAScriptCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, contentJSON string) (bool, error) {
+	var confirmations []struct {
+		ToolUseID string `json:"tool_use_id"`
+	}
+	if json.Unmarshal([]byte(contentJSON), &confirmations) != nil || len(confirmations) != 1 {
+		return false, status.Error(codes.FailedPrecondition, "tool confirmation source is malformed")
+	}
+	var ofAScript bool
+	err := tx.QueryRow(ctx,
+		`SELECT model_request_id IS NULL FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), confirmations[0].ToolUseID,
+	).Scan(&ofAScript)
+	if dbconnect.IsNoRows(err) {
+		return false, nil
+	}
+	return ofAScript, err
 }
 
 func CommitClaimedInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string, now time.Time) ([]CommittedInput, error) {

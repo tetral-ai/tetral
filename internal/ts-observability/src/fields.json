@@ -198,6 +198,8 @@
   "runtime_input.kind",
   "schema.step",
   "schema.version",
+  "script.close_cause",
+  "script.execution_id",
   "service.instance.id",
   "service.name",
   "service.version",

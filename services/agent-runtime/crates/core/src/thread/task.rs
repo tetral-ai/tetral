@@ -1,3 +1,6 @@
+use crate::thread::scripts::{self, CodeMode, Scripts};
+use crate::thread::snapshot::IdleStop;
+use crate::thread::turn::halted;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
@@ -17,7 +20,9 @@ use crate::ids::{
 };
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
+use crate::ports::{
+    ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
+};
 use crate::review::conversation::Seat;
 use crate::review::list::ReviewList;
 use crate::review::messages::{DeveloperMessages, MessageRow};
@@ -339,6 +344,8 @@ pub struct ThreadSetup<B, M, R> {
     pub reviewer: R,
     pub toolbox: Arc<Toolbox>,
     pub pressure: ToolPressure,
+    pub script_pressure: ToolPressure,
+    pub code_mode: CodeMode,
     pub child_statuses: ChildStatuses,
     pub developer_messages: DeveloperMessages,
     pub owner: Spawner,
@@ -351,13 +358,20 @@ pub fn start_thread<B, M, R>(
     impl Future<Output = ThreadEnd> + Send + 'static,
 )
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
     let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND + THREAD_CONTROL_BOUND);
     let role = setup.stored.facts.role;
     let signal = setup.owner.signal();
+    let mut stored = setup.stored;
+    let scripts = Scripts::of(
+        &setup.owner,
+        setup.code_mode,
+        setup.script_pressure,
+        std::mem::take(&mut stored.script_notices),
+    );
     let desk = Desk {
         scope: setup.scope,
         calls: setup.calls,
@@ -373,25 +387,25 @@ where
         background: setup.background,
         stream_limit: setup.stream_limit,
     };
-    let config = config_of(&setup.stored.facts.agent, &setup.config);
-    let catch_up = setup.stored.prompt.as_ref().map(|prompt| CatchUp {
+    let config = config_of(&stored.facts.agent, &setup.config);
+    let catch_up = stored.prompt.as_ref().map(|prompt| CatchUp {
         version: prompt.version,
         config: Arc::clone(&config),
         machine_table: Arc::clone(&setup.machine_table),
     });
-    let held_since = setup
-        .stored
+    let held_since = stored
         .calls
         .open()
         .iter()
         .map(|call| (call.event.clone(), now()))
         .collect();
-    let loaded = summary::loaded(&setup.stored);
+    let loaded = summary::loaded(&stored);
     let thread = Resident {
         summary: Some(loaded),
         reports: None,
         limits: None,
-        stored: setup.stored,
+        scripts,
+        stored,
         config,
         machine_table: setup.machine_table,
         toolbox: setup.toolbox,
@@ -435,6 +449,7 @@ pub(super) struct Resident {
     pub(super) summary: Option<ThreadSummary>,
     pub(super) reports: Option<QueueReceiver<Report>>,
     pub(super) limits: Option<WindowLimits>,
+    pub(super) scripts: Scripts,
     pub(super) stored: ThreadSnapshot,
     pub(super) config: Arc<SessionConfig>,
     pub(super) machine_table: Arc<[MachineRow]>,
@@ -485,7 +500,7 @@ async fn run_thread<B, M, R>(
     mut commands: QueueReceiver<ThreadCommand>,
 ) -> ThreadEnd
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -506,13 +521,27 @@ where
                 RunEnd::Leaves(exit) => break exit,
             }
         }
-        match commands.receive(&desk.signal).await {
-            Ok(Some(command)) => {
+        let mut news = thread.scripts.take_news();
+        let woken = either(commands.receive(&desk.signal), news.receive(&desk.signal)).await;
+        thread.scripts.put_news(news);
+        match woken {
+            Either::First(Ok(Some(command))) => {
                 if thread.handle(command, &desk.signal).await == Step::Depart {
                     break ThreadExit::Left;
                 }
             }
-            Ok(None) | Err(_) => break ThreadExit::Stopped,
+            Either::Second(Ok(Some(news))) => {
+                let heard = scripts::heard(&desk, &mut thread, &mut commands, None, news).await;
+                if let Err(halt) = heard
+                    && let RunEnd::Leaves(exit) =
+                        halted(&desk, &mut thread, &mut commands, halt).await
+                {
+                    break exit;
+                }
+            }
+            Either::First(Ok(None) | Err(_)) | Either::Second(Ok(None) | Err(_)) => {
+                break ThreadExit::Stopped;
+            }
         }
     };
     summary::parted(&desk, &mut thread, exit).await;
@@ -665,6 +694,13 @@ impl Resident {
         }
     }
 
+    pub(super) fn continuation_is_due(&self) -> bool {
+        self.stored.facts.run.is_none()
+            && self.stored.facts.stop == Some(IdleStop::RequiresAction)
+            && self.stored.calls.awaiting_answer().is_empty()
+            && self.scripts.awaiting_the_client().is_empty()
+    }
+
     fn has_a_turn_to_take(&self) -> bool {
         if self.first_turn == FirstTurn::AfterItsDelivery {
             return false;
@@ -675,6 +711,7 @@ impl Resident {
                 self.stored.facts.run.is_some()
                     || self.interrupt.is_some()
                     || self.stored.inputs.has_a_delivered_input()
+                    || self.continuation_is_due()
             }
         }
     }

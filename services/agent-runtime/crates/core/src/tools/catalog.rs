@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::ids::CharCount;
+use crate::ids::{CharCount, Milliseconds, TokenCount};
 use crate::session_config::{ListedAgent, SessionConfig};
 
 const DEFINITIONS: &str = include_str!("../../../../assets/tool-definitions.json");
@@ -29,12 +29,15 @@ pub enum Tool {
     CloseAgent,
     ResumeAgent,
     ListAgents,
+    Execute,
+    Wait,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolFamily {
     Machine,
     SubAgent,
+    Script,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +64,8 @@ impl Tool {
         Tool::ListAgents,
     ];
 
+    pub const OF_SCRIPTS: [Tool; 2] = [Tool::Execute, Tool::Wait];
+
     pub fn name(self) -> &'static str {
         match self {
             Tool::ExecCommand => "exec_command",
@@ -74,6 +79,8 @@ impl Tool {
             Tool::CloseAgent => "close_agent",
             Tool::ResumeAgent => "resume_agent",
             Tool::ListAgents => "list_agents",
+            Tool::Execute => "execute",
+            Tool::Wait => "wait",
         }
     }
 
@@ -81,12 +88,15 @@ impl Tool {
         Tool::OF_MACHINES
             .into_iter()
             .chain(Tool::OF_SUB_AGENTS)
+            .chain(Tool::OF_SCRIPTS)
             .find(|tool| tool.name() == name)
     }
 
     pub fn family(self) -> ToolFamily {
         if Tool::OF_MACHINES.contains(&self) {
             ToolFamily::Machine
+        } else if Tool::OF_SCRIPTS.contains(&self) {
+            ToolFamily::Script
         } else {
             ToolFamily::SubAgent
         }
@@ -103,7 +113,9 @@ impl Tool {
             | Tool::WaitAgent
             | Tool::InterruptAgent
             | Tool::CloseAgent
-            | Tool::ResumeAgent => GateClass::Exclusive,
+            | Tool::ResumeAgent
+            | Tool::Execute
+            | Tool::Wait => GateClass::Exclusive,
         }
     }
 
@@ -161,6 +173,19 @@ pub struct ToolDefinition {
 pub enum ImageInput {
     Accepted,
     Refused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptDefaults {
+    pub yield_time: Milliseconds,
+    pub output: TokenCount,
+    pub search_limit: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptOffer {
+    pub defaults: ScriptDefaults,
+    pub tool_list: Arc<str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,6 +261,7 @@ struct WireFile {
     texts: BTreeMap<String, String>,
     tools: Vec<WireTool>,
     sub_agent_tools: Vec<WireTool>,
+    script_tools: Vec<WireTool>,
     spawn_agent_forms: SpawnAgentForms,
 }
 
@@ -292,6 +318,10 @@ const SYSTEM: &str = "system";
 const DESCRIPTION: &str = "description";
 const FORK_TURNS: &str = "fork_turns";
 const WHOLE_CONVERSATION: &str = "all";
+const YIELD_TIME: &str = "{yield_time_ms}";
+const OUTPUT_TOKENS: &str = "{max_output_tokens}";
+const SEARCH_LIMIT: &str = "{search_limit}";
+const TOOL_LIST: &str = "{tool_list}";
 
 impl Toolbox {
     pub fn embedded() -> Toolbox {
@@ -307,7 +337,22 @@ impl Toolbox {
         };
         let mut spawn_agent = None;
         let mut definitions = Vec::new();
-        for tool in file.tools.into_iter().chain(file.sub_agent_tools) {
+        let of_scripts: Vec<&str> = file
+            .script_tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        if of_scripts != Tool::OF_SCRIPTS.map(Tool::name) {
+            panic!(
+                "the data file of tool definitions lists other script tools than the Runtime runs"
+            );
+        }
+        for tool in file
+            .tools
+            .into_iter()
+            .chain(file.sub_agent_tools)
+            .chain(file.script_tools)
+        {
             if tool.name == SPAWN_AGENT {
                 spawn_agent = Some(tool);
             } else {
@@ -326,6 +371,7 @@ impl Toolbox {
             .into_iter()
             .chain(Tool::OF_SUB_AGENTS)
             .filter(|tool| *tool != Tool::SpawnAgent)
+            .chain(Tool::OF_SCRIPTS)
             .map(Tool::name)
             .chain([SPAWN_AGENT])
             .collect();
@@ -427,7 +473,7 @@ impl Toolbox {
         definition(tool, &BTreeMap::new())
     }
 
-    pub fn enabled(&self, config: &SessionConfig) -> Vec<Tool> {
+    pub fn callable(&self, config: &SessionConfig) -> Vec<Tool> {
         let of_sub_agents = if AgentChoices::of(config).is_some() {
             &Tool::OF_SUB_AGENTS[..]
         } else {
@@ -440,10 +486,36 @@ impl Toolbox {
             .collect()
     }
 
-    pub fn specs(&self, config: &SessionConfig) -> Arc<[ToolSpec]> {
+    pub fn offers_scripts(&self, config: &SessionConfig) -> bool {
+        !self.callable(config).is_empty()
+            || !config.tool_policy.custom.is_empty()
+            || config.tool_policy.mcp_sources().next().is_some()
+    }
+
+    pub fn enabled(&self, config: &SessionConfig) -> Vec<Tool> {
+        let mut enabled = self.callable(config);
+        if self.offers_scripts(config) {
+            enabled.extend(Tool::OF_SCRIPTS);
+        }
+        enabled
+    }
+
+    pub fn specs(&self, config: &SessionConfig, offer: &ScriptOffer) -> Arc<[ToolSpec]> {
         self.enabled(config)
             .into_iter()
-            .map(|tool| self.definition(tool, config).spec)
+            .map(|tool| {
+                let mut spec = self.definition(tool, config).spec;
+                if tool.family() == ToolFamily::Script {
+                    spec.description = spec
+                        .description
+                        .replace(YIELD_TIME, &offer.defaults.yield_time.0.to_string())
+                        .replace(OUTPUT_TOKENS, &offer.defaults.output.0.to_string())
+                        .replace(SEARCH_LIMIT, &offer.defaults.search_limit.to_string())
+                        .replace(TOOL_LIST, &offer.tool_list)
+                        .into();
+                }
+                spec
+            })
             .collect()
     }
 

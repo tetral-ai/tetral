@@ -28,12 +28,23 @@ const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools o
 
 const COMPUTERS_TEXT: &str = "Computers of this session:\n- comp_laptop: ephemeral sandbox, working directory /workspace, networking unrestricted; commands run unsandboxed";
 
-const TOOL_NAMES: [&str; 4] = ["exec_command", "write_stdin", "edit", "view_image"];
+const TOOL_NAMES: [&str; 6] = [
+    "exec_command",
+    "write_stdin",
+    "edit",
+    "view_image",
+    "execute",
+    "wait",
+];
 
 fn tools_of_the_test_config() -> std::sync::Arc<[ToolSpec]> {
     let config =
         parse_session_config(&session_config(1, "", json!([]))).expect("the test's config parses");
-    Toolbox::embedded().specs(&config)
+    let offer = tetral_runtime_core::tools::catalog::ScriptOffer {
+        defaults: tetral_runtime_core::thread::scripts::CodeMode::standard().defaults,
+        tool_list: "None.".into(),
+    };
+    Toolbox::embedded().specs(&config, &offer)
 }
 
 fn stored_tools() -> Value {

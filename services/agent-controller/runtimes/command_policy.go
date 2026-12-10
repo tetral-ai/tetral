@@ -11,15 +11,15 @@ import (
 type CommandPolicy struct {
 	AcceptInput, RecoverThread, AcceptAgentMail, AcceptTaskNotification    time.Duration
 	Interrupt, ResolveToolConfirmation, ApplyRuntimeConfig, CleanupSession time.Duration
-	AcceptNonStartingInput                                                 time.Duration
+	AcceptNonStartingInput, ResolveCustomToolResult                        time.Duration
 }
 
 func DefaultCommandPolicy() CommandPolicy {
-	return CommandPolicy{30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
+	return CommandPolicy{30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
 }
 
 func (p *CommandPolicy) methods() map[string]*time.Duration {
-	return map[string]*time.Duration{"AcceptInput": &p.AcceptInput, "RecoverThread": &p.RecoverThread, "AcceptAgentMail": &p.AcceptAgentMail, "AcceptTaskNotification": &p.AcceptTaskNotification, "Interrupt": &p.Interrupt, "ResolveToolConfirmation": &p.ResolveToolConfirmation, "ApplyRuntimeConfig": &p.ApplyRuntimeConfig, "CleanupSession": &p.CleanupSession, "AcceptNonStartingInput": &p.AcceptNonStartingInput}
+	return map[string]*time.Duration{"AcceptInput": &p.AcceptInput, "RecoverThread": &p.RecoverThread, "AcceptAgentMail": &p.AcceptAgentMail, "AcceptTaskNotification": &p.AcceptTaskNotification, "Interrupt": &p.Interrupt, "ResolveToolConfirmation": &p.ResolveToolConfirmation, "ApplyRuntimeConfig": &p.ApplyRuntimeConfig, "CleanupSession": &p.CleanupSession, "AcceptNonStartingInput": &p.AcceptNonStartingInput, "ResolveCustomToolResult": &p.ResolveCustomToolResult}
 }
 
 func CommandPolicyFromEnv(getenv func(string) string) (CommandPolicy, error) {

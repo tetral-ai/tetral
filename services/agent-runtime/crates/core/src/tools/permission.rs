@@ -99,6 +99,21 @@ pub fn judge(input: &GateInput<'_>) -> Judged {
     match tool.family() {
         ToolFamily::Machine => judge_a_machine_call(input, tool),
         ToolFamily::SubAgent => judge_a_sub_agent_call(input, tool),
+        ToolFamily::Script => judge_a_script_tool(input, tool),
+    }
+}
+
+fn judge_a_script_tool(input: &GateInput<'_>, tool: Tool) -> Judged {
+    if !input.toolbox.offers_scripts(input.config) {
+        return refused(NOT_AVAILABLE);
+    }
+    let definition = input.toolbox.definition(tool, input.config);
+    match misfit(&definition, input.input) {
+        Some(reason) => refused(&format!("Invalid input for {}: {reason}", tool.name())),
+        None => Judged {
+            judgement: Judgement::RunUngated,
+            evaluation: Some(Evaluation::AlwaysAllow),
+        },
     }
 }
 
@@ -140,7 +155,9 @@ fn text_of_white_space_only(tool: Tool, input: &Map<String, Value>) -> Option<St
         | Tool::InterruptAgent
         | Tool::CloseAgent
         | Tool::ResumeAgent
-        | Tool::ListAgents => return None,
+        | Tool::ListAgents
+        | Tool::Execute
+        | Tool::Wait => return None,
     };
     input
         .get(name)

@@ -141,6 +141,11 @@ func (c *CommandClient) ResolveToolConfirmation(ctx context.Context, target runt
 		return client.ResolveToolConfirmation(ctx, request)
 	})
 }
+func (c *CommandClient) ResolveCustomToolResult(ctx context.Context, target runtimecontrol.RuntimeTarget, request *agentruntimev1.ResolveCustomToolResultRequest) (*agentruntimev1.ResolveCustomToolResultResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.ResolveCustomToolResultRequest) (*agentruntimev1.ResolveCustomToolResultResponse, error) {
+		return client.ResolveCustomToolResult(ctx, request)
+	})
+}
 func (c *CommandClient) ApplyRuntimeConfig(ctx context.Context, target runtimecontrol.RuntimeTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 		return client.ApplyRuntimeConfig(ctx, request, grpc.MaxCallSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes))

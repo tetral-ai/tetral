@@ -88,6 +88,7 @@ fn execute_input(
         | Tool::CloseAgent
         | Tool::ResumeAgent
         | Tool::ListAgents => panic!("a call about a sub-agent runs on no computer"),
+        Tool::Execute | Tool::Wait => panic!("a script tool runs on no computer"),
     }
     Value::Object(sent).to_string()
 }

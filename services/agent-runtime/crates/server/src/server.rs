@@ -21,6 +21,7 @@ use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
 use tetral_runtime_ports::gateway_client::ProviderStreams;
 use tetral_runtime_ports::model_adapter::GatewayModel;
 use tetral_runtime_ports::policy_file::PolicyFile;
+use tetral_runtime_ports::script_host::ScriptHost;
 use tetral_runtime_ports::transport::runtime_command_message_bytes;
 use tokio::net::TcpListener;
 
@@ -40,6 +41,7 @@ pub struct ServerPorts<B, T, G> {
     pub calls: B,
     pub tokens: T,
     pub gateway: G,
+    pub scripts: ScriptHost,
 }
 
 pub struct ServerLevel<B, T, G> {
@@ -174,13 +176,15 @@ where
         provider_stream_limit: config.provider_stream_timeout,
         developer_message_budget: config.approval_review.developer_message_budget(),
         background_summaries: config.background_summaries,
+        code_mode: config.code_mode,
     };
     let model = GatewayModel::new(ports.calls.clone(), ports.gateway);
     let agent_controller = AgentControllerAdapter::new(
         ports.calls,
         EncodedBytes(runtime_command_message_bytes() as u64),
         config.approval_review.developer_message_budget(),
-    );
+    )
+    .with_script_host(ports.scripts);
     let reviewer = ApprovalReviewer::new(
         agent_controller.clone(),
         model.clone(),

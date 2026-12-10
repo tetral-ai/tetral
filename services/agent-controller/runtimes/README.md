@@ -157,7 +157,8 @@ process stops.
 Each command is sent once; a later send is a new decision of `delivery`. The
 commands: `AcceptInput`, `RecoverThread`, `AcceptAgentMail`,
 `AcceptTaskNotification`, `AcceptNonStartingInput`, `Interrupt`,
-`ResolveToolConfirmation`, `ApplyRuntimeConfig`, `CleanupSession`. Each has a
+`ResolveToolConfirmation`, `ResolveCustomToolResult`, `ApplyRuntimeConfig`,
+`CleanupSession`. Each has a
 time limit of 30000 ms, changed with
 `TETRAL_RUNTIME_<COMMAND_IN_SNAKE_CASE>_TIMEOUT_MS`
 (`TETRAL_RUNTIME_ACCEPT_INPUT_TIMEOUT_MS`, and so on).

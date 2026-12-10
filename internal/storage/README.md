@@ -375,8 +375,8 @@ is applied, never evaluated again under the current policy.
 
 | Status | Meaning | Entered on | Next |
 | --- | --- | --- | --- |
-| `pending` | approval open, undecided | `agent.tool_use` with `ask` | `resolving`, `cancelled` |
-| `resolving` | execution allowed or denied, the Tool Result awaited | `agent.tool_use` with `allow` or `deny`, or a `user.tool_confirmation` | `resolved`, `cancelled` |
+| `pending` | approval open, undecided; for a script's custom tool call, the client's answer awaited | `agent.tool_use` with `ask`, or `agent.custom_tool_use` | `resolving`, `cancelled` |
+| `resolving` | execution allowed or denied, the Tool Result awaited; for a custom tool call (no decision), the client's answer accepted and not yet committed | `agent.tool_use` with `allow` or `deny`, a `user.tool_confirmation`, or a `user.custom_tool_result` | `resolved`, `cancelled` |
 | `resolved` | terminal Tool Result committed; sets `result_event_id` | the result's settlement | none |
 | `cancelled` | a closeout ended the call before an outcome of its own; `result_event_id` names the closeout's result where it has one | interrupt or request closeout | none |
 

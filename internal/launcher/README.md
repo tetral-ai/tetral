@@ -68,7 +68,10 @@ secrets stay valid.
   `TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS` and the two retry budgets
   `TETRAL_PROVIDER_RESCHEDULE_BUDGET` and
   `TETRAL_COMPACTION_RESCHEDULE_BUDGET`, the Gateway also
-  `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS`, and each Runtime
+  `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` and the three time limits of
+  its MCP connector, `TETRAL_MCP_CALL_TIMEOUT_MS`,
+  `TETRAL_MCP_EXECUTION_TIMEOUT_MS` and `TETRAL_MCP_DISCOVERY_TIMEOUT_MS`,
+  and each Runtime
   `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`,
   `TETRAL_RUNTIME_THREAD_IDLE_MS`,
   `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` and the twelve settings of the approval
@@ -88,7 +91,13 @@ secrets stay valid.
   `TETRAL_AGENT_CONTROLLER_STORE_SUMMARY_TIMEOUT_MS`,
   `TETRAL_AGENT_CONTROLLER_COMMIT_COMPACTION_TIMEOUT_MS`,
   `TETRAL_AGENT_CONTROLLER_VOID_SUMMARY_TIMEOUT_MS` and
-  `TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS`. It starts every program
+  `TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS`, and the six
+  settings of its scripts: `TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS`,
+  `TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS`,
+  `TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS`,
+  `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT`,
+  `TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES` and
+  `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS`. It starts every program
   detached, in its own session, with its log and PID file, and waits up to
   120 s for each readiness address (the entry: its port accepting); if one
   fails it stops the ones it started and fails. Ports are the settings' base

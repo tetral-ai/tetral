@@ -15,11 +15,11 @@ pub mod policy_file;
 mod process_adapter;
 mod review_adapter;
 pub mod scope_wire;
+mod script_adapter;
+pub mod script_host;
 mod sub_agent_adapter;
 pub mod thread_load;
 pub mod token;
 pub mod tool_results;
 pub mod transport;
 pub mod turn_adapter;
-
-use tetral_runtime_grpc as _;

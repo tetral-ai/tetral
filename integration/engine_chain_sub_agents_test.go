@@ -112,8 +112,8 @@ func (c *engineChain) awaitRest(key, session string) {
 }
 
 var (
-	machineTools = []string{"exec_command", "write_stdin", "edit", "view_image"}
-	leadTools    = append(slices.Clone(machineTools), "spawn_agent", "send_message", "wait_agent", "interrupt_agent", "close_agent", "resume_agent", "list_agents")
+	machineTools = []string{"exec_command", "write_stdin", "edit", "view_image", "execute", "wait"}
+	leadTools    = append(slices.Clone(machineTools[:4]), "spawn_agent", "send_message", "wait_agent", "interrupt_agent", "close_agent", "resume_agent", "list_agents", "execute", "wait")
 )
 
 func (c *engineChain) childrenByName(key, session string, inTheOrderOpened ...string) map[string]string {

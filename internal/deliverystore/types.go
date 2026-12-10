@@ -26,6 +26,7 @@ type RuntimeCommandPlan struct {
 	AcceptNonStarting     *agentruntimev1.AcceptNonStartingInputRequest
 	Interrupt             *agentruntimev1.InterruptRequest
 	ToolConfirmation      *agentruntimev1.ResolveToolConfirmationRequest
+	CustomToolResult      *agentruntimev1.ResolveCustomToolResultRequest
 	RuntimeConfig         *agentruntimev1.ApplyRuntimeConfigRequest
 	CleanupSession        *agentruntimev1.CleanupSessionRequest
 	RecoverThread         *agentruntimev1.RecoverThreadRequest
@@ -43,7 +44,7 @@ func (p RuntimeCommandPlan) HasCommand() bool {
 	count := 0
 	for _, present := range []bool{
 		p.AcceptInput != nil, p.AcceptAgentMail != nil, p.AcceptTask != nil, p.AcceptNonStarting != nil,
-		p.Interrupt != nil, p.ToolConfirmation != nil, p.RuntimeConfig != nil, p.CleanupSession != nil, p.RecoverThread != nil,
+		p.Interrupt != nil, p.ToolConfirmation != nil, p.CustomToolResult != nil, p.RuntimeConfig != nil, p.CleanupSession != nil, p.RecoverThread != nil,
 	} {
 		if present {
 			count++

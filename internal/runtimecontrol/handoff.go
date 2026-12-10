@@ -150,8 +150,8 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
    EXISTS(SELECT 1 FROM session_tool_calls tool WHERE tool.workspace_id=$1 AND tool.session_id=$2 AND tool.session_thread_id=$3 AND tool.result_event_id IS NULL
     AND NOT (tool.evaluated_permission='ask' AND (tool.status='pending' OR (tool.status='resolving' AND EXISTS(SELECT 1 FROM session_runtime_inbox answer
       WHERE answer.workspace_id=tool.workspace_id AND answer.session_id=tool.session_id AND answer.session_thread_id=tool.session_thread_id
-        AND answer.input_kind='tool_confirmation' AND answer.status IN ('queued','delivering','accepted') AND answer.run_id IS NULL
-        AND answer.content_json::jsonb -> 0 ->> 'tool_use_id' = tool.tool_use_event_id))))),
+        AND answer.input_kind IN ('tool_confirmation','custom_tool_result') AND answer.status IN ('queued','delivering','accepted') AND answer.run_id IS NULL
+        AND COALESCE(answer.content_json::jsonb -> 0 ->> 'tool_use_id', answer.content_json::jsonb -> 0 ->> 'custom_tool_use_id') = tool.tool_use_event_id))))),
    EXISTS(SELECT 1 FROM session_runtime_inbox reviewer WHERE reviewer.workspace_id=$1 AND reviewer.session_id=$2 AND reviewer.session_thread_id=$3 AND reviewer.input_kind='approval_review' AND reviewer.status IN ('delivering','accepted'))`, workspaceID, sessionID, threadID).Scan(&openProvider, &unownedTool, &uncommittedReviewer)
 		if err != nil {
 			return nil, err

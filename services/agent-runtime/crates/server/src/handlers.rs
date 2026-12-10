@@ -22,6 +22,7 @@ use tetral_runtime_core::session::{
     ConfigRejection, ConfigRequest, NonStartingEnd, NonStartingInput, ReadinessFailure, SessionEnd,
     SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
 };
+use tetral_runtime_core::thread::inputs::ClientAnswer;
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages, names_an_ended_task,
 };
@@ -132,6 +133,7 @@ thread_control!(
     AcceptNonStartingInputRequest,
     InterruptRequest,
     ResolveToolConfirmationRequest,
+    ResolveCustomToolResultRequest,
 );
 session_control!(ApplyRuntimeConfigRequest, CleanupSessionRequest);
 
@@ -366,6 +368,37 @@ fn confirmation(request: &agent_runtime::ResolveToolConfirmationRequest) -> Acce
             decision,
         },
         run: None,
+    }
+}
+
+fn custom_result(request: &agent_runtime::ResolveCustomToolResultRequest) -> AcceptedInput {
+    AcceptedInput {
+        id: RuntimeInputId(request.runtime_input_id.clone()),
+        order: InputOrder(request.input_order),
+        content: InputContent::CustomResult {
+            call: EventId(request.custom_tool_use_event_id.clone()),
+            answer: ClientAnswer {
+                content: request.content_json.as_str().into(),
+                is_error: request.is_error,
+            },
+        },
+        run: None,
+    }
+}
+
+fn custom_result_rejected(
+    reason: agent_runtime::ResolveToolConfirmationFailure,
+    retryable: bool,
+) -> agent_runtime::ResolveCustomToolResultResponse {
+    agent_runtime::ResolveCustomToolResultResponse {
+        outcome: Some(
+            agent_runtime::resolve_custom_tool_result_response::Outcome::Rejected(
+                agent_runtime::ResolveToolConfirmationRejected {
+                    reason: reason as i32,
+                    retryable,
+                },
+            ),
+        ),
     }
 }
 
@@ -683,6 +716,16 @@ fn valid_resolve_tool_confirmation(
             .deny_message
             .as_ref()
             .is_none_or(|message| message.len() <= CONTENT_LIMIT_BYTES)
+}
+
+fn valid_resolve_custom_tool_result(
+    request: &agent_runtime::ResolveCustomToolResultRequest,
+) -> bool {
+    valid_id(&request.runtime_input_id)
+        && valid_input_order(request.input_order)
+        && valid_id(&request.custom_tool_use_event_id)
+        && valid_content(&request.content_json)
+        && request.content_json.starts_with('[')
 }
 
 fn valid_bytes(value: &str, limit: usize) -> bool {
@@ -1114,9 +1157,47 @@ impl AgentRuntimeService for RuntimeCommands {
 
     async fn resolve_custom_tool_result(
         &self,
-        _request: Request<agent_runtime::ResolveCustomToolResultRequest>,
+        request: Request<agent_runtime::ResolveCustomToolResultRequest>,
     ) -> Result<Response<agent_runtime::ResolveCustomToolResultResponse>, Status> {
-        Err(Status::unimplemented("custom tool results are not served"))
+        use agent_runtime::ResolveToolConfirmationFailure as Failure;
+        use agent_runtime::resolve_custom_tool_result_response::Outcome;
+        let answered = self
+            .delivered_to_its_thread(
+                &request,
+                valid_resolve_custom_tool_result,
+                |_| LoadCause::Delivery,
+                |message, thread, signal, deadline| {
+                    let input = custom_result(message);
+                    async move { thread.accept(input, &signal, deadline).await }
+                },
+            )
+            .await?;
+        let rejected =
+            |reason, retryable| Ok(Response::new(custom_result_rejected(reason, retryable)));
+        let outcome = match answered {
+            Ok(Acceptance::Accepted) => {
+                Outcome::Accepted(agent_runtime::ResolveToolConfirmationAccepted {})
+            }
+            Ok(Acceptance::Duplicate) => {
+                Outcome::Duplicate(agent_runtime::ResolveToolConfirmationDuplicate {})
+            }
+            Ok(Acceptance::IdentityConflict) => return rejected(Failure::IdentityConflict, false),
+            Ok(Acceptance::BehindInterrupt) => {
+                return rejected(Failure::SessionInterruptBarrierStale, false);
+            }
+            Err(ThreadRefusal::SelectedRuntimeMismatch) => {
+                return rejected(Failure::SelectedRuntimeMismatch, true);
+            }
+            Err(ThreadRefusal::BindingMismatch) => return rejected(Failure::BindingMismatch, true),
+            Err(ThreadRefusal::ContextLoadFailed { retryable }) => {
+                return rejected(Failure::ContextLoadFailed, retryable);
+            }
+        };
+        Ok(Response::new(
+            agent_runtime::ResolveCustomToolResultResponse {
+                outcome: Some(outcome),
+            },
+        ))
     }
 
     async fn apply_runtime_config(

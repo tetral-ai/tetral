@@ -47,7 +47,7 @@ opentelemetry-proto = { version = "=0.33.1", default-features = false, features 
 opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
 regex = { version = "=1.13.2" }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde_json = { version = "=1.0.154", features = ["preserve_order", "raw_value"] }
 thiserror = { version = "=2.0.21" }
 time = { version = "=0.3.55", features = ["formatting", "parsing"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }

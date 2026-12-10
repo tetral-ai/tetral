@@ -6,8 +6,8 @@ use tetral_runtime_core::machine_table::{
     DriveExclude, MachineKind, MachineRow, MachineTableParseFailure, parse_machine_table,
 };
 use tetral_runtime_core::session_config::{
-    Access, ConfigParseFailure, DriveAccess, ListedAgent, SessionConfig, ToolConfig, ToolPolicy,
-    ToolsetPolicy, parse_session_config,
+    Access, ConfigParseFailure, CustomTool, DriveAccess, ListedAgent, McpServerKind, McpToolset,
+    SessionConfig, ToolConfig, ToolPolicy, ToolsetPolicy, parse_session_config,
 };
 
 const GOLDEN: [(&str, &str); 7] = [
@@ -57,6 +57,46 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
         system: Some("Operate.".to_owned()),
         drives: vec![],
         tool_policy: ToolPolicy {
+            mcp: vec![
+                McpToolset {
+                    server: "github".into(),
+                    kind: McpServerKind::Remote,
+                    policy: ToolsetPolicy {
+                        default_config: ToolConfig {
+                            enabled: Some(false),
+                            permission_policy: None,
+                        },
+                        configs: BTreeMap::new(),
+                    },
+                },
+                McpToolset {
+                    server: "cua".into(),
+                    kind: McpServerKind::Local,
+                    policy: ToolsetPolicy {
+                        default_config: ToolConfig::default(),
+                        configs: BTreeMap::from([(
+                            "click".to_owned(),
+                            ToolConfig {
+                                enabled: Some(true),
+                                permission_policy: None,
+                            },
+                        )]),
+                    },
+                },
+            ],
+            custom: vec![
+                CustomTool {
+                    name: "lookup_ticket".into(),
+                    description: "Find a ticket.".into(),
+                    input_schema: r#"{"type":"object","properties":{"id":{"type":"string"}}}"#
+                        .into(),
+                },
+                CustomTool {
+                    name: "page_oncall".into(),
+                    description: "".into(),
+                    input_schema: r#"{"type":"object"}"#.into(),
+                },
+            ],
             builtin: Some(ToolsetPolicy {
                 default_config: ToolConfig {
                     enabled: Some(true),
@@ -98,9 +138,11 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 model: "anthropic/claude-haiku-5-5".to_owned(),
                 context_window_tokens: Some(TokenCount(64_000)),
                 system: Some("Search.".to_owned()),
-                tool_policy: ToolPolicy {
+                tool_policy: Box::new(ToolPolicy {
+                    mcp: Vec::new(),
+                    custom: Vec::new(),
                     builtin: Some(ToolsetPolicy::default()),
-                },
+                }),
             },
             ListedAgent::Main {
                 name: "lead".to_owned(),
@@ -112,7 +154,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 model: "openai/gpt-6.2-astra".to_owned(),
                 context_window_tokens: None,
                 system: None,
-                tool_policy: ToolPolicy::default(),
+                tool_policy: Box::default(),
             },
         ],
         inline_agents: true,
@@ -134,14 +176,34 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
         context_window_tokens: None,
         system: Some("Bound it.".to_owned()),
         drives: vec![],
-        tool_policy: ToolPolicy::default(),
+        tool_policy: ToolPolicy {
+            builtin: None,
+            mcp: Vec::new(),
+            custom: vec![CustomTool {
+                name: "measure".into(),
+                description: "".into(),
+                input_schema:
+                    r#"{"type":"object","properties":{"n":{"type":"number","maximum":1e400}}}"#
+                        .into(),
+            }],
+        },
         agents: vec![ListedAgent::Version {
             name: "gauge".to_owned(),
             description: None,
             model: "anthropic/claude-haiku-5-5".to_owned(),
             context_window_tokens: None,
             system: Some("Gauge.".to_owned()),
-            tool_policy: ToolPolicy::default(),
+            tool_policy: Box::new(ToolPolicy {
+                builtin: None,
+                mcp: Vec::new(),
+                custom: vec![CustomTool {
+                    name: "weigh".into(),
+                    description: "".into(),
+                    input_schema:
+                        r#"{"type":"object","properties":{"kg":{"type":"number","minimum":-1E+400}}}"#
+                            .into(),
+                }],
+            }),
         }],
         inline_agents: false,
         reviewer_instructions: None,

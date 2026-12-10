@@ -73,6 +73,7 @@ fn a_thread_whose_background_summaries_are_turned_off_sends_its_request_near_its
     run(TestClock::Paused, async {
         let settings = RegistrySettings {
             background_summaries: BackgroundSummaries::Disabled,
+            code_mode: tetral_runtime_core::thread::scripts::CodeMode::standard(),
             ..registry_settings()
         };
         let mut turns = compacting(&recorded, settings);

@@ -90,6 +90,8 @@ type heldThread struct {
 	binding  runtimecontrol.Binding
 	keeps    bool
 	taking   func()
+	custom   *agentruntimev1.ResolveCustomToolResultRequest
+	refuses  bool
 }
 
 func (b *engineBench) reportsItsProcess() {
@@ -167,6 +169,16 @@ func (h *heldThread) commitsTheInterrupt(request *agentruntimev1.InterruptReques
 
 func (playedRuntime) ResolveToolConfirmation(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
 	return &agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Accepted{Accepted: &agentruntimev1.ResolveToolConfirmationAccepted{}}}, nil
+}
+
+func (r playedRuntime) ResolveCustomToolResult(_ context.Context, _ runtimecontrol.RuntimeTarget, request *agentruntimev1.ResolveCustomToolResultRequest) (*agentruntimev1.ResolveCustomToolResultResponse, error) {
+	r.thread.custom = request
+	if r.thread.refuses {
+		return &agentruntimev1.ResolveCustomToolResultResponse{Outcome: &agentruntimev1.ResolveCustomToolResultResponse_Rejected{Rejected: &agentruntimev1.ResolveToolConfirmationRejected{
+			Reason: agentruntimev1.ResolveToolConfirmationFailure_RESOLVE_TOOL_CONFIRMATION_FAILURE_DURABLE_COMMIT_REJECTED,
+		}}}, nil
+	}
+	return &agentruntimev1.ResolveCustomToolResultResponse{Outcome: &agentruntimev1.ResolveCustomToolResultResponse_Accepted{Accepted: &agentruntimev1.ResolveToolConfirmationAccepted{}}}, nil
 }
 
 func (playedRuntime) ApplyRuntimeConfig(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {

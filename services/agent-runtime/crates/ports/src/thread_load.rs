@@ -4,12 +4,14 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serde_json::value::RawValue;
 use tetral_runtime_core::compaction::SummaryPath;
 use tetral_runtime_core::compaction::render::{Covers, Numbering, Position};
 use tetral_runtime_core::context::{
     Context, ContextEntry, ContextPart, EntryKind, MemoryContext, UserSource,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
+use tetral_runtime_core::ids::ScriptExecutionId;
 use tetral_runtime_core::ids::{
     AttachmentId, ByteCount, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId,
     InputKey, InputOrder, MediaType, ModelRequestId, ModelSessionId, ModelToolCallId, NoticeKey,
@@ -25,6 +27,7 @@ use tetral_runtime_core::prompt::{
 use tetral_runtime_core::review::messages::{EarlierMessages, LoadedMessages, MessageRow};
 use tetral_runtime_core::review::settings::DenialCount;
 use tetral_runtime_core::session_config::{Access, DriveAccess};
+use tetral_runtime_core::thread::inputs::ClientAnswer;
 use tetral_runtime_core::thread::inputs::{
     AcceptedInput, Delivery, InputContent, NoticeBody, NoticeKind, QueuedNotice, ThreadInputs,
     stored_messages,
@@ -52,6 +55,7 @@ const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer
 pub(crate) const MACHINE_MESSAGE: &str = "machine_message";
 pub(crate) const DRIVE_SYNC: &str = "drive_sync";
 const CONFIRMATION: &str = "tool_confirmation";
+const CUSTOM_RESULT: &str = "custom_tool_result";
 const TASK_NOTIFICATION: &str = "task_notification";
 const AGENT_MAIL: &str = "agent_mail";
 const MACHINE_TOOL: &str = "machine_tool";
@@ -125,6 +129,11 @@ pub fn thread_snapshot(
         inputs,
         calls,
         developer_messages,
+        script_notices: thread
+            .script_notices
+            .iter()
+            .map(|notice| ScriptExecutionId(notice.execution_id.clone()))
+            .collect(),
     })
 }
 
@@ -179,6 +188,30 @@ fn confirmation(content: &str) -> Result<(EventId, Decision), RuntimeFailure> {
         EventId(answer.tool_use_id.clone()),
         decision(&answer.result)?,
     ))
+}
+
+#[derive(Deserialize)]
+struct WireCustomResult {
+    custom_tool_use_id: String,
+    content: Box<RawValue>,
+    is_error: bool,
+}
+
+fn custom_result(content: &str) -> Result<InputContent, RuntimeFailure> {
+    let items: Vec<WireCustomResult> = serde_json::from_str(content).map_err(|_| MALFORMED)?;
+    let [answer] = items.as_slice() else {
+        return Err(MALFORMED);
+    };
+    if answer.custom_tool_use_id.is_empty() || !answer.content.get().starts_with('[') {
+        return Err(MALFORMED);
+    }
+    Ok(InputContent::CustomResult {
+        call: EventId(answer.custom_tool_use_id.clone()),
+        answer: ClientAnswer {
+            content: answer.content.get().into(),
+            is_error: answer.is_error,
+        },
+    })
 }
 
 fn decision(name: &str) -> Result<Decision, RuntimeFailure> {
@@ -855,6 +888,7 @@ fn thread_inputs(
                 let (call, decision) = confirmation(content)?;
                 InputContent::Confirmation { call, decision }
             }
+            CUSTOM_RESULT => custom_result(content)?,
             TASK_NOTIFICATION => InputContent::TaskNotification,
             AGENT_MAIL => InputContent::AgentMail(content.into()),
             kind => InputContent::Stored { kind: kind.into() },

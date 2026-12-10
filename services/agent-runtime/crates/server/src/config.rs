@@ -5,8 +5,10 @@ use std::time::Duration;
 
 use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
 use tetral_runtime_core::compaction::BackgroundSummaries;
-use tetral_runtime_core::ids::{ByteCount, TokenCount};
+use tetral_runtime_core::ids::{ByteCount, Milliseconds, TokenCount};
 use tetral_runtime_core::review::settings::{DenialCount, EntryCount, ReviewSettings};
+use tetral_runtime_core::thread::scripts::CodeMode;
+use tetral_runtime_core::tools::catalog::ScriptDefaults;
 use tetral_runtime_ports::agent_controller_policy::{
     AgentControllerMethodPolicies, MethodDeadline, PolicyError, agent_controller_method_timeout_key,
 };
@@ -52,6 +54,13 @@ const REVIEWER_POLICY_FILE: &str = "TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE
 const REVIEW_MAX_DENIALS_PER_TURN: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN";
 const REVIEW_SCRIPT_RESULT_TOKENS: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_SCRIPT_RESULT_TOKENS";
 const REVIEW_LIST_MAX_BYTES: &str = "TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES";
+const SCRIPT_HOST_ADDR: &str = "TETRAL_RUNTIME_SCRIPT_HOST_ADDR";
+const SCRIPT_HOST_HEARTBEAT: &str = "TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS";
+const CODE_MODE_YIELD_TIME: &str = "TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS";
+const CODE_MODE_MAX_OUTPUT_TOKENS: &str = "TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS";
+const CODE_MODE_SEARCH_LIMIT: &str = "TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT";
+const CODE_MODE_MAX_HEAP_BYTES: &str = "TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES";
+const CODE_MODE_MAX_YIELD_TIME: &str = "TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS";
 const REPORT_METHOD: &str = "ReportRuntimeProcess";
 
 const SETTINGS: &[(&str, Option<&str>)] = &[
@@ -83,6 +92,13 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (REVIEW_MAX_DENIALS_PER_TURN, Some("3")),
     (REVIEW_SCRIPT_RESULT_TOKENS, Some("6000")),
     (REVIEW_LIST_MAX_BYTES, Some("8000000")),
+    (SCRIPT_HOST_ADDR, None),
+    (SCRIPT_HOST_HEARTBEAT, Some("30000")),
+    (CODE_MODE_YIELD_TIME, Some("10000")),
+    (CODE_MODE_MAX_OUTPUT_TOKENS, Some("10000")),
+    (CODE_MODE_SEARCH_LIMIT, Some("8")),
+    (CODE_MODE_MAX_HEAP_BYTES, Some("268435456")),
+    (CODE_MODE_MAX_YIELD_TIME, Some("300000")),
 ];
 
 const UNSET_BY_DEFAULT: &[&str] = &[REVIEWER_POLICY_FILE];
@@ -125,6 +141,9 @@ pub struct RuntimeConfig {
     pub thread_idle: Duration,
     pub provider_stream_timeout: Duration,
     pub background_summaries: BackgroundSummaries,
+    pub script_host_address: String,
+    pub script_host_heartbeat: Duration,
+    pub code_mode: CodeMode,
     pub drain_timeout: Duration,
     pub approval_review: ReviewSettings,
     pub approval_reviewer_policy_file: Option<PathBuf>,
@@ -422,6 +441,26 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         Duration::from_millis(environment.positive(PROVIDER_STREAM_TIMEOUT)?);
     let background_summaries = environment.switch(COMPACTION_BACKGROUND)?;
     let drain_timeout = Duration::from_millis(environment.positive(DRAIN_TIMEOUT)?);
+    let script_host_address = environment.address(SCRIPT_HOST_ADDR)?;
+    let script_host_heartbeat = Duration::from_millis(environment.positive(SCRIPT_HOST_HEARTBEAT)?);
+    let longest_yield = Milliseconds(environment.positive(CODE_MODE_MAX_YIELD_TIME)?);
+    let yield_time = Milliseconds(environment.positive(CODE_MODE_YIELD_TIME)?);
+    if yield_time > longest_yield {
+        return Err(problem(
+            CODE_MODE_YIELD_TIME,
+            ConfigProblem::NotShorterThan(CODE_MODE_MAX_YIELD_TIME),
+        ));
+    }
+    let code_mode = CodeMode {
+        defaults: ScriptDefaults {
+            yield_time,
+            output: environment.tokens(CODE_MODE_MAX_OUTPUT_TOKENS)?,
+            search_limit: u32::try_from(environment.positive(CODE_MODE_SEARCH_LIMIT)?)
+                .map_err(|_| problem(CODE_MODE_SEARCH_LIMIT, ConfigProblem::Invalid))?,
+        },
+        heap: ByteCount(environment.positive(CODE_MODE_MAX_HEAP_BYTES)?),
+        longest_yield,
+    };
     let approval_review = environment.approval_review()?;
     let approval_reviewer_policy_file = environment
         .unset_or_bounded(REVIEWER_POLICY_FILE, PATH_LIMIT)?
@@ -463,6 +502,9 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         thread_idle,
         provider_stream_timeout,
         background_summaries,
+        script_host_address,
+        script_host_heartbeat,
+        code_mode,
         drain_timeout,
         approval_review,
         approval_reviewer_policy_file,

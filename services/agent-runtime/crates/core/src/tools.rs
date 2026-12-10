@@ -4,4 +4,7 @@ pub mod gate;
 pub mod instruction;
 pub mod permission;
 pub mod sandbox;
+pub mod script_catalog;
+pub mod script_drive_sync;
+pub mod script_result;
 pub mod sub_agents;

@@ -272,6 +272,7 @@ func TestACloseAcceptedBeforeItsRuntimeIsLostEndsWithTheResultOfItsEndUnderTheRu
 	closing := v.controller.holdEvery("CommitInputs", ofTheThread(worker, commitsAnInterrupt))
 	c.sendMessage(v.key, l.session, "do it")
 	closing.await(30 * time.Second)
+	c.awaitTheEndOfEachModelRequest(v.key, l.session)
 	if got, want := c.storedChildren(l.session)+"; "+strings.Join(statuses(c.inbox(l.session)), ", "), "worker idle; messages committed, agent_mail committed, agent_mail committed, messages committed, interrupt_control delivering"; got != want {
 		t.Fatalf("with the close accepted and the interrupt of the child not committed the database holds %s; want %s", got, want)
 	}
@@ -295,6 +296,7 @@ func TestAReopeningAcceptedBeforeItsRuntimeIsLostEndsWithTheResultOfItsEndUnderT
 	held := v.controller.hold("MarkChildThreadActive", beforeItsAnswer, of(l.session))
 	c.sendMessage(v.key, l.session, "do it")
 	held.await(30 * time.Second)
+	c.awaitTheEndOfEachModelRequest(v.key, l.session)
 	if got, want := c.storedChildren(l.session)+"; "+strings.Join(statuses(c.inbox(l.session)), ", "),
 		"worker idle; messages committed, agent_mail committed, agent_mail committed, messages committed, interrupt_control committed, messages committed, resume_control committed"; got != want {
 		t.Fatalf("with the reopening stored and its answer not given the database holds %s; want %s", got, want)

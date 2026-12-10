@@ -1,3 +1,4 @@
+use crate::ids::ScriptExecutionId;
 use std::pin::pin;
 use std::sync::Arc;
 
@@ -13,7 +14,9 @@ use crate::ports::turn_port::{
     BlockWrite, ChildRoute, CompletedBlock, Permission, ReasoningBlock, Route, ToolDeclaration,
     Usage,
 };
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
+use crate::ports::{
+    ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
+};
 use crate::review::conversation::Place;
 use crate::review::material::OpenTurn;
 use crate::review::messages::Listing;
@@ -69,7 +72,7 @@ pub(super) async fn stream_reply<B, M, R>(
     request: ModelRequest<'_>,
 ) -> Result<ReplyEnd, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -182,7 +185,7 @@ async fn write<B, M, R>(
     block: CompletedBlock,
 ) -> Result<Stored, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -228,6 +231,7 @@ fn route_of(tool: &str) -> Route {
         Some(Tool::CloseAgent) => Route::SubAgent(ChildRoute::Close),
         Some(Tool::ResumeAgent) => Route::SubAgent(ChildRoute::Resume),
         Some(Tool::ListAgents) => Route::SubAgent(ChildRoute::List),
+        Some(Tool::Execute | Tool::Wait) => Route::Script,
         Some(Tool::ExecCommand | Tool::Edit | Tool::ViewImage) | None => Route::MachineTool,
     }
 }
@@ -242,7 +246,7 @@ async fn reviewed<B, M, R>(
     subject: &ReviewSubject,
 ) -> Result<Reviewed, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -477,7 +481,7 @@ async fn declare<B, M, R>(
     said: Said,
 ) -> Result<Stored, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -520,6 +524,9 @@ where
         (Arc::from("{}"), Some(Arc::clone(&said.input)))
     };
     let request = hearing.request;
+    let script = (permission == Permission::Allow
+        && Tool::named(&said.tool) == Some(Tool::Execute))
+    .then(|| ScriptExecutionId(desk.calls.fresh_token()));
     let declaration = ToolDeclaration {
         call: said.call.clone(),
         tool: Arc::clone(&said.tool),
@@ -532,6 +539,7 @@ where
         deny_message,
         route: route_of(&said.tool),
         reasoning: reasoning.clone(),
+        script: script.clone(),
     };
     let write = BlockWrite {
         write: WriteId(format!("{}:tool:{}", request.0, said.call.0)),
@@ -561,6 +569,9 @@ where
         run.auto_denials = DenialCount(run.auto_denials.0.saturating_add(1));
     }
     thread.held_since.insert(written.event.clone(), now());
+    if let Some(execution) = script {
+        thread.scripts.declares(written.event.clone(), execution);
+    }
     thread.stored.calls.declare(OpenCall {
         event: written.event,
         request: request.clone(),

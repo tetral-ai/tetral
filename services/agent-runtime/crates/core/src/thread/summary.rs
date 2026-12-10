@@ -38,12 +38,14 @@ use crate::ports::turn_port::{
     SummaryStored, SummaryVoid, SummaryVoided, SyncSummary, TerminationCause, Tries, TurnEnding,
     TurnError, TurnStop, Usage, VoidReason,
 };
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
+use crate::ports::{
+    ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
+};
 use crate::prompt::{FrozenPrompt, StoredPrompt};
 use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::inputs::{AcceptedInput, InputContent, MessagePart};
-use crate::thread::prompt_build::{build_prompt, current_state};
+use crate::thread::prompt_build::{build_prompt, current_state, script_offer};
 use crate::thread::snapshot::{
     IdleStop, OpenRequest, RequestOutcomeKind, StoredSummary, ThreadRole, ThreadSnapshot,
     ThreadStatus,
@@ -235,7 +237,7 @@ pub(super) async fn window_of<B, M, R>(
     commands: &mut Commands,
 ) -> Result<Window, ModelFailure>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -283,7 +285,9 @@ fn counts_as_the_runs(content: &InputContent) -> bool {
         | InputContent::Rejection
         | InputContent::AgentMail(_)
         | InputContent::Stored { .. } => true,
-        InputContent::Confirmation { .. } | InputContent::TaskNotification => false,
+        InputContent::Confirmation { .. }
+        | InputContent::CustomResult { .. }
+        | InputContent::TaskNotification => false,
     }
 }
 
@@ -325,6 +329,7 @@ fn input_tokens(content: &InputContent) -> TokenCount {
         InputContent::AgentMail(text) => text_tokens(text),
         InputContent::Rejection
         | InputContent::Confirmation { .. }
+        | InputContent::CustomResult { .. }
         | InputContent::TaskNotification
         | InputContent::Stored { .. } => TokenCount(0),
     }
@@ -594,7 +599,7 @@ pub(super) async fn sent_again<B, M, R>(
     owed: Owed<SummaryHoldings>,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -656,7 +661,7 @@ async fn void<B, M, R>(
     sending: Sending,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -786,7 +791,7 @@ pub(super) async fn swapped<B, M, R>(
     swap: Swap<'_>,
 ) -> Result<Swapped, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -845,7 +850,8 @@ where
             };
         }
     };
-    let frozen = build_prompt(&config, &machine_table, &settings, &thread.toolbox);
+    let offer = script_offer(thread.scripts.defaults(), &config);
+    let frozen = build_prompt(&config, &machine_table, &settings, &thread.toolbox, &offer);
     let announced = current_state(&config, &machine_table, &thread.toolbox);
     let Some(expected) = thread.stored.prompt.as_ref().map(|prompt| prompt.version) else {
         panic!("a thread swaps in a summary only with a stored prompt");
@@ -1248,7 +1254,7 @@ async fn opened<B, M, R>(
     counted: &[RuntimeInputId],
 ) -> Result<Opened, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1296,7 +1302,7 @@ async fn closed<B, M, R>(
     outcome: RequestOutcome,
 ) -> Result<Closed, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1333,7 +1339,7 @@ pub(super) async fn summarized<B, M, R>(
     estimate: TokenCount,
 ) -> Result<Synced, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1361,7 +1367,7 @@ async fn synchronously<B, M, R>(
     estimate: TokenCount,
 ) -> Result<Synced, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1604,7 +1610,7 @@ async fn failed<B, M, R>(
     reason: &str,
 ) -> Result<Synced, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1625,7 +1631,7 @@ pub(super) async fn lost_summary<B, M, R>(
     open: &OpenRequest,
 ) -> Result<Afterwards, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1689,7 +1695,7 @@ pub(super) fn start_background<B, M, R>(
     window: &Window,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1884,7 +1890,7 @@ impl<B: TurnPort, M: ModelPort> BackgroundWork<B, M> {
 
 pub(super) async fn parted<B, M, R>(desk: &Desk<B, M, R>, thread: &mut Resident, exit: ThreadExit)
 where
-    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
     R: ReviewerPort,
 {

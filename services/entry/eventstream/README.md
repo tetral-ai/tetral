@@ -263,10 +263,12 @@ The session-visible cross-post set is closed: `agent.thread_message_sent`,
 `session.thread_status_rescheduled`, `session.thread_status_terminated`, a
 declared call (`agent.tool_use`, `agent.mcp_tool_use`) whose
 `evaluated_permission` is `ask`, and the `user.tool_confirmation` that answers
-it. All other child-thread events are
+it, and a script's `agent.custom_tool_use` and the `user.custom_tool_result`
+that answers it. All other child-thread events are
 written `session_visible = false`: a call that was allowed or denied, its
 result, the child's messages and its `session.error` are on the child's stream
-only. On the Session feed a declared call and a `user.tool_confirmation` of a
+only. On the Session feed a declared call, a `user.tool_confirmation`, an
+`agent.custom_tool_use` and a `user.custom_tool_result` of a
 thread other than the main thread carry `session_thread_id`, set to that
 thread; on the thread's own feed, and for the main thread on both feeds, they
 carry none. The reader sets the field from the row's thread, and no stored

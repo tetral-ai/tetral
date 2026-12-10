@@ -54,7 +54,7 @@ const SUMMARY_REQUEST: &str = "compaction_summary";
 const INTERRUPTED: &str = "runtime_interrupted";
 const INTERNAL_ERROR: &str = "internal error";
 
-fn general(failure: &RuntimeFailure) -> TurnWriteError {
+pub(crate) fn general(failure: &RuntimeFailure) -> TurnWriteError {
     match failure {
         RuntimeFailure::AgentControllerCall(GrpcCode::AlreadyExists) => {
             TurnWriteError::of_declaration_conflict()
@@ -122,13 +122,14 @@ fn tool_declaration(declared: ToolDeclaration) -> agent_controller::RuntimeToolD
             Route::SubAgent(ChildRoute::Close) => "child_close",
             Route::SubAgent(ChildRoute::Resume) => "child_resume",
             Route::SubAgent(ChildRoute::List) => "child_list",
+            Route::Script => "script",
         }
         .to_owned(),
         mcp_server_name: None,
         leading_reasoning: declared.reasoning.iter().map(reasoning).collect(),
         evaluation_json: declared.evaluation.map(|evaluation| evaluation.to_string()),
         deny_message: declared.deny_message.map(|message| message.to_string()),
-        script_execution_id: None,
+        script_execution_id: declared.script.map(|execution| execution.0),
     }
 }
 
@@ -369,7 +370,7 @@ fn request_ended(asked: Asked, answer: EndAnswer) -> Result<RequestEnded, TurnWr
 }
 
 impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
-    async fn durable<M, T>(
+    pub(crate) async fn durable<M, T>(
         &self,
         owner: &Spawner,
         request: M::Request,

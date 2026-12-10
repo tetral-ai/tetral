@@ -88,6 +88,7 @@ fn start_with<T: TokenPort>(
                 calls,
                 tokens,
                 gateway: fake_gateway().0,
+                scripts: tetral_runtime_ports::script_host::ScriptHost::absent(),
             };
             let mut level = ServerLevel::new(config, ports, metrics);
             level.grpc_listen = grpc_listen;

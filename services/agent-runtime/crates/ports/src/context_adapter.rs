@@ -9,6 +9,7 @@ use serde_json::Value;
 use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::ScriptExecutionId;
 use tetral_runtime_core::ids::{
     ByteCount, ContextSequence, DriveId, PromptVersion, RescheduleBudget, RuntimeInputId, TaskId,
 };
@@ -232,6 +233,11 @@ fn interrupt_receipt(
     let closed = closed_calls(&applied.interrupt_tool_results).ok_or(MALFORMED)?;
     Ok(InterruptReceipt {
         closed,
+        script_notices: applied
+            .script_notices
+            .into_iter()
+            .map(|notice| ScriptExecutionId(notice.execution_id))
+            .collect(),
         thread: if applied.thread_closed {
             InterruptedThread::Closed
         } else {

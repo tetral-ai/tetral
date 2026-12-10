@@ -199,17 +199,26 @@ fn a_child_on_the_main_config_is_told_of_a_tool_it_lost_and_a_child_of_a_listed_
         [
             (
                 vec![TOOLS_REMOVED.to_owned()],
-                names(&["write_stdin", "edit", "view_image"])
+                names(&["write_stdin", "edit", "view_image", "execute", "wait"])
             ),
             (
                 vec![TOOLS_REMOVED.to_owned()],
-                names(&["write_stdin", "edit", "view_image"])
+                names(&["write_stdin", "edit", "view_image", "execute", "wait"])
             ),
             (
                 vec![],
-                names(&["exec_command", "write_stdin", "view_image"])
+                names(&[
+                    "exec_command",
+                    "write_stdin",
+                    "view_image",
+                    "execute",
+                    "wait"
+                ])
             ),
-            (vec![], names(&["write_stdin", "view_image"])),
+            (
+                vec![],
+                names(&["write_stdin", "view_image", "execute", "wait"]),
+            ),
         ]
     );
 }

@@ -1228,6 +1228,7 @@ fn reviewer_declaration(
         deny_message: None,
         route: Route::MachineTool,
         reasoning,
+        script: None,
     }
 }
 

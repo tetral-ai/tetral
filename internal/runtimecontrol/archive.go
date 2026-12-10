@@ -10,7 +10,7 @@ import (
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
-var runStartingInputKinds = []string{"messages", "interrupt_control", "tool_confirmation", "rejection", "agent_mail", "task_notification"}
+var runStartingInputKinds = []string{"messages", "interrupt_control", "tool_confirmation", "custom_tool_result", "rejection", "agent_mail", "task_notification"}
 
 func SessionOwesInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (bool, error) {
 	var owes bool

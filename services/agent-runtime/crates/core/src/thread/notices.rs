@@ -59,6 +59,14 @@ fn next(thread: &Resident) -> Next {
         return Next::Nothing;
     };
     let announced = &prompt.announced;
+    if let Some(key) = thread.scripts.owed_notice() {
+        return Next::Owed(Owed::Notice(Telling {
+            key,
+            text: String::new().into(),
+            announced: announced.clone(),
+            input: None,
+        }));
+    }
     let told = |computers| Announced {
         generation: thread.config.generation,
         drives: announced.drives.clone(),

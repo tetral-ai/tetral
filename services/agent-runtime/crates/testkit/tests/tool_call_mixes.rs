@@ -629,10 +629,13 @@ impl<'r, 'c> Mix<'r, 'c> {
             .filter(|tool| !after.contains(tool))
             .collect();
         for tool in &left {
-            let disabled = self
-                .tools
-                .iter()
-                .any(|(name, enabled, _)| name == tool && !enabled);
+            let disabled = if ["execute", "wait"].contains(tool) {
+                self.tools.iter().all(|(_, enabled, _)| !enabled)
+            } else {
+                self.tools
+                    .iter()
+                    .any(|(name, enabled, _)| name == tool && !enabled)
+            };
             assert!(disabled, "{tool} is told removed and is enabled");
         }
         let about_tools = asked.notice_key.ends_with(":tools");
@@ -708,12 +711,15 @@ impl<'r, 'c> Mix<'r, 'c> {
     }
 
     fn told_what_left(&mut self, offered: &[String]) {
-        let held: Vec<&str> = self
+        let mut held: Vec<&str> = self
             .tools
             .iter()
             .filter(|(tool, enabled, _)| *enabled && offered.iter().any(|name| name == tool))
             .map(|(tool, ..)| *tool)
             .collect();
+        if self.tools.iter().any(|(_, enabled, _)| *enabled) {
+            held.extend(["execute", "wait"]);
+        }
         let announced = self.turns.stored.announced_tools();
         if announced == held {
             self.asked_untold = 0;

@@ -1107,6 +1107,52 @@
       "level": "ERROR",
       "log_type": "app"
     },
+    "script.calls_over_limit": {
+      "audience": "operators",
+      "errors": {
+        "calls_over_limit": {
+          "class": "script",
+          "message_safe": "a script sent more unanswered tool calls than its session allows",
+          "cause": true
+        }
+      },
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "message": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    },
+    "script.session_ended": {
+      "audience": "operators",
+      "errors": {
+        "session_ended": {
+          "class": "script",
+          "message_safe": "the code-mode session of a thread ended while its scripts ran",
+          "cause": true
+        }
+      },
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "message": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "level": "ERROR",
+      "log_type": "app"
+    },
     "shutdown_active_run_settlement_failed": {
       "audience": "operators",
       "errors": {
@@ -1516,6 +1562,27 @@
       "labels": {},
       "type": "gauge"
     },
+    "runtime_script_calls_in_progress": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
+    "runtime_script_calls_oldest_queued_seconds": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
+    "runtime_script_calls_queue_wait_seconds": {
+      "audience": "operators",
+      "buckets": "long",
+      "labels": {},
+      "type": "histogram"
+    },
+    "runtime_script_calls_queued": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
     "runtime_session_capacity": {
       "audience": "operators",
       "labels": {},
@@ -1698,6 +1765,12 @@
       "errors": [
         "duplicate",
         "stale"
+      ]
+    },
+    "script_permit_wait": {
+      "long": true,
+      "errors": [
+        "cancelled"
       ]
     },
     "shutdown_clients": {

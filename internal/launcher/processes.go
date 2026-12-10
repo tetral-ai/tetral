@@ -84,6 +84,9 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 		}},
 		{name: "gateway", role: roletoken.RoleGateway, command: p.script("gateway"), ready: p.url(portGatewayHTTP) + "/readyz", inherit: []string{
 			"TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS",
+			"TETRAL_MCP_CALL_TIMEOUT_MS",
+			"TETRAL_MCP_EXECUTION_TIMEOUT_MS",
+			"TETRAL_MCP_DISCOVERY_TIMEOUT_MS",
 		}, env: map[string]string{
 			"TETRAL_GATEWAY_HTTP_ADDR":              p.addr(portGatewayHTTP),
 			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR":     p.addr(portProviderGatewayGRPC),
@@ -125,6 +128,12 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_AGENT_CONTROLLER_COMMIT_COMPACTION_TIMEOUT_MS",
 			"TETRAL_AGENT_CONTROLLER_VOID_SUMMARY_TIMEOUT_MS",
 			"TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS",
+			"TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS",
+			"TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS",
+			"TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS",
+			"TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT",
+			"TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES",
+			"TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS",
 		}, env: map[string]string{
 			"TETRAL_RUNTIME_ID":                 runtime.ID,
 			"TETRAL_RUNTIME_GRPC_ADDR":          runtime.GRPCAddress,

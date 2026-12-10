@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::ids::TokenCount;
-use crate::session_config::{ListedAgent, SessionConfig};
+use crate::session_config::{ListedAgent, SessionConfig, ToolPolicy};
 use crate::thread::snapshot::ThreadAgent;
 
 pub(super) fn config_of(agent: &ThreadAgent, session: &Arc<SessionConfig>) -> Arc<SessionConfig> {
@@ -52,7 +52,7 @@ pub(super) fn config_of(agent: &ThreadAgent, session: &Arc<SessionConfig>) -> Ar
                 model,
                 *context_window_tokens,
                 system.as_ref(),
-                tool_policy.clone(),
+                ToolPolicy::clone(tool_policy),
             )
         }
     }

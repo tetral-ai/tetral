@@ -403,12 +403,13 @@ func endExhaustedAnswerTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork, 
 	answered := make([]string, 0, len(items))
 	for _, item := range items {
 		var answer struct {
-			ToolUseID string `json:"tool_use_id"`
+			ToolUseID       string `json:"tool_use_id"`
+			CustomToolUseID string `json:"custom_tool_use_id"`
 		}
-		if err := json.Unmarshal(item, &answer); err != nil || answer.ToolUseID == "" {
+		if err := json.Unmarshal(item, &answer); err != nil || (answer.ToolUseID == "") == (answer.CustomToolUseID == "") {
 			return runtimecontrol.PreparationError{Kind: "runtime_inbox_invariant", Message: "answer content names no call", Retryable: false}
 		}
-		answered = append(answered, answer.ToolUseID)
+		answered = append(answered, answer.ToolUseID+answer.CustomToolUseID)
 	}
 	for _, toolUseEventID := range answered {
 		script, err := runtimecontrol.ScriptCallTx(ctx, tx, scope, toolUseEventID)
@@ -741,7 +742,7 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 		if _, err := runtimecontrol.DeadLetterInputTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.RuntimeInputID, "", now); err != nil {
 			return err
 		}
-		if mailbox.InputKind == "tool_confirmation" {
+		if mailbox.InputKind == "tool_confirmation" || mailbox.InputKind == "custom_tool_result" {
 			if err := endExhaustedAnswerTx(ctx, tx, owed, mailbox, s.SessionIdleCleanup, now); err != nil {
 				return err
 			}
@@ -1498,6 +1499,9 @@ func runtimeCommandPayloadForOwedTx(ctx context.Context, tx *dbconnect.Tx, owed 
 	case "tool_confirmation":
 		payload, err := toolConfirmationCommandPayloadTx(ctx, tx, owed)
 		return payload, owed.RuntimeInputID, 0, err
+	case "custom_tool_result":
+		payload, err := customToolResultCommandPayloadTx(ctx, tx, owed)
+		return payload, owed.RuntimeInputID, 0, err
 	default:
 		return "", owed.RuntimeInputID, 0, nil
 	}
@@ -1574,6 +1578,16 @@ func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID
 			request.DenyMessage = content.DenyMessage
 		}
 		plan.ToolConfirmation = request
+	case "custom_tool_result":
+		var content struct {
+			CustomToolUseEventID string          `json:"custom_tool_use_event_id"`
+			Content              json.RawMessage `json:"content"`
+			IsError              bool            `json:"is_error"`
+		}
+		if err := json.Unmarshal([]byte(contentJSON), &content); err != nil || content.CustomToolUseEventID == "" || len(content.Content) == 0 {
+			return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "custom tool result command is invalid", Retryable: false}
+		}
+		plan.CustomToolResult = &agentruntimev1.ResolveCustomToolResultRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, InputOrder: owed.AcceptOrder, CustomToolUseEventId: content.CustomToolUseEventID, ContentJson: string(content.Content), IsError: content.IsError}
 	default:
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "unsupported runtime input kind", Retryable: false}
 	}
@@ -1847,6 +1861,31 @@ func toolConfirmationCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, owe
 		command["deny_message"] = *payload.DenyMessage
 	}
 	return runtimecontrol.MarshalJSON(command)
+}
+
+func customToolResultCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (string, error) {
+	mailbox, _, err := singleSourceMailboxRowTx(ctx, tx, owed)
+	if err != nil {
+		return "", err
+	}
+	items, err := runtimecontrol.InputContentItems(runtimecontrol.DefaultString(mailbox.ContentJSON.String, "[]"))
+	if err != nil || mailbox.InputKind != "custom_tool_result" || len(items) != 1 {
+		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "custom tool result input is invalid", Retryable: false}
+	}
+	var payload struct {
+		CustomToolUseID string          `json:"custom_tool_use_id"`
+		Content         json.RawMessage `json:"content"`
+		IsError         bool            `json:"is_error"`
+	}
+	if err := json.Unmarshal(items[0], &payload); err != nil || payload.CustomToolUseID == "" || len(payload.Content) == 0 || payload.Content[0] != '[' {
+		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "custom tool result content is invalid", Retryable: false}
+	}
+	return runtimecontrol.MarshalJSON(map[string]any{
+		"source_event_id":          mailbox.EventIDs[0],
+		"custom_tool_use_event_id": payload.CustomToolUseID,
+		"content":                  payload.Content,
+		"is_error":                 payload.IsError,
+	})
 }
 
 func singleSourceMailboxRowTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (runtimecontrol.MailboxRow, int64, error) {

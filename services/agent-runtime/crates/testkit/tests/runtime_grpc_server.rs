@@ -247,6 +247,15 @@ async fn each_method(
                 .await),
         ),
         (
+            "ResolveCustomToolResult",
+            end(client
+                .resolve_custom_tool_result(bearer(
+                    agent_runtime::ResolveCustomToolResultRequest::default(),
+                    tokens,
+                ))
+                .await),
+        ),
+        (
             "ApplyRuntimeConfig",
             end(client
                 .apply_runtime_config(bearer(
@@ -276,7 +285,7 @@ async fn unlisted_method(address: SocketAddr, token: &str) -> Result<(), (Code, 
     let mut grpc = tonic::client::Grpc::new(channel);
     grpc.ready().await.expect("the channel is ready");
     let path = http::uri::PathAndQuery::from_static(
-        "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveCustomToolResult",
+        "/tetral.agent_runtime.v1.AgentRuntimeService/ReadThread",
     );
     grpc.unary::<agent_runtime::CleanupSessionRequest, agent_runtime::CleanupSessionResponse, _>(
         bearer(agent_runtime::CleanupSessionRequest::default(), &[token]),
@@ -366,6 +375,7 @@ fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_
                     "AcceptTaskNotification",
                     "Interrupt",
                     "ResolveToolConfirmation",
+                    "ResolveCustomToolResult",
                     "ApplyRuntimeConfig",
                     "CleanupSession",
                 ]
@@ -380,6 +390,7 @@ fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_
                     "accept_task_notification",
                     "interrupt",
                     "resolve_tool_confirmation",
+                    "resolve_custom_tool_result",
                     "apply_runtime_config",
                     "cleanup_session",
                 ],

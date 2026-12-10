@@ -122,7 +122,11 @@ func storedPayload(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.
 		admitted[reference.AttachmentID] = eventwire.ResolvedAttachment{MediaType: attachment.mediaType, Data: attachment.data}
 		references = append(references, reference)
 	}
-	return json.Marshal(messagePayload{Content: storedContent(event.content, event.attachments, references)})
+	content := storedContent(event.content, event.attachments, references)
+	if event.eventType == EventTypeUserCustomToolResult {
+		return json.Marshal(customToolResultPayload{CustomToolUseID: event.toolUseEventID, Content: content, IsError: event.isError})
+	}
+	return json.Marshal(messagePayload{Content: content})
 }
 
 func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, workspaceID workspace.ID, sessionID string, events []preparedEvent, idempotency appendIdempotency, settings appendSettings) (*appendOutcome, error) {
@@ -211,6 +215,15 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 					return errors.New("sessionevent: resolved tool confirmation target changed during admission")
 				}
 				sessionThreadIDs = []string{sessionThreadID}
+			}
+			if event.eventType == EventTypeUserCustomToolResult {
+				sessionThreadID, err := resolvePendingCustomToolResult(ctx, tx, workspaceID, sessionID, event.toolUseEventID, settings.now)
+				if err != nil {
+					return err
+				}
+				if len(sessionThreadIDs) != 1 || sessionThreadIDs[0] != sessionThreadID {
+					return errors.New("sessionevent: resolved custom tool result target changed during admission")
+				}
 			}
 			for targetIndex, sessionThreadID := range sessionThreadIDs {
 				eventID := event.id
@@ -309,7 +322,13 @@ func (s *PostgreSQLSessionEventStore) insertRuntimeInputs(ctx context.Context, t
 			}
 			contents := make([]json.RawMessage, 0, len(chunk))
 			for _, event := range chunk {
-				contents = append(contents, event.Payload)
+				content := event.Payload
+				if segment.inputKind == RuntimeInputKindCustomToolResult {
+					if content, err = scriptContentOfCustomToolResult(event.Payload); err != nil {
+						return err
+					}
+				}
+				contents = append(contents, content)
 			}
 			contentJSON, err := runtimecontrol.InputContentJSON(contents...)
 			if err != nil {
@@ -363,6 +382,10 @@ func resolveEventTargetThreadIDsForIdempotency(ctx context.Context, tx *dbconnec
 			var threadID string
 			threadID, err = resolvePendingToolConfirmationTarget(ctx, tx, workspaceID, sessionID, event.toolUseEventID)
 			threadIDs = []string{threadID}
+		case EventTypeUserCustomToolResult:
+			var threadID string
+			threadID, err = resolvePendingCustomToolResultTarget(ctx, tx, workspaceID, sessionID, event.toolUseEventID)
+			threadIDs = []string{threadID}
 		default:
 			threadIDs, err = resolveEventTargetThreadIDs(ctx, tx, workspaceID, sessionID, admission, event, now)
 		}
@@ -406,6 +429,8 @@ func preparedEventTargetSelector(event preparedEvent) string {
 		return "thread:" + event.targetThreadID
 	case EventTypeUserToolConfirmation:
 		return "tool_use:" + event.toolUseEventID
+	case EventTypeUserCustomToolResult:
+		return "custom_tool_use:" + event.toolUseEventID
 	default:
 		return "primary"
 	}
@@ -441,9 +466,17 @@ func resolveInterruptTargetThreadID(ctx context.Context, tx *dbconnect.Tx, works
 	return threadID, nil
 }
 
-func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string) (string, error) {
-	row := tx.QueryRow(ctx,
-		`SELECT p.session_thread_id
+type answerableCall struct {
+	sessionThreadID string
+	status          string
+	custom          bool
+}
+
+func lockAnswerableCall(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string) (answerableCall, bool, error) {
+	var call answerableCall
+	var routeCapability string
+	err := tx.QueryRow(ctx,
+		`SELECT p.session_thread_id, p.status, p.route_capability
 		   FROM session_tool_calls p
 		   JOIN session_threads t
 		     ON t.workspace_id = p.workspace_id
@@ -458,12 +491,50 @@ func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx,
 		string(workspaceID),
 		sessionID,
 		toolUseEventID,
-	)
-	var sessionThreadID string
-	if err := row.Scan(&sessionThreadID); dbconnect.IsNoRows(err) {
-		return "", &ConflictError{Message: "pending approval not found"}
-	} else if err != nil {
+	).Scan(&call.sessionThreadID, &call.status, &routeCapability)
+	if dbconnect.IsNoRows(err) {
+		return answerableCall{}, false, nil
+	}
+	if err != nil {
+		return answerableCall{}, false, err
+	}
+	call.custom = routeCapability == runtimecontrol.RouteCustomTool
+	return call, true, nil
+}
+
+func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string) (string, error) {
+	call, found, err := lockAnswerableCall(ctx, tx, workspaceID, sessionID, toolUseEventID)
+	if err != nil {
 		return "", err
+	}
+	if !found || call.custom {
+		return "", &ConflictError{Message: "pending approval not found"}
+	}
+	return call.sessionThreadID, nil
+}
+
+func resolvePendingCustomToolResultTarget(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, customToolUseID string) (string, error) {
+	call, found, err := lockAnswerableCall(ctx, tx, workspaceID, sessionID, customToolUseID)
+	if err != nil {
+		return "", err
+	}
+	if !found || !call.custom {
+		return "", &ConflictError{Message: "pending custom tool call not found"}
+	}
+	return call.sessionThreadID, nil
+}
+
+func resolvePendingCustomToolResult(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, customToolUseID string, now time.Time) (string, error) {
+	sessionThreadID, err := resolvePendingCustomToolResultTarget(ctx, tx, workspaceID, sessionID, customToolUseID)
+	if err != nil {
+		return "", err
+	}
+	accepted, err := runtimecontrol.AcceptCustomToolResultTx(ctx, tx, string(workspaceID), sessionID, customToolUseID, now)
+	if err != nil {
+		return "", err
+	}
+	if !accepted {
+		return "", &ConflictError{Message: "custom tool call is not pending"}
 	}
 	return sessionThreadID, nil
 }
@@ -516,6 +587,8 @@ func runtimeInputKindForEventType(eventType string) string {
 		return RuntimeInputKindInterruptControl
 	case EventTypeUserToolConfirmation:
 		return RuntimeInputKindToolConfirmation
+	case EventTypeUserCustomToolResult:
+		return RuntimeInputKindCustomToolResult
 	default:
 		return ""
 	}
@@ -533,7 +606,8 @@ func publicEventSessionVisible(eventType string, sessionThreadID string, mainThr
 		"session.thread_status_idle",
 		"session.thread_status_rescheduled",
 		"session.thread_status_terminated",
-		EventTypeUserToolConfirmation:
+		EventTypeUserToolConfirmation,
+		EventTypeUserCustomToolResult:
 		return true
 	default:
 		return false
@@ -572,31 +646,15 @@ func rejectMessageWhileApprovalPending(ctx context.Context, tx *dbconnect.Tx, wo
 }
 
 func resolvePendingToolConfirmation(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, toolUseEventID string, decision string, denyMessage string, now time.Time) (string, error) {
-	row := tx.QueryRow(ctx,
-		`SELECT p.session_thread_id, p.status
-		   FROM session_tool_calls p
-		   JOIN session_threads t
-		     ON t.workspace_id = p.workspace_id
-		    AND t.session_id = p.session_id
-		    AND t.id = p.session_thread_id
-		  WHERE p.workspace_id = $1
-		    AND p.session_id = $2
-		    AND p.tool_use_event_id = $3
-		    AND t.visibility = 'public'
-		    AND t.archived_at IS NULL
-		  FOR UPDATE OF p`,
-		string(workspaceID),
-		sessionID,
-		toolUseEventID,
-	)
-	var sessionThreadID string
-	var status string
-	if err := row.Scan(&sessionThreadID, &status); dbconnect.IsNoRows(err) {
-		return "", &ConflictError{Message: "pending approval not found"}
-	} else if err != nil {
+	call, found, err := lockAnswerableCall(ctx, tx, workspaceID, sessionID, toolUseEventID)
+	if err != nil {
 		return "", err
 	}
-	if status != "pending" {
+	if !found || call.custom {
+		return "", &ConflictError{Message: "pending approval not found"}
+	}
+	sessionThreadID := call.sessionThreadID
+	if call.status != "pending" {
 		return "", &ConflictError{Message: "pending approval is not pending"}
 	}
 	var storedDenyMessage any

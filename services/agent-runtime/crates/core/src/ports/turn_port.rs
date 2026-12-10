@@ -10,7 +10,7 @@ use crate::context::{ContextEntry, ContextPart};
 use crate::failures::TurnWriteError;
 use crate::ids::{
     ContextSequence, EventId, Milliseconds, ModelRequestId, ModelToolCallId, PromptVersion,
-    RetryAttempt, RunId, RuntimeInputId, TokenCount, WriteId,
+    RetryAttempt, RunId, RuntimeInputId, ScriptExecutionId, TokenCount, WriteId,
 };
 use crate::ports::context_port::{InterruptIdentity, InterruptReceipt};
 use crate::prompt::{Announced, FrozenPrompt};
@@ -87,6 +87,7 @@ pub enum Route {
     MachineTool,
     MachineControl,
     SubAgent(ChildRoute),
+    Script,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +112,7 @@ pub struct ToolDeclaration {
     pub deny_message: Option<Arc<str>>,
     pub route: Route,
     pub reasoning: Vec<ReasoningBlock>,
+    pub script: Option<ScriptExecutionId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

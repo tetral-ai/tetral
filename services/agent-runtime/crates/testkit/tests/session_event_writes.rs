@@ -629,6 +629,7 @@ fn a_commit_names_its_input_and_only_an_interrupt_names_its_call_and_each_answer
             commit_answered(Commit::Interrupt, vec![Ok(inputs_committed(None))]).await,
         ];
         let closing_receipt = InterruptReceipt {
+            script_notices: Vec::new(),
             closed: vec![closed_tool()],
             cancelled: vec![],
             committed: vec![],
@@ -1783,6 +1784,7 @@ fn an_interrupt_commit_answered_by_its_receipt_is_joined_and_applied_once_and_a_
                         ReceiptServed::Whole,
                         vec!["CommitInputs", read, read],
                         Ok(InterruptCommit::Committed(InterruptReceipt {
+                            script_notices: Vec::new(),
                             closed: vec![closed_tool()],
                             cancelled: vec![
                                 RuntimeInputId("rin_a".to_owned()),
@@ -1970,6 +1972,7 @@ fn a_request_end_that_settles_an_interrupt_carries_the_entry_that_says_the_reply
                 parts: vec![ContextPart::Text("cut".into())],
             })),
             interrupt: Some(InterruptReceipt {
+                script_notices: Vec::new(),
                 closed: vec![closed_tool()],
                 cancelled: vec![RuntimeInputId("rin_b".to_owned())],
                 committed: vec![Arc::new(ContextEntry {

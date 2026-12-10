@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	eventTypeAgentCustomToolUse             = "agent.custom_tool_use"
 	eventTypeAgentMCPToolResult             = "agent.mcp_tool_result"
 	eventTypeAgentMCPToolUse                = "agent.mcp_tool_use"
 	eventTypeAgentMessage                   = "agent.message"
@@ -88,6 +89,7 @@ func MarshalSessionStreamEvent(id string, eventType string, payload json.RawMess
 
 func PublicEventTypes() []string {
 	return []string{
+		eventTypeAgentCustomToolUse,
 		eventTypeAgentMCPToolResult,
 		eventTypeAgentMCPToolUse,
 		eventTypeAgentMessage,
@@ -112,6 +114,7 @@ func PublicEventTypes() []string {
 		eventTypeSessionUpdated,
 		eventTypeSpanModelRequestEnd,
 		eventTypeSpanModelRequestStart,
+		eventTypeUserCustomToolResult,
 		eventTypeUserInterrupt,
 		eventTypeUserMessage,
 		eventTypeUserToolConfirmation,
@@ -127,6 +130,8 @@ var storedServedKeys = map[string][]string{
 	eventTypeAgentToolResult:             {"tool_use_id", "content", "is_error"},
 	eventTypeAgentMCPToolUse:             {"name", "input", "mcp_server_name", "evaluated_permission", "evaluation"},
 	eventTypeAgentMCPToolResult:          {"mcp_tool_use_id", "content", "is_error"},
+	eventTypeAgentCustomToolUse:          {"name", "input"},
+	eventTypeUserCustomToolResult:        {"custom_tool_use_id", "content", "is_error"},
 	eventTypeSessionError:                {"error"},
 	eventTypeSessionComputerReplaced:     {"computer_id"},
 	eventTypeSessionUpdated:              {"agent", "metadata", "title"},
@@ -142,7 +147,7 @@ var storedServedKeys = map[string][]string{
 
 func AsksTheClientOrAnswersIt(eventType string) bool {
 	switch eventType {
-	case eventTypeAgentToolUse, eventTypeAgentMCPToolUse, eventTypeUserToolConfirmation:
+	case eventTypeAgentToolUse, eventTypeAgentMCPToolUse, eventTypeUserToolConfirmation, eventTypeAgentCustomToolUse, eventTypeUserCustomToolResult:
 		return true
 	default:
 		return false

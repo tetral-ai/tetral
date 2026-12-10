@@ -6,8 +6,8 @@ use crate::compaction::SummaryPath;
 use crate::compaction::render::Covers;
 use crate::context::{Context, ContextEntry};
 use crate::ids::{
-    ContextSequence, EventId, ModelRequestId, RetryAttempt, RunId, RuntimeInputId, SessionThreadId,
-    TaskName,
+    ContextSequence, EventId, ModelRequestId, RetryAttempt, RunId, RuntimeInputId,
+    ScriptExecutionId, SessionThreadId, TaskName,
 };
 use crate::ports::turn_port::{RequestErrorKind, RequestKind, Usage};
 use crate::prompt::StoredPrompt;
@@ -148,4 +148,5 @@ pub struct ThreadSnapshot {
     pub inputs: ThreadInputs,
     pub calls: CallTable,
     pub developer_messages: LoadedMessages,
+    pub script_notices: Vec<ScriptExecutionId>,
 }

@@ -989,6 +989,8 @@ fn a_hot_update_replaces_the_tools_and_the_drives_that_the_session_holds() {
             .await;
         let after = held(session.thread_context(&signal).await);
         let tools = |configs: &[(&str, bool)]| ToolPolicy {
+            mcp: Vec::new(),
+            custom: Vec::new(),
             builtin: Some(ToolsetPolicy {
                 default_config: ToolConfig::default(),
                 configs: configs

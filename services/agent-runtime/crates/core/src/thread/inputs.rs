@@ -28,9 +28,16 @@ pub enum InputContent {
     Messages(Vec<UserMessage>),
     Rejection,
     Confirmation { call: EventId, decision: Decision },
+    CustomResult { call: EventId, answer: ClientAnswer },
     TaskNotification,
     AgentMail(Arc<str>),
     Stored { kind: Arc<str> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientAnswer {
+    pub content: Arc<str>,
+    pub is_error: bool,
 }
 
 impl InputContent {
@@ -39,6 +46,7 @@ impl InputContent {
             InputContent::Messages(_)
             | InputContent::Rejection
             | InputContent::Confirmation { .. }
+            | InputContent::CustomResult { .. }
             | InputContent::Stored { .. } => true,
             InputContent::TaskNotification | InputContent::AgentMail(_) => false,
         }
@@ -221,7 +229,7 @@ impl ThreadInputs {
         self.accepted.iter().find(|held| {
             !self.undelivered.contains(&held.id)
                 && match held.content {
-                    InputContent::Confirmation { .. } => true,
+                    InputContent::Confirmation { .. } | InputContent::CustomResult { .. } => true,
                     InputContent::TaskNotification => !a_request_is_open,
                     InputContent::Messages(_)
                     | InputContent::Rejection

@@ -6,7 +6,7 @@ use tetral_runtime_core::ports::TokenPort;
 
 const RUNTIME_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimeService/";
 const AGENT_CONTROLLER: &str = "agent-controller";
-pub const AGENT_CONTROLLER_METHODS: [&str; 9] = [
+pub const AGENT_CONTROLLER_METHODS: [&str; 10] = [
     "RecoverThread",
     "AcceptInput",
     "AcceptNonStartingInput",
@@ -14,6 +14,7 @@ pub const AGENT_CONTROLLER_METHODS: [&str; 9] = [
     "AcceptTaskNotification",
     "Interrupt",
     "ResolveToolConfirmation",
+    "ResolveCustomToolResult",
     "ApplyRuntimeConfig",
     "CleanupSession",
 ];

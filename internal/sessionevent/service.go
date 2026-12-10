@@ -114,6 +114,7 @@ type preparedEvent struct {
 	toolUseEventID string
 	toolResult     string
 	denyMessage    string
+	isError        bool
 }
 
 type appendSettings struct {
@@ -217,13 +218,79 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 				toolResult:     event.Result,
 				denyMessage:    event.DenyMessage,
 			})
-		case "user.custom_tool_result":
-			return nil, &ValidationError{Message: "custom tools are not supported in this stage"}
+		case EventTypeUserCustomToolResult:
+			customResult, err := prepareCustomToolResult(event)
+			if err != nil {
+				return nil, err
+			}
+			prepared = append(prepared, customResult)
 		default:
-			return nil, &ValidationError{Message: "event type must be user.message, user.interrupt, or user.tool_confirmation"}
+			return nil, &ValidationError{Message: "event type must be user.message, user.interrupt, user.tool_confirmation, or user.custom_tool_result"}
 		}
 	}
 	return prepared, nil
+}
+
+type customToolResultPayload struct {
+	CustomToolUseID string         `json:"custom_tool_use_id"`
+	Content         []ContentBlock `json:"content"`
+	IsError         bool           `json:"is_error"`
+}
+
+func prepareCustomToolResult(event IncomingEvent) (preparedEvent, error) {
+	customToolUseID := strings.TrimSpace(event.CustomToolUseID)
+	if customToolUseID == "" {
+		return preparedEvent{}, &ValidationError{Message: "user.custom_tool_result custom_tool_use_id is required"}
+	}
+	content := event.Content
+	if content == nil {
+		content = []ContentBlock{}
+	}
+	var attachments []preparedAttachment
+	textBytes := 0
+	for index, block := range content {
+		switch block.Type {
+		case ContentBlockTypeText:
+			if block.Text == "" {
+				return preparedEvent{}, &ValidationError{Message: "content block text must not be empty"}
+			}
+			textBytes += len(block.Text)
+			continue
+		case ContentBlockTypeSearchResult:
+			if err := block.SearchResult.validate(); err != nil {
+				return preparedEvent{}, err
+			}
+			textBytes += block.SearchResult.textBytes()
+			continue
+		case ContentBlockTypeDocument:
+			if block.Source == nil || block.Source.Type != SourceTypeBase64 || block.Source.MediaType != MediaTypePDF {
+				return preparedEvent{}, &ValidationError{Message: "user.custom_tool_result document block source must be base64 of application/pdf"}
+			}
+		case ContentBlockTypeImage:
+		default:
+			return preparedEvent{}, &ValidationError{Message: "user.custom_tool_result content block type must be text, image, document or search_result"}
+		}
+		admitted, err := admitSourcedBlock(block)
+		if err != nil {
+			return preparedEvent{}, err
+		}
+		attachments = append(attachments, preparedAttachment{block: index, mediaType: block.Source.MediaType, data: admitted.data, pdfPageCount: admitted.pdfPageCount})
+	}
+	if textBytes > EventTextByteLimit {
+		return preparedEvent{}, &ValidationError{Message: fmt.Sprintf("the text of a user.custom_tool_result is %d bytes; the limit is %d bytes", textBytes, EventTextByteLimit)}
+	}
+	payload, err := json.Marshal(customToolResultPayload{CustomToolUseID: customToolUseID, Content: content, IsError: event.IsError})
+	if err != nil {
+		return preparedEvent{}, err
+	}
+	return preparedEvent{
+		eventType:      EventTypeUserCustomToolResult,
+		payload:        payload,
+		content:        content,
+		attachments:    attachments,
+		toolUseEventID: customToolUseID,
+		isError:        event.IsError,
+	}, nil
 }
 
 func prepareAppendIdempotency(rawKey string, request AppendRequest) (appendIdempotency, error) {
@@ -384,11 +451,125 @@ func decodeIncomingEvent(raw json.RawMessage) (IncomingEvent, error) {
 			return IncomingEvent{}, &ValidationError{Message: "deny_message is only valid with deny"}
 		}
 		return IncomingEvent{Type: eventType, ToolUseID: toolUseID, Result: result, DenyMessage: denyMessage}, nil
-	case "user.custom_tool_result":
-		return IncomingEvent{}, &ValidationError{Message: "custom tools are not supported in this stage"}
+	case EventTypeUserCustomToolResult:
+		return decodeCustomToolResult(fields)
 	default:
-		return IncomingEvent{}, &ValidationError{Message: "event type must be user.message, user.interrupt, or user.tool_confirmation"}
+		return IncomingEvent{}, &ValidationError{Message: "event type must be user.message, user.interrupt, user.tool_confirmation, or user.custom_tool_result"}
 	}
+}
+
+func decodeCustomToolResult(fields map[string]json.RawMessage) (IncomingEvent, error) {
+	for field := range fields {
+		if field != "type" && field != "custom_tool_use_id" && field != "content" && field != "is_error" {
+			return IncomingEvent{}, &ValidationError{Message: "unknown event field"}
+		}
+	}
+	rawID, ok := fields["custom_tool_use_id"]
+	if !ok {
+		return IncomingEvent{}, &ValidationError{Message: "user.custom_tool_result custom_tool_use_id is required"}
+	}
+	var customToolUseID string
+	if err := json.Unmarshal(rawID, &customToolUseID); err != nil || isJSONNull(rawID) {
+		return IncomingEvent{}, &ValidationError{Message: "user.custom_tool_result custom_tool_use_id must be a string"}
+	}
+	event := IncomingEvent{Type: EventTypeUserCustomToolResult, CustomToolUseID: customToolUseID, Content: []ContentBlock{}}
+	if rawContent, ok := fields["content"]; ok && !isJSONNull(rawContent) {
+		content, err := decodeCustomToolResultContent(rawContent)
+		if err != nil {
+			return IncomingEvent{}, err
+		}
+		event.Content = content
+	}
+	if rawIsError, ok := fields["is_error"]; ok && !isJSONNull(rawIsError) {
+		if err := json.Unmarshal(rawIsError, &event.IsError); err != nil {
+			return IncomingEvent{}, &ValidationError{Message: "user.custom_tool_result is_error must be a boolean"}
+		}
+	}
+	return event, nil
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func decodeCustomToolResultContent(raw json.RawMessage) ([]ContentBlock, error) {
+	var bodies []json.RawMessage
+	if err := json.Unmarshal(raw, &bodies); err != nil {
+		return nil, &ValidationError{Message: "user.custom_tool_result content must be an array"}
+	}
+	blocks := make([]ContentBlock, 0, len(bodies))
+	for _, body := range bodies {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+			return nil, &ValidationError{Message: "content block must be an object"}
+		}
+		var blockType string
+		rawType, typed := fields["type"]
+		if typed && json.Unmarshal(rawType, &blockType) == nil && blockType != ContentBlockTypeText && blockType != ContentBlockTypeImage && blockType != ContentBlockTypeDocument {
+			if blockType != ContentBlockTypeSearchResult {
+				return nil, &ValidationError{Message: "user.custom_tool_result content block type must be text, image, document or search_result"}
+			}
+			block, err := decodeSearchResultBlock(fields)
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, block)
+			continue
+		}
+		block, err := decodeContentBlock(body)
+		if err != nil {
+			return nil, err
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks, nil
+}
+
+func decodeSearchResultBlock(fields map[string]json.RawMessage) (ContentBlock, error) {
+	for field := range fields {
+		if field != "type" && field != "source" && field != "title" && field != "content" && field != "citations" {
+			return ContentBlock{}, &ValidationError{Message: "unknown search_result block field " + field}
+		}
+	}
+	result := &SearchResult{}
+	for _, field := range []struct {
+		name   string
+		target *string
+	}{{"source", &result.Source}, {"title", &result.Title}} {
+		raw, ok := fields[field.name]
+		if !ok {
+			return ContentBlock{}, &ValidationError{Message: "search_result block " + field.name + " is required"}
+		}
+		if err := json.Unmarshal(raw, field.target); err != nil || isJSONNull(raw) {
+			return ContentBlock{}, &ValidationError{Message: "search_result block " + field.name + " must be a string"}
+		}
+	}
+	rawContent, ok := fields["content"]
+	if !ok {
+		return ContentBlock{}, &ValidationError{Message: "search_result block content is required"}
+	}
+	var texts []map[string]json.RawMessage
+	if err := json.Unmarshal(rawContent, &texts); err != nil || texts == nil {
+		return ContentBlock{}, &ValidationError{Message: "search_result block content must be an array of text blocks"}
+	}
+	for _, text := range texts {
+		var textType, value string
+		if text == nil || len(text) != 2 || json.Unmarshal(text["type"], &textType) != nil || textType != ContentBlockTypeText ||
+			json.Unmarshal(text["text"], &value) != nil || isJSONNull(text["text"]) {
+			return ContentBlock{}, &ValidationError{Message: "search_result block content must be an array of text blocks"}
+		}
+		result.Texts = append(result.Texts, value)
+	}
+	if rawCitations, ok := fields["citations"]; ok && !isJSONNull(rawCitations) {
+		var citations map[string]json.RawMessage
+		var enabled bool
+		if err := json.Unmarshal(rawCitations, &citations); err != nil || citations == nil || len(citations) != 1 ||
+			json.Unmarshal(citations["enabled"], &enabled) != nil || isJSONNull(citations["enabled"]) {
+			return ContentBlock{}, &ValidationError{Message: "search_result block citations must be an object with a boolean enabled"}
+		}
+		result.Citations = &enabled
+	}
+	return ContentBlock{Type: ContentBlockTypeSearchResult, SearchResult: result}, nil
 }
 
 func decodeContentBlocks(raw json.RawMessage) ([]ContentBlock, error) {

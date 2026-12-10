@@ -230,6 +230,68 @@ func contains(values []string, value string) bool {
 	return false
 }
 
+type scriptImage struct {
+	Type          string `json:"type"`
+	AttachmentRef string `json:"attachment_ref"`
+	SizeBytes     int64  `json:"size_bytes"`
+	MimeType      string `json:"mimeType"`
+}
+
+type scriptDocument struct {
+	Type          string `json:"type"`
+	AttachmentRef string `json:"attachment_ref"`
+	MimeType      string `json:"mimeType"`
+}
+
+func scriptContentOfCustomToolResult(payload json.RawMessage) (json.RawMessage, error) {
+	var stored struct {
+		CustomToolUseID string            `json:"custom_tool_use_id"`
+		Content         []json.RawMessage `json:"content"`
+		IsError         bool              `json:"is_error"`
+	}
+	if err := json.Unmarshal(payload, &stored); err != nil {
+		return nil, err
+	}
+	content := make([]any, 0, len(stored.Content))
+	for _, block := range stored.Content {
+		var typed struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(block, &typed); err != nil {
+			return nil, err
+		}
+		if typed.Type != ContentBlockTypeImage && typed.Type != ContentBlockTypeDocument {
+			content = append(content, block)
+			continue
+		}
+		var sourced struct {
+			Type   string `json:"type"`
+			Source *struct {
+				Type         string `json:"type"`
+				AttachmentID string `json:"attachment_id"`
+				MediaType    string `json:"media_type"`
+				SizeBytes    int64  `json:"size_bytes"`
+			} `json:"source"`
+		}
+		if err := json.Unmarshal(block, &sourced); err != nil {
+			return nil, err
+		}
+		if sourced.Source == nil || sourced.Source.Type != SourceTypeAttachment || sourced.Source.AttachmentID == "" {
+			return nil, fmt.Errorf("sessionevent: a stored %s block holds no attachment", sourced.Type)
+		}
+		if sourced.Type == ContentBlockTypeImage {
+			content = append(content, scriptImage{Type: sourced.Type, AttachmentRef: sourced.Source.AttachmentID, SizeBytes: sourced.Source.SizeBytes, MimeType: sourced.Source.MediaType})
+			continue
+		}
+		content = append(content, scriptDocument{Type: sourced.Type, AttachmentRef: sourced.Source.AttachmentID, MimeType: sourced.Source.MediaType})
+	}
+	return json.Marshal(struct {
+		CustomToolUseID string `json:"custom_tool_use_id"`
+		Content         []any  `json:"content"`
+		IsError         bool   `json:"is_error"`
+	}{stored.CustomToolUseID, content, stored.IsError})
+}
+
 func storedContent(content []ContentBlock, attachments []preparedAttachment, references []imagestore.Reference) []ContentBlock {
 	stored := append([]ContentBlock(nil), content...)
 	for index, attachment := range attachments {
