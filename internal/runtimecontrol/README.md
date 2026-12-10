@@ -431,7 +431,8 @@ archived Session, and the retirement repair calls it for an archived one,
 whose threads it does not repair one by one. A Runtime's own release
 (`ReleaseBindingTx`) does not: it is refused as
 `RUNTIME_NOT_CHECKPOINTED` while any thread holds such work, and the Runtime
-settles it first.
+settles it first. A custom tool call that its script's closeout left
+`cancelled` with no result is ended, not such work.
 
 ## Reschedule budgets (`reschedule_budget.go`)
 

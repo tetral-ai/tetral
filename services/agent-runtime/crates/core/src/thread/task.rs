@@ -505,7 +505,13 @@ where
     R: ReviewerPort,
 {
     let exit = loop {
-        if thread.yields() {
+        let interrupted_first = thread.interrupt.is_some() && thread.has_a_turn_to_take();
+        if thread.yields() && !interrupted_first {
+            if let Err(halt) = scripts::drained(&desk, &mut thread, &mut commands).await
+                && let RunEnd::Leaves(exit) = halted(&desk, &mut thread, &mut commands, halt).await
+            {
+                break exit;
+            }
             cleaned_up(&mut thread, &mut commands, &desk.signal).await;
             thread.rested(&desk.signal).await;
         } else if thread.has_a_turn_to_take() {

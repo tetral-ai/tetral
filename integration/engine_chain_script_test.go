@@ -9,8 +9,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
 
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 )
@@ -589,28 +592,62 @@ const (
 	scriptStoppedAdvice = " Tool calls it already made may have completed; inspect their results before retrying. You may continue with a fresh execute call."
 )
 
-func TestAnInterruptEndsAScriptThatWaitsForItsClientAndTheClientsLateAnswerIsRefused(t *testing.T) {
+func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOverAndAnInterruptEndsOneAndTheClientsLateAnswersAreRefused(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
 	agent := c.createAgentAs(v.key, map[string]any{"name": "with a custom tool", "model": anthropicModel, "tools": []any{
 		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}},
 		map[string]any{"type": "custom", "name": "lookup", "description": "Looks an order up.", "input_schema": map[string]any{"type": "object"}},
 	}})
 	session := c.createSession(v.key, agent)
+	drains := func(what string, releases int) {
+		t.Helper()
+		v.runtime.signal(syscall.SIGTERM)
+		if failed := v.runtime.awaitExit(30 * time.Second); failed {
+			t.Fatalf("%s ended with a failure; want it to end clean after handing its Session over", what)
+		}
+		var answered int
+		for _, release := range v.controller.callsOf("ReleaseRuntimeBinding") {
+			if release.ended && release.code == codes.OK && len(release.answers) == 1 {
+				answered++
+			}
+		}
+		if answered != releases {
+			t.Fatalf("after %s the Session was released by %d answered calls; want %d", what, answered, releases)
+		}
+		v.startRuntime()
+	}
 
 	asks := map[string]any{"code": `const found = await tools.custom.lookup({order: "A-7"}); text("never");`}
+	asksAgain := map[string]any{"code": `const found = await tools.custom.lookup({order: "B-8"}); text("never");`}
 	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asks)}}})
+	v.provider.expect(providerExpectation{ID: "runs again", Contains: "The script stopped before it finished.", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksAgain)}}})
 	c.sendMessage(v.key, session, "where is it")
+	lost := c.customToolUse(v.key, session, 30*time.Second)
+	drains("the Runtime whose script waits for its client", 1)
 	asked := c.customToolUse(v.key, session, 30*time.Second)
+	if asked["id"] == lost["id"] {
+		t.Fatalf("after the handover the Session waits for the call %v of the lost script; want the call of the script the model ran again", asked["id"])
+	}
 	c.interrupt(v.key, session)
 
+	failed := "Script failed\nWall time N seconds\nOutput:\n"
+	toldLost := "Script error:\nThe script stopped before it finished. Values saved with store() were cleared." + scriptStoppedAdvice
+	madeLost := scriptCallsHeading + `1. custom.lookup {"order":"A-7"}: failed` + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
 	stopped := "Script terminated\nWall time N seconds\nOutput:\n"
 	told := "Script error:\nThe script was stopped because the turn was interrupted." + scriptStoppedAdvice
-	made := scriptCallsHeading + `1. custom.lookup {"order":"A-7"}: failed` + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
+	made := scriptCallsHeading + `1. custom.lookup {"order":"B-8"}: failed` + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
 	interrupted := []string{
 		"session.thread_created",
 		"user.message where is it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.custom_tool_use",
+		"session.status_idle requires_action",
+		"agent.tool_result error " + failed + "|" + toldLost + "|" + madeLost,
 		"session.status_running",
 		"span.model_request_start",
 		"agent.tool_use execute allow",
@@ -625,13 +662,16 @@ func TestAnInterruptEndsAScriptThatWaitsForItsClientAndTheClientsLateAnswerIsRef
 		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
 		return reflect.DeepEqual(lines, interrupted), fmt.Sprintf("%q", lines)
 	})
-	late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{map[string]any{
-		"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}}}})
-	if refused, _ := late.json(t)["error"].(map[string]any); late.status != http.StatusConflict || refused["type"] != "invalid_request_error" {
-		t.Fatalf("the answer that came after the interrupt = %d %s; want 409 invalid_request_error", late.status, late.body)
+	drains("the Runtime whose interrupted script left its client's call cancelled", 2)
+	for _, call := range []map[string]any{lost, asked} {
+		late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{map[string]any{
+			"type": "user.custom_tool_result", "custom_tool_use_id": call["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}}}})
+		if refused, _ := late.json(t)["error"].(map[string]any); late.status != http.StatusConflict || refused["type"] != "invalid_request_error" {
+			t.Fatalf("the answer to %v that came after its script ended = %d %s; want 409 invalid_request_error", call["id"], late.status, late.body)
+		}
 	}
-	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
-		t.Fatalf("the model was asked %d times by the time the interrupted Session rests; want once, the interrupt asking it nothing", len(arrivals))
+	if arrivals := v.provider.arrivals(); len(arrivals) != 2 {
+		t.Fatalf("the model was asked %d times by the time the interrupted Session rests; want twice, the interrupt asking it nothing", len(arrivals))
 	}
 
 	v.provider.expect(providerExpectation{ID: "after", Contains: "and now", Answer: textReply("Stopped then.")})
@@ -646,9 +686,14 @@ func TestAnInterruptEndsAScriptThatWaitsForItsClientAndTheClientsLateAnswerIsRef
 	), []string{
 		"user: where is it",
 		callLine("execute", asks),
+		resultLine("execute", failed, toldLost, madeLost),
+		callLine("execute", asksAgain),
 		resultLine("execute", stopped, told, made),
 		"user: and now",
 	})
+	if got, want := c.scriptsOfTheSession(session), []string{"none lost", "none ended"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Session's scripts are stored as %q; want %q", got, want)
+	}
 }
 
 func TestScriptsTheModelLeavesRunningAreStoppedWhenTheirTurnEndsAndTheModelIsToldOfEachBeforeTheNextMessage(t *testing.T) {

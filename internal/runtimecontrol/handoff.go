@@ -148,6 +148,7 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 		err := tx.QueryRow(ctx, `SELECT
    EXISTS(SELECT 1 FROM session_model_requests request WHERE request.workspace_id=$1 AND request.session_id=$2 AND request.session_thread_id=$3 AND request.state='open'),
    EXISTS(SELECT 1 FROM session_tool_calls tool WHERE tool.workspace_id=$1 AND tool.session_id=$2 AND tool.session_thread_id=$3 AND tool.result_event_id IS NULL
+    AND NOT (tool.route_capability='custom_tool' AND tool.status='cancelled')
     AND NOT (tool.evaluated_permission='ask' AND (tool.status='pending' OR (tool.status='resolving' AND EXISTS(SELECT 1 FROM session_runtime_inbox answer
       WHERE answer.workspace_id=tool.workspace_id AND answer.session_id=tool.session_id AND answer.session_thread_id=tool.session_thread_id
         AND answer.input_kind IN ('tool_confirmation','custom_tool_result') AND answer.status IN ('queued','delivering','accepted') AND answer.run_id IS NULL

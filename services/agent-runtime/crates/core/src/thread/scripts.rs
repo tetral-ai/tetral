@@ -1011,6 +1011,38 @@ where
     Ok(())
 }
 
+pub(super) async fn drained<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    if thread.scripts.running.is_empty() {
+        return Ok(());
+    }
+    let executions: Vec<ScriptExecutionId> = thread
+        .scripts
+        .running
+        .iter()
+        .map(|script| script.execution.clone())
+        .collect();
+    thread.scripts.declared.clear();
+    let session = thread.scripts.session.take();
+    thread.scripts.forget_all();
+    if let Some(session) = session {
+        let closing = desk.calls.close(&desk.scope, &session.id);
+        through(thread, commands, &desk.signal, closing).await;
+    }
+    for execution in executions {
+        closed_out(desk, thread, commands, &execution, LossCause::Lost).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn interrupted<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,

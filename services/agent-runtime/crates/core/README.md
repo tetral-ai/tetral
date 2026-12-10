@@ -325,6 +325,12 @@ answers its commands and takes no turn; only the stop of its Scope ends the
 wait early, as when its Session is cleaned up or the process passes its
 drain deadline.
 
+Before it rests for a hand-over, a thread settles each script still running
+as `lost` (`scripts.rs`, `drained`; `SettleLostScript`) and closes its script
+session, so the release finds no script and no call of one open. An interrupt
+the thread holds and has not committed takes its turn first, and its commit
+ends the script with the cause `interrupt`.
+
 A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`),
 chosen by the `MachineKind` of its computer's row (`machine_table.rs`): the
 open one (`/` read_write, the network direct) on an ephemeral sandbox and a
