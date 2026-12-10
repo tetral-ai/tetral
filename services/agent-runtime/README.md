@@ -499,7 +499,10 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
 - **Running.** A result that leaves the script running names its cell. While
   a call of the thread waits for its client, such a result is held, and it is
   written once nothing waits for the client. A turn waits for every first
-  part and every `wait` in flight before it rests, and a turn that rests
+  part and every `wait` in flight before it rests, except when a call of its
+  scripts waits for its client, no call of its scripts runs or waits for its
+  review, and the turn runs no call but those first parts and `wait`s: it
+  then rests `requires_action` with them still in flight. A turn that rests
   `requires_action` keeps its scripts running: their calls go on and their
   news is taken while the thread rests.
 - **Wait.** A `wait` names a cell whose script the last result left running.

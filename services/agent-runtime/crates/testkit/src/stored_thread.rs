@@ -10,8 +10,9 @@ use tetral_runtime_protocol::tetral::agent_controller::v1::{
     await_tool_call_response, cancel_tool_call_response, commit_inputs_committed,
     commit_inputs_response, commit_runtime_termination_response,
     commit_task_notification_result_response, finish_idle_response, read_drive_settings_response,
-    settle_machine_call_result_response, settle_tool_result_response, store_thread_prompt_response,
-    write_event_response, write_request_end_committed, write_request_end_response,
+    script_call_outcome, settle_lost_script_response, settle_machine_call_result_response,
+    settle_tool_result_response, store_thread_prompt_response, write_event_response,
+    write_request_end_committed, write_request_end_response,
 };
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 
@@ -36,6 +37,7 @@ pub const NOT_EXECUTED_TEXT: &str = "The tool call was not executed: the compute
 pub const COMMAND_ENDED_TEXT: &str = "Process exited with code 0";
 pub const CLIENT_DENIAL_TEXT: &str = "The user denied this tool call.";
 pub const FIRST_MODEL_SESSION: i64 = 1_000;
+pub const LOST_SCRIPT_TEXT: &str = "Script error:\nThe script stopped before it finished. Values saved with store() were cleared. Tool calls it already made may have completed; inspect their results before retrying. You may continue with a fresh execute call.";
 
 const MESSAGES: &str = "messages";
 const CONFIRMATION: &str = "tool_confirmation";
@@ -134,7 +136,7 @@ impl StoredCall {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StoredScriptCall {
     pub event: String,
     pub execution: String,
@@ -144,6 +146,9 @@ pub struct StoredScriptCall {
     pub route: String,
     pub server: Option<String>,
     pub input: String,
+    pub decision: Option<String>,
+    pub machine: Option<MachineCall>,
+    thrown: Option<String>,
     write: String,
 }
 
@@ -377,16 +382,31 @@ impl StoredThread {
         decision: &str,
         deny_message: Option<&str>,
     ) {
-        let Some(index) = self.index_of(event) else {
-            panic!("the client answers a call that is declared, and {event} is not");
-        };
-        let call = &mut self.calls[index];
-        assert!(
-            call.permission == "ask" && call.decision.is_none() && call.result.is_none(),
-            "the client answers a call that waits for its answer, and {event} does not"
-        );
-        call.decision = Some(decision.to_owned());
-        call.client_deny_message = deny_message.map(str::to_owned);
+        match self.index_of(event) {
+            Some(index) => {
+                let call = &mut self.calls[index];
+                assert!(
+                    call.permission == "ask" && call.decision.is_none() && call.result.is_none(),
+                    "the client answers a call that waits for its answer, and {event} does not"
+                );
+                call.decision = Some(decision.to_owned());
+                call.client_deny_message = deny_message.map(str::to_owned);
+            }
+            None => {
+                let Some(call) = self
+                    .script_calls
+                    .iter_mut()
+                    .find(|call| call.event == event)
+                else {
+                    panic!("the client answers a call that is declared, and {event} is not");
+                };
+                assert!(
+                    call.permission == "ask" && call.decision.is_none(),
+                    "the client answers a script's call that waits for its answer, and {event} does not"
+                );
+                call.decision = Some(decision.to_owned());
+            }
+        }
         let mut answer = json!({"tool_use_id": event, "result": decision});
         if let Some(message) = deny_message {
             answer["deny_message"] = json!(message);
@@ -563,10 +583,15 @@ impl StoredThread {
 
     pub fn end_machine_call(&mut self, event: &str, end: MachineEnd) {
         self.tick += 1;
-        let Some(index) = self.index_of(event) else {
-            panic!("a machine ends a call that is declared, and {event} is not");
+        let machine = match self.index_of(event) {
+            Some(index) => self.calls[index].machine.as_mut(),
+            None => self
+                .script_calls
+                .iter_mut()
+                .find(|call| call.event == event)
+                .and_then(|call| call.machine.as_mut()),
         };
-        let Some(machine) = self.calls[index].machine.as_mut() else {
+        let Some(machine) = machine else {
             panic!("a machine ends a call that was admitted, and {event} was not");
         };
         if machine.end.is_some() || machine.consumed {
@@ -944,6 +969,9 @@ impl StoredThread {
                     route: declaration.route_capability,
                     server: declaration.mcp_server_name,
                     input: declaration.public_execution_input_json,
+                    decision: None,
+                    machine: None,
+                    thrown: None,
                     write: asked.runtime_write_id,
                 });
                 event
@@ -965,8 +993,7 @@ impl StoredThread {
             panic!("a result write carries its settlement");
         };
         let Some(index) = self.index_of(&settlement.tool_use_event_id) else {
-            let _ = held.fail(GrpcCode::NotFound);
-            return;
+            return self.settle_script_call(held, settlement);
         };
         if self.calls[index].machine.is_some() {
             let _ = held.fail(GrpcCode::FailedPrecondition);
@@ -1016,6 +1043,42 @@ impl StoredThread {
         )));
     }
 
+    fn settle_script_call(
+        &mut self,
+        held: HeldCall,
+        settlement: agent_controller::RuntimeToolSettlement,
+    ) {
+        let event = settlement.tool_use_event_id;
+        let Some(call) = self
+            .script_calls
+            .iter_mut()
+            .find(|call| call.event == event)
+        else {
+            let _ = held.fail(GrpcCode::NotFound);
+            return;
+        };
+        assert!(
+            settlement.output_json.is_none() && call.decision.as_deref() == Some("deny"),
+            "the stored thread settles a script's call by the denial of its client, and {event} was not denied"
+        );
+        let thrown = call
+            .thrown
+            .get_or_insert_with(|| CLIENT_DENIAL_TEXT.to_owned())
+            .clone();
+        let _ = held.answer(&agent_controller::SettleToolResultResponse {
+            outcome: Some(settle_tool_result_response::Outcome::Committed(
+                agent_controller::ToolResultCommitted {
+                    script_outcome: Some(agent_controller::ScriptCallOutcome {
+                        drive_sync: None,
+                        not_run: true,
+                        outcome: Some(script_call_outcome::Outcome::Thrown(thrown)),
+                    }),
+                    result: None,
+                },
+            )),
+        });
+    }
+
     fn admit(&mut self, held: HeldCall) {
         let (event, tool, computer, input, sandbox) = match held.method {
             "AdmitToolCall" => {
@@ -1063,11 +1126,37 @@ impl StoredThread {
                 .encode_to_vec(),
             }
         };
+        let tick = self.tick;
+        if let Some(call) = self
+            .script_calls
+            .iter_mut()
+            .find(|call| call.event == event)
+        {
+            let may_run = call.permission == "allow"
+                || (call.permission == "ask" && call.decision.as_deref() == Some("allow"));
+            assert!(
+                call.route == MACHINE_TOOL && may_run && !is_control,
+                "the Runtime admits a script's call that runs on a machine and may run, and {event} does not"
+            );
+            let repeated = call.machine.is_some();
+            let task = format!("task_{event}");
+            call.machine.get_or_insert(MachineCall {
+                task: task.clone(),
+                computer,
+                input,
+                sandbox,
+                started: tick,
+                requests: 1,
+                end: None,
+                consumed: false,
+            });
+            let _ = held.answer_encoded(admitted(&task, repeated));
+            return;
+        }
         let Some(index) = self.index_of(&event) else {
             let _ = held.fail(GrpcCode::NotFound);
             return;
         };
-        let tick = self.tick;
         let refusal = self.refusals.remove(&self.calls[index].call);
         let call = &mut self.calls[index];
         if call.result.is_some() {
@@ -1163,9 +1252,14 @@ impl StoredThread {
 
     fn await_call(&mut self, held: HeldCall) {
         let asked = held.request::<agent_controller::AwaitToolCallRequest>();
-        let machine = self
-            .index_of(&asked.tool_use_event_id)
-            .and_then(|index| self.calls[index].machine.as_ref());
+        let machine = match self.index_of(&asked.tool_use_event_id) {
+            Some(index) => self.calls[index].machine.as_ref(),
+            None => self
+                .script_calls
+                .iter()
+                .find(|call| call.event == asked.tool_use_event_id)
+                .and_then(|call| call.machine.as_ref()),
+        };
         match machine {
             Some(machine) if !machine.consumed && machine.end.is_some() => {
                 let _ = held.answer(&settled_answer());
@@ -1182,8 +1276,7 @@ impl StoredThread {
     fn settle_machine_call(&mut self, held: HeldCall) {
         let asked = held.request::<agent_controller::SettleMachineCallResultRequest>();
         let Some(index) = self.index_of(&asked.tool_use_event_id) else {
-            let _ = held.fail(GrpcCode::NotFound);
-            return;
+            return self.settle_script_machine_call(held, &asked.tool_use_event_id);
         };
         let answer = |result, session| agent_controller::SettleMachineCallResultResponse {
             outcome: Some(settle_machine_call_result_response::Outcome::Settled(
@@ -1233,6 +1326,80 @@ impl StoredThread {
         };
         let result = self.give_result(index, output, is_error, session);
         let _ = held.answer(&answer(result, session));
+    }
+
+    fn settle_script_machine_call(&mut self, held: HeldCall, event: &str) {
+        let Some(call) = self
+            .script_calls
+            .iter_mut()
+            .find(|call| call.event == event)
+        else {
+            let _ = held.fail(GrpcCode::NotFound);
+            return;
+        };
+        let Some(machine) = call.machine.as_mut() else {
+            let _ = held.fail(GrpcCode::FailedPrecondition);
+            return;
+        };
+        let Some(MachineEnd::Completed { output, is_error }) = machine.end.clone() else {
+            panic!(
+                "the stored thread settles a script's call that its machine completed, and {event} was not"
+            );
+        };
+        machine.consumed = true;
+        let outcome = if is_error {
+            script_call_outcome::Outcome::Thrown(output.as_str().unwrap_or_default().to_owned())
+        } else {
+            script_call_outcome::Outcome::DataJson(output.to_string())
+        };
+        let _ = held.answer(&agent_controller::SettleMachineCallResultResponse {
+            outcome: Some(settle_machine_call_result_response::Outcome::Settled(
+                agent_controller::MachineCallResultSettled {
+                    script_outcome: Some(agent_controller::ScriptCallOutcome {
+                        drive_sync: None,
+                        not_run: false,
+                        outcome: Some(outcome),
+                    }),
+                    result: None,
+                    model_session_id: None,
+                },
+            )),
+        });
+    }
+
+    fn settle_lost_script(&mut self, held: HeldCall) {
+        let asked = held.request::<agent_controller::SettleLostScriptRequest>();
+        let execute = self.calls.iter().position(|call| {
+            call.result.is_none()
+                && agent_controller::RuntimeToolDeclaration::decode(call.declaration.as_slice())
+                    .is_ok_and(|declaration| {
+                        declaration.script_execution_id.as_deref()
+                            == Some(asked.execution_id.as_str())
+                    })
+        });
+        let Some(index) = execute else {
+            panic!(
+                "the stored thread settles a lost script whose execute has no result, and {} has one",
+                asked.execution_id
+            );
+        };
+        let tool_use_event_id = self.calls[index].event.clone();
+        let output = json!([
+            {"type": "text", "text": "Script failed\nWall time 0.0 seconds\nOutput:\n"},
+            {"type": "text", "text": LOST_SCRIPT_TEXT},
+        ]);
+        let result = self.give_result(index, output, true, None);
+        let _ = held.answer(&agent_controller::SettleLostScriptResponse {
+            outcome: Some(settle_lost_script_response::Outcome::Settled(
+                agent_controller::LostScriptSettled {
+                    results: vec![agent_controller::ScriptOwnResult {
+                        tool_use_event_id,
+                        result: Some(result),
+                    }],
+                    notice: None,
+                },
+            )),
+        });
     }
 
     fn commit_notification(&mut self, held: HeldCall) {
@@ -1612,6 +1779,7 @@ impl StoredThread {
             "AdmitToolCall" | "AdmitToolControl" => return self.admit(held),
             "AwaitToolCall" => return self.await_call(held),
             "SettleMachineCallResult" => return self.settle_machine_call(held),
+            "SettleLostScript" => return self.settle_lost_script(held),
             "CommitTaskNotificationResult" => return self.commit_notification(held),
             method if CHILD_METHODS.contains(&method) => return self.answer_about_children(held),
             method if SUMMARY_METHODS.contains(&method) => {

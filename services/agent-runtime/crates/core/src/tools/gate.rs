@@ -182,8 +182,25 @@ impl Gate {
             .add(-((before - self.queue.len()) as f64), &[]);
     }
 
+    pub fn retain(&mut self, kept: impl Fn(&EventId) -> bool) {
+        let queued = self.queue.len();
+        let running = self.running.len();
+        self.queue.retain(|waiting| kept(&waiting.call));
+        self.running.retain(|(held, _)| kept(held));
+        self.pressure
+            .queued
+            .add(-((queued - self.queue.len()) as f64), &[]);
+        self.pressure
+            .in_progress
+            .add(-((running - self.running.len()) as f64), &[]);
+    }
+
     pub fn running(&self) -> usize {
         self.running.len()
+    }
+
+    pub fn runs(&self, call: &EventId) -> bool {
+        self.running.iter().any(|(held, _)| held == call)
     }
 
     pub fn holds(&self, call: &EventId) -> bool {

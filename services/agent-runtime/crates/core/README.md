@@ -570,7 +570,9 @@ the review and declares it, allowed or denied with the review's text, and a
 denial counts in the run. A verdict that finds an interrupt, or its script
 gone, is dropped and declares nothing. A call whose script ends, whose
 script cancels it, or whose thread is interrupted leaves the list, and its
-review is ended.
+review is ended. A declared call that its script cancels before it starts is
+never started, not even once its client allows it, and keeps no turn from
+resting; when nothing else ends it, the closeout of its script does.
 
 Each call of a script that ran adds one result to the thread's review list
 when its result reaches the thread (`returned`), under the call's path: the

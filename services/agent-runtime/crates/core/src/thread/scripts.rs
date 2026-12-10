@@ -298,7 +298,9 @@ impl Scripts {
         self.calls
             .iter()
             .filter(|call| {
-                call.standing == Standing::AwaitsAnswer && self.result_is_owed(&call.execution)
+                call.standing == Standing::AwaitsAnswer
+                    && !call.abandoned
+                    && self.result_is_owed(&call.execution)
             })
             .map(|call| call.event.clone())
             .collect()
@@ -324,10 +326,11 @@ impl Scripts {
 
     pub(super) fn have_a_call_running(&self) -> bool {
         !self.parked.is_empty()
-            || self
-                .calls
-                .iter()
-                .any(|call| call.standing != Standing::AwaitsAnswer)
+            || self.calls.iter().any(|call| match call.standing {
+                Standing::AwaitsAnswer => false,
+                Standing::Runnable => !call.abandoned,
+                Standing::Denied | Standing::Admitted => true,
+            })
     }
 
     pub(super) fn hold(&self, call: &EventId) -> bool {
@@ -776,7 +779,10 @@ where
                         .iter_mut()
                         .find(|call| call.invocation == invocation);
                     match declared {
-                        Some(call) => call.abandoned = true,
+                        Some(call) => {
+                            call.abandoned = true;
+                            scripts.gate.leave(&call.event);
+                        }
                         None if scripts.parked.len() < parked => {}
                         None => scripts.remember_cancelled(invocation),
                     }
@@ -2090,7 +2096,7 @@ where
         for call in scripts
             .calls
             .iter_mut()
-            .filter(|call| call.standing == Standing::Runnable && !call.queued)
+            .filter(|call| call.standing == Standing::Runnable && !call.queued && !call.abandoned)
         {
             let class = match &call.callee {
                 Callee::BuiltIn(tool) => tool.class(),

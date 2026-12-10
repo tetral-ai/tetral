@@ -24,12 +24,12 @@ use tetral_runtime_testkit::fake_gateway::OpenStream;
 use tetral_runtime_testkit::fake_script_host::{FakeScriptHost, Feed, HostCall};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::sized_messages::padded;
-use tetral_runtime_testkit::stored_thread::StoredThread;
+use tetral_runtime_testkit::stored_thread::{CLIENT_DENIAL_TEXT, LOST_SCRIPT_TEXT, StoredThread};
 use tetral_runtime_testkit::{TestClock, agent_controller_adapter, registry_settings, run};
 
 use runtime_commands::{
-    BINDING_GENERATION, MODEL, PROCESS, RUNTIME_ID, WORKSPACE, binding, start_with_a_script_host,
-    thread_scope,
+    BINDING_GENERATION, Call, MODEL, PROCESS, RUNTIME_ID, WORKSPACE, binding,
+    start_with_a_script_host, thread_scope,
 };
 use tool_turns::*;
 
@@ -278,7 +278,11 @@ const DAY: Duration = Duration::from_secs(86_400);
 const STRETCH: Duration = Duration::from_secs(300);
 
 fn scripted_config() -> Value {
-    let mut config = tool_config(1, MODEL, &every_tool("always_allow"));
+    scripted_config_with("always_allow")
+}
+
+fn scripted_config_with(policy: &'static str) -> Value {
+    let mut config = tool_config(1, MODEL, &every_tool(policy));
     if let Some(tools) = config["tools"].as_array_mut() {
         tools.push(json!({
             "type": "custom",
@@ -375,16 +379,21 @@ fn completed() -> host::execution_outcome::Outcome {
 }
 
 async fn running_script(turns: &mut ToolTurns<'_>, fake: &mut FakeScriptHost) -> RunningScript {
-    let mut reply = replying(
-        turns,
-        "rin_1",
-        &[(
-            "run",
-            "execute",
-            json!({"code": "await tools.custom.approve({})"}),
-        )],
-    )
-    .await;
+    running_script_after(turns, fake, &[]).await
+}
+
+async fn running_script_after(
+    turns: &mut ToolTurns<'_>,
+    fake: &mut FakeScriptHost,
+    earlier: &[(&str, &str, Value)],
+) -> RunningScript {
+    let mut calls = earlier.to_vec();
+    calls.push((
+        "run",
+        "execute",
+        json!({"code": "await tools.custom.approve({})"}),
+    ));
+    let mut reply = replying(turns, "rin_1", &calls).await;
     reply.send(finished());
     let HostCall::Open { events, .. } = turns.serving(fake.next()).await else {
         panic!("the Runtime opens a session of the host before it runs a script");
@@ -661,6 +670,504 @@ fn a_custom_tool_call_of_a_script_stays_open_for_its_client_through_a_day_with_n
                     "inv_approve",
                     r#"{"content":[{"type":"text","text":"approved"}],"is_error":false}"#
                         .to_owned(),
+                ),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_host_session_lost_while_a_calls_result_is_handed_to_the_host_answers_the_execute_and_the_turn_goes_on()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config());
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        script.calls_a_tool(
+            "inv_search",
+            Some("$engine"),
+            "search",
+            json!({"query": "deploy"}),
+        );
+        let HostCall::Complete(completion) = turns.serving(fake.next()).await else {
+            panic!("the Runtime hands the search's result to the host");
+        };
+        let handed = completion.request.invocation_id.clone();
+        completion.refuse(tonic::Status::unavailable("the host went away"));
+        let asked = closes_with_text(&mut turns, "noted").await;
+
+        assert_eq!(
+            (
+                handed,
+                result_of(&turns, "run"),
+                reply_parts(&asked),
+                stop(&turns),
+                host_calls(&mut fake),
+            ),
+            (
+                "inv_search".to_owned(),
+                Some((
+                    json!([
+                        {"type": "text", "text": "Script failed\nWall time 0.0 seconds\nOutput:\n"},
+                        {"type": "text", "text": LOST_SCRIPT_TEXT},
+                    ]),
+                    true,
+                )),
+                vec![
+                    ("call".to_owned(), "run".to_owned()),
+                    ("result".to_owned(), "run".to_owned()),
+                ],
+                ("idle".to_owned(), Some("end_turn".to_owned()), Vec::new()),
+                Vec::<&str>::new(),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+fn custom_answer(
+    turns: &mut ToolTurns<'_>,
+    input: &str,
+    event: &str,
+) -> Call<agent_runtime::ResolveCustomToolResultResponse> {
+    let order = turns.next_order();
+    let content = r#"[{"type":"text","text":"approved"}]"#;
+    turns
+        .stored
+        .place_custom_result(input, order, event, content, false);
+    turns.stored.deliver(input);
+    let answer = agent_runtime::ResolveCustomToolResultRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: SESSION.to_owned(),
+        session_thread_id: THREAD.to_owned(),
+        binding_id: binding(SESSION),
+        binding_generation: BINDING_GENERATION,
+        target_runtime_id: RUNTIME_ID.to_owned(),
+        runtime_input_id: input.to_owned(),
+        custom_tool_use_event_id: event.to_owned(),
+        content_json: content.to_owned(),
+        is_error: false,
+        runtime_process_id: PROCESS.to_owned(),
+        input_order: order,
+    };
+    turns
+        .harness
+        .served(answer, |commands, request| async move {
+            commands.resolve_custom_tool_result(request).await
+        })
+}
+
+#[test]
+fn a_host_session_lost_while_a_clients_answer_is_handed_to_the_host_answers_the_execute_that_ran_across_the_rest_and_the_turn_goes_on()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config());
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        script.calls_a_tool(
+            "inv_approve",
+            Some("custom"),
+            "approve",
+            json!({"what": "deploy"}),
+        );
+        turns
+            .until_stored(|stored| stored.status().1.is_some())
+            .await;
+        let rested = stop(&turns);
+        let event = turns.stored.script_calls()[0].event.clone();
+        let resolving = custom_answer(&mut turns, "rin_answer", &event);
+        let resolved = turns.answered(resolving).await.map(|_| ());
+        let HostCall::Complete(completion) = turns.serving(fake.next()).await else {
+            panic!("the client's answer completes the script's call at the host");
+        };
+        completion.refuse(tonic::Status::unavailable("the host went away"));
+        let asked = closes_with_text(&mut turns, "noted").await;
+
+        assert_eq!(
+            (
+                rested,
+                resolved,
+                result_of(&turns, "run"),
+                reply_parts(&asked),
+                stop(&turns),
+                host_calls(&mut fake),
+            ),
+            (
+                (
+                    "idle".to_owned(),
+                    Some("requires_action".to_owned()),
+                    vec![event],
+                ),
+                Ok(()),
+                Some((
+                    json!([
+                        {"type": "text", "text": "Script failed\nWall time 0.0 seconds\nOutput:\n"},
+                        {"type": "text", "text": LOST_SCRIPT_TEXT},
+                    ]),
+                    true,
+                )),
+                vec![
+                    ("call".to_owned(), "run".to_owned()),
+                    ("result".to_owned(), "run".to_owned()),
+                ],
+                ("idle".to_owned(), Some("end_turn".to_owned()), Vec::new()),
+                Vec::<&str>::new(),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+fn script_call_answer(
+    turns: &mut ToolTurns<'_>,
+    input: &str,
+    event: &str,
+    decision: &str,
+) -> agent_runtime::ResolveToolConfirmationRequest {
+    let order = turns.next_order();
+    turns
+        .stored
+        .place_answer(input, order, event, decision, None);
+    turns.stored.deliver(input);
+    agent_runtime::ResolveToolConfirmationRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: SESSION.to_owned(),
+        session_thread_id: THREAD.to_owned(),
+        binding_id: binding(SESSION),
+        binding_generation: BINDING_GENERATION,
+        target_runtime_id: RUNTIME_ID.to_owned(),
+        runtime_input_id: input.to_owned(),
+        tool_use_event_id: event.to_owned(),
+        decision: match decision {
+            "allow" => agent_runtime::ToolConfirmationDecision::Allow,
+            _ => agent_runtime::ToolConfirmationDecision::Deny,
+        }
+        .into(),
+        deny_message: None,
+        runtime_process_id: PROCESS.to_owned(),
+        input_order: order,
+    }
+}
+
+fn script_call_event(turns: &ToolTurns<'_>, input: &Value) -> String {
+    let input = input.to_string();
+    turns
+        .stored
+        .script_calls()
+        .iter()
+        .find(|call| call.input == input)
+        .unwrap_or_else(|| panic!("a script's call with the input {input} is declared"))
+        .event
+        .clone()
+}
+
+fn declared_calls(count: usize) -> impl Fn(&StoredThread) -> bool {
+    move |stored| stored.script_calls().len() == count
+}
+
+fn admitted_script_calls(turns: &ToolTurns<'_>) -> Vec<String> {
+    turns
+        .stored
+        .script_calls()
+        .iter()
+        .filter(|call| call.machine.is_some())
+        .map(|call| call.input.clone())
+        .collect()
+}
+
+fn runs_rested(runs: usize) -> impl Fn(&StoredThread) -> bool {
+    move |stored| stored.runs_started() == runs && stored.status().1.is_some()
+}
+
+#[test]
+fn a_host_session_lost_while_the_clients_denial_of_a_scripts_call_is_handed_to_the_host_answers_the_execute_and_the_turn_goes_on()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config_with("always_ask"));
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        script.calls_a_tool("inv_exec", None, "exec_command", exec(SANDBOX, "ls"));
+        turns.until_stored(runs_rested(1)).await;
+        let rested = stop(&turns);
+        let event = turns.stored.script_calls()[0].event.clone();
+        let denial = script_call_answer(&mut turns, "rin_deny", &event, "deny");
+        allowed_or_denied(&mut turns, denial).await;
+        let HostCall::Complete(completion) = turns.serving(fake.next()).await else {
+            panic!("the Runtime hands the denial of the script's call to the host");
+        };
+        let handed = completion.request.clone();
+        completion.refuse(tonic::Status::unavailable("the host went away"));
+        let asked = closes_with_text(&mut turns, "noted").await;
+
+        assert_eq!(
+            (
+                rested,
+                handed,
+                result_of(&turns, "run"),
+                reply_parts(&asked),
+                stop(&turns),
+                host_calls(&mut fake),
+            ),
+            (
+                (
+                    "idle".to_owned(),
+                    Some("requires_action".to_owned()),
+                    vec![event],
+                ),
+                host::CompleteToolCallRequest {
+                    session_id: HOST_SESSION.to_owned(),
+                    invocation_id: "inv_exec".to_owned(),
+                    outcome: Some(host::complete_tool_call_request::Outcome::Failed(
+                        host::ToolCallFailed {
+                            message: CLIENT_DENIAL_TEXT.to_owned(),
+                        },
+                    )),
+                },
+                Some((
+                    json!([
+                        {"type": "text", "text": "Script failed\nWall time 0.0 seconds\nOutput:\n"},
+                        {"type": "text", "text": LOST_SCRIPT_TEXT},
+                    ]),
+                    true,
+                )),
+                vec![
+                    ("call".to_owned(), "run".to_owned()),
+                    ("result".to_owned(), "run".to_owned()),
+                ],
+                ("idle".to_owned(), Some("end_turn".to_owned()), Vec::new()),
+                Vec::<&str>::new(),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_call_its_script_cancelled_while_it_waits_for_its_client_holds_back_no_result_of_its_script() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config());
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        script.calls_a_tool(
+            "inv_gone",
+            Some("custom"),
+            "approve",
+            json!({"what": "gone"}),
+        );
+        turns.until_stored(declared_with("gone")).await;
+        script.cancels("inv_gone");
+        turns.rest().await;
+        script.ends(yielded(), "waiting");
+        let asked = turns.until_asked().await;
+
+        assert_eq!(
+            (
+                result_of(&turns, "run"),
+                reply_parts(&asked.request()),
+                host_calls(&mut fake),
+            ),
+            (
+                Some((
+                    json!([
+                        {"type": "text", "text": "Script running with cell ID cell_1\nWall time 0.0 seconds\nOutput:\n"},
+                        {"type": "text", "text": "waiting"},
+                    ]),
+                    false,
+                )),
+                vec![
+                    ("call".to_owned(), "run".to_owned()),
+                    ("result".to_owned(), "run".to_owned()),
+                ],
+                Vec::<&str>::new(),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_call_its_script_cancelled_while_it_waits_for_its_client_keeps_no_turn_from_resting_and_is_never_started_when_its_client_allows_it()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config_with("always_ask"));
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        script.calls_a_tool(
+            "inv_kept",
+            Some("custom"),
+            "approve",
+            json!({"what": "kept"}),
+        );
+        script.calls_a_tool("inv_gone", None, "exec_command", exec(SANDBOX, "ls"));
+        turns.until_stored(declared_calls(2)).await;
+        script.cancels("inv_gone");
+        turns.rest().await;
+        turns.until_stored(runs_rested(1)).await;
+        let first_rest = stop(&turns);
+        let kept = script_call_event(&turns, &json!({"what": "kept"}));
+        let gone = script_call_event(&turns, &exec(SANDBOX, "ls"));
+        let allowed = script_call_answer(&mut turns, "rin_allow", &gone, "allow");
+        allowed_or_denied(&mut turns, allowed).await;
+        turns.until_stored(runs_rested(2)).await;
+        turns.rest().await;
+
+        assert_eq!(
+            (
+                first_rest,
+                stop(&turns),
+                admitted_script_calls(&turns),
+                host_calls(&mut fake),
+            ),
+            (
+                (
+                    "idle".to_owned(),
+                    Some("requires_action".to_owned()),
+                    vec![kept.clone()],
+                ),
+                (
+                    "idle".to_owned(),
+                    Some("requires_action".to_owned()),
+                    vec![kept],
+                ),
+                Vec::<String>::new(),
+                Vec::<&str>::new(),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_call_its_script_cancelled_while_it_waits_behind_another_at_the_script_gate_is_never_started() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config());
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        let first_edit = edit(SANDBOX, "/workspace/first");
+        let second_edit = edit(SANDBOX, "/workspace/second");
+        script.calls_a_tool("inv_first", None, "edit", first_edit.clone());
+        script.calls_a_tool("inv_second", None, "edit", second_edit);
+        turns.until_stored(declared_calls(2)).await;
+        turns
+            .until_stored(|stored| {
+                stored
+                    .script_calls()
+                    .iter()
+                    .any(|call| call.machine.is_some())
+            })
+            .await;
+        script.cancels("inv_second");
+        turns.rest().await;
+        let first = script_call_event(&turns, &first_edit);
+        turns.stored.end_machine_call(&first, output("edited"));
+        let HostCall::Complete(completion) = turns.serving(fake.next()).await else {
+            panic!("the first call's result reaches the host");
+        };
+        let completed = completion.request.clone();
+        completion.answer(host::CompleteToolCallResponse {});
+        turns.rest().await;
+
+        assert_eq!(
+            (
+                admitted_script_calls(&turns),
+                completed,
+                host_calls(&mut fake),
+            ),
+            (
+                vec![first_edit.to_string()],
+                completion_request(HOST_SESSION, "inv_first", json!("edited").to_string()),
+                Vec::<&str>::new(),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_turn_whose_script_call_waits_for_its_client_rests_only_once_a_direct_call_started_ahead_of_the_running_execute_has_ended()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config_with("always_ask"));
+        let script = running_script_after(
+            &mut turns,
+            &mut fake,
+            &[("cmd", "exec_command", exec(SANDBOX, "ls"))],
+        )
+        .await;
+        script.started();
+        script.calls_a_tool(
+            "inv_first",
+            Some("custom"),
+            "approve",
+            json!({"what": "first"}),
+        );
+        script.calls_a_tool(
+            "inv_second",
+            Some("custom"),
+            "approve",
+            json!({"what": "second"}),
+        );
+        turns.until_stored(declared_with("second")).await;
+        turns.until_stored(runs_rested(1)).await;
+        let allowed = turns.answer_call("rin_allow", "cmd", "allow", None);
+        allowed_or_denied(&mut turns, allowed).await;
+        turns.until_stored(runs_rested(2)).await;
+        let first = script_call_event(&turns, &json!({"what": "first"}));
+        let second = script_call_event(&turns, &json!({"what": "second"}));
+        let resolving = custom_answer(&mut turns, "rin_first", &first);
+        let resolved = turns.answered(resolving).await.map(|_| ());
+        let HostCall::Complete(completion) = turns.serving(fake.next()).await else {
+            panic!("the client's answer completes the script's call at the host");
+        };
+        completion.answer(host::CompleteToolCallResponse {});
+        ends(&mut turns, "cmd", output("listed")).await;
+        turns.until_stored(runs_rested(3)).await;
+
+        assert_eq!(
+            (resolved, result_of(&turns, "cmd"), stop(&turns)),
+            (
+                Ok(()),
+                Some((json!("listed"), false)),
+                (
+                    "idle".to_owned(),
+                    Some("requires_action".to_owned()),
+                    vec![second],
                 ),
             )
         );

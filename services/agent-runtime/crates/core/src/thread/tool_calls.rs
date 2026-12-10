@@ -99,10 +99,17 @@ impl Work {
     }
 
     pub(super) fn runs_none_but(&self, calls: &[EventId]) -> bool {
-        self.gate.running() == calls.iter().filter(|call| self.gate.holds(call)).count()
+        self.gate.running() == calls.iter().filter(|call| self.gate.runs(call)).count()
+    }
+
+    fn forget_closed(&mut self, thread: &Resident) {
+        let open = thread.stored.calls.open();
+        self.gate
+            .retain(|call| open.iter().any(|held| held.event == *call));
     }
 
     fn enqueue<B, M, R>(&mut self, desk: &Desk<B, M, R>, thread: &Resident) {
+        self.forget_closed(thread);
         let begun = |standing| {
             thread
                 .stored
@@ -696,6 +703,7 @@ where
     }
     if thread.interrupt.is_none() {
         scripts::advance_calls(desk, thread, commands).await?;
+        work.forget_closed(thread);
     }
     Ok(())
 }
