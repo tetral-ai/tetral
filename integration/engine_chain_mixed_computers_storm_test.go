@@ -686,9 +686,18 @@ func (s *mixedStorm) gone(n int, computer *mixedComputer) error {
 	s.replacements++
 	s.logf("turn %d: the ephemeral machine %s of %s is gone (instance %s deregistered)", n, computer.machine.label, computer.label, computer.current)
 	return s.until("the Session shows the computer "+computer.label+" replaced", func() bool {
-		s.refresh()
-		return len(s.recentOf("session.computer_replaced")) >= s.replacements
+		return s.replacementsShown() >= s.replacements
 	})
+}
+
+func (s *mixedStorm) replacementsShown() int {
+	query := url.Values{"limit": {"100"}, "types[]": {"session.computer_replaced"}}
+	answer := s.c.call(http.MethodGet, "/v1/sessions/"+s.session+"/events?"+query.Encode(), apiKey(s.v.key), nil)
+	if answer.status != http.StatusOK {
+		s.t.Fatalf("list the Session's replacements of computers: %d %s", answer.status, answer.body)
+	}
+	listed, _ := answer.json(s.t)["data"].([]any)
+	return len(listed)
 }
 
 func (s *mixedStorm) until(what string, done func() bool) error {
@@ -1021,7 +1030,7 @@ func (s *mixedStorm) runTurn(n int, calls []*mixedCall, reportsTheCeiling bool) 
 }
 
 func (s *mixedStorm) refresh() {
-	query := url.Values{"limit": {"100"}, "order": {"desc"}, "types[]": {"agent.tool_use,session.status_idle,session.computer_replaced"}}
+	query := url.Values{"limit": {"100"}, "order": {"desc"}, "types[]": {"agent.tool_use,session.status_idle"}}
 	answer := s.c.call(http.MethodGet, "/v1/sessions/"+s.session+"/events?"+query.Encode(), apiKey(s.v.key), nil)
 	if answer.status != http.StatusOK {
 		s.t.Fatalf("list the Session's latest events: %d %s", answer.status, answer.body)
