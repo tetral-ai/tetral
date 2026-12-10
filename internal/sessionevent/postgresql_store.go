@@ -505,7 +505,7 @@ func sessionInterruptTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, work
 	}
 	targets := []string{mainThreadID}
 	for _, threadID := range children {
-		ending, err := childcontrol.ThreadOrAncestorClosingOrClosedTx(ctx, tx, string(workspaceID), sessionID, threadID)
+		ending, err := childcontrol.ThreadOrAncestorClosedOrCloseInProgressTx(ctx, tx, string(workspaceID), sessionID, threadID)
 		if err != nil {
 			return nil, err
 		}

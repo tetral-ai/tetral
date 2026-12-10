@@ -7,6 +7,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
 func (c *engineChain) rowsOfTheThread(session, thread string) string {
@@ -219,5 +223,79 @@ func TestAnInterruptOfTheSessionStopsTheMainThreadAndEveryOpenChildAndAnInterrup
 	want := append(append([]string{"session.thread_created", "agent.thread_message_received"}, stoppedRun...), append([]string{"agent.thread_message_received"}, stoppedRun...)...)
 	if got := transcript(c.threadEvents(v.key, session, worker)); !reflect.DeepEqual(got, want) {
 		t.Errorf("the child shows\n%s\nwant each of its two runs stopped by an interrupt and no interrupt of its close\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func (c *engineChain) interruptRowsOfTheThread(session, thread string) []string {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT concat_ws(' ', control_disposition, COALESCE(control_action, 'none'), status) FROM session_runtime_inbox
+		WHERE session_id=$1 AND session_thread_id=$2 AND input_kind='interrupt_control' ORDER BY accept_order`, session, thread)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var lines []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			c.t.Fatal(err)
+		}
+		lines = append(lines, line)
+	}
+	if err := rows.Err(); err != nil {
+		c.t.Fatal(err)
+	}
+	return lines
+}
+
+func TestAnInterruptOfTheSessionReachesAChildWhoseInterruptByItsParentIsStillOnItsWayToTheRuntime(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	toRuntime := v.reachTheRuntimeThroughARelay()
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	v.provider.expect(providerExpectation{ID: "opens", Thread: "main", Contains: "start it", Answer: calls(spawn("worker", map[string]any{"fork_turns": "none"}))})
+	v.provider.expect(providerExpectation{ID: "opened", Thread: "main", Contains: "do the part of worker", Answer: textReply("Opened.")})
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: textReply("Worked.")})
+	c.sendMessage(v.key, session, "start it")
+	v.provider.reached("opened", "finished", 60*time.Second)
+	v.provider.reached("works", "arrived", 60*time.Second)
+	worker := c.childrenByName(v.key, session, "worker")["worker"]
+	mainThread := c.mainThread(session)
+	given := toRuntime.hold("Interrupt", beforeTheCall, func(request []byte) bool {
+		var interrupt agentruntimev1.InterruptRequest
+		return proto.Unmarshal(request, &interrupt) == nil && interrupt.GetSessionThreadId() == worker
+	})
+	t.Cleanup(given.release)
+	v.provider.expect(providerExpectation{ID: "stops", Thread: "main", Contains: "stop it", Answer: calls(about("interrupt_agent", "worker"))})
+	c.sendMessage(v.key, session, "stop it")
+	given.await(60 * time.Second)
+
+	ofTheSession := c.interruptAnswered(v.key, session, map[string]any{"type": "user.interrupt"})
+	toMain, toWorker := c.interruptsOfTheThread(v.key, session, mainThread), c.interruptsOfTheThread(v.key, session, worker)
+	if len(toMain) != 1 || toMain[0] != ofTheSession || len(toWorker) != 1 || toWorker[0] == ofTheSession {
+		t.Fatalf("while the parent's interrupt of the child is on its way the interrupt %s of the Session stands in the main thread as %v and in the child as %v; want it in each, the main thread's under the sent ID", ofTheSession, toMain, toWorker)
+	}
+	if held, want := c.interruptRowsOfTheThread(session, worker), []string{"pending_control interrupt delivering", "none queued"}; !reflect.DeepEqual(held, want) {
+		t.Fatalf("while the parent's interrupt of the child is on its way the child holds the interrupts %q; want %q", held, want)
+	}
+	given.release()
+	var arrived providerArrival
+	c.eventually("the child's request ended and every interrupt is committed", 30*time.Second, func() (bool, string) {
+		for _, arrival := range v.provider.arrivals() {
+			if arrival.Expectation == "works" {
+				arrived = arrival
+			}
+		}
+		rows := fmt.Sprint(c.interruptRowsOfTheThread(session, mainThread), c.interruptRowsOfTheThread(session, worker))
+		return (arrived.Finished || arrived.Disconnected) && rows == "[none committed] [pending_control interrupt committed none committed]", rows
+	})
+	if !arrived.Disconnected {
+		t.Fatal("the child's request was answered in full; want it cut by the interrupts")
+	}
+	c.awaitIdle(v.key, session, 1)
+	if stopped, want := withoutUpdateTimes(c.rowsOfTheThread(session, mainThread)+"\n"+c.rowsOfTheThread(session, worker)),
+		"idle no run interrupted=false\nmessages committed\nmessages committed\ninterrupt_control committed\nidle no run interrupted=false\nagent_mail committed\ninterrupt_control committed\ninterrupt_control committed"; stopped != want {
+		t.Errorf("after both interrupts the main thread and the child are stored\n%s\nwant both idle with no run and their inputs committed\n%s", stopped, want)
 	}
 }
