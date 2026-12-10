@@ -671,10 +671,14 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
     let final_uploads = seams.count(FINAL_UPLOAD);
     let removal = machine.change_drives(SESSION, BINDING, &[(OTHER, READ_WRITE)]);
     seams.wait_for_count(FINAL_UPLOAD, final_uploads + 1);
+    for _ in 0..29 {
+        machine.step(SECOND);
+    }
+    assert_eq!(seams.waiting("drive.abandon_marking"), 0);
     machine.advance_until(
         "the removal at its end time about to record the abandonment",
         SECOND,
-        Duration::from_secs(40),
+        Duration::from_secs(5),
         || seams.waiting("drive.abandon_marking") == 1,
     );
     let refused = state_writes_refused(&machine);
