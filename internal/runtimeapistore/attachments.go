@@ -2,9 +2,7 @@ package runtimeapistore
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -411,17 +409,6 @@ func logTransientAttachmentGC(logger *slog.Logger, result TransientAttachmentGCR
 	logger.Info("runtimeapi.transient_attachment.gc_completed", attrs...)
 }
 
-type transientAttachmentCreate struct {
-	Scope                *agentcontrollerv1.RuntimeScope
-	SourceToolUseEventID string
-	Data                 []byte
-	Mime                 string
-	Filename             string
-	SourcePath           string
-	PageRange            string
-	Detail               string
-}
-
 func validateResolveTransientAttachmentRequest(request *agentcontrollerv1.ResolveTransientAttachmentRequest) error {
 	if request.GetAttachmentRef() == "" {
 		return status.Error(codes.InvalidArgument, "invalid transient attachment resolve request")
@@ -466,47 +453,6 @@ func normalizeConsumedAttachmentRefs(refs []string) (normalizedTransientAttachme
 	return normalizedTransientAttachmentSet{Refs: out, CanonicalJSON: string(body)}, nil
 }
 
-func validTransientAttachmentMime(mime string) bool {
-	switch mime {
-	case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
-		return true
-	default:
-		return false
-	}
-}
-
-func newTransientAttachmentRef(create transientAttachmentCreate) (*agentcontrollerv1.TransientAttachmentRef, error) {
-	var randomBytes [16]byte
-	if _, err := rand.Read(randomBytes[:]); err != nil {
-		return nil, err
-	}
-	return &agentcontrollerv1.TransientAttachmentRef{
-		AttachmentRef: "att_" + base64.RawURLEncoding.EncodeToString(randomBytes[:]),
-		Mime:          create.Mime,
-		Filename:      create.Filename,
-		SourcePath:    create.SourcePath,
-		PageRange:     create.PageRange,
-		Detail:        create.Detail,
-	}, nil
-}
-
-func insertStagedTransientAttachmentTx(ctx context.Context, tx *dbconnect.Tx, create transientAttachmentCreate, attachment *agentcontrollerv1.TransientAttachmentRef, blobPointer string, now time.Time) error {
-	metadataJSON, err := transientAttachmentMetadataJSON(create)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx,
-		`INSERT INTO session_transient_attachments (
-			workspace_id, attachment_ref, session_id, session_thread_id,
-			source_tool_use_event_id, blob_pointer, mime, metadata_json,
-			status, expires_at, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'staged', $9, $10, $10)`,
-		create.Scope.GetWorkspaceId(), attachment.GetAttachmentRef(), create.Scope.GetSessionId(),
-		create.Scope.GetSessionThreadId(), create.SourceToolUseEventID, blobPointer, create.Mime, metadataJSON,
-		now.Add(defaultTransientAttachmentTTL), now)
-	return err
-}
-
 func transientAttachmentBlobPointer(scope *agentcontrollerv1.RuntimeScope, attachmentRef string) string {
 	return path.Join("transient-attachments", scope.GetWorkspaceId(), scope.GetSessionId(), attachmentRef)
 }
@@ -532,21 +478,6 @@ type transientAttachmentIndexRow struct {
 	ExpiresAt     time.Time
 	SizeBytes     int64
 	Digest        string
-}
-
-func transientAttachmentMetadataJSON(create transientAttachmentCreate) (string, error) {
-	body, err := json.Marshal(transientAttachmentMetadata{
-		Filename:   create.Filename,
-		SourcePath: create.SourcePath,
-		PageRange:  create.PageRange,
-		Detail:     create.Detail,
-		SizeBytes:  int64(len(create.Data)),
-		Digest:     transientAttachmentDigest(create.Data),
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(body), nil
 }
 
 func readTransientAttachmentIndexTx(ctx context.Context, tx *dbconnect.Tx, request *agentcontrollerv1.ResolveTransientAttachmentRequest) (transientAttachmentIndexRow, error) {

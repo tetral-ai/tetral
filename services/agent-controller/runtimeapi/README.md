@@ -261,7 +261,7 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 | Children | `CreateSubagentThread`, `EnsureApprovalReviewerTrunk`, `EnsureApprovalReviewerSidecar`, `AdmitApprovalReviewInput`, `ResolveChildThread`, `ListChildThreads`, `DeliverInterAgentMail`, `ReadAgentMail`, `AdmitChildInterrupt`, `AwaitChildInterrupt`, `CloseApprovalReviewer`, `MarkChildThreadActive` | service-owned child identity and exact snapshot of Runtime-selected parent Message references; accepted reviewer Inbox custody; durable sender-time mail delivery plus target-owned text reads; durable admission of an interrupt or a close and the wait for its targets; the stored resume of a child and the reviewer lifecycle marks |
 | Machine tools | `AdmitToolCall`, `AdmitToolControl`, `CancelToolCall`, `AwaitToolCall`, `SettleMachineCallResult`, `CloseOutApprovalReviewerCall` | Admission of a call for a Session computer with its tool result row, task and dispatch record in one transaction, routed to the computer's connection, request or preparation; `write_stdin` on its task's recorded route; the turn-end cancel of a waiting call; the wait until a call has settled, with no deadline of its own and no record in its answer; the write of a settled call's result, rendered by the service from the stored record, which answers the stored result and a started command's session number on the first call and on every repeat; the closeout of a reviewer thread's call from the rows the call left |
 | Attachment resolution (Gateway, read-only, scope-validated) | `ResolveTransientAttachment`, `ResolveAttachment` | Stored attachment bytes for provider-request lowering; an image store attachment's bytes while it is live and belongs to the scope's Session, and for a PDF the `pdf_page_count` its row records, with `Internal` for a PDF row that records none or a negative one; one `unavailable` outcome for an unknown attachment, another Session's or one past its lifetime; an error when the row is live and its bytes cannot be read (`internal/imagestore/README.md`) |
-| MCP | `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` | Leased pre-execution reservation, refs-only durable result commit, and exact-claim deterministic relinquish |
+| MCP | `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult`, `ReadMcpToolResult` | Leased pre-execution reservation, refs-only durable result commit with every image of the result in the image store, exact-claim deterministic relinquish, and the Runtime's read of a stored result ([below](#mcp-durable-claimcommit-idempotency)) |
 | Prompt and notices | `StoreThreadPrompt`, `AppendRuntimeNotification`, `ReadDriveSettings` | `StoreThreadPrompt` keeps one `session_thread_prompts` row per thread: its system segments, tool definitions and announced state at `prompt_version`. A store with no `expected_prompt_version` writes the row at version 1 and answers `exists` when the thread has one; a store that names the row's version replaces it whole at the next version; any other version answers `conflict` and writes nothing. Both writes answer `stale` for a binding that is not current before they judge the request, and then refuse an incomplete one (`InvalidArgument`). `AppendRuntimeNotification` answers, in this order: `stale` for a binding that is not current; `duplicate` with the message's sequence when the thread's history holds the `notice_key`; `duplicate` with sequence 0 for an empty `text` under `input:<runtime_input_id>` whose mailbox row is `committed`; `conflict` when the row's version is not `expected_prompt_version`. Otherwise it writes, in one transaction, for a nonempty `text` one internal `runtime_notification` event and one `session_messages` row with the text and the key; for a key `input:<runtime_input_id>` whose mailbox row is the appending thread's own (the main thread for a machine message, the addressed thread for a drive sync report) the commit of that row with `committed_at`, from `queued` too; the announced state; and the version plus one. An append by another thread leaves the row unchanged. The entry of a drive sync report is the service's own text: the append comes from the report's thread with an empty `text` (anything else is `FailedPrecondition`), the service renders the stored `session_drive_sync_reports` row (the computer, the saved and deleted counts, then the drives that failed to mount, the rejected paths, the paths not synced and the files still downloading, each list closed by `... and <n> more` when the report counts more than it lists), writes that text as the entry and answers it in `committed.text`; a report row that is missing is `Internal`. `ReadDriveSettings` answers `stale` for a binding that is not current, and otherwise the `skills_path`, `memory_path` and `memory_instructions` of each asked drive that the Session binds, in the asked order; a drive the Session does not bind is left out of the answer. |
 | Summaries | `StoreSummary`, `CommitCompaction`, `VoidSummary`, `RecordModelRequestSpans` | The summary of a thread's earlier entries and the model request that made it ([Summary writes](#summary-writes)). Each answers `stale`, with nothing written, for a binding that is not current. |
 | Binding | `RefreshRuntimeBindingToken` | Re-mints a thread's gateway token from live binding state under the locking binding fence, so a superseded Runtime never gets a fresh token |
@@ -821,23 +821,66 @@ inputs of the open run).
 
 ### MCP durable claim/commit idempotency
 
-- **Contract.** MCP tool calls (`internal/runtimeapistore/mcp.go`)
+- **Contract.** MCP tool calls (`internal/runtimeapistore/mcp.go`,
+  `internal/runtimeapistore/mcp_result_read.go`)
   are backed by this service because the mcp-connector owns no writable Tool Result store. `Claim
   McpToolResult` replays a stored result on hash match, fences concurrent
-  execution with a leased reservation, or admits execution; `CommitMcpTool
-  Result` stores the refs-only result and creates its transient-attachment rows
-  from the commit's bounded inline-media leg in one transaction. `RelinquishMcpToolResult`
-  deletes only the named in-flight claim and records the operation for lost-ACK
-  replay; it returns stale without changing stored results or a different active claim.
+  execution with a leased reservation, or admits execution; it answers `stale`
+  for a call whose row was ended without a result (below). `CommitMcpTool
+  Result` carries the server's `CallToolResult` without `_meta` as
+  `result_json` and its images in `inline_media`, in the order in which their
+  blocks stand in `content`. Each image's block (an `image` block, or the
+  `resource` of a blob resource) stands in `result_json` in its final shape with
+  an empty `attachment_ref`. The commit is refused with `InvalidArgument`, and
+  stores nothing, when the number of images differs from the number of such
+  blocks, when an `image` or `audio` block still holds `data` or a resource
+  still holds `blob`, when a block's `attachment_ref` is not empty, when an
+  image is not `image/png`, `image/jpeg`, `image/gif` or `image/webp`, names
+  another type than its block's `mimeType` or has bytes of another type, or when
+  the images together pass 10,485,760 bytes. Before its transaction the commit
+  uploads every image to the image store (`internal/imagestore`, `Upload`); in
+  the transaction it stores each image's row (`Store`), writes the row's
+  reference and the size of the stored bytes into the block of the same
+  position (`attachment_ref`, `size_bytes`), stores that completed result
+  (compact JSON, keys in sorted order) and answers it in `committed`. A failed
+  upload, a failed transaction and a transaction that stores nothing release
+  every upload it made (`Release`), so no blob of it stays; the entry of an
+  upload whose put failed is left to the collection. A repeat of the commit by
+  the same claim answers `duplicate` with the stored result and uploads
+  nothing. A commit for a row that is `stored` or `consumed` without its
+  receipt, or for another claim than the row's, answers `stale` and stores
+  nothing. `RelinquishMcpToolResult` deletes only the named in-flight claim
+  and records the operation for lost-ACK replay; it returns stale without
+  changing stored results or a different active claim.
+- **The Runtime's read.** `ReadMcpToolResult` answers, only under the
+  Session's current binding (`stale` otherwise, as every call of the Runtime),
+  `stored` with the completed result while the call's `mcp` row is `stored`, or
+  `consumed` with a result, and `none` for no row, an `in_flight` row and a row
+  ended without a result. It reads in a read-only transaction: it claims
+  nothing, changes no row and closes no script.
 - **Lifecycle.** Each Connector execution attempt creates a `claimId`.
   Same-claim replay renews its lease; a different unexpired claim returns
   in-flight; expiry admits a new `claimId` takeover. Commit and relinquish both
   fence the exact active claim, whose terminal lifetime ends only when its
-  result is committed, it is explicitly relinquished, or it is replaced after
-  lease expiry. The active claim is stored as `mcp_claim_id`; no generic request
+  result is committed, it is explicitly relinquished, it is replaced after
+  lease expiry, or the call's result is written. The active claim is stored as
+  `mcp_claim_id`; no generic request
   identity aliases this ownership. The service compares the normalized input hash against the durable
   Tool declaration internally; the hash is not executor ownership and is not
   returned as a claim handle. At most one result is ever persisted.
+- **The result write.** `SettleToolResult` for a remote call writes
+  `agent.mcp_tool_result` and sets the `mcp` row `consumed` in one
+  transaction (`runtimecontrol.SealMCPToolResultTx`). For a `stored` row the
+  event holds the stored result, also when the Runtime sent a thrown text, and
+  the answer's `script_outcome` carries it as `data_json`. For an `in_flight`
+  row the event holds the Runtime's thrown text with `is_error: true` and the
+  row becomes `consumed` with no result, which ends the claim: a later commit
+  answers `stale`, a later claim answers `stale`. For a call with no row
+  (relinquished or never claimed) the event holds the thrown text, no row is
+  inserted, and a later claim is refused (`FailedPrecondition`) and starts no
+  call. A repeat of the settlement answers `duplicate` with what the first
+  answered. The script's closeout seals a remote call the same way
+  (`internal/runtimecontrol`).
 - **Invariants a replacement must preserve.** The mcp-connector never writes the
   attachment store — the service is the sole writer, and attachment creation cannot
   be split from commit by a crash. Persisted results carry text, metadata, and
@@ -847,8 +890,8 @@ inputs of the open run).
   it as stale and stays authoritative. A replay of a completed claim needs only
   the receipt proof; a new claim or a renewal also needs current process
   authority on that proof. When a concurrent commit won the result after an
-  invocation made its attachment, only the attachment the replay names is
-  authoritative.
+  invocation made its uploads, those uploads are released and only the stored
+  result's references are authoritative.
 
 ## What it owns
 

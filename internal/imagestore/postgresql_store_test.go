@@ -135,6 +135,31 @@ func TestUncommittedUploadsAreCollectedAfterTheirCheck(t *testing.T) {
 	}
 }
 
+func TestAReleasedUploadLeavesNoEntryAndItsBytesStayOnlyWhileAnotherUploadOrAnAttachmentNamesThem(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	alone, twice, stored := []byte("bytes of one upload"), []byte("bytes of two uploads"), []byte("bytes of an attachment")
+	released := f.upload(alone)
+	f.release(released)
+	f.release(released)
+	first, second := f.upload(twice), f.upload(twice)
+	f.release(first)
+	if f.entries() != 1 || f.blobExists(alone) || !f.blobExists(twice) {
+		t.Fatalf("after the release of a lone upload and of one of two: %d entries, lone bytes stored %v, shared %v; want 1 entry and only the shared bytes",
+			f.entries(), f.blobExists(alone), f.blobExists(twice))
+	}
+	f.release(second)
+	kept := f.store(f.upload(stored))
+	f.release(f.upload(stored))
+	if f.entries() != 0 || f.blobExists(twice) || !f.blobExists(stored) {
+		t.Fatalf("after the release of the last upload of its bytes and of one beside an attachment: %d entries, released bytes stored %v, the attachment's %v; want no entry and only the attachment's bytes",
+			f.entries(), f.blobExists(twice), f.blobExists(stored))
+	}
+	if attachment, found := resolve(t, f.writer, f.blobs, "sesn_race", kept.AttachmentID); !found || string(attachment.Data) != string(stored) {
+		t.Fatalf("the stored attachment after the releases: found %v, %q", found, attachment.Data)
+	}
+}
+
 type uploadFixture struct {
 	t         *testing.T
 	ctx       context.Context
@@ -308,6 +333,13 @@ func (f *uploadFixture) rolledBack(upload Uploaded) {
 		return rollback
 	})
 	if !errors.Is(err, rollback) {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *uploadFixture) release(upload Uploaded) {
+	f.t.Helper()
+	if err := Release(f.ctx, f.writer, f.blobs, workspace.DefaultID, upload); err != nil {
 		f.t.Fatal(err)
 	}
 }

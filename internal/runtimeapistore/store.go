@@ -63,8 +63,7 @@ const (
 
 	defaultRuntimeBindingTokenTTL = 5 * time.Minute
 
-	defaultTransientAttachmentTTL = 15 * time.Minute
-	maxRescheduleBackoff          = 120 * time.Second
+	maxRescheduleBackoff = 120 * time.Second
 )
 
 type PostgreSQLStore struct {
@@ -134,16 +133,6 @@ func (s *PostgreSQLStore) withScopeReadOnlyTx(ctx context.Context, scope *agentc
 		return err
 	}
 	return s.Client.WithWorkspaceReadOnlyTx(ctx, scope.GetWorkspaceId(), operation, fn)
-}
-
-func (s *PostgreSQLStore) withScopeTxAndCleanup(ctx context.Context, scope *agentcontrollerv1.RuntimeScope, operation string, fn func(*dbconnect.Tx) error, onCommitFailure func()) error {
-	if s == nil || s.Client == nil {
-		return status.Error(codes.FailedPrecondition, "runtime API store is unavailable")
-	}
-	if err := validateRuntimeScope(scope); err != nil {
-		return err
-	}
-	return s.Client.WithWorkspaceTxAndCleanup(ctx, scope.GetWorkspaceId(), operation, fn, onCommitFailure)
 }
 
 func (s *PostgreSQLStore) now() time.Time {

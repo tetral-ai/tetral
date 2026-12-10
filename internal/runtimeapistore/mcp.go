@@ -1,14 +1,15 @@
 package runtimeapistore
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/tetral-ai/tetral/internal/imagestore"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
+	"github.com/tetral-ai/tetral/internal/workspace"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
@@ -167,7 +168,8 @@ func (s *PostgreSQLStore) CommitMcpToolResult(ctx context.Context, request *agen
 	if err := validateMCPClaimTarget(request.GetScope(), request.GetToolUseEventId(), request.GetClaimId()); err != nil {
 		return nil, err
 	}
-	if err := validateMCPCommitPayload(request); err != nil {
+	pending, err := pendingMCPResultOf(request)
+	if err != nil {
 		return nil, err
 	}
 	sourceID := request.GetClaimId()
@@ -176,201 +178,135 @@ func (s *PostgreSQLStore) CommitMcpToolResult(ctx context.Context, request *agen
 		return nil, err
 	}
 	var response *agentcontrollerv1.CommitMcpToolResultResponse
-	var tool runtimecontrol.DurableToolExecution
 	if err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.commit_mcp_tool_result_preflight", func(tx *dbconnect.Tx) error {
-		if err := runtimecontrol.LockRuntimeMutationSessionTx(
-			ctx,
-			tx,
-			request.GetScope().GetWorkspaceId(),
-			request.GetScope().GetSessionId(),
-		); err != nil {
-			return err
-		}
-		if err := verifyRuntimeDeclarationCaller(ctx, request.GetScope()); err != nil {
-			return err
-		}
-		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, request.GetScope())
-		if err != nil {
-			return err
-		}
-		var replayed bool
-		response, replayed, err = replayMCPCommitTx(ctx, tx, request, sourceID, declarationDigest)
-		if err != nil || replayed {
-			return err
-		}
-		if err := proof.requireCurrent(tx); err != nil {
-			return err
-		}
-		tool, err = runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), "agent.mcp_tool_use", true)
-		if err != nil {
-			return err
-		}
-		if existing, ok, err := readRuntimeToolResultTx(ctx, tx, request.GetScope(), request.GetToolUseEventId()); err != nil {
-			return err
-		} else if ok {
-			if !sameMCPToolResult(existing, tool) {
-				return status.Error(codes.AlreadyExists, "mcp tool use id conflicts with existing result")
-			}
-			switch existing.MCPClaimStatus.String {
-			case mcpClaimStatusStored, mcpClaimStatusConsumed:
-				return status.Error(codes.FailedPrecondition, "mcp tool result commit operation is missing")
-			case mcpClaimStatusInFlight:
-				if !existing.MCPClaimID.Valid || existing.MCPClaimID.String != request.GetClaimId() {
-					response = staleMCPCommitResponse()
-				}
-			default:
-				return status.Error(codes.Internal, "invalid mcp claim state")
-			}
-			return nil
-		}
-		return status.Error(codes.FailedPrecondition, "mcp tool claim is missing")
+		var err error
+		response, err = s.commitMCPToolResultTx(ctx, tx, request, sourceID, declarationDigest, nil)
+		return err
 	}); err != nil || response != nil {
 		if runtimecontrol.IsScopeSupersededError(err) {
 			return staleMCPCommitResponse(), nil
 		}
 		return response, err
 	}
-
-	var attachment *agentcontrollerv1.TransientAttachmentRef
-	var blobPointer string
-	blobStored := false
-	cleanupBlob := func() {
-		if blobStored {
-			_ = s.AttachmentBlobStore.Delete(context.WithoutCancel(ctx), blobPointer)
-			blobStored = false
+	if len(request.GetInlineMedia()) > 0 && (s == nil || s.AttachmentBlobStore == nil) {
+		return nil, status.Error(codes.FailedPrecondition, "attachment blob store is unavailable")
+	}
+	ws := workspace.ID(request.GetScope().GetWorkspaceId())
+	uploads := make([]imagestore.Uploaded, 0, len(request.GetInlineMedia()))
+	release := func() {
+		for _, upload := range uploads {
+			_ = imagestore.Release(context.WithoutCancel(ctx), s.Client, s.AttachmentBlobStore, ws, upload)
 		}
 	}
-	if len(request.GetInlineMedia()) == 1 {
-		if s == nil || s.AttachmentBlobStore == nil {
-			return nil, status.Error(codes.FailedPrecondition, "transient attachment blob store is unavailable")
-		}
-		media := request.GetInlineMedia()[0]
-		attachmentCreate := mcpTransientAttachmentCreate(request, tool, media)
-		var err error
-		attachment, err = newTransientAttachmentRef(attachmentCreate)
+	for _, media := range request.GetInlineMedia() {
+		upload, err := imagestore.Upload(ctx, s.Client, s.AttachmentBlobStore, ws, media.GetMime(), media.GetData(), nil)
 		if err != nil {
-			return nil, status.Error(codes.Internal, "transient attachment ref generation failed")
+			release()
+			return nil, internalgrpc.StatusWithCause(codes.Unavailable, "mcp image upload failed", err)
 		}
-		blobPointer = transientAttachmentBlobPointer(request.GetScope(), attachment.GetAttachmentRef())
-		if err := s.AttachmentBlobStore.Put(ctx, blobPointer, bytes.NewReader(media.GetData()), int64(len(media.GetData()))); err != nil {
-			return nil, internalgrpc.StatusWithCause(codes.Unavailable, "transient attachment upload failed", err)
-		}
-		blobStored = true
+		uploads = append(uploads, upload)
 	}
-	refsOnlyResultJSON, err := completeMCPAttachmentRefs(request.GetResultJson(), request.GetInlineMedia(), attachment)
+	stored := false
+	err = s.withScopeTx(ctx, request.GetScope(), "runtimeapi.commit_mcp_tool_result", func(tx *dbconnect.Tx) error {
+		stored = false
+		var err error
+		response, err = s.commitMCPToolResultTx(ctx, tx, request, sourceID, declarationDigest, func() (string, error) {
+			references := make([]imagestore.Reference, 0, len(uploads))
+			for _, upload := range uploads {
+				reference, err := imagestore.Store(ctx, tx, ws, upload, request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId())
+				if err != nil {
+					return "", err
+				}
+				references = append(references, reference)
+			}
+			stored = true
+			return pending.completed(references)
+		})
+		return err
+	})
+	if err != nil || !stored {
+		release()
+	}
 	if err != nil {
-		cleanupBlob()
 		if runtimecontrol.IsScopeSupersededError(err) {
 			return staleMCPCommitResponse(), nil
 		}
 		return nil, err
 	}
-	now := s.now()
-	commitOutcomeUnknown := false
-	cleanupReplayedBlob := false
-	err = s.withScopeTxAndCleanup(ctx, request.GetScope(), "runtimeapi.commit_mcp_tool_result", func(tx *dbconnect.Tx) error {
-		if err := runtimecontrol.LockRuntimeMutationSessionTx(
-			ctx,
-			tx,
-			request.GetScope().GetWorkspaceId(),
-			request.GetScope().GetSessionId(),
-		); err != nil {
-			return err
-		}
-		if err := verifyRuntimeDeclarationCaller(ctx, request.GetScope()); err != nil {
-			return err
-		}
-		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, request.GetScope())
-		if err != nil {
-			return err
-		}
-		var replayed bool
-		response, replayed, err = replayMCPCommitTx(ctx, tx, request, sourceID, declarationDigest)
-		if err != nil {
-			return err
-		}
-		if replayed {
-			cleanupReplayedBlob = attachment != nil
-			return nil
-		}
-		if err := proof.requireCurrent(tx); err != nil {
-			return err
-		}
-		tool, err = runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), "agent.mcp_tool_use", true)
-		if err != nil {
-			return err
-		}
-		existing, ok, err := readRuntimeToolResultTx(ctx, tx, request.GetScope(), request.GetToolUseEventId())
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return status.Error(codes.FailedPrecondition, "mcp tool claim is missing")
-		}
-		if !sameMCPToolResult(existing, tool) {
-			return status.Error(codes.AlreadyExists, "mcp tool use id conflicts with existing result")
-		}
-		switch existing.MCPClaimStatus.String {
-		case mcpClaimStatusStored, mcpClaimStatusConsumed:
-			return status.Error(codes.FailedPrecondition, "mcp tool result commit operation is missing")
-		case mcpClaimStatusInFlight:
-			if !existing.MCPClaimID.Valid || existing.MCPClaimID.String != request.GetClaimId() {
-				response = staleMCPCommitResponse()
-				cleanupBlob()
-				return nil
-			}
-		default:
-			return status.Error(codes.Internal, "invalid mcp claim state")
-		}
-		if attachment != nil {
-			if err := insertStagedTransientAttachmentTx(ctx, tx, mcpTransientAttachmentCreate(request, tool, request.GetInlineMedia()[0]), attachment, blobPointer, now); err != nil {
-				return err
-			}
-		}
-		if err := storeMCPToolResultTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), request.GetClaimId(), refsOnlyResultJSON, now); err != nil {
-			return err
-		}
-		attachmentRef := ""
-		if attachment != nil {
-			attachmentRef = attachment.GetAttachmentRef()
-		}
-		commitResultJSON, err := runtimecontrol.MarshalJSON(mcpToolCommitResult{AttachmentRef: &attachmentRef, ResultJSON: refsOnlyResultJSON})
-		if err != nil {
-			return err
-		}
-		if err := insertRuntimeAPIDeclarationOperationTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			runtimeAPIOpCommitMcpToolResult,
-			"mcp_tool_execution",
-			sourceID,
-			declarationDigest,
-			commitResultJSON,
-			now,
-		); err != nil {
-			return err
-		}
-		response = &agentcontrollerv1.CommitMcpToolResultResponse{Outcome: &agentcontrollerv1.CommitMcpToolResultResponse_Committed{Committed: &agentcontrollerv1.McpToolCommitCommitted{ResultJson: refsOnlyResultJSON}}}
-		return nil
-	}, func() { commitOutcomeUnknown = true })
-	if err != nil {
-		if !commitOutcomeUnknown {
-			cleanupBlob()
-		}
-		return nil, err
-	}
-	if cleanupReplayedBlob {
-		cleanupBlob()
-		return response, nil
-	}
-	blobStored = false
 	return response, nil
 }
 
+func (s *PostgreSQLStore) commitMCPToolResultTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	request *agentcontrollerv1.CommitMcpToolResultRequest,
+	sourceID string,
+	declarationDigest string,
+	complete func() (string, error),
+) (*agentcontrollerv1.CommitMcpToolResultResponse, error) {
+	if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId()); err != nil {
+		return nil, err
+	}
+	if err := verifyRuntimeDeclarationCaller(ctx, request.GetScope()); err != nil {
+		return nil, err
+	}
+	proof, err := lockRuntimeReceiptScopeTx(ctx, tx, request.GetScope())
+	if err != nil {
+		return nil, err
+	}
+	if response, replayed, err := replayMCPCommitTx(ctx, tx, request, sourceID, declarationDigest); err != nil || replayed {
+		return response, err
+	}
+	if err := proof.requireCurrent(tx); err != nil {
+		return nil, err
+	}
+	tool, err := runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), "agent.mcp_tool_use", true)
+	if err != nil {
+		return nil, err
+	}
+	existing, ok, err := readRuntimeToolResultTx(ctx, tx, request.GetScope(), request.GetToolUseEventId())
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "mcp tool claim is missing")
+	}
+	if !sameMCPToolResult(existing, tool) {
+		return nil, status.Error(codes.AlreadyExists, "mcp tool use id conflicts with existing result")
+	}
+	switch existing.MCPClaimStatus.String {
+	case mcpClaimStatusStored, mcpClaimStatusConsumed:
+		return staleMCPCommitResponse(), nil
+	case mcpClaimStatusInFlight:
+		if !existing.MCPClaimID.Valid || existing.MCPClaimID.String != request.GetClaimId() {
+			return staleMCPCommitResponse(), nil
+		}
+	default:
+		return nil, status.Error(codes.Internal, "invalid mcp claim state")
+	}
+	if complete == nil {
+		return nil, nil
+	}
+	resultJSON, err := complete()
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	if err := storeMCPToolResultTx(ctx, tx, request.GetScope(), request.GetToolUseEventId(), request.GetClaimId(), resultJSON, now); err != nil {
+		return nil, err
+	}
+	receiptJSON, err := runtimecontrol.MarshalDataJSON(mcpToolCommitResult{ResultJSON: resultJSON})
+	if err != nil {
+		return nil, err
+	}
+	if err := insertRuntimeAPIDeclarationOperationTx(ctx, tx, request.GetScope(), runtimeAPIOpCommitMcpToolResult, "mcp_tool_execution", sourceID, declarationDigest, receiptJSON, now); err != nil {
+		return nil, err
+	}
+	return &agentcontrollerv1.CommitMcpToolResultResponse{Outcome: &agentcontrollerv1.CommitMcpToolResultResponse_Committed{Committed: &agentcontrollerv1.McpToolCommitCommitted{ResultJson: resultJSON}}}, nil
+}
+
 type mcpToolCommitResult struct {
-	AttachmentRef *string `json:"attachment_ref"`
-	ResultJSON    string  `json:"result_json"`
+	ResultJSON string `json:"result_json"`
 }
 
 func replayMCPCommitTx(
@@ -398,8 +334,7 @@ func replayMCPCommitTx(
 		return nil, false, status.Error(codes.AlreadyExists, "mcp tool commit idempotency conflict")
 	}
 	var result mcpToolCommitResult
-	if existingOperation.ReceiptJSON == "" || json.Unmarshal([]byte(existingOperation.ReceiptJSON), &result) != nil ||
-		result.AttachmentRef == nil {
+	if existingOperation.ReceiptJSON == "" || json.Unmarshal([]byte(existingOperation.ReceiptJSON), &result) != nil || !storedMCPResultComplete(result.ResultJSON) {
 		return nil, false, status.Error(codes.FailedPrecondition, "mcp tool commit result is invalid")
 	}
 	return &agentcontrollerv1.CommitMcpToolResultResponse{
@@ -407,49 +342,126 @@ func replayMCPCommitTx(
 	}, true, nil
 }
 
-type storedMCPAttachment struct {
-	AttachmentRef string
-	Mime          string
-	Filename      string
+const mcpResultMediaMaxBytes = 10 * 1024 * 1024
+
+var mcpStoredImageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
+
+type pendingMCPResult struct {
+	root     map[string]any
+	carriers []map[string]any
 }
 
-func storedMCPAttachmentMetadata(resultJSON string) ([]storedMCPAttachment, bool) {
+func decodeMCPResult(resultJSON string) (map[string]any, []any, bool) {
+	if !json.Valid([]byte(resultJSON)) {
+		return nil, nil, false
+	}
 	decoder := json.NewDecoder(strings.NewReader(resultJSON))
 	decoder.UseNumber()
 	var root map[string]any
 	if err := decoder.Decode(&root); err != nil || root == nil {
-		return nil, false
+		return nil, nil, false
 	}
-	response, ok := root["response"].(map[string]any)
+	content, ok := root["content"].([]any)
+	return root, content, ok
+}
+
+func mcpImageCarrier(block map[string]any) (map[string]any, bool) {
+	switch block["type"] {
+	case "image":
+		return block, true
+	case "resource":
+		resource, ok := block["resource"].(map[string]any)
+		return resource, ok
+	}
+	return nil, false
+}
+
+func pendingMCPResultOf(request *agentcontrollerv1.CommitMcpToolResultRequest) (pendingMCPResult, error) {
+	invalid := func(message string) error { return status.Error(codes.InvalidArgument, message) }
+	root, content, ok := decodeMCPResult(request.GetResultJson())
 	if !ok {
-		return nil, false
+		return pendingMCPResult{}, invalid("mcp tool result must be a JSON object with content")
 	}
-	rawAttachments, ok := response["attachments"].([]any)
-	if !ok {
-		return nil, false
-	}
-	attachments := make([]storedMCPAttachment, 0, len(rawAttachments))
-	for _, raw := range rawAttachments {
-		metadata, ok := raw.(map[string]any)
+	pending := pendingMCPResult{root: root}
+	for _, value := range content {
+		block, ok := value.(map[string]any)
 		if !ok {
-			return nil, false
+			return pendingMCPResult{}, invalid("mcp tool result content block is invalid")
 		}
-		attachmentRef, refOK := metadata["attachment_ref"].(string)
-		mime, mimeOK := metadata["mime"].(string)
-		filename, filenameOK := metadata["suggested_filename"].(string)
-		size, sizeOK := metadata["size_bytes"].(json.Number)
-		sizeBytes, sizeErr := size.Int64()
-		if !refOK || attachmentRef == "" || !mimeOK || mime == "" ||
-			!filenameOK || filename == "" || !sizeOK || sizeErr != nil || sizeBytes < 0 {
-			return nil, false
+		if _, held := block["data"]; held && (block["type"] == "image" || block["type"] == "audio") {
+			return pendingMCPResult{}, invalid("mcp tool result still holds binary content")
 		}
-		attachments = append(attachments, storedMCPAttachment{
-			AttachmentRef: attachmentRef,
-			Mime:          mime,
-			Filename:      filename,
-		})
+		carrier, isCarrier := mcpImageCarrier(block)
+		if !isCarrier {
+			continue
+		}
+		if _, held := carrier["blob"]; held {
+			return pendingMCPResult{}, invalid("mcp tool result still holds binary content")
+		}
+		ref, held := carrier["attachment_ref"]
+		if !held {
+			continue
+		}
+		if ref != "" {
+			return pendingMCPResult{}, invalid("mcp attachment ref must be assigned by the Agent Controller")
+		}
+		pending.carriers = append(pending.carriers, carrier)
 	}
-	return attachments, true
+	media := request.GetInlineMedia()
+	if len(media) != len(pending.carriers) {
+		return pendingMCPResult{}, invalid("mcp inline media do not match the image blocks of the result")
+	}
+	total := 0
+	for index, image := range media {
+		if image == nil || len(image.GetData()) == 0 {
+			return pendingMCPResult{}, invalid("mcp inline media is empty")
+		}
+		if !mcpStoredImageTypes[image.GetMime()] || pending.carriers[index]["mimeType"] != image.GetMime() {
+			return pendingMCPResult{}, invalid("mcp inline media type is invalid")
+		}
+		if http.DetectContentType(image.GetData()) != image.GetMime() {
+			return pendingMCPResult{}, invalid("mcp inline media bytes are not of their declared type")
+		}
+		total += len(image.GetData())
+	}
+	if total > mcpResultMediaMaxBytes {
+		return pendingMCPResult{}, invalid("mcp inline media exceed their bound")
+	}
+	return pending, nil
+}
+
+func (p pendingMCPResult) completed(references []imagestore.Reference) (string, error) {
+	if len(references) != len(p.carriers) {
+		return "", status.Error(codes.Internal, "mcp image references do not match the result")
+	}
+	for index, carrier := range p.carriers {
+		carrier["attachment_ref"] = references[index].AttachmentID
+		carrier["size_bytes"] = references[index].SizeBytes
+	}
+	return runtimecontrol.MarshalDataJSON(p.root)
+}
+
+func storedMCPResultComplete(resultJSON string) bool {
+	_, content, ok := decodeMCPResult(resultJSON)
+	if !ok {
+		return false
+	}
+	for _, value := range content {
+		block, ok := value.(map[string]any)
+		if !ok {
+			return false
+		}
+		carrier, isCarrier := mcpImageCarrier(block)
+		if !isCarrier {
+			continue
+		}
+		if ref, held := carrier["attachment_ref"]; held {
+			if text, isString := ref.(string); !isString || text == "" {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func claimMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, proof lockedRuntimeScope, request *agentcontrollerv1.ClaimMcpToolResultRequest, tool runtimecontrol.DurableToolExecution, now time.Time) (*agentcontrollerv1.ClaimMcpToolResultResponse, error) {
@@ -483,7 +495,10 @@ func claimExistingMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, proof l
 	}
 	switch existing.MCPClaimStatus.String {
 	case mcpClaimStatusStored, mcpClaimStatusConsumed:
-		if _, ok := storedMCPAttachmentMetadata(existing.ResultJSON); !ok {
+		if !runtimecontrol.MCPToolResultHeld(existing.MCPClaimStatus.String, existing.ResultJSON) {
+			return &agentcontrollerv1.ClaimMcpToolResultResponse{Outcome: &agentcontrollerv1.ClaimMcpToolResultResponse_Stale{Stale: &agentcontrollerv1.McpToolClaimStale{}}}, nil
+		}
+		if !storedMCPResultComplete(existing.ResultJSON) {
 			return nil, status.Error(codes.FailedPrecondition, "stored mcp tool result is invalid")
 		}
 		return &agentcontrollerv1.ClaimMcpToolResultResponse{Outcome: &agentcontrollerv1.ClaimMcpToolResultResponse_AlreadyCompleted{AlreadyCompleted: &agentcontrollerv1.McpToolAlreadyCompleted{ResultJson: existing.ResultJSON}}}, nil
@@ -599,86 +614,4 @@ func staleMCPRelinquishResponse() *agentcontrollerv1.RelinquishMcpToolResultResp
 
 func mcpRuntimeToolName(mcpServerName string, toolName string) string {
 	return mcpServerName + "/" + toolName
-}
-
-func validateMCPCommitPayload(request *agentcontrollerv1.CommitMcpToolResultRequest) error {
-	if request.GetResultJson() == "" || !json.Valid([]byte(request.GetResultJson())) {
-		return status.Error(codes.InvalidArgument, "mcp tool result must be JSON")
-	}
-	if len(request.GetInlineMedia()) > 1 {
-		return status.Error(codes.InvalidArgument, "mcp tool result has too many attachments")
-	}
-	for _, media := range request.GetInlineMedia() {
-		if media == nil || len(media.GetData()) == 0 || len(media.GetData()) > transientAttachmentMaxBytes {
-			return status.Error(codes.InvalidArgument, "mcp attachment size is invalid")
-		}
-		if !validTransientAttachmentMime(media.GetMime()) {
-			return status.Error(codes.InvalidArgument, "mcp attachment mime is not supported")
-		}
-		if media.GetSuggestedFilename() == "" || len(media.GetSuggestedFilename()) > 1024 || !utf8.ValidString(media.GetSuggestedFilename()) {
-			return status.Error(codes.InvalidArgument, "mcp attachment filename is invalid")
-		}
-	}
-	_, err := completeMCPAttachmentRefs(request.GetResultJson(), request.GetInlineMedia(), nil)
-	return err
-}
-
-func mcpTransientAttachmentCreate(request *agentcontrollerv1.CommitMcpToolResultRequest, tool runtimecontrol.DurableToolExecution, media *agentcontrollerv1.McpInlineMedia) transientAttachmentCreate {
-	return transientAttachmentCreate{
-		Scope:                request.GetScope(),
-		SourceToolUseEventID: request.GetToolUseEventId(),
-		Mime:                 media.GetMime(),
-		Filename:             media.GetSuggestedFilename(),
-		SourcePath:           "mcp:" + tool.MCPServerName + "/" + media.GetSuggestedFilename(),
-		Detail:               "auto",
-		Data:                 media.GetData(),
-	}
-}
-
-func completeMCPAttachmentRefs(resultJSON string, media []*agentcontrollerv1.McpInlineMedia, attachment *agentcontrollerv1.TransientAttachmentRef) (string, error) {
-	decoder := json.NewDecoder(strings.NewReader(resultJSON))
-	decoder.UseNumber()
-	var root map[string]any
-	if err := decoder.Decode(&root); err != nil || root == nil {
-		return "", status.Error(codes.InvalidArgument, "mcp tool result must be a JSON object")
-	}
-	response, ok := root["response"].(map[string]any)
-	if !ok {
-		return "", status.Error(codes.InvalidArgument, "mcp tool result response is missing")
-	}
-	rawAttachments, ok := response["attachments"].([]any)
-	if !ok || len(rawAttachments) != len(media) {
-		return "", status.Error(codes.InvalidArgument, "mcp attachment metadata does not match inline media")
-	}
-	for index, raw := range rawAttachments {
-		metadata, ok := raw.(map[string]any)
-		if !ok {
-			return "", status.Error(codes.InvalidArgument, "mcp attachment metadata is invalid")
-		}
-		if _, present := metadata["data_base64"]; present {
-			return "", status.Error(codes.InvalidArgument, "mcp attachment bytes must use the inline media leg")
-		}
-		if ref, present := metadata["attachment_ref"]; present && ref != "" {
-			return "", status.Error(codes.InvalidArgument, "mcp attachment ref must be assigned by RuntimeAPI")
-		}
-		inline := media[index]
-		mime, mimeOK := metadata["mime"].(string)
-		filename, filenameOK := metadata["suggested_filename"].(string)
-		size, sizeOK := metadata["size_bytes"].(json.Number)
-		sizeBytes, sizeErr := size.Int64()
-		if !mimeOK || !filenameOK || !sizeOK || sizeErr != nil || mime != inline.GetMime() || filename != inline.GetSuggestedFilename() || sizeBytes != int64(len(inline.GetData())) {
-			return "", status.Error(codes.InvalidArgument, "mcp attachment metadata does not match inline media")
-		}
-		if attachment != nil {
-			metadata["attachment_ref"] = attachment.GetAttachmentRef()
-		}
-	}
-	if attachment == nil {
-		return resultJSON, nil
-	}
-	completed, err := json.Marshal(root)
-	if err != nil {
-		return "", status.Error(codes.Internal, "mcp refs-only result encoding failed")
-	}
-	return string(completed), nil
 }
