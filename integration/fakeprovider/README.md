@@ -86,7 +86,10 @@ mark among the texts of its user messages, and `main` when none holds one: a
 child's prompt is the last entry a child's request holds of them, the main
 thread's requests hold the marks only inside its own calls, and a child that
 starts with a copy of its parent's conversation holds its parent's entries
-before its own prompt. An expectation with `thread` is met only by a request
+before its own prompt. A text that tells a thread its script is no longer
+running lists the calls that script made, a prompt it gave a child among them;
+such a text, which begins `Script with cell ID <n> is no longer running.`,
+names no thread. An expectation with `thread` is met only by a request
 of that thread; each recorded arrival, and each violation, names its thread.
 ### A reviewer's request
 
@@ -198,6 +201,7 @@ A test drives them under `/_control/mcp`:
 | `GET /_control/mcp/<server>/streams?at_least=<n>&within_ms=<ms>` | waits until at least `n` notification streams are open and answers `{"open": k}`; 408 at the limit |
 | `POST /_control/mcp/<server>/results` | adds a result: see below |
 | `POST /_control/mcp/<server>/results/<id>/release` | lets a held call be answered |
+| `POST /_control/mcp/<server>/calls/<sequence>/release` | lets the call of that `sequence` in the record be answered, when a held result for every call took it; 404 when the server received no such call |
 | `GET /_control/mcp/<server>/results/<id>/arrival?reached=<state>&within_ms=<ms>` | waits until the result's call has `arrived`, `finished` (its answer was given) or `disconnected` (its caller left first) and answers its record; 408 at the limit, 409 at once when a violation is recorded |
 | `POST /_control/mcp/<server>/refuse` | stops the server's listener: every connection is refused and open streams end |
 | `POST /_control/mcp/<server>/accept` | listens again on the same port and answers `{"address": "http://127.0.0.1:<port>"}` |
@@ -206,8 +210,11 @@ A test drives them under `/_control/mcp`:
 A result is `{"id": ..., "tool": ..., "held": true|false, "answer": ...}`. A
 `tools/call` takes the first result of its tool that no call took before; a
 held one waits for its release or for its caller to leave, so a held result
-never released is a call that is not answered within any limit. The answer is
-one of:
+never released is a call that is not answered within any limit. A result with
+`"every": true` answers every call of its tool that no other result is left
+for, as a test of many calls it does not know beforehand needs; held, each of
+its calls waits for its own release by its `sequence`; it is never unmet, and
+its arrival route reports the last call it took. The answer is one of:
 
 - `{"kind": "result", "result": {...}}`: the `CallToolResult` sent as it is
   (`content`, `structuredContent`, `isError`, `_meta`);
@@ -307,8 +314,30 @@ none, which reads its output.
 About three calls in ten are out of bounds on purpose: a computer the Session
 has not, no computer, a process that ended or never was, an input of `{}`, a
 required input left out, a tool the request did not declare.
-The model calls neither `execute` nor `wait` of its own choice, also where
-the Session's `tools` name them.
+A Session told without `scripts` is answered with neither `execute` nor
+`wait`, also where its `tools` name them.
+
+A Session told with `scripts` is answered with `execute` and `wait` alone, on
+each of its threads. `scripts` lists the calls a script of the Session may
+make, each a JavaScript expression in which `{mark}` stands for the mark of
+the step that makes it and `{computer}` for a computer of the request, such as
+`tools.exec_command({ cmd: "ls {mark}", computer_id: "{computer}" })`. A
+script holds one to three steps and catches what each throws. A step has a
+mark no other step of the test has (the reply's mark and the step's place; a
+request that comes again adds `-again<n>`), so a test finds the script of a
+call by what the call was given. About two steps in three make one of the told
+calls; the others call a custom tool the Session has not, a command with no
+input, `image` with a `data:` URL, `store` or `load`, or let a moment pass.
+A script then writes what its steps returned and ends, throws, calls
+`yield_control`, or stays for ten minutes; one that stays names a short
+`yield_time_ms`, another names one six times in ten, and never in a Session
+told `"patient": true`, whose calls therefore stay open while a script's own
+call waits. One reply in twenty runs
+a script that does not parse and one in twenty waits for a cell that is not.
+While the request's results show a script running (a result that begins
+`Script running with cell ID <n>`, with no later result of a `wait` for that
+cell and no later text `Script with cell ID <n> is no longer running`), six
+replies in ten wait for it: for a short time, for ten minutes, or to end it.
 
 The main thread of a Session with `sub_agents` also calls the seven tools: it
 opens children (with no more than the two required inputs, with `fork_turns`

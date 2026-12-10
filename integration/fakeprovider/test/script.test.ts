@@ -115,7 +115,7 @@ test("a scripted failure is answered with its status and headers in the envelope
   expect(seen).toEqual(routes.map(([route, , envelope]) => [route, 429, "7", envelope]));
 });
 
-test("an expectation of a thread is met by the request whose last named prompt is that thread's, whatever its copied history holds", async () => {
+test("an expectation of a thread is met by the request whose last named prompt is that thread's, whatever its copied history holds or a text about a script that ended lists", async () => {
   const spawned = (task: string): unknown => ({ type: "tool_use", id: `toolu_${task}`, name: "spawn_agent", input: { task_name: task, prompt: `[[thread ${task}]] do your part` } });
   const told = (task: string): unknown => ({ type: "tool_result", tool_use_id: `toolu_${task}`, content: [{ type: "text", text: `task_name: ${task}\nstatus: delivered` }] });
   const copied = [
@@ -130,7 +130,8 @@ test("an expectation of a thread is met by the request whose last named prompt i
   }
   const messages = (extra: unknown[]): unknown => ({ model: "claude-opus-5-5", max_tokens: 64, stream: true, messages: [...copied, ...extra] });
   await asked("/v1/messages", messages([{ role: "user", content: [{ type: "text", text: "[[thread filler]] do your part" }] }]));
-  await asked("/v1/messages", messages([{ role: "assistant", content: [spawned("filler")] }, { role: "user", content: [told("filler")] }]));
+  const ended = "Script with cell ID 1 is no longer running.\nThe script stopped before it finished.\nTool calls made by this script:\n1. spawn_agent {\"prompt\":\"[[thread filler]] do your part\"}: completed";
+  await asked("/v1/messages", messages([{ role: "assistant", content: [spawned("filler")] }, { role: "user", content: [told("filler"), { type: "text", text: ended }] }]));
   await asked("/v1/messages", { model: "claude-opus-5-5", max_tokens: 64, stream: true, messages: [copied[0], { role: "user", content: [{ type: "text", text: "[[thread digger]] do your part" }, { type: "text", text: "and hurry" }] }] });
   await asked("/v1/responses", { model: "gpt-6.2-astra", stream: true, input: [{ role: "user", content: [{ type: "input_text", text: "split the work" }] }, { role: "user", content: [{ type: "input_text", text: "[[thread sorter]] do your part" }] }] });
   await asked("/chat/completions", { model: "m", stream: true, messages: [{ role: "user", content: "split the work" }, { role: "user", content: "[[thread packer]] do your part" }] });

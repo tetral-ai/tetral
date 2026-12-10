@@ -20,6 +20,8 @@ export interface ModelSession {
   readonly denied?: boolean;
   readonly held_percent?: number;
   readonly edits_first?: boolean;
+  readonly scripts?: readonly string[];
+  readonly patient?: boolean;
 }
 
 export interface Remembered {
@@ -85,6 +87,7 @@ interface Known {
   readonly running: readonly number[];
   readonly ended: readonly number[];
   readonly byItsDeveloper: boolean;
+  readonly cells: readonly string[];
 }
 
 interface Speaker {
@@ -97,6 +100,12 @@ interface Speaker {
 
 const UnknownComputer = "comp_0000000000000000";
 const UnknownProcess = 4242;
+const UnknownCell = "4242";
+const Attempts = `const said = [];
+const attempt = async (name, call) => {
+  try { said.push(name + " returned " + JSON.stringify(await call())); } catch (error) { said.push(name + " threw " + error); }
+};
+`;
 const Nobody = "nobody";
 const Commands = ["ls", "make", "serve", "serve", "check"];
 
@@ -168,7 +177,8 @@ export function decide(model: Model, body: string, credential: string, remembere
     computers: [...new Set(JSON.stringify(asked.system ?? "").match(/comp_[0-9a-f]{16}/g) ?? [])].sort(),
     known: knownFrom(messages, session.marker),
   };
-  const made = leads ? callsOfALead(speaker, mark) : callsOfAWorker(speaker, mark, thread !== MainThread);
+  const made = session.scripts !== undefined ? callsOfAScripter(speaker, again === "" && attempt > 0 ? `${mark}-again${attempt}` : mark, session.scripts)
+    : leads ? callsOfALead(speaker, mark) : callsOfAWorker(speaker, mark, thread !== MainThread);
   const before = thoughtsBefore(random, mark);
   const events = [...before.events, ...made.map((call) => call.event)];
   const decision = made.map((call) => call.label).join(" + ") + before.label;
@@ -213,6 +223,7 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
   const running: number[] = [];
   const ended: number[] = [];
   const written: number[] = [];
+  const cells: string[] = [];
   let byItsDeveloper = true;
   const leaves = (from: string[], task: string): void => {
     const at = from.indexOf(task);
@@ -231,6 +242,7 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
     for (const block of blocks) {
       if (block.type === "tool_result") continue;
       const text = block.text ?? "";
+      for (const match of text.matchAll(/Script with cell ID (\d+) is no longer running/g)) leaves(cells, match[1]!);
       if (text.startsWith("Message Type: ") || text.startsWith("Process with session ID ")) byItsDeveloper = false;
       else if (names(text, marker)) byItsDeveloper = true;
     }
@@ -240,6 +252,10 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
       for (const match of text.matchAll(/Process running with session ID (\d+)/g)) running.push(Number(match[1]));
       for (const match of text.matchAll(/Process with session ID (\d+) (?:has ended|ended)/g)) ended.push(Number(match[1]));
       const call = calls.get(block.tool_use_id ?? "");
+      const waited = call?.name === "wait" ? call.input?.["cell_id"] : undefined;
+      if (typeof waited === "string") leaves(cells, waited);
+      const runs = call?.name === "execute" || call?.name === "wait" ? /Script running with cell ID (\d+)/.exec(text) : null;
+      if (runs !== null && !cells.includes(runs[1]!)) cells.push(runs[1]!);
       const task = call?.input?.["task_name"];
       if (typeof task !== "string" || block.is_error === true) continue;
       if (call?.name === "spawn_agent" || call?.name === "resume_agent") {
@@ -253,7 +269,7 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
     }
   }
   return {
-    open, closed, byItsDeveloper,
+    open, closed, byItsDeveloper, cells,
     running: [...new Set(running)].filter((process) => !ended.includes(process) && !written.includes(process)),
     ended: [...new Set(ended)],
   };
@@ -279,6 +295,48 @@ function callsOfAWorker(speaker: Speaker, mark: string, isAChild: boolean): read
     made.push(callOnAMachine(speaker, `${mark}-${index}`, !isAChild && speaker.session.sub_agents !== true));
   }
   return made;
+}
+
+function callsOfAScripter(speaker: Speaker, mark: string, calls: readonly string[]): readonly Made[] {
+  const { random, computers, known } = speaker;
+  const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+  const waits = (cell: string, more: Record<string, unknown>, label: string): Made => ({ event: { type: "tool_call", name: "wait", arguments: { cell_id: cell, ...more } }, label });
+  const roll = random();
+  if (known.cells.length > 0 && roll < 0.6) {
+    const cell = pick(known.cells);
+    if (roll < 0.2) return [waits(cell, { yield_time_ms: 150 + Math.floor(random() * 300) }, `wait for the script ${cell}, for a short time`)];
+    if (roll < 0.45) return [waits(cell, { yield_time_ms: 600000 }, `wait for the script ${cell}, for a long time`)];
+    return [waits(cell, { terminate: true }, `wait that ends the script ${cell}`)];
+  }
+  if (roll >= 0.95) return [waits(UnknownCell, {}, "wait for a script that is not")];
+  if (roll >= 0.9) return [{ event: { type: "tool_call", name: "execute", arguments: { code: `text("broken by ${mark}";` } }, label: "execute of a script that does not parse" }];
+  const computer = computers.length === 0 ? UnknownComputer : pick(computers);
+  const lines: string[] = [];
+  const steps = 1 + Math.floor(random() * 3);
+  for (let index = 0; index < steps; index += 1) {
+    const step = `${mark}-${index}`;
+    const kind = random();
+    if (kind < 0.64 && calls.length > 0) lines.push(`await attempt("${step}", () => ${pick(calls).replaceAll("{mark}", step).replaceAll("{computer}", computer)});`);
+    else if (kind < 0.72) lines.push(`await attempt("${step}", () => tools.custom.missing({ of: "${step}" }));`);
+    else if (kind < 0.78) lines.push(`await attempt("${step}", () => tools.exec_command({}));`);
+    else if (kind < 0.84) lines.push(`await attempt("${step}", async () => image("data:image/png;base64,AAAA"));`);
+    else if (kind < 0.9) lines.push(`store("kept", "${step}");`);
+    else if (kind < 0.95) lines.push(`await attempt("${step}", async () => load("kept"));`);
+    else lines.push(`await new Promise((done) => setTimeout(done, ${40 + Math.floor(random() * 120)}));`);
+    if (random() < 0.3) lines.push(`text("so far ${step}");`);
+  }
+  const ending = random();
+  const how = ending < 0.12 ? "throws" : ending < 0.34 ? "lingers" : ending < 0.42 ? "yields" : "ends";
+  if (how === "throws") lines.push(`throw new Error("thrown by ${mark}");`);
+  if (how === "yields") lines.push("yield_control();");
+  if (how !== "throws") lines.push(`text(said.join("\\n"));`);
+  if (how === "lingers") lines.push("await new Promise((done) => setTimeout(done, 600000));");
+  const brief = how === "lingers" || (speaker.session.patient !== true && random() < 0.6);
+  const limit = brief ? { yield_time_ms: 200 + Math.floor(random() * 300) } : {};
+  return [{
+    event: { type: "tool_call", name: "execute", arguments: { code: Attempts + lines.join("\n"), ...limit } },
+    label: `execute of a script of ${steps} steps that ${how}${brief ? "" : ", with no yield time"}`,
+  }];
 }
 
 function callsOfALead(speaker: Speaker, mark: string): readonly Made[] {

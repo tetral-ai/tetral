@@ -18,6 +18,7 @@ export interface McpScript {
   readonly id: string;
   readonly tool: string;
   readonly held?: boolean;
+  readonly every?: boolean;
   readonly answer: McpAnswer;
 }
 
@@ -64,6 +65,8 @@ interface Listener {
   readonly streams: Set<ReadableStreamDefaultController<Uint8Array>>;
   readonly scripted: Scripted[];
   readonly records: McpRecord[];
+  readonly waiting: Map<number, () => void>;
+  readonly released: Set<number>;
 }
 
 const encoder = new TextEncoder();
@@ -164,22 +167,28 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
     if (method === "tools/list") return json({ jsonrpc: "2.0", id: message.id, result: { tools: at.tools } });
     if (method !== "tools/call") return json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `the fake MCP server answers no ${method}` } });
     const tool = typeof message.params?.name === "string" ? message.params.name : "";
-    const entry = at.scripted.find((candidate) => candidate.record === undefined && candidate.script.tool === tool);
+    const entry = at.scripted.find((candidate) => candidate.script.every !== true && candidate.record === undefined && candidate.script.tool === tool)
+      ?? at.scripted.find((candidate) => candidate.script.every === true && candidate.script.tool === tool);
     if (entry === undefined) {
       options.violation(`the fake MCP server ${at.name} received call ${arrived.sequence} of the tool ${JSON.stringify(tool)} with no result left for it`);
       notify();
       return json({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "the fake MCP server holds no result for this call" } });
     }
+    const each = entry.script.every === true;
     entry.record = arrived;
     arrived.script = entry.script.id;
     request.signal.addEventListener("abort", () => {
       if (arrived.answered) return;
       arrived.disconnected = true;
-      entry.release?.();
+      if (each) at.waiting.get(arrived.sequence)?.();
+      else entry.release?.();
       notify();
     }, { once: true });
     notify();
-    if (entry.script.held === true && !entry.released) {
+    if (entry.script.held === true && each && !at.released.has(arrived.sequence)) {
+      await new Promise<void>((resolve) => { at.waiting.set(arrived.sequence, resolve); });
+      at.waiting.delete(arrived.sequence);
+    } else if (entry.script.held === true && !each && !entry.released) {
       await new Promise<void>((resolve) => { entry.release = resolve; });
     }
     if (arrived.disconnected) return new Response(null, { status: 499 });
@@ -273,6 +282,13 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       at.scripted.push({ script, answer, record: undefined, released: false, release: undefined });
       return Response.json({});
     }
+    if (request.method === "POST" && route.length === 3 && route[0] === "calls" && route[2] === "release") {
+      const sequence = Number(route[1]);
+      if (!at.records.some((made) => made.sequence === sequence && made.method === "tools/call")) return Response.json({ error: `the fake MCP server ${name} received no call ${route[1]}` }, { status: 404 });
+      at.released.add(sequence);
+      at.waiting.get(sequence)?.();
+      return Response.json({});
+    }
     const entry = route[0] === "results" && route.length === 3 ? at.scripted.find((candidate) => candidate.script.id === route[1]) : undefined;
     if (entry === undefined) return Response.json({ error: "no such control route" }, { status: 404 });
     if (request.method === "POST" && route[2] === "release") {
@@ -306,11 +322,12 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
 
   return {
     addresses,
-    unmet: () => (["github", "slack"] as const).flatMap((name) => listeners[name].scripted.filter((entry) => entry.record === undefined).map((entry) => `mcp ${name} ${entry.script.id}`)),
+    unmet: () => (["github", "slack"] as const).flatMap((name) => listeners[name].scripted.filter((entry) => entry.record === undefined && entry.script.every !== true).map((entry) => `mcp ${name} ${entry.script.id}`)),
     control,
     close: async () => {
       for (const at of [listeners.github, listeners.slack]) {
         for (const entry of at.scripted) entry.release?.();
+        for (const release of [...at.waiting.values()]) release();
         await refuse(at);
       }
     },
@@ -318,7 +335,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
 }
 
 function listener(name: McpServerName): Listener {
-  return { name, port: 0, server: undefined, tools: [], title: undefined, sessions: 0, streams: new Set(), scripted: [], records: [] };
+  return { name, port: 0, server: undefined, tools: [], title: undefined, sessions: 0, streams: new Set(), scripted: [], records: [], waiting: new Map(), released: new Set() };
 }
 
 function addressOf(at: Listener): string {

@@ -64,6 +64,7 @@ type mcpResult struct {
 	ID     string    `json:"id"`
 	Tool   string    `json:"tool"`
 	Held   bool      `json:"held,omitempty"`
+	Every  bool      `json:"every,omitempty"`
 	Answer mcpAnswer `json:"answer"`
 }
 

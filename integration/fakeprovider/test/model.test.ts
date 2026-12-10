@@ -364,3 +364,60 @@ test("the usage a reply states is the usage the production client reads", async 
     await transport.close(new Date(Date.now() + 2_000));
   }
 }, 20_000);
+
+test("a Session told with scripts is answered with execute and wait alone: a script calls what the test told under its own mark on a computer of the request, some scripts are out of bounds on purpose, and a script the request shows running is waited for until the request shows its end", async () => {
+  const scripted = [...tools, "execute", "wait"];
+  const model: Model = { seed: "11", sessions: [{ marker: "session-one", tools: scripted, scripts: ["tools.exec_command({ cmd: \"ls {mark}\", computer_id: \"{computer}\" })"] }], max_tool_rounds: 9 };
+  const later = (messages: number): unknown[] => Array.from({ length: messages }, (_, n) => n % 2 === 0 ? { role: "assistant", content: [{ type: "text", text: "Done." }] } : said(`message ${n + 2} of session-one`));
+  await tell(model);
+  const codes: string[] = [];
+  const cells: unknown[] = [];
+  const names = new Set<string>();
+  for (let at = 0; at < 160; at += 1) {
+    const stream = await (await fetch(`${fake.url}/v1/messages`, asked("unused", { tools: declared(scripted), messages: [said("message 1 of session-one"), ...later(2 * at)] }))).text();
+    const frames = stream.split("\n").filter((line) => line.startsWith("data:"))
+      .map((line) => JSON.parse(line.slice(5)) as { index?: number; content_block?: { type?: string; name?: string }; delta?: { type?: string; partial_json?: string } });
+    for (const opened of frames.filter((frame) => frame.content_block?.type === "tool_use")) {
+      const input = JSON.parse(frames.filter((frame) => frame.index === opened.index && frame.delta?.type === "input_json_delta").map((frame) => frame.delta?.partial_json ?? "").join("") || "{}") as { code?: string; cell_id?: unknown };
+      names.add(opened.content_block?.name ?? "");
+      if (opened.content_block?.name === "execute") codes.push(input.code ?? "");
+      else cells.push(input.cell_id);
+    }
+  }
+  expect((await fake.state()).violations).toEqual([]);
+  expect([...names].sort()).toEqual(["execute", "wait"]);
+  expect([...new Set(cells)]).toEqual(["4242"]);
+  const calls = codes.flatMap((code) => [...code.matchAll(/await attempt\("(session-one-[0-9]+-[0-9]+)", \(\) => tools\.exec_command\(\{ cmd: "ls ([^"]+)", computer_id: "(comp_[0-9a-f]{16})" \}\)\);/g)]);
+  expect(calls.length).toBeGreaterThan(40);
+  expect(calls.every((call) => call[1] === call[2] && (call[3] === "comp_00000000000000aa" || call[3] === "comp_00000000000000bb"))).toBe(true);
+  expect(new Set(calls.map((call) => call[1])).size).toBe(calls.length);
+  expect(codes.join("\n")).not.toMatch(/\{mark\}|\{computer\}/);
+  for (const text of ["tools.custom.missing({ of: \"session-one-", "tools.exec_command({})", "image(\"data:image/png;base64,AAAA\")", "store(\"kept\", \"session-one-", "load(\"kept\")", "throw new Error(\"thrown by session-one-",
+    "yield_control();", "setTimeout(done, 600000)", "text(\"so far session-one-", "text(said.join(\"\\n\"));"]) {
+    expect(codes.some((code) => code.includes(text))).toBe(true);
+  }
+  expect(codes.some((code) => code.startsWith("text(\"broken by session-one-") && code.endsWith("\";"))).toBe(true);
+
+  const running = (messages: number, ...ended: unknown[]): RequestInit => asked("unused", { tools: declared(scripted), messages: [
+    said("message 1 of session-one"), called("c1", "execute", { code: "text(1);" }), resulted("c1", "Script running with cell ID 7\nWall time 0.3 seconds\nOutput:\n"), ...ended, ...later(messages),
+  ] });
+  const about = (decisions: readonly string[]): string[] => [...new Set(decisions.filter((decision) => decision.includes("the script 7")).map((decision) => decision.split(", after ")[0]!))].sort();
+  const stillRuns = await decided(model, Array.from({ length: 80 }, (_, at) => running(2 * at + 1)));
+  expect([stillRuns.violations, about(stillRuns.decisions)]).toEqual([[], ["wait for the script 7, for a long time", "wait for the script 7, for a short time", "wait that ends the script 7"]]);
+  expect(stillRuns.decisions.some((decision) => decision.startsWith("execute of a script of "))).toBe(true);
+  for (const ended of [
+    [called("c2", "wait", { cell_id: "7" }), resulted("c2", "Script completed\nWall time 0.1 seconds\nOutput:\n")],
+    [said("Script with cell ID 7 is no longer running.\nThe script was stopped because the turn ended.")],
+  ]) {
+    const over = await decided(model, Array.from({ length: 80 }, (_, at) => running(2 * at + 1, ...ended)));
+    expect([over.violations, about(over.decisions)]).toEqual([[], []]);
+  }
+  const again = await decided(model, Array.from({ length: 80 }, (_, at) => running(2 * at + 1,
+    called("c2", "wait", { cell_id: "7", yield_time_ms: 200 }), resulted("c2", "Script running with cell ID 7\nWall time 0.2 seconds\nOutput:\n"))));
+  expect(about(again.decisions).length).toBe(3);
+  const patient = await decided({ ...model, sessions: [{ ...model.sessions[0]!, patient: true }] },
+    Array.from({ length: 80 }, (_, at) => asked("unused", { tools: declared(scripted), messages: [said("message 1 of session-one"), ...later(2 * at)] })));
+  const ran = patient.decisions.map((decision) => decision.split(", after ")[0]!).filter((decision) => decision.startsWith("execute of a script of "));
+  expect(ran.length).toBeGreaterThan(40);
+  expect(ran.every((decision) => decision.includes(" that lingers") !== decision.endsWith(", with no yield time"))).toBe(true);
+}, 60_000);

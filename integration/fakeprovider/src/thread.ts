@@ -1,6 +1,7 @@
 export const MainThread = "main";
 
 const Named = /\[\[thread ([A-Za-z0-9_.-]+)\]\]/g;
+const OfAScript = /^Script with cell ID \d+ is no longer running\./;
 
 interface Spoken {
   readonly role?: unknown;
@@ -23,6 +24,7 @@ export function threadOf(body: string): string {
   for (const item of spoken as readonly Spoken[]) {
     if (item === null || typeof item !== "object" || item.role !== "user") continue;
     for (const text of textsOf(item.content)) {
+      if (OfAScript.test(text)) continue;
       for (const match of text.matchAll(Named)) thread = match[1]!;
     }
   }

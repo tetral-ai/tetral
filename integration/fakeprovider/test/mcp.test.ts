@@ -165,6 +165,30 @@ test("a call with no result scripted for it is a violation, and a result never c
   expect([state.violations, state.unmet]).toEqual([[`the fake MCP server slack received call ${sequence} of the tool "post" with no result left for it`], ["mcp slack unused"]]);
 });
 
+test("a result for every call answers each call no other result is left for, held until that call is released, and is never unmet", async () => {
+  await send("PUT", "/github/tools", { tools: [tool("search")] });
+  await script("github", { id: "first", tool: "search", answer: { kind: "result", result: { content: [{ type: "text", text: "the first" }] } } });
+  await script("github", { id: "each", tool: "search", every: true, held: true, answer: { kind: "result", result: { content: [{ type: "text", text: "another" }] } } });
+  expect((await call("github", "search")).content).toEqual([{ type: "text", text: "the first" }]);
+  const second = call("github", "search");
+  const third = call("github", "search");
+  let waiting: McpRecord[] = [];
+  for (let tries = 0; tries < 200 && waiting.length < 2; tries += 1) {
+    await Bun.sleep(10);
+    waiting = (await record("github")).filter((made) => made.method === "tools/call" && !made.answered);
+  }
+  expect(waiting.map((made) => made.script)).toEqual(["each", "each"]);
+  await send("POST", `/github/calls/${waiting[1]!.sequence}/release`);
+  expect((await third).content).toEqual([{ type: "text", text: "another" }]);
+  expect((await record("github")).filter((made) => made.method === "tools/call").map((made) => made.answered)).toEqual([true, false, true]);
+  await send("POST", `/github/calls/${waiting[0]!.sequence}/release`);
+  expect((await second).content).toEqual([{ type: "text", text: "another" }]);
+  expect((await control("/github/calls/999/release", { method: "POST" })).status).toBe(404);
+  const state = await fake.state();
+  expect(state.unmet).toEqual([]);
+  expect(state.violations).toEqual([]);
+});
+
 test("a result that cannot be made is refused", async () => {
   const refused = async (value: unknown) => { const answer = await control("/github/results", { method: "POST", body: JSON.stringify(value) }); return [answer.status, ((await answer.json()) as { error: string }).error]; };
   expect(await refused({ id: "small", tool: "search", answer: { kind: "result", result: { content: [{ type: "image", mimeType: "image/png", generate: { width: 1, height: 1, bytes: 10 } }] } } })).toEqual([400, "a 1x1 PNG is at least 67 bytes, and a padded one at least 79; 10 cannot be made"]);
