@@ -102,6 +102,7 @@ type mixedOutcome struct {
 
 func TestAStormOnOneSessionOfEphemeralPersistentAndContainerComputersSendsEachCallOnlyToItsComputersMachineUnderItsPolicyAndGate(t *testing.T) {
 	t.Parallel()
+	engineBin(t)
 	seeds := append(slices.Clone(mixedStormSeeds), mixedStormBlindSeeds(t)...)
 	outcomes := make([]*mixedOutcome, len(seeds))
 	started := time.Now()
