@@ -274,6 +274,7 @@ export enum RuntimeToolEventKind {
   RUNTIME_TOOL_EVENT_KIND_UNSPECIFIED = 0,
   RUNTIME_TOOL_EVENT_KIND_TOOL = 1,
   RUNTIME_TOOL_EVENT_KIND_MCP = 2,
+  RUNTIME_TOOL_EVENT_KIND_CUSTOM = 3,
   UNRECOGNIZED = -1,
 }
 
@@ -288,6 +289,9 @@ export function runtimeToolEventKindFromJSON(object: any): RuntimeToolEventKind 
     case 2:
     case "RUNTIME_TOOL_EVENT_KIND_MCP":
       return RuntimeToolEventKind.RUNTIME_TOOL_EVENT_KIND_MCP;
+    case 3:
+    case "RUNTIME_TOOL_EVENT_KIND_CUSTOM":
+      return RuntimeToolEventKind.RUNTIME_TOOL_EVENT_KIND_CUSTOM;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -303,6 +307,8 @@ export function runtimeToolEventKindToJSON(object: RuntimeToolEventKind): string
       return "RUNTIME_TOOL_EVENT_KIND_TOOL";
     case RuntimeToolEventKind.RUNTIME_TOOL_EVENT_KIND_MCP:
       return "RUNTIME_TOOL_EVENT_KIND_MCP";
+    case RuntimeToolEventKind.RUNTIME_TOOL_EVENT_KIND_CUSTOM:
+      return "RUNTIME_TOOL_EVENT_KIND_CUSTOM";
     case RuntimeToolEventKind.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -477,6 +483,45 @@ export function runtimeBindingPresenceToJSON(object: RuntimeBindingPresence): st
   }
 }
 
+export enum ScriptLossCause {
+  SCRIPT_LOSS_CAUSE_UNSPECIFIED = 0,
+  SCRIPT_LOSS_CAUSE_TURN_END = 1,
+  SCRIPT_LOSS_CAUSE_LOST = 2,
+  UNRECOGNIZED = -1,
+}
+
+export function scriptLossCauseFromJSON(object: any): ScriptLossCause {
+  switch (object) {
+    case 0:
+    case "SCRIPT_LOSS_CAUSE_UNSPECIFIED":
+      return ScriptLossCause.SCRIPT_LOSS_CAUSE_UNSPECIFIED;
+    case 1:
+    case "SCRIPT_LOSS_CAUSE_TURN_END":
+      return ScriptLossCause.SCRIPT_LOSS_CAUSE_TURN_END;
+    case 2:
+    case "SCRIPT_LOSS_CAUSE_LOST":
+      return ScriptLossCause.SCRIPT_LOSS_CAUSE_LOST;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return ScriptLossCause.UNRECOGNIZED;
+  }
+}
+
+export function scriptLossCauseToJSON(object: ScriptLossCause): string {
+  switch (object) {
+    case ScriptLossCause.SCRIPT_LOSS_CAUSE_UNSPECIFIED:
+      return "SCRIPT_LOSS_CAUSE_UNSPECIFIED";
+    case ScriptLossCause.SCRIPT_LOSS_CAUSE_TURN_END:
+      return "SCRIPT_LOSS_CAUSE_TURN_END";
+    case ScriptLossCause.SCRIPT_LOSS_CAUSE_LOST:
+      return "SCRIPT_LOSS_CAUSE_LOST";
+    case ScriptLossCause.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
 export interface RuntimeContextDelta {
   parts: RuntimeContextPart[];
 }
@@ -624,6 +669,52 @@ export interface LoadedThread {
   selfCopy?: SelfCopyAgent | undefined;
   inline?: InlineAgent | undefined;
   backgroundSummaryFailures: number;
+  scriptNotices: ScriptNotice[];
+}
+
+export interface ScriptNotice {
+  executionId: string;
+  notice: string;
+}
+
+export interface ScriptOwnResult {
+  toolUseEventId: string;
+  result: RuntimeContextToolResult | undefined;
+}
+
+export interface ScriptDriveSyncEntry {
+  computerId: string;
+  entryJson: string;
+}
+
+export interface ScriptDriveSync {
+  committed: number;
+  deleted: number;
+  unmounted: ScriptDriveSyncEntry[];
+  rejected: ScriptDriveSyncEntry[];
+  notSynced: ScriptDriveSyncEntry[];
+  unmountedTotal?: number | undefined;
+  rejectedTotal?: number | undefined;
+  notSyncedTotal?: number | undefined;
+}
+
+export interface ScriptCallOutcome {
+  dataJson?: string | undefined;
+  thrown?: string | undefined;
+  driveSync: ScriptDriveSync | undefined;
+}
+
+export interface ScriptRunning {
+  cellId: string;
+}
+
+export interface ScriptEnded {
+}
+
+export interface ScriptResultState {
+  scriptExecutionId: string;
+  running?: ScriptRunning | undefined;
+  ended?: ScriptEnded | undefined;
 }
 
 export interface PredefinedAgent {
@@ -807,6 +898,7 @@ export interface CommitInputsInterruptApplication {
   cancelledRuntimeInputIds: string[];
   committedEntries: LoadedEntry[];
   threadClosed: boolean;
+  scriptNotices: ScriptNotice[];
 }
 
 export interface CommitInputsCommitted {
@@ -899,11 +991,11 @@ export interface CommitMcpToolResultResponse {
 }
 
 export interface McpToolCommitCommitted {
-  attachmentRef: string;
+  resultJson: string;
 }
 
 export interface McpToolCommitDuplicate {
-  attachmentRef: string;
+  resultJson: string;
 }
 
 export interface McpToolCommitStale {
@@ -1040,6 +1132,7 @@ export interface RuntimeToolDeclaration {
   leadingReasoning: RuntimeContextReasoning[];
   evaluationJson?: string | undefined;
   denyMessage?: string | undefined;
+  scriptExecutionId?: string | undefined;
 }
 
 export interface WriteEventResponse {
@@ -1047,9 +1140,13 @@ export interface WriteEventResponse {
   duplicate?: WriteEventDuplicate | undefined;
   stale?: WriteEventStale | undefined;
   refusedByInterrupt?: WriteRefusedByInterrupt | undefined;
+  refusedByClosedScript?: WriteRefusedByClosedScript | undefined;
 }
 
 export interface WriteRefusedByInterrupt {
+}
+
+export interface WriteRefusedByClosedScript {
 }
 
 export interface WriteEventCommitted {
@@ -1068,6 +1165,8 @@ export interface WriteEventStale {
 export interface SettleToolResultRequest {
   scope: RuntimeScope | undefined;
   settlement: RuntimeToolSettlement | undefined;
+  scriptState: ScriptResultState | undefined;
+  scriptDriveSync: ScriptDriveSync | undefined;
 }
 
 export interface SettleToolResultResponse {
@@ -1078,10 +1177,12 @@ export interface SettleToolResultResponse {
 
 export interface ToolResultCommitted {
   result: RuntimeContextToolResult | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface ToolResultDuplicate {
   result: RuntimeContextToolResult | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface ToolResultStale {
@@ -1564,6 +1665,7 @@ export interface SettleMachineCallResultResponse {
 export interface MachineCallResultSettled {
   result: RuntimeContextToolResult | undefined;
   modelSessionId?: number | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface CloseOutApprovalReviewerCallRequest {
@@ -1592,6 +1694,7 @@ export interface SettleSubAgentCallResponse {
 
 export interface SubAgentCallSettled {
   result: RuntimeContextToolResult | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface RegisterRuntimeProcessRequest {
@@ -1867,6 +1970,76 @@ export interface RecordModelRequestSpansDuplicate {
 }
 
 export interface RecordModelRequestSpansStale {
+}
+
+export interface ListLocalMcpToolsRequest {
+  scope: RuntimeScope | undefined;
+  servers: string[];
+}
+
+export interface ListLocalMcpToolsResponse {
+  listed?: LocalMcpToolsListed | undefined;
+  stale?: LocalMcpToolsStale | undefined;
+}
+
+export interface LocalMcpToolsListed {
+  lists: LocalMcpToolList[];
+}
+
+export interface LocalMcpToolList {
+  computerId: string;
+  server: string;
+  serverInfoJson?: string | undefined;
+  toolsJson?: string | undefined;
+  errorJson?: string | undefined;
+  reportedAt: string;
+}
+
+export interface LocalMcpToolsStale {
+}
+
+export interface ReadMcpToolResultRequest {
+  scope: RuntimeScope | undefined;
+  toolUseEventId: string;
+}
+
+export interface ReadMcpToolResultResponse {
+  stored?: McpToolResultStored | undefined;
+  none?: McpToolResultNone | undefined;
+  stale?: McpToolResultReadStale | undefined;
+}
+
+export interface McpToolResultStored {
+  resultJson: string;
+}
+
+export interface McpToolResultNone {
+}
+
+export interface McpToolResultReadStale {
+}
+
+export interface SettleLostScriptRequest {
+  scope: RuntimeScope | undefined;
+  executionId: string;
+  cause: ScriptLossCause;
+}
+
+export interface SettleLostScriptResponse {
+  settled?: LostScriptSettled | undefined;
+  leftToInterrupt?: LostScriptLeftToInterrupt | undefined;
+  stale?: LostScriptStale | undefined;
+}
+
+export interface LostScriptSettled {
+  results: ScriptOwnResult[];
+  notice?: string | undefined;
+}
+
+export interface LostScriptLeftToInterrupt {
+}
+
+export interface LostScriptStale {
 }
 
 function createBaseRuntimeContextDelta(): RuntimeContextDelta {
@@ -4171,6 +4344,7 @@ function createBaseLoadedThread(): LoadedThread {
     selfCopy: undefined,
     inline: undefined,
     backgroundSummaryFailures: 0,
+    scriptNotices: [],
   };
 }
 
@@ -4232,6 +4406,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     }
     if (message.backgroundSummaryFailures !== 0) {
       writer.uint32(160).int32(message.backgroundSummaryFailures);
+    }
+    for (const v of message.scriptNotices) {
+      ScriptNotice.encode(v!, writer.uint32(170).fork()).join();
     }
     return writer;
   },
@@ -4395,6 +4572,14 @@ export const LoadedThread: MessageFns<LoadedThread> = {
           message.backgroundSummaryFailures = reader.int32();
           continue;
         }
+        case 21: {
+          if (tag !== 170) {
+            break;
+          }
+
+          message.scriptNotices.push(ScriptNotice.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4481,6 +4666,11 @@ export const LoadedThread: MessageFns<LoadedThread> = {
         : isSet(object.background_summary_failures)
         ? globalThis.Number(object.background_summary_failures)
         : 0,
+      scriptNotices: globalThis.Array.isArray(object?.scriptNotices)
+        ? object.scriptNotices.map((e: any) => ScriptNotice.fromJSON(e))
+        : globalThis.Array.isArray(object?.script_notices)
+        ? object.script_notices.map((e: any) => ScriptNotice.fromJSON(e))
+        : [],
     };
   },
 
@@ -4543,6 +4733,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     if (message.backgroundSummaryFailures !== 0) {
       obj.backgroundSummaryFailures = Math.round(message.backgroundSummaryFailures);
     }
+    if (message.scriptNotices?.length) {
+      obj.scriptNotices = message.scriptNotices.map((e) => ScriptNotice.toJSON(e));
+    }
     return obj;
   },
 
@@ -4580,6 +4773,763 @@ export const LoadedThread: MessageFns<LoadedThread> = {
       ? InlineAgent.fromPartial(object.inline)
       : undefined;
     message.backgroundSummaryFailures = object.backgroundSummaryFailures ?? 0;
+    message.scriptNotices = object.scriptNotices?.map((e) => ScriptNotice.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseScriptNotice(): ScriptNotice {
+  return { executionId: "", notice: "" };
+}
+
+export const ScriptNotice: MessageFns<ScriptNotice> = {
+  encode(message: ScriptNotice, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.executionId !== "") {
+      writer.uint32(10).string(message.executionId);
+    }
+    if (message.notice !== "") {
+      writer.uint32(18).string(message.notice);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptNotice {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptNotice();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.executionId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.notice = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptNotice {
+    return {
+      executionId: isSet(object.executionId)
+        ? globalThis.String(object.executionId)
+        : isSet(object.execution_id)
+        ? globalThis.String(object.execution_id)
+        : "",
+      notice: isSet(object.notice) ? globalThis.String(object.notice) : "",
+    };
+  },
+
+  toJSON(message: ScriptNotice): unknown {
+    const obj: any = {};
+    if (message.executionId !== "") {
+      obj.executionId = message.executionId;
+    }
+    if (message.notice !== "") {
+      obj.notice = message.notice;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptNotice>, I>>(base?: I): ScriptNotice {
+    return ScriptNotice.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptNotice>, I>>(object: I): ScriptNotice {
+    const message = createBaseScriptNotice();
+    message.executionId = object.executionId ?? "";
+    message.notice = object.notice ?? "";
+    return message;
+  },
+};
+
+function createBaseScriptOwnResult(): ScriptOwnResult {
+  return { toolUseEventId: "", result: undefined };
+}
+
+export const ScriptOwnResult: MessageFns<ScriptOwnResult> = {
+  encode(message: ScriptOwnResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.toolUseEventId !== "") {
+      writer.uint32(10).string(message.toolUseEventId);
+    }
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptOwnResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptOwnResult();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.toolUseEventId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptOwnResult {
+    return {
+      toolUseEventId: isSet(object.toolUseEventId)
+        ? globalThis.String(object.toolUseEventId)
+        : isSet(object.tool_use_event_id)
+        ? globalThis.String(object.tool_use_event_id)
+        : "",
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+    };
+  },
+
+  toJSON(message: ScriptOwnResult): unknown {
+    const obj: any = {};
+    if (message.toolUseEventId !== "") {
+      obj.toolUseEventId = message.toolUseEventId;
+    }
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptOwnResult>, I>>(base?: I): ScriptOwnResult {
+    return ScriptOwnResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptOwnResult>, I>>(object: I): ScriptOwnResult {
+    const message = createBaseScriptOwnResult();
+    message.toolUseEventId = object.toolUseEventId ?? "";
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseScriptDriveSyncEntry(): ScriptDriveSyncEntry {
+  return { computerId: "", entryJson: "" };
+}
+
+export const ScriptDriveSyncEntry: MessageFns<ScriptDriveSyncEntry> = {
+  encode(message: ScriptDriveSyncEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.computerId !== "") {
+      writer.uint32(10).string(message.computerId);
+    }
+    if (message.entryJson !== "") {
+      writer.uint32(18).string(message.entryJson);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptDriveSyncEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptDriveSyncEntry();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.computerId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.entryJson = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptDriveSyncEntry {
+    return {
+      computerId: isSet(object.computerId)
+        ? globalThis.String(object.computerId)
+        : isSet(object.computer_id)
+        ? globalThis.String(object.computer_id)
+        : "",
+      entryJson: isSet(object.entryJson)
+        ? globalThis.String(object.entryJson)
+        : isSet(object.entry_json)
+        ? globalThis.String(object.entry_json)
+        : "",
+    };
+  },
+
+  toJSON(message: ScriptDriveSyncEntry): unknown {
+    const obj: any = {};
+    if (message.computerId !== "") {
+      obj.computerId = message.computerId;
+    }
+    if (message.entryJson !== "") {
+      obj.entryJson = message.entryJson;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptDriveSyncEntry>, I>>(base?: I): ScriptDriveSyncEntry {
+    return ScriptDriveSyncEntry.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptDriveSyncEntry>, I>>(object: I): ScriptDriveSyncEntry {
+    const message = createBaseScriptDriveSyncEntry();
+    message.computerId = object.computerId ?? "";
+    message.entryJson = object.entryJson ?? "";
+    return message;
+  },
+};
+
+function createBaseScriptDriveSync(): ScriptDriveSync {
+  return {
+    committed: 0,
+    deleted: 0,
+    unmounted: [],
+    rejected: [],
+    notSynced: [],
+    unmountedTotal: undefined,
+    rejectedTotal: undefined,
+    notSyncedTotal: undefined,
+  };
+}
+
+export const ScriptDriveSync: MessageFns<ScriptDriveSync> = {
+  encode(message: ScriptDriveSync, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.committed !== 0) {
+      writer.uint32(8).int64(message.committed);
+    }
+    if (message.deleted !== 0) {
+      writer.uint32(16).int64(message.deleted);
+    }
+    for (const v of message.unmounted) {
+      ScriptDriveSyncEntry.encode(v!, writer.uint32(26).fork()).join();
+    }
+    for (const v of message.rejected) {
+      ScriptDriveSyncEntry.encode(v!, writer.uint32(34).fork()).join();
+    }
+    for (const v of message.notSynced) {
+      ScriptDriveSyncEntry.encode(v!, writer.uint32(42).fork()).join();
+    }
+    if (message.unmountedTotal !== undefined) {
+      writer.uint32(48).int64(message.unmountedTotal);
+    }
+    if (message.rejectedTotal !== undefined) {
+      writer.uint32(56).int64(message.rejectedTotal);
+    }
+    if (message.notSyncedTotal !== undefined) {
+      writer.uint32(64).int64(message.notSyncedTotal);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptDriveSync {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptDriveSync();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.committed = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.deleted = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.unmounted.push(ScriptDriveSyncEntry.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.rejected.push(ScriptDriveSyncEntry.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.notSynced.push(ScriptDriveSyncEntry.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.unmountedTotal = longToNumber(reader.int64());
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.rejectedTotal = longToNumber(reader.int64());
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.notSyncedTotal = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptDriveSync {
+    return {
+      committed: isSet(object.committed) ? globalThis.Number(object.committed) : 0,
+      deleted: isSet(object.deleted) ? globalThis.Number(object.deleted) : 0,
+      unmounted: globalThis.Array.isArray(object?.unmounted)
+        ? object.unmounted.map((e: any) => ScriptDriveSyncEntry.fromJSON(e))
+        : [],
+      rejected: globalThis.Array.isArray(object?.rejected)
+        ? object.rejected.map((e: any) => ScriptDriveSyncEntry.fromJSON(e))
+        : [],
+      notSynced: globalThis.Array.isArray(object?.notSynced)
+        ? object.notSynced.map((e: any) => ScriptDriveSyncEntry.fromJSON(e))
+        : globalThis.Array.isArray(object?.not_synced)
+        ? object.not_synced.map((e: any) => ScriptDriveSyncEntry.fromJSON(e))
+        : [],
+      unmountedTotal: isSet(object.unmountedTotal)
+        ? globalThis.Number(object.unmountedTotal)
+        : isSet(object.unmounted_total)
+        ? globalThis.Number(object.unmounted_total)
+        : undefined,
+      rejectedTotal: isSet(object.rejectedTotal)
+        ? globalThis.Number(object.rejectedTotal)
+        : isSet(object.rejected_total)
+        ? globalThis.Number(object.rejected_total)
+        : undefined,
+      notSyncedTotal: isSet(object.notSyncedTotal)
+        ? globalThis.Number(object.notSyncedTotal)
+        : isSet(object.not_synced_total)
+        ? globalThis.Number(object.not_synced_total)
+        : undefined,
+    };
+  },
+
+  toJSON(message: ScriptDriveSync): unknown {
+    const obj: any = {};
+    if (message.committed !== 0) {
+      obj.committed = Math.round(message.committed);
+    }
+    if (message.deleted !== 0) {
+      obj.deleted = Math.round(message.deleted);
+    }
+    if (message.unmounted?.length) {
+      obj.unmounted = message.unmounted.map((e) => ScriptDriveSyncEntry.toJSON(e));
+    }
+    if (message.rejected?.length) {
+      obj.rejected = message.rejected.map((e) => ScriptDriveSyncEntry.toJSON(e));
+    }
+    if (message.notSynced?.length) {
+      obj.notSynced = message.notSynced.map((e) => ScriptDriveSyncEntry.toJSON(e));
+    }
+    if (message.unmountedTotal !== undefined) {
+      obj.unmountedTotal = Math.round(message.unmountedTotal);
+    }
+    if (message.rejectedTotal !== undefined) {
+      obj.rejectedTotal = Math.round(message.rejectedTotal);
+    }
+    if (message.notSyncedTotal !== undefined) {
+      obj.notSyncedTotal = Math.round(message.notSyncedTotal);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptDriveSync>, I>>(base?: I): ScriptDriveSync {
+    return ScriptDriveSync.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptDriveSync>, I>>(object: I): ScriptDriveSync {
+    const message = createBaseScriptDriveSync();
+    message.committed = object.committed ?? 0;
+    message.deleted = object.deleted ?? 0;
+    message.unmounted = object.unmounted?.map((e) => ScriptDriveSyncEntry.fromPartial(e)) || [];
+    message.rejected = object.rejected?.map((e) => ScriptDriveSyncEntry.fromPartial(e)) || [];
+    message.notSynced = object.notSynced?.map((e) => ScriptDriveSyncEntry.fromPartial(e)) || [];
+    message.unmountedTotal = object.unmountedTotal ?? undefined;
+    message.rejectedTotal = object.rejectedTotal ?? undefined;
+    message.notSyncedTotal = object.notSyncedTotal ?? undefined;
+    return message;
+  },
+};
+
+function createBaseScriptCallOutcome(): ScriptCallOutcome {
+  return { dataJson: undefined, thrown: undefined, driveSync: undefined };
+}
+
+export const ScriptCallOutcome: MessageFns<ScriptCallOutcome> = {
+  encode(message: ScriptCallOutcome, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.dataJson !== undefined) {
+      writer.uint32(10).string(message.dataJson);
+    }
+    if (message.thrown !== undefined) {
+      writer.uint32(18).string(message.thrown);
+    }
+    if (message.driveSync !== undefined) {
+      ScriptDriveSync.encode(message.driveSync, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptCallOutcome {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptCallOutcome();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.dataJson = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.thrown = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.driveSync = ScriptDriveSync.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptCallOutcome {
+    return {
+      dataJson: isSet(object.dataJson)
+        ? globalThis.String(object.dataJson)
+        : isSet(object.data_json)
+        ? globalThis.String(object.data_json)
+        : undefined,
+      thrown: isSet(object.thrown) ? globalThis.String(object.thrown) : undefined,
+      driveSync: isSet(object.driveSync)
+        ? ScriptDriveSync.fromJSON(object.driveSync)
+        : isSet(object.drive_sync)
+        ? ScriptDriveSync.fromJSON(object.drive_sync)
+        : undefined,
+    };
+  },
+
+  toJSON(message: ScriptCallOutcome): unknown {
+    const obj: any = {};
+    if (message.dataJson !== undefined) {
+      obj.dataJson = message.dataJson;
+    }
+    if (message.thrown !== undefined) {
+      obj.thrown = message.thrown;
+    }
+    if (message.driveSync !== undefined) {
+      obj.driveSync = ScriptDriveSync.toJSON(message.driveSync);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptCallOutcome>, I>>(base?: I): ScriptCallOutcome {
+    return ScriptCallOutcome.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptCallOutcome>, I>>(object: I): ScriptCallOutcome {
+    const message = createBaseScriptCallOutcome();
+    message.dataJson = object.dataJson ?? undefined;
+    message.thrown = object.thrown ?? undefined;
+    message.driveSync = (object.driveSync !== undefined && object.driveSync !== null)
+      ? ScriptDriveSync.fromPartial(object.driveSync)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseScriptRunning(): ScriptRunning {
+  return { cellId: "" };
+}
+
+export const ScriptRunning: MessageFns<ScriptRunning> = {
+  encode(message: ScriptRunning, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.cellId !== "") {
+      writer.uint32(10).string(message.cellId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptRunning {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptRunning();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.cellId = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptRunning {
+    return {
+      cellId: isSet(object.cellId)
+        ? globalThis.String(object.cellId)
+        : isSet(object.cell_id)
+        ? globalThis.String(object.cell_id)
+        : "",
+    };
+  },
+
+  toJSON(message: ScriptRunning): unknown {
+    const obj: any = {};
+    if (message.cellId !== "") {
+      obj.cellId = message.cellId;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptRunning>, I>>(base?: I): ScriptRunning {
+    return ScriptRunning.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptRunning>, I>>(object: I): ScriptRunning {
+    const message = createBaseScriptRunning();
+    message.cellId = object.cellId ?? "";
+    return message;
+  },
+};
+
+function createBaseScriptEnded(): ScriptEnded {
+  return {};
+}
+
+export const ScriptEnded: MessageFns<ScriptEnded> = {
+  encode(_: ScriptEnded, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptEnded {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptEnded();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ScriptEnded {
+    return {};
+  },
+
+  toJSON(_: ScriptEnded): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptEnded>, I>>(base?: I): ScriptEnded {
+    return ScriptEnded.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptEnded>, I>>(_: I): ScriptEnded {
+    const message = createBaseScriptEnded();
+    return message;
+  },
+};
+
+function createBaseScriptResultState(): ScriptResultState {
+  return { scriptExecutionId: "", running: undefined, ended: undefined };
+}
+
+export const ScriptResultState: MessageFns<ScriptResultState> = {
+  encode(message: ScriptResultState, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scriptExecutionId !== "") {
+      writer.uint32(10).string(message.scriptExecutionId);
+    }
+    if (message.running !== undefined) {
+      ScriptRunning.encode(message.running, writer.uint32(18).fork()).join();
+    }
+    if (message.ended !== undefined) {
+      ScriptEnded.encode(message.ended, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptResultState {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptResultState();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scriptExecutionId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.running = ScriptRunning.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.ended = ScriptEnded.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptResultState {
+    return {
+      scriptExecutionId: isSet(object.scriptExecutionId)
+        ? globalThis.String(object.scriptExecutionId)
+        : isSet(object.script_execution_id)
+        ? globalThis.String(object.script_execution_id)
+        : "",
+      running: isSet(object.running) ? ScriptRunning.fromJSON(object.running) : undefined,
+      ended: isSet(object.ended) ? ScriptEnded.fromJSON(object.ended) : undefined,
+    };
+  },
+
+  toJSON(message: ScriptResultState): unknown {
+    const obj: any = {};
+    if (message.scriptExecutionId !== "") {
+      obj.scriptExecutionId = message.scriptExecutionId;
+    }
+    if (message.running !== undefined) {
+      obj.running = ScriptRunning.toJSON(message.running);
+    }
+    if (message.ended !== undefined) {
+      obj.ended = ScriptEnded.toJSON(message.ended);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptResultState>, I>>(base?: I): ScriptResultState {
+    return ScriptResultState.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptResultState>, I>>(object: I): ScriptResultState {
+    const message = createBaseScriptResultState();
+    message.scriptExecutionId = object.scriptExecutionId ?? "";
+    message.running = (object.running !== undefined && object.running !== null)
+      ? ScriptRunning.fromPartial(object.running)
+      : undefined;
+    message.ended = (object.ended !== undefined && object.ended !== null)
+      ? ScriptEnded.fromPartial(object.ended)
+      : undefined;
     return message;
   },
 };
@@ -7648,7 +8598,13 @@ export const CommitInputsContextApplication: MessageFns<CommitInputsContextAppli
 };
 
 function createBaseCommitInputsInterruptApplication(): CommitInputsInterruptApplication {
-  return { interruptToolResults: [], cancelledRuntimeInputIds: [], committedEntries: [], threadClosed: false };
+  return {
+    interruptToolResults: [],
+    cancelledRuntimeInputIds: [],
+    committedEntries: [],
+    threadClosed: false,
+    scriptNotices: [],
+  };
 }
 
 export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptApplication> = {
@@ -7664,6 +8620,9 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
     }
     if (message.threadClosed !== false) {
       writer.uint32(32).bool(message.threadClosed);
+    }
+    for (const v of message.scriptNotices) {
+      ScriptNotice.encode(v!, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -7707,6 +8666,14 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
           message.threadClosed = reader.bool();
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.scriptNotices.push(ScriptNotice.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -7738,6 +8705,11 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
         : isSet(object.thread_closed)
         ? globalThis.Boolean(object.thread_closed)
         : false,
+      scriptNotices: globalThis.Array.isArray(object?.scriptNotices)
+        ? object.scriptNotices.map((e: any) => ScriptNotice.fromJSON(e))
+        : globalThis.Array.isArray(object?.script_notices)
+        ? object.script_notices.map((e: any) => ScriptNotice.fromJSON(e))
+        : [],
     };
   },
 
@@ -7754,6 +8726,9 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
     }
     if (message.threadClosed !== false) {
       obj.threadClosed = message.threadClosed;
+    }
+    if (message.scriptNotices?.length) {
+      obj.scriptNotices = message.scriptNotices.map((e) => ScriptNotice.toJSON(e));
     }
     return obj;
   },
@@ -7772,6 +8747,7 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
     message.cancelledRuntimeInputIds = object.cancelledRuntimeInputIds?.map((e) => e) || [];
     message.committedEntries = object.committedEntries?.map((e) => LoadedEntry.fromPartial(e)) || [];
     message.threadClosed = object.threadClosed ?? false;
+    message.scriptNotices = object.scriptNotices?.map((e) => ScriptNotice.fromPartial(e)) || [];
     return message;
   },
 };
@@ -9257,13 +10233,13 @@ export const CommitMcpToolResultResponse: MessageFns<CommitMcpToolResultResponse
 };
 
 function createBaseMcpToolCommitCommitted(): McpToolCommitCommitted {
-  return { attachmentRef: "" };
+  return { resultJson: "" };
 }
 
 export const McpToolCommitCommitted: MessageFns<McpToolCommitCommitted> = {
   encode(message: McpToolCommitCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
+    if (message.resultJson !== "") {
+      writer.uint32(18).string(message.resultJson);
     }
     return writer;
   },
@@ -9275,12 +10251,12 @@ export const McpToolCommitCommitted: MessageFns<McpToolCommitCommitted> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
+        case 2: {
+          if (tag !== 18) {
             break;
           }
 
-          message.attachmentRef = reader.string();
+          message.resultJson = reader.string();
           continue;
         }
       }
@@ -9294,18 +10270,18 @@ export const McpToolCommitCommitted: MessageFns<McpToolCommitCommitted> = {
 
   fromJSON(object: any): McpToolCommitCommitted {
     return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
+      resultJson: isSet(object.resultJson)
+        ? globalThis.String(object.resultJson)
+        : isSet(object.result_json)
+        ? globalThis.String(object.result_json)
         : "",
     };
   },
 
   toJSON(message: McpToolCommitCommitted): unknown {
     const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
+    if (message.resultJson !== "") {
+      obj.resultJson = message.resultJson;
     }
     return obj;
   },
@@ -9315,19 +10291,19 @@ export const McpToolCommitCommitted: MessageFns<McpToolCommitCommitted> = {
   },
   fromPartial<I extends Exact<DeepPartial<McpToolCommitCommitted>, I>>(object: I): McpToolCommitCommitted {
     const message = createBaseMcpToolCommitCommitted();
-    message.attachmentRef = object.attachmentRef ?? "";
+    message.resultJson = object.resultJson ?? "";
     return message;
   },
 };
 
 function createBaseMcpToolCommitDuplicate(): McpToolCommitDuplicate {
-  return { attachmentRef: "" };
+  return { resultJson: "" };
 }
 
 export const McpToolCommitDuplicate: MessageFns<McpToolCommitDuplicate> = {
   encode(message: McpToolCommitDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
+    if (message.resultJson !== "") {
+      writer.uint32(18).string(message.resultJson);
     }
     return writer;
   },
@@ -9339,12 +10315,12 @@ export const McpToolCommitDuplicate: MessageFns<McpToolCommitDuplicate> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
+        case 2: {
+          if (tag !== 18) {
             break;
           }
 
-          message.attachmentRef = reader.string();
+          message.resultJson = reader.string();
           continue;
         }
       }
@@ -9358,18 +10334,18 @@ export const McpToolCommitDuplicate: MessageFns<McpToolCommitDuplicate> = {
 
   fromJSON(object: any): McpToolCommitDuplicate {
     return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
+      resultJson: isSet(object.resultJson)
+        ? globalThis.String(object.resultJson)
+        : isSet(object.result_json)
+        ? globalThis.String(object.result_json)
         : "",
     };
   },
 
   toJSON(message: McpToolCommitDuplicate): unknown {
     const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
+    if (message.resultJson !== "") {
+      obj.resultJson = message.resultJson;
     }
     return obj;
   },
@@ -9379,7 +10355,7 @@ export const McpToolCommitDuplicate: MessageFns<McpToolCommitDuplicate> = {
   },
   fromPartial<I extends Exact<DeepPartial<McpToolCommitDuplicate>, I>>(object: I): McpToolCommitDuplicate {
     const message = createBaseMcpToolCommitDuplicate();
-    message.attachmentRef = object.attachmentRef ?? "";
+    message.resultJson = object.resultJson ?? "";
     return message;
   },
 };
@@ -11444,6 +12420,7 @@ function createBaseRuntimeToolDeclaration(): RuntimeToolDeclaration {
     leadingReasoning: [],
     evaluationJson: undefined,
     denyMessage: undefined,
+    scriptExecutionId: undefined,
   };
 }
 
@@ -11481,6 +12458,9 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
     }
     if (message.denyMessage !== undefined) {
       writer.uint32(90).string(message.denyMessage);
+    }
+    if (message.scriptExecutionId !== undefined) {
+      writer.uint32(98).string(message.scriptExecutionId);
     }
     return writer;
   },
@@ -11580,6 +12560,14 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
           message.denyMessage = reader.string();
           continue;
         }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.scriptExecutionId = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11646,6 +12634,11 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
         : isSet(object.deny_message)
         ? globalThis.String(object.deny_message)
         : undefined,
+      scriptExecutionId: isSet(object.scriptExecutionId)
+        ? globalThis.String(object.scriptExecutionId)
+        : isSet(object.script_execution_id)
+        ? globalThis.String(object.script_execution_id)
+        : undefined,
     };
   },
 
@@ -11684,6 +12677,9 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
     if (message.denyMessage !== undefined) {
       obj.denyMessage = message.denyMessage;
     }
+    if (message.scriptExecutionId !== undefined) {
+      obj.scriptExecutionId = message.scriptExecutionId;
+    }
     return obj;
   },
 
@@ -11703,12 +12699,19 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
     message.leadingReasoning = object.leadingReasoning?.map((e) => RuntimeContextReasoning.fromPartial(e)) || [];
     message.evaluationJson = object.evaluationJson ?? undefined;
     message.denyMessage = object.denyMessage ?? undefined;
+    message.scriptExecutionId = object.scriptExecutionId ?? undefined;
     return message;
   },
 };
 
 function createBaseWriteEventResponse(): WriteEventResponse {
-  return { committed: undefined, duplicate: undefined, stale: undefined, refusedByInterrupt: undefined };
+  return {
+    committed: undefined,
+    duplicate: undefined,
+    stale: undefined,
+    refusedByInterrupt: undefined,
+    refusedByClosedScript: undefined,
+  };
 }
 
 export const WriteEventResponse: MessageFns<WriteEventResponse> = {
@@ -11724,6 +12727,9 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
     }
     if (message.refusedByInterrupt !== undefined) {
       WriteRefusedByInterrupt.encode(message.refusedByInterrupt, writer.uint32(34).fork()).join();
+    }
+    if (message.refusedByClosedScript !== undefined) {
+      WriteRefusedByClosedScript.encode(message.refusedByClosedScript, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -11767,6 +12773,14 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
           message.refusedByInterrupt = WriteRefusedByInterrupt.decode(reader, reader.uint32());
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.refusedByClosedScript = WriteRefusedByClosedScript.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11786,6 +12800,11 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
         : isSet(object.refused_by_interrupt)
         ? WriteRefusedByInterrupt.fromJSON(object.refused_by_interrupt)
         : undefined,
+      refusedByClosedScript: isSet(object.refusedByClosedScript)
+        ? WriteRefusedByClosedScript.fromJSON(object.refusedByClosedScript)
+        : isSet(object.refused_by_closed_script)
+        ? WriteRefusedByClosedScript.fromJSON(object.refused_by_closed_script)
+        : undefined,
     };
   },
 
@@ -11802,6 +12821,9 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
     }
     if (message.refusedByInterrupt !== undefined) {
       obj.refusedByInterrupt = WriteRefusedByInterrupt.toJSON(message.refusedByInterrupt);
+    }
+    if (message.refusedByClosedScript !== undefined) {
+      obj.refusedByClosedScript = WriteRefusedByClosedScript.toJSON(message.refusedByClosedScript);
     }
     return obj;
   },
@@ -11823,6 +12845,10 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
     message.refusedByInterrupt = (object.refusedByInterrupt !== undefined && object.refusedByInterrupt !== null)
       ? WriteRefusedByInterrupt.fromPartial(object.refusedByInterrupt)
       : undefined;
+    message.refusedByClosedScript =
+      (object.refusedByClosedScript !== undefined && object.refusedByClosedScript !== null)
+        ? WriteRefusedByClosedScript.fromPartial(object.refusedByClosedScript)
+        : undefined;
     return message;
   },
 };
@@ -11866,6 +12892,49 @@ export const WriteRefusedByInterrupt: MessageFns<WriteRefusedByInterrupt> = {
   },
   fromPartial<I extends Exact<DeepPartial<WriteRefusedByInterrupt>, I>>(_: I): WriteRefusedByInterrupt {
     const message = createBaseWriteRefusedByInterrupt();
+    return message;
+  },
+};
+
+function createBaseWriteRefusedByClosedScript(): WriteRefusedByClosedScript {
+  return {};
+}
+
+export const WriteRefusedByClosedScript: MessageFns<WriteRefusedByClosedScript> = {
+  encode(_: WriteRefusedByClosedScript, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WriteRefusedByClosedScript {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseWriteRefusedByClosedScript();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): WriteRefusedByClosedScript {
+    return {};
+  },
+
+  toJSON(_: WriteRefusedByClosedScript): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<WriteRefusedByClosedScript>, I>>(base?: I): WriteRefusedByClosedScript {
+    return WriteRefusedByClosedScript.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WriteRefusedByClosedScript>, I>>(_: I): WriteRefusedByClosedScript {
+    const message = createBaseWriteRefusedByClosedScript();
     return message;
   },
 };
@@ -12082,7 +13151,7 @@ export const WriteEventStale: MessageFns<WriteEventStale> = {
 };
 
 function createBaseSettleToolResultRequest(): SettleToolResultRequest {
-  return { scope: undefined, settlement: undefined };
+  return { scope: undefined, settlement: undefined, scriptState: undefined, scriptDriveSync: undefined };
 }
 
 export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
@@ -12092,6 +13161,12 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     }
     if (message.settlement !== undefined) {
       RuntimeToolSettlement.encode(message.settlement, writer.uint32(18).fork()).join();
+    }
+    if (message.scriptState !== undefined) {
+      ScriptResultState.encode(message.scriptState, writer.uint32(34).fork()).join();
+    }
+    if (message.scriptDriveSync !== undefined) {
+      ScriptDriveSync.encode(message.scriptDriveSync, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -12119,6 +13194,22 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
           message.settlement = RuntimeToolSettlement.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.scriptState = ScriptResultState.decode(reader, reader.uint32());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.scriptDriveSync = ScriptDriveSync.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -12132,6 +13223,16 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     return {
       scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
       settlement: isSet(object.settlement) ? RuntimeToolSettlement.fromJSON(object.settlement) : undefined,
+      scriptState: isSet(object.scriptState)
+        ? ScriptResultState.fromJSON(object.scriptState)
+        : isSet(object.script_state)
+        ? ScriptResultState.fromJSON(object.script_state)
+        : undefined,
+      scriptDriveSync: isSet(object.scriptDriveSync)
+        ? ScriptDriveSync.fromJSON(object.scriptDriveSync)
+        : isSet(object.script_drive_sync)
+        ? ScriptDriveSync.fromJSON(object.script_drive_sync)
+        : undefined,
     };
   },
 
@@ -12142,6 +13243,12 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     }
     if (message.settlement !== undefined) {
       obj.settlement = RuntimeToolSettlement.toJSON(message.settlement);
+    }
+    if (message.scriptState !== undefined) {
+      obj.scriptState = ScriptResultState.toJSON(message.scriptState);
+    }
+    if (message.scriptDriveSync !== undefined) {
+      obj.scriptDriveSync = ScriptDriveSync.toJSON(message.scriptDriveSync);
     }
     return obj;
   },
@@ -12156,6 +13263,12 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
       : undefined;
     message.settlement = (object.settlement !== undefined && object.settlement !== null)
       ? RuntimeToolSettlement.fromPartial(object.settlement)
+      : undefined;
+    message.scriptState = (object.scriptState !== undefined && object.scriptState !== null)
+      ? ScriptResultState.fromPartial(object.scriptState)
+      : undefined;
+    message.scriptDriveSync = (object.scriptDriveSync !== undefined && object.scriptDriveSync !== null)
+      ? ScriptDriveSync.fromPartial(object.scriptDriveSync)
       : undefined;
     return message;
   },
@@ -12260,13 +13373,16 @@ export const SettleToolResultResponse: MessageFns<SettleToolResultResponse> = {
 };
 
 function createBaseToolResultCommitted(): ToolResultCommitted {
-  return { result: undefined };
+  return { result: undefined, scriptOutcome: undefined };
 }
 
 export const ToolResultCommitted: MessageFns<ToolResultCommitted> = {
   encode(message: ToolResultCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.result !== undefined) {
       RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -12286,6 +13402,14 @@ export const ToolResultCommitted: MessageFns<ToolResultCommitted> = {
           message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -12296,13 +13420,23 @@ export const ToolResultCommitted: MessageFns<ToolResultCommitted> = {
   },
 
   fromJSON(object: any): ToolResultCommitted {
-    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
+    return {
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
+    };
   },
 
   toJSON(message: ToolResultCommitted): unknown {
     const obj: any = {};
     if (message.result !== undefined) {
       obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -12315,18 +13449,24 @@ export const ToolResultCommitted: MessageFns<ToolResultCommitted> = {
     message.result = (object.result !== undefined && object.result !== null)
       ? RuntimeContextToolResult.fromPartial(object.result)
       : undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
+      : undefined;
     return message;
   },
 };
 
 function createBaseToolResultDuplicate(): ToolResultDuplicate {
-  return { result: undefined };
+  return { result: undefined, scriptOutcome: undefined };
 }
 
 export const ToolResultDuplicate: MessageFns<ToolResultDuplicate> = {
   encode(message: ToolResultDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.result !== undefined) {
       RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -12346,6 +13486,14 @@ export const ToolResultDuplicate: MessageFns<ToolResultDuplicate> = {
           message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -12356,13 +13504,23 @@ export const ToolResultDuplicate: MessageFns<ToolResultDuplicate> = {
   },
 
   fromJSON(object: any): ToolResultDuplicate {
-    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
+    return {
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
+    };
   },
 
   toJSON(message: ToolResultDuplicate): unknown {
     const obj: any = {};
     if (message.result !== undefined) {
       obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -12374,6 +13532,9 @@ export const ToolResultDuplicate: MessageFns<ToolResultDuplicate> = {
     const message = createBaseToolResultDuplicate();
     message.result = (object.result !== undefined && object.result !== null)
       ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
       : undefined;
     return message;
   },
@@ -20368,7 +21529,7 @@ export const SettleMachineCallResultResponse: MessageFns<SettleMachineCallResult
 };
 
 function createBaseMachineCallResultSettled(): MachineCallResultSettled {
-  return { result: undefined, modelSessionId: undefined };
+  return { result: undefined, modelSessionId: undefined, scriptOutcome: undefined };
 }
 
 export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
@@ -20378,6 +21539,9 @@ export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
     }
     if (message.modelSessionId !== undefined) {
       writer.uint32(16).int64(message.modelSessionId);
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -20405,6 +21569,14 @@ export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
           message.modelSessionId = longToNumber(reader.int64());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -20422,6 +21594,11 @@ export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
         : isSet(object.model_session_id)
         ? globalThis.Number(object.model_session_id)
         : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
     };
   },
 
@@ -20432,6 +21609,9 @@ export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
     }
     if (message.modelSessionId !== undefined) {
       obj.modelSessionId = Math.round(message.modelSessionId);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -20445,6 +21625,9 @@ export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
       ? RuntimeContextToolResult.fromPartial(object.result)
       : undefined;
     message.modelSessionId = object.modelSessionId ?? undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
+      : undefined;
     return message;
   },
 };
@@ -20848,13 +22031,16 @@ export const SettleSubAgentCallResponse: MessageFns<SettleSubAgentCallResponse> 
 };
 
 function createBaseSubAgentCallSettled(): SubAgentCallSettled {
-  return { result: undefined };
+  return { result: undefined, scriptOutcome: undefined };
 }
 
 export const SubAgentCallSettled: MessageFns<SubAgentCallSettled> = {
   encode(message: SubAgentCallSettled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.result !== undefined) {
       RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -20874,6 +22060,14 @@ export const SubAgentCallSettled: MessageFns<SubAgentCallSettled> = {
           message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -20884,13 +22078,23 @@ export const SubAgentCallSettled: MessageFns<SubAgentCallSettled> = {
   },
 
   fromJSON(object: any): SubAgentCallSettled {
-    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
+    return {
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
+    };
   },
 
   toJSON(message: SubAgentCallSettled): unknown {
     const obj: any = {};
     if (message.result !== undefined) {
       obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -20902,6 +22106,9 @@ export const SubAgentCallSettled: MessageFns<SubAgentCallSettled> = {
     const message = createBaseSubAgentCallSettled();
     message.result = (object.result !== undefined && object.result !== null)
       ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
       : undefined;
     return message;
   },
@@ -25529,6 +26736,1128 @@ export const RecordModelRequestSpansStale: MessageFns<RecordModelRequestSpansSta
   },
 };
 
+function createBaseListLocalMcpToolsRequest(): ListLocalMcpToolsRequest {
+  return { scope: undefined, servers: [] };
+}
+
+export const ListLocalMcpToolsRequest: MessageFns<ListLocalMcpToolsRequest> = {
+  encode(message: ListLocalMcpToolsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.servers) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListLocalMcpToolsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListLocalMcpToolsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.servers.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListLocalMcpToolsRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      servers: globalThis.Array.isArray(object?.servers) ? object.servers.map((e: any) => globalThis.String(e)) : [],
+    };
+  },
+
+  toJSON(message: ListLocalMcpToolsRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.servers?.length) {
+      obj.servers = message.servers;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListLocalMcpToolsRequest>, I>>(base?: I): ListLocalMcpToolsRequest {
+    return ListLocalMcpToolsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListLocalMcpToolsRequest>, I>>(object: I): ListLocalMcpToolsRequest {
+    const message = createBaseListLocalMcpToolsRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.servers = object.servers?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseListLocalMcpToolsResponse(): ListLocalMcpToolsResponse {
+  return { listed: undefined, stale: undefined };
+}
+
+export const ListLocalMcpToolsResponse: MessageFns<ListLocalMcpToolsResponse> = {
+  encode(message: ListLocalMcpToolsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.listed !== undefined) {
+      LocalMcpToolsListed.encode(message.listed, writer.uint32(10).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      LocalMcpToolsStale.encode(message.stale, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListLocalMcpToolsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListLocalMcpToolsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.listed = LocalMcpToolsListed.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.stale = LocalMcpToolsStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListLocalMcpToolsResponse {
+    return {
+      listed: isSet(object.listed) ? LocalMcpToolsListed.fromJSON(object.listed) : undefined,
+      stale: isSet(object.stale) ? LocalMcpToolsStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: ListLocalMcpToolsResponse): unknown {
+    const obj: any = {};
+    if (message.listed !== undefined) {
+      obj.listed = LocalMcpToolsListed.toJSON(message.listed);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = LocalMcpToolsStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListLocalMcpToolsResponse>, I>>(base?: I): ListLocalMcpToolsResponse {
+    return ListLocalMcpToolsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListLocalMcpToolsResponse>, I>>(object: I): ListLocalMcpToolsResponse {
+    const message = createBaseListLocalMcpToolsResponse();
+    message.listed = (object.listed !== undefined && object.listed !== null)
+      ? LocalMcpToolsListed.fromPartial(object.listed)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? LocalMcpToolsStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseLocalMcpToolsListed(): LocalMcpToolsListed {
+  return { lists: [] };
+}
+
+export const LocalMcpToolsListed: MessageFns<LocalMcpToolsListed> = {
+  encode(message: LocalMcpToolsListed, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.lists) {
+      LocalMcpToolList.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocalMcpToolsListed {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLocalMcpToolsListed();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.lists.push(LocalMcpToolList.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LocalMcpToolsListed {
+    return {
+      lists: globalThis.Array.isArray(object?.lists) ? object.lists.map((e: any) => LocalMcpToolList.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: LocalMcpToolsListed): unknown {
+    const obj: any = {};
+    if (message.lists?.length) {
+      obj.lists = message.lists.map((e) => LocalMcpToolList.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LocalMcpToolsListed>, I>>(base?: I): LocalMcpToolsListed {
+    return LocalMcpToolsListed.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocalMcpToolsListed>, I>>(object: I): LocalMcpToolsListed {
+    const message = createBaseLocalMcpToolsListed();
+    message.lists = object.lists?.map((e) => LocalMcpToolList.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseLocalMcpToolList(): LocalMcpToolList {
+  return {
+    computerId: "",
+    server: "",
+    serverInfoJson: undefined,
+    toolsJson: undefined,
+    errorJson: undefined,
+    reportedAt: "",
+  };
+}
+
+export const LocalMcpToolList: MessageFns<LocalMcpToolList> = {
+  encode(message: LocalMcpToolList, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.computerId !== "") {
+      writer.uint32(10).string(message.computerId);
+    }
+    if (message.server !== "") {
+      writer.uint32(18).string(message.server);
+    }
+    if (message.serverInfoJson !== undefined) {
+      writer.uint32(26).string(message.serverInfoJson);
+    }
+    if (message.toolsJson !== undefined) {
+      writer.uint32(34).string(message.toolsJson);
+    }
+    if (message.errorJson !== undefined) {
+      writer.uint32(42).string(message.errorJson);
+    }
+    if (message.reportedAt !== "") {
+      writer.uint32(50).string(message.reportedAt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocalMcpToolList {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLocalMcpToolList();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.computerId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.server = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.serverInfoJson = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.toolsJson = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.errorJson = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.reportedAt = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LocalMcpToolList {
+    return {
+      computerId: isSet(object.computerId)
+        ? globalThis.String(object.computerId)
+        : isSet(object.computer_id)
+        ? globalThis.String(object.computer_id)
+        : "",
+      server: isSet(object.server) ? globalThis.String(object.server) : "",
+      serverInfoJson: isSet(object.serverInfoJson)
+        ? globalThis.String(object.serverInfoJson)
+        : isSet(object.server_info_json)
+        ? globalThis.String(object.server_info_json)
+        : undefined,
+      toolsJson: isSet(object.toolsJson)
+        ? globalThis.String(object.toolsJson)
+        : isSet(object.tools_json)
+        ? globalThis.String(object.tools_json)
+        : undefined,
+      errorJson: isSet(object.errorJson)
+        ? globalThis.String(object.errorJson)
+        : isSet(object.error_json)
+        ? globalThis.String(object.error_json)
+        : undefined,
+      reportedAt: isSet(object.reportedAt)
+        ? globalThis.String(object.reportedAt)
+        : isSet(object.reported_at)
+        ? globalThis.String(object.reported_at)
+        : "",
+    };
+  },
+
+  toJSON(message: LocalMcpToolList): unknown {
+    const obj: any = {};
+    if (message.computerId !== "") {
+      obj.computerId = message.computerId;
+    }
+    if (message.server !== "") {
+      obj.server = message.server;
+    }
+    if (message.serverInfoJson !== undefined) {
+      obj.serverInfoJson = message.serverInfoJson;
+    }
+    if (message.toolsJson !== undefined) {
+      obj.toolsJson = message.toolsJson;
+    }
+    if (message.errorJson !== undefined) {
+      obj.errorJson = message.errorJson;
+    }
+    if (message.reportedAt !== "") {
+      obj.reportedAt = message.reportedAt;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LocalMcpToolList>, I>>(base?: I): LocalMcpToolList {
+    return LocalMcpToolList.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocalMcpToolList>, I>>(object: I): LocalMcpToolList {
+    const message = createBaseLocalMcpToolList();
+    message.computerId = object.computerId ?? "";
+    message.server = object.server ?? "";
+    message.serverInfoJson = object.serverInfoJson ?? undefined;
+    message.toolsJson = object.toolsJson ?? undefined;
+    message.errorJson = object.errorJson ?? undefined;
+    message.reportedAt = object.reportedAt ?? "";
+    return message;
+  },
+};
+
+function createBaseLocalMcpToolsStale(): LocalMcpToolsStale {
+  return {};
+}
+
+export const LocalMcpToolsStale: MessageFns<LocalMcpToolsStale> = {
+  encode(_: LocalMcpToolsStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocalMcpToolsStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLocalMcpToolsStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): LocalMcpToolsStale {
+    return {};
+  },
+
+  toJSON(_: LocalMcpToolsStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LocalMcpToolsStale>, I>>(base?: I): LocalMcpToolsStale {
+    return LocalMcpToolsStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocalMcpToolsStale>, I>>(_: I): LocalMcpToolsStale {
+    const message = createBaseLocalMcpToolsStale();
+    return message;
+  },
+};
+
+function createBaseReadMcpToolResultRequest(): ReadMcpToolResultRequest {
+  return { scope: undefined, toolUseEventId: "" };
+}
+
+export const ReadMcpToolResultRequest: MessageFns<ReadMcpToolResultRequest> = {
+  encode(message: ReadMcpToolResultRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.toolUseEventId !== "") {
+      writer.uint32(18).string(message.toolUseEventId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadMcpToolResultRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReadMcpToolResultRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.toolUseEventId = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReadMcpToolResultRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      toolUseEventId: isSet(object.toolUseEventId)
+        ? globalThis.String(object.toolUseEventId)
+        : isSet(object.tool_use_event_id)
+        ? globalThis.String(object.tool_use_event_id)
+        : "",
+    };
+  },
+
+  toJSON(message: ReadMcpToolResultRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.toolUseEventId !== "") {
+      obj.toolUseEventId = message.toolUseEventId;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadMcpToolResultRequest>, I>>(base?: I): ReadMcpToolResultRequest {
+    return ReadMcpToolResultRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadMcpToolResultRequest>, I>>(object: I): ReadMcpToolResultRequest {
+    const message = createBaseReadMcpToolResultRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.toolUseEventId = object.toolUseEventId ?? "";
+    return message;
+  },
+};
+
+function createBaseReadMcpToolResultResponse(): ReadMcpToolResultResponse {
+  return { stored: undefined, none: undefined, stale: undefined };
+}
+
+export const ReadMcpToolResultResponse: MessageFns<ReadMcpToolResultResponse> = {
+  encode(message: ReadMcpToolResultResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.stored !== undefined) {
+      McpToolResultStored.encode(message.stored, writer.uint32(10).fork()).join();
+    }
+    if (message.none !== undefined) {
+      McpToolResultNone.encode(message.none, writer.uint32(18).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      McpToolResultReadStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadMcpToolResultResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReadMcpToolResultResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.stored = McpToolResultStored.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.none = McpToolResultNone.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.stale = McpToolResultReadStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReadMcpToolResultResponse {
+    return {
+      stored: isSet(object.stored) ? McpToolResultStored.fromJSON(object.stored) : undefined,
+      none: isSet(object.none) ? McpToolResultNone.fromJSON(object.none) : undefined,
+      stale: isSet(object.stale) ? McpToolResultReadStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: ReadMcpToolResultResponse): unknown {
+    const obj: any = {};
+    if (message.stored !== undefined) {
+      obj.stored = McpToolResultStored.toJSON(message.stored);
+    }
+    if (message.none !== undefined) {
+      obj.none = McpToolResultNone.toJSON(message.none);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = McpToolResultReadStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadMcpToolResultResponse>, I>>(base?: I): ReadMcpToolResultResponse {
+    return ReadMcpToolResultResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadMcpToolResultResponse>, I>>(object: I): ReadMcpToolResultResponse {
+    const message = createBaseReadMcpToolResultResponse();
+    message.stored = (object.stored !== undefined && object.stored !== null)
+      ? McpToolResultStored.fromPartial(object.stored)
+      : undefined;
+    message.none = (object.none !== undefined && object.none !== null)
+      ? McpToolResultNone.fromPartial(object.none)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? McpToolResultReadStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseMcpToolResultStored(): McpToolResultStored {
+  return { resultJson: "" };
+}
+
+export const McpToolResultStored: MessageFns<McpToolResultStored> = {
+  encode(message: McpToolResultStored, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.resultJson !== "") {
+      writer.uint32(10).string(message.resultJson);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): McpToolResultStored {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMcpToolResultStored();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.resultJson = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): McpToolResultStored {
+    return {
+      resultJson: isSet(object.resultJson)
+        ? globalThis.String(object.resultJson)
+        : isSet(object.result_json)
+        ? globalThis.String(object.result_json)
+        : "",
+    };
+  },
+
+  toJSON(message: McpToolResultStored): unknown {
+    const obj: any = {};
+    if (message.resultJson !== "") {
+      obj.resultJson = message.resultJson;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<McpToolResultStored>, I>>(base?: I): McpToolResultStored {
+    return McpToolResultStored.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<McpToolResultStored>, I>>(object: I): McpToolResultStored {
+    const message = createBaseMcpToolResultStored();
+    message.resultJson = object.resultJson ?? "";
+    return message;
+  },
+};
+
+function createBaseMcpToolResultNone(): McpToolResultNone {
+  return {};
+}
+
+export const McpToolResultNone: MessageFns<McpToolResultNone> = {
+  encode(_: McpToolResultNone, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): McpToolResultNone {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMcpToolResultNone();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): McpToolResultNone {
+    return {};
+  },
+
+  toJSON(_: McpToolResultNone): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<McpToolResultNone>, I>>(base?: I): McpToolResultNone {
+    return McpToolResultNone.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<McpToolResultNone>, I>>(_: I): McpToolResultNone {
+    const message = createBaseMcpToolResultNone();
+    return message;
+  },
+};
+
+function createBaseMcpToolResultReadStale(): McpToolResultReadStale {
+  return {};
+}
+
+export const McpToolResultReadStale: MessageFns<McpToolResultReadStale> = {
+  encode(_: McpToolResultReadStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): McpToolResultReadStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMcpToolResultReadStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): McpToolResultReadStale {
+    return {};
+  },
+
+  toJSON(_: McpToolResultReadStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<McpToolResultReadStale>, I>>(base?: I): McpToolResultReadStale {
+    return McpToolResultReadStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<McpToolResultReadStale>, I>>(_: I): McpToolResultReadStale {
+    const message = createBaseMcpToolResultReadStale();
+    return message;
+  },
+};
+
+function createBaseSettleLostScriptRequest(): SettleLostScriptRequest {
+  return { scope: undefined, executionId: "", cause: 0 };
+}
+
+export const SettleLostScriptRequest: MessageFns<SettleLostScriptRequest> = {
+  encode(message: SettleLostScriptRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.executionId !== "") {
+      writer.uint32(18).string(message.executionId);
+    }
+    if (message.cause !== 0) {
+      writer.uint32(24).int32(message.cause);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleLostScriptRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleLostScriptRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.executionId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.cause = reader.int32() as any;
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SettleLostScriptRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      executionId: isSet(object.executionId)
+        ? globalThis.String(object.executionId)
+        : isSet(object.execution_id)
+        ? globalThis.String(object.execution_id)
+        : "",
+      cause: isSet(object.cause) ? scriptLossCauseFromJSON(object.cause) : 0,
+    };
+  },
+
+  toJSON(message: SettleLostScriptRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.executionId !== "") {
+      obj.executionId = message.executionId;
+    }
+    if (message.cause !== 0) {
+      obj.cause = scriptLossCauseToJSON(message.cause);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SettleLostScriptRequest>, I>>(base?: I): SettleLostScriptRequest {
+    return SettleLostScriptRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SettleLostScriptRequest>, I>>(object: I): SettleLostScriptRequest {
+    const message = createBaseSettleLostScriptRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.executionId = object.executionId ?? "";
+    message.cause = object.cause ?? 0;
+    return message;
+  },
+};
+
+function createBaseSettleLostScriptResponse(): SettleLostScriptResponse {
+  return { settled: undefined, leftToInterrupt: undefined, stale: undefined };
+}
+
+export const SettleLostScriptResponse: MessageFns<SettleLostScriptResponse> = {
+  encode(message: SettleLostScriptResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.settled !== undefined) {
+      LostScriptSettled.encode(message.settled, writer.uint32(10).fork()).join();
+    }
+    if (message.leftToInterrupt !== undefined) {
+      LostScriptLeftToInterrupt.encode(message.leftToInterrupt, writer.uint32(18).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      LostScriptStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleLostScriptResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleLostScriptResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.settled = LostScriptSettled.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.leftToInterrupt = LostScriptLeftToInterrupt.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.stale = LostScriptStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SettleLostScriptResponse {
+    return {
+      settled: isSet(object.settled) ? LostScriptSettled.fromJSON(object.settled) : undefined,
+      leftToInterrupt: isSet(object.leftToInterrupt)
+        ? LostScriptLeftToInterrupt.fromJSON(object.leftToInterrupt)
+        : isSet(object.left_to_interrupt)
+        ? LostScriptLeftToInterrupt.fromJSON(object.left_to_interrupt)
+        : undefined,
+      stale: isSet(object.stale) ? LostScriptStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: SettleLostScriptResponse): unknown {
+    const obj: any = {};
+    if (message.settled !== undefined) {
+      obj.settled = LostScriptSettled.toJSON(message.settled);
+    }
+    if (message.leftToInterrupt !== undefined) {
+      obj.leftToInterrupt = LostScriptLeftToInterrupt.toJSON(message.leftToInterrupt);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = LostScriptStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SettleLostScriptResponse>, I>>(base?: I): SettleLostScriptResponse {
+    return SettleLostScriptResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SettleLostScriptResponse>, I>>(object: I): SettleLostScriptResponse {
+    const message = createBaseSettleLostScriptResponse();
+    message.settled = (object.settled !== undefined && object.settled !== null)
+      ? LostScriptSettled.fromPartial(object.settled)
+      : undefined;
+    message.leftToInterrupt = (object.leftToInterrupt !== undefined && object.leftToInterrupt !== null)
+      ? LostScriptLeftToInterrupt.fromPartial(object.leftToInterrupt)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? LostScriptStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseLostScriptSettled(): LostScriptSettled {
+  return { results: [], notice: undefined };
+}
+
+export const LostScriptSettled: MessageFns<LostScriptSettled> = {
+  encode(message: LostScriptSettled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.results) {
+      ScriptOwnResult.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.notice !== undefined) {
+      writer.uint32(18).string(message.notice);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LostScriptSettled {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLostScriptSettled();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.results.push(ScriptOwnResult.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.notice = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LostScriptSettled {
+    return {
+      results: globalThis.Array.isArray(object?.results)
+        ? object.results.map((e: any) => ScriptOwnResult.fromJSON(e))
+        : [],
+      notice: isSet(object.notice) ? globalThis.String(object.notice) : undefined,
+    };
+  },
+
+  toJSON(message: LostScriptSettled): unknown {
+    const obj: any = {};
+    if (message.results?.length) {
+      obj.results = message.results.map((e) => ScriptOwnResult.toJSON(e));
+    }
+    if (message.notice !== undefined) {
+      obj.notice = message.notice;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LostScriptSettled>, I>>(base?: I): LostScriptSettled {
+    return LostScriptSettled.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LostScriptSettled>, I>>(object: I): LostScriptSettled {
+    const message = createBaseLostScriptSettled();
+    message.results = object.results?.map((e) => ScriptOwnResult.fromPartial(e)) || [];
+    message.notice = object.notice ?? undefined;
+    return message;
+  },
+};
+
+function createBaseLostScriptLeftToInterrupt(): LostScriptLeftToInterrupt {
+  return {};
+}
+
+export const LostScriptLeftToInterrupt: MessageFns<LostScriptLeftToInterrupt> = {
+  encode(_: LostScriptLeftToInterrupt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LostScriptLeftToInterrupt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLostScriptLeftToInterrupt();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): LostScriptLeftToInterrupt {
+    return {};
+  },
+
+  toJSON(_: LostScriptLeftToInterrupt): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LostScriptLeftToInterrupt>, I>>(base?: I): LostScriptLeftToInterrupt {
+    return LostScriptLeftToInterrupt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LostScriptLeftToInterrupt>, I>>(_: I): LostScriptLeftToInterrupt {
+    const message = createBaseLostScriptLeftToInterrupt();
+    return message;
+  },
+};
+
+function createBaseLostScriptStale(): LostScriptStale {
+  return {};
+}
+
+export const LostScriptStale: MessageFns<LostScriptStale> = {
+  encode(_: LostScriptStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LostScriptStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLostScriptStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): LostScriptStale {
+    return {};
+  },
+
+  toJSON(_: LostScriptStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LostScriptStale>, I>>(base?: I): LostScriptStale {
+    return LostScriptStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LostScriptStale>, I>>(_: I): LostScriptStale {
+    const message = createBaseLostScriptStale();
+    return message;
+  },
+};
+
 export type AgentControllerServiceService = typeof AgentControllerServiceService;
 export const AgentControllerServiceService = {
   registerRuntimeProcess: {
@@ -26035,6 +28364,39 @@ export const AgentControllerServiceService = {
     responseDeserialize: (value: Buffer): RecordModelRequestSpansResponse =>
       RecordModelRequestSpansResponse.decode(value),
   },
+  listLocalMcpTools: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/ListLocalMcpTools" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListLocalMcpToolsRequest): Buffer =>
+      Buffer.from(ListLocalMcpToolsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListLocalMcpToolsRequest => ListLocalMcpToolsRequest.decode(value),
+    responseSerialize: (value: ListLocalMcpToolsResponse): Buffer =>
+      Buffer.from(ListLocalMcpToolsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListLocalMcpToolsResponse => ListLocalMcpToolsResponse.decode(value),
+  },
+  readMcpToolResult: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/ReadMcpToolResult" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ReadMcpToolResultRequest): Buffer =>
+      Buffer.from(ReadMcpToolResultRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReadMcpToolResultRequest => ReadMcpToolResultRequest.decode(value),
+    responseSerialize: (value: ReadMcpToolResultResponse): Buffer =>
+      Buffer.from(ReadMcpToolResultResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ReadMcpToolResultResponse => ReadMcpToolResultResponse.decode(value),
+  },
+  settleLostScript: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/SettleLostScript" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SettleLostScriptRequest): Buffer =>
+      Buffer.from(SettleLostScriptRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SettleLostScriptRequest => SettleLostScriptRequest.decode(value),
+    responseSerialize: (value: SettleLostScriptResponse): Buffer =>
+      Buffer.from(SettleLostScriptResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SettleLostScriptResponse => SettleLostScriptResponse.decode(value),
+  },
 } as const;
 
 export interface AgentControllerServiceServer extends UntypedServiceImplementation {
@@ -26092,6 +28454,9 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   commitCompaction: handleUnaryCall<CommitCompactionRequest, CommitCompactionResponse>;
   voidSummary: handleUnaryCall<VoidSummaryRequest, VoidSummaryResponse>;
   recordModelRequestSpans: handleUnaryCall<RecordModelRequestSpansRequest, RecordModelRequestSpansResponse>;
+  listLocalMcpTools: handleUnaryCall<ListLocalMcpToolsRequest, ListLocalMcpToolsResponse>;
+  readMcpToolResult: handleUnaryCall<ReadMcpToolResultRequest, ReadMcpToolResultResponse>;
+  settleLostScript: handleUnaryCall<SettleLostScriptRequest, SettleLostScriptResponse>;
 }
 
 export interface AgentControllerServiceClient extends Client {
@@ -26769,6 +29134,51 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: RecordModelRequestSpansResponse) => void,
+  ): ClientUnaryCall;
+  listLocalMcpTools(
+    request: ListLocalMcpToolsRequest,
+    callback: (error: ServiceError | null, response: ListLocalMcpToolsResponse) => void,
+  ): ClientUnaryCall;
+  listLocalMcpTools(
+    request: ListLocalMcpToolsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListLocalMcpToolsResponse) => void,
+  ): ClientUnaryCall;
+  listLocalMcpTools(
+    request: ListLocalMcpToolsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListLocalMcpToolsResponse) => void,
+  ): ClientUnaryCall;
+  readMcpToolResult(
+    request: ReadMcpToolResultRequest,
+    callback: (error: ServiceError | null, response: ReadMcpToolResultResponse) => void,
+  ): ClientUnaryCall;
+  readMcpToolResult(
+    request: ReadMcpToolResultRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ReadMcpToolResultResponse) => void,
+  ): ClientUnaryCall;
+  readMcpToolResult(
+    request: ReadMcpToolResultRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ReadMcpToolResultResponse) => void,
+  ): ClientUnaryCall;
+  settleLostScript(
+    request: SettleLostScriptRequest,
+    callback: (error: ServiceError | null, response: SettleLostScriptResponse) => void,
+  ): ClientUnaryCall;
+  settleLostScript(
+    request: SettleLostScriptRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SettleLostScriptResponse) => void,
+  ): ClientUnaryCall;
+  settleLostScript(
+    request: SettleLostScriptRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SettleLostScriptResponse) => void,
   ): ClientUnaryCall;
 }
 

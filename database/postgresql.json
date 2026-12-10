@@ -13,6 +13,7 @@
     "session_thread_summaries",
     "session_model_requests",
     "session_tool_calls",
+    "session_scripts",
     "session_transient_attachments",
     "session_background_tasks",
     "session_runtime_inbox",

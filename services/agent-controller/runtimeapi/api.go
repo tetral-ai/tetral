@@ -58,6 +58,9 @@ type Store interface {
 	CommitCompaction(context.Context, *agentcontrollerv1.CommitCompactionRequest) (*agentcontrollerv1.CommitCompactionResponse, error)
 	VoidSummary(context.Context, *agentcontrollerv1.VoidSummaryRequest) (*agentcontrollerv1.VoidSummaryResponse, error)
 	RecordModelRequestSpans(context.Context, *agentcontrollerv1.RecordModelRequestSpansRequest) (*agentcontrollerv1.RecordModelRequestSpansResponse, error)
+	ListLocalMcpTools(context.Context, *agentcontrollerv1.ListLocalMcpToolsRequest) (*agentcontrollerv1.ListLocalMcpToolsResponse, error)
+	ReadMcpToolResult(context.Context, *agentcontrollerv1.ReadMcpToolResultRequest) (*agentcontrollerv1.ReadMcpToolResultResponse, error)
+	SettleLostScript(context.Context, *agentcontrollerv1.SettleLostScriptRequest) (*agentcontrollerv1.SettleLostScriptResponse, error)
 }
 
 type Server struct {
@@ -491,4 +494,40 @@ func (s Server) ReleaseRuntimeBinding(ctx context.Context, request *agentcontrol
 		return nil, err
 	}
 	return store.ReleaseRuntimeBinding(ctx, request)
+}
+
+func (s Server) ListLocalMcpTools(ctx context.Context, request *agentcontrollerv1.ListLocalMcpToolsRequest) (*agentcontrollerv1.ListLocalMcpToolsResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	response, err := store.ListLocalMcpTools(ctx, request)
+	if runtimecontrol.IsScopeSupersededError(err) {
+		return &agentcontrollerv1.ListLocalMcpToolsResponse{Outcome: &agentcontrollerv1.ListLocalMcpToolsResponse_Stale{Stale: &agentcontrollerv1.LocalMcpToolsStale{}}}, nil
+	}
+	return response, err
+}
+
+func (s Server) ReadMcpToolResult(ctx context.Context, request *agentcontrollerv1.ReadMcpToolResultRequest) (*agentcontrollerv1.ReadMcpToolResultResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	response, err := store.ReadMcpToolResult(ctx, request)
+	if runtimecontrol.IsScopeSupersededError(err) {
+		return &agentcontrollerv1.ReadMcpToolResultResponse{Outcome: &agentcontrollerv1.ReadMcpToolResultResponse_Stale{Stale: &agentcontrollerv1.McpToolResultReadStale{}}}, nil
+	}
+	return response, err
+}
+
+func (s Server) SettleLostScript(ctx context.Context, request *agentcontrollerv1.SettleLostScriptRequest) (*agentcontrollerv1.SettleLostScriptResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	response, err := store.SettleLostScript(ctx, request)
+	if runtimecontrol.IsScopeSupersededError(err) {
+		return &agentcontrollerv1.SettleLostScriptResponse{Outcome: &agentcontrollerv1.SettleLostScriptResponse_Stale{Stale: &agentcontrollerv1.LostScriptStale{}}}, nil
+	}
+	return response, err
 }

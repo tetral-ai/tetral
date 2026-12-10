@@ -26,6 +26,7 @@ const (
 	AgentRuntimeService_AcceptNonStartingInput_FullMethodName  = "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptNonStartingInput"
 	AgentRuntimeService_Interrupt_FullMethodName               = "/tetral.agent_runtime.v1.AgentRuntimeService/Interrupt"
 	AgentRuntimeService_ResolveToolConfirmation_FullMethodName = "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveToolConfirmation"
+	AgentRuntimeService_ResolveCustomToolResult_FullMethodName = "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveCustomToolResult"
 	AgentRuntimeService_ApplyRuntimeConfig_FullMethodName      = "/tetral.agent_runtime.v1.AgentRuntimeService/ApplyRuntimeConfig"
 	AgentRuntimeService_CleanupSession_FullMethodName          = "/tetral.agent_runtime.v1.AgentRuntimeService/CleanupSession"
 )
@@ -41,6 +42,7 @@ type AgentRuntimeServiceClient interface {
 	AcceptNonStartingInput(ctx context.Context, in *AcceptNonStartingInputRequest, opts ...grpc.CallOption) (*AcceptNonStartingInputResponse, error)
 	Interrupt(ctx context.Context, in *InterruptRequest, opts ...grpc.CallOption) (*InterruptResponse, error)
 	ResolveToolConfirmation(ctx context.Context, in *ResolveToolConfirmationRequest, opts ...grpc.CallOption) (*ResolveToolConfirmationResponse, error)
+	ResolveCustomToolResult(ctx context.Context, in *ResolveCustomToolResultRequest, opts ...grpc.CallOption) (*ResolveCustomToolResultResponse, error)
 	ApplyRuntimeConfig(ctx context.Context, in *ApplyRuntimeConfigRequest, opts ...grpc.CallOption) (*ApplyRuntimeConfigResponse, error)
 	CleanupSession(ctx context.Context, in *CleanupSessionRequest, opts ...grpc.CallOption) (*CleanupSessionResponse, error)
 }
@@ -123,6 +125,16 @@ func (c *agentRuntimeServiceClient) ResolveToolConfirmation(ctx context.Context,
 	return out, nil
 }
 
+func (c *agentRuntimeServiceClient) ResolveCustomToolResult(ctx context.Context, in *ResolveCustomToolResultRequest, opts ...grpc.CallOption) (*ResolveCustomToolResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveCustomToolResultResponse)
+	err := c.cc.Invoke(ctx, AgentRuntimeService_ResolveCustomToolResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentRuntimeServiceClient) ApplyRuntimeConfig(ctx context.Context, in *ApplyRuntimeConfigRequest, opts ...grpc.CallOption) (*ApplyRuntimeConfigResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ApplyRuntimeConfigResponse)
@@ -154,6 +166,7 @@ type AgentRuntimeServiceServer interface {
 	AcceptNonStartingInput(context.Context, *AcceptNonStartingInputRequest) (*AcceptNonStartingInputResponse, error)
 	Interrupt(context.Context, *InterruptRequest) (*InterruptResponse, error)
 	ResolveToolConfirmation(context.Context, *ResolveToolConfirmationRequest) (*ResolveToolConfirmationResponse, error)
+	ResolveCustomToolResult(context.Context, *ResolveCustomToolResultRequest) (*ResolveCustomToolResultResponse, error)
 	ApplyRuntimeConfig(context.Context, *ApplyRuntimeConfigRequest) (*ApplyRuntimeConfigResponse, error)
 	CleanupSession(context.Context, *CleanupSessionRequest) (*CleanupSessionResponse, error)
 	mustEmbedUnimplementedAgentRuntimeServiceServer()
@@ -186,6 +199,9 @@ func (UnimplementedAgentRuntimeServiceServer) Interrupt(context.Context, *Interr
 }
 func (UnimplementedAgentRuntimeServiceServer) ResolveToolConfirmation(context.Context, *ResolveToolConfirmationRequest) (*ResolveToolConfirmationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveToolConfirmation not implemented")
+}
+func (UnimplementedAgentRuntimeServiceServer) ResolveCustomToolResult(context.Context, *ResolveCustomToolResultRequest) (*ResolveCustomToolResultResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveCustomToolResult not implemented")
 }
 func (UnimplementedAgentRuntimeServiceServer) ApplyRuntimeConfig(context.Context, *ApplyRuntimeConfigRequest) (*ApplyRuntimeConfigResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ApplyRuntimeConfig not implemented")
@@ -340,6 +356,24 @@ func _AgentRuntimeService_ResolveToolConfirmation_Handler(srv interface{}, ctx c
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentRuntimeService_ResolveCustomToolResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveCustomToolResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRuntimeServiceServer).ResolveCustomToolResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRuntimeService_ResolveCustomToolResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRuntimeServiceServer).ResolveCustomToolResult(ctx, req.(*ResolveCustomToolResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentRuntimeService_ApplyRuntimeConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ApplyRuntimeConfigRequest)
 	if err := dec(in); err != nil {
@@ -410,6 +444,10 @@ var AgentRuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveToolConfirmation",
 			Handler:    _AgentRuntimeService_ResolveToolConfirmation_Handler,
+		},
+		{
+			MethodName: "ResolveCustomToolResult",
+			Handler:    _AgentRuntimeService_ResolveCustomToolResult_Handler,
 		},
 		{
 			MethodName: "ApplyRuntimeConfig",

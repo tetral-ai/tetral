@@ -440,7 +440,6 @@ export function providerFinishReasonToJSON(object: ProviderFinishReason): string
 export enum RunMcpToolStatus {
   RUN_MCP_TOOL_STATUS_UNSPECIFIED = 0,
   RUN_MCP_TOOL_STATUS_COMPLETED = 1,
-  RUN_MCP_TOOL_STATUS_TOOL_ERROR = 2,
   RUN_MCP_TOOL_STATUS_RUNTIME_ERROR = 3,
   UNRECOGNIZED = -1,
 }
@@ -453,9 +452,6 @@ export function runMcpToolStatusFromJSON(object: any): RunMcpToolStatus {
     case 1:
     case "RUN_MCP_TOOL_STATUS_COMPLETED":
       return RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED;
-    case 2:
-    case "RUN_MCP_TOOL_STATUS_TOOL_ERROR":
-      return RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR;
     case 3:
     case "RUN_MCP_TOOL_STATUS_RUNTIME_ERROR":
       return RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR;
@@ -472,8 +468,6 @@ export function runMcpToolStatusToJSON(object: RunMcpToolStatus): string {
       return "RUN_MCP_TOOL_STATUS_UNSPECIFIED";
     case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED:
       return "RUN_MCP_TOOL_STATUS_COMPLETED";
-    case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR:
-      return "RUN_MCP_TOOL_STATUS_TOOL_ERROR";
     case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR:
       return "RUN_MCP_TOOL_STATUS_RUNTIME_ERROR";
     case RunMcpToolStatus.UNRECOGNIZED:
@@ -484,7 +478,6 @@ export function runMcpToolStatusToJSON(object: RunMcpToolStatus): string {
 
 export enum McpErrorKind {
   MCP_ERROR_KIND_UNSPECIFIED = 0,
-  MCP_ERROR_KIND_TOOL_ERROR = 1,
   MCP_ERROR_KIND_INVALID_INPUT = 2,
   MCP_ERROR_KIND_CONNECTION_FAILED = 3,
   MCP_ERROR_KIND_AUTHENTICATION_FAILED = 4,
@@ -495,6 +488,7 @@ export enum McpErrorKind {
   MCP_ERROR_KIND_CREDENTIAL_REQUIRED = 9,
   MCP_ERROR_KIND_INTERNAL = 10,
   MCP_ERROR_KIND_CUSTODY_LOST = 11,
+  MCP_ERROR_KIND_RESULT_TOO_LARGE = 12,
   UNRECOGNIZED = -1,
 }
 
@@ -503,9 +497,6 @@ export function mcpErrorKindFromJSON(object: any): McpErrorKind {
     case 0:
     case "MCP_ERROR_KIND_UNSPECIFIED":
       return McpErrorKind.MCP_ERROR_KIND_UNSPECIFIED;
-    case 1:
-    case "MCP_ERROR_KIND_TOOL_ERROR":
-      return McpErrorKind.MCP_ERROR_KIND_TOOL_ERROR;
     case 2:
     case "MCP_ERROR_KIND_INVALID_INPUT":
       return McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT;
@@ -536,6 +527,9 @@ export function mcpErrorKindFromJSON(object: any): McpErrorKind {
     case 11:
     case "MCP_ERROR_KIND_CUSTODY_LOST":
       return McpErrorKind.MCP_ERROR_KIND_CUSTODY_LOST;
+    case 12:
+    case "MCP_ERROR_KIND_RESULT_TOO_LARGE":
+      return McpErrorKind.MCP_ERROR_KIND_RESULT_TOO_LARGE;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -547,8 +541,6 @@ export function mcpErrorKindToJSON(object: McpErrorKind): string {
   switch (object) {
     case McpErrorKind.MCP_ERROR_KIND_UNSPECIFIED:
       return "MCP_ERROR_KIND_UNSPECIFIED";
-    case McpErrorKind.MCP_ERROR_KIND_TOOL_ERROR:
-      return "MCP_ERROR_KIND_TOOL_ERROR";
     case McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT:
       return "MCP_ERROR_KIND_INVALID_INPUT";
     case McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED:
@@ -569,52 +561,9 @@ export function mcpErrorKindToJSON(object: McpErrorKind): string {
       return "MCP_ERROR_KIND_INTERNAL";
     case McpErrorKind.MCP_ERROR_KIND_CUSTODY_LOST:
       return "MCP_ERROR_KIND_CUSTODY_LOST";
+    case McpErrorKind.MCP_ERROR_KIND_RESULT_TOO_LARGE:
+      return "MCP_ERROR_KIND_RESULT_TOO_LARGE";
     case McpErrorKind.UNRECOGNIZED:
-    default:
-      return "UNRECOGNIZED";
-  }
-}
-
-export enum McpRetryStatus {
-  MCP_RETRY_STATUS_UNSPECIFIED = 0,
-  MCP_RETRY_STATUS_RETRYING = 1,
-  MCP_RETRY_STATUS_EXHAUSTED = 2,
-  MCP_RETRY_STATUS_TERMINAL = 3,
-  UNRECOGNIZED = -1,
-}
-
-export function mcpRetryStatusFromJSON(object: any): McpRetryStatus {
-  switch (object) {
-    case 0:
-    case "MCP_RETRY_STATUS_UNSPECIFIED":
-      return McpRetryStatus.MCP_RETRY_STATUS_UNSPECIFIED;
-    case 1:
-    case "MCP_RETRY_STATUS_RETRYING":
-      return McpRetryStatus.MCP_RETRY_STATUS_RETRYING;
-    case 2:
-    case "MCP_RETRY_STATUS_EXHAUSTED":
-      return McpRetryStatus.MCP_RETRY_STATUS_EXHAUSTED;
-    case 3:
-    case "MCP_RETRY_STATUS_TERMINAL":
-      return McpRetryStatus.MCP_RETRY_STATUS_TERMINAL;
-    case -1:
-    case "UNRECOGNIZED":
-    default:
-      return McpRetryStatus.UNRECOGNIZED;
-  }
-}
-
-export function mcpRetryStatusToJSON(object: McpRetryStatus): string {
-  switch (object) {
-    case McpRetryStatus.MCP_RETRY_STATUS_UNSPECIFIED:
-      return "MCP_RETRY_STATUS_UNSPECIFIED";
-    case McpRetryStatus.MCP_RETRY_STATUS_RETRYING:
-      return "MCP_RETRY_STATUS_RETRYING";
-    case McpRetryStatus.MCP_RETRY_STATUS_EXHAUSTED:
-      return "MCP_RETRY_STATUS_EXHAUSTED";
-    case McpRetryStatus.MCP_RETRY_STATUS_TERMINAL:
-      return "MCP_RETRY_STATUS_TERMINAL";
-    case McpRetryStatus.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
   }
@@ -814,39 +763,41 @@ export interface RunMcpToolRequest {
   bindingGeneration: number;
   runtimeBindingToken: string;
   runtimeProcessId: string;
+  agentName: string;
 }
 
 export interface RunMcpToolResponse {
   status: RunMcpToolStatus;
-  resultText: string;
-  attachments: McpAttachmentRef[];
   errorKind?: McpErrorKind | undefined;
-  retryStatus?: McpRetryStatus | undefined;
-}
-
-export interface McpAttachmentRef {
-  attachmentRef: string;
-  mime: string;
-  sizeBytes: number;
-  suggestedFilename: string;
+  resultJson?: string | undefined;
+  errorMessage: string;
+  callSent: boolean;
 }
 
 export interface ListMcpToolsRequest {
   workspaceId: string;
   sessionId: string;
   mcpServerName: string;
+  agentName: string;
+  refresh: boolean;
 }
 
 export interface ListMcpToolsResponse {
   tools: McpToolDefinition[];
-  manifestEtag: string;
   omittedTools: McpOmittedTool[];
+  serverTitle: string;
 }
 
 export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchemaJson: string;
+  title: string;
+  outputSchemaJson?: string | undefined;
+  readOnlyHint?: boolean | undefined;
+  destructiveHint?: boolean | undefined;
+  idempotentHint?: boolean | undefined;
+  openWorldHint?: boolean | undefined;
 }
 
 export interface McpOmittedTool {
@@ -4126,6 +4077,7 @@ function createBaseRunMcpToolRequest(): RunMcpToolRequest {
     bindingGeneration: 0,
     runtimeBindingToken: "",
     runtimeProcessId: "",
+    agentName: "",
   };
 }
 
@@ -4154,6 +4106,9 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
     }
     if (message.runtimeProcessId !== "") {
       writer.uint32(98).string(message.runtimeProcessId);
+    }
+    if (message.agentName !== "") {
+      writer.uint32(106).string(message.agentName);
     }
     return writer;
   },
@@ -4229,6 +4184,14 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
           message.runtimeProcessId = reader.string();
           continue;
         }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.agentName = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4280,6 +4243,11 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
         : isSet(object.runtime_process_id)
         ? globalThis.String(object.runtime_process_id)
         : "",
+      agentName: isSet(object.agentName)
+        ? globalThis.String(object.agentName)
+        : isSet(object.agent_name)
+        ? globalThis.String(object.agent_name)
+        : "",
     };
   },
 
@@ -4309,6 +4277,9 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
     if (message.runtimeProcessId !== "") {
       obj.runtimeProcessId = message.runtimeProcessId;
     }
+    if (message.agentName !== "") {
+      obj.agentName = message.agentName;
+    }
     return obj;
   },
 
@@ -4325,12 +4296,13 @@ export const RunMcpToolRequest: MessageFns<RunMcpToolRequest> = {
     message.bindingGeneration = object.bindingGeneration ?? 0;
     message.runtimeBindingToken = object.runtimeBindingToken ?? "";
     message.runtimeProcessId = object.runtimeProcessId ?? "";
+    message.agentName = object.agentName ?? "";
     return message;
   },
 };
 
 function createBaseRunMcpToolResponse(): RunMcpToolResponse {
-  return { status: 0, resultText: "", attachments: [], errorKind: undefined, retryStatus: undefined };
+  return { status: 0, errorKind: undefined, resultJson: undefined, errorMessage: "", callSent: false };
 }
 
 export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
@@ -4338,17 +4310,17 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
     if (message.status !== 0) {
       writer.uint32(8).int32(message.status);
     }
-    if (message.resultText !== "") {
-      writer.uint32(18).string(message.resultText);
-    }
-    for (const v of message.attachments) {
-      McpAttachmentRef.encode(v!, writer.uint32(26).fork()).join();
-    }
     if (message.errorKind !== undefined) {
       writer.uint32(32).int32(message.errorKind);
     }
-    if (message.retryStatus !== undefined) {
-      writer.uint32(40).int32(message.retryStatus);
+    if (message.resultJson !== undefined) {
+      writer.uint32(58).string(message.resultJson);
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(66).string(message.errorMessage);
+    }
+    if (message.callSent !== false) {
+      writer.uint32(72).bool(message.callSent);
     }
     return writer;
   },
@@ -4368,22 +4340,6 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
           message.status = reader.int32() as any;
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.resultText = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.attachments.push(McpAttachmentRef.decode(reader, reader.uint32()));
-          continue;
-        }
         case 4: {
           if (tag !== 32) {
             break;
@@ -4392,12 +4348,28 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
           message.errorKind = reader.int32() as any;
           continue;
         }
-        case 5: {
-          if (tag !== 40) {
+        case 7: {
+          if (tag !== 58) {
             break;
           }
 
-          message.retryStatus = reader.int32() as any;
+          message.resultJson = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.callSent = reader.bool();
           continue;
         }
       }
@@ -4412,24 +4384,26 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
   fromJSON(object: any): RunMcpToolResponse {
     return {
       status: isSet(object.status) ? runMcpToolStatusFromJSON(object.status) : 0,
-      resultText: isSet(object.resultText)
-        ? globalThis.String(object.resultText)
-        : isSet(object.result_text)
-        ? globalThis.String(object.result_text)
-        : "",
-      attachments: globalThis.Array.isArray(object?.attachments)
-        ? object.attachments.map((e: any) => McpAttachmentRef.fromJSON(e))
-        : [],
       errorKind: isSet(object.errorKind)
         ? mcpErrorKindFromJSON(object.errorKind)
         : isSet(object.error_kind)
         ? mcpErrorKindFromJSON(object.error_kind)
         : undefined,
-      retryStatus: isSet(object.retryStatus)
-        ? mcpRetryStatusFromJSON(object.retryStatus)
-        : isSet(object.retry_status)
-        ? mcpRetryStatusFromJSON(object.retry_status)
+      resultJson: isSet(object.resultJson)
+        ? globalThis.String(object.resultJson)
+        : isSet(object.result_json)
+        ? globalThis.String(object.result_json)
         : undefined,
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+      callSent: isSet(object.callSent)
+        ? globalThis.Boolean(object.callSent)
+        : isSet(object.call_sent)
+        ? globalThis.Boolean(object.call_sent)
+        : false,
     };
   },
 
@@ -4438,17 +4412,17 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
     if (message.status !== 0) {
       obj.status = runMcpToolStatusToJSON(message.status);
     }
-    if (message.resultText !== "") {
-      obj.resultText = message.resultText;
-    }
-    if (message.attachments?.length) {
-      obj.attachments = message.attachments.map((e) => McpAttachmentRef.toJSON(e));
-    }
     if (message.errorKind !== undefined) {
       obj.errorKind = mcpErrorKindToJSON(message.errorKind);
     }
-    if (message.retryStatus !== undefined) {
-      obj.retryStatus = mcpRetryStatusToJSON(message.retryStatus);
+    if (message.resultJson !== undefined) {
+      obj.resultJson = message.resultJson;
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    if (message.callSent !== false) {
+      obj.callSent = message.callSent;
     }
     return obj;
   },
@@ -4459,136 +4433,16 @@ export const RunMcpToolResponse: MessageFns<RunMcpToolResponse> = {
   fromPartial<I extends Exact<DeepPartial<RunMcpToolResponse>, I>>(object: I): RunMcpToolResponse {
     const message = createBaseRunMcpToolResponse();
     message.status = object.status ?? 0;
-    message.resultText = object.resultText ?? "";
-    message.attachments = object.attachments?.map((e) => McpAttachmentRef.fromPartial(e)) || [];
     message.errorKind = object.errorKind ?? undefined;
-    message.retryStatus = object.retryStatus ?? undefined;
-    return message;
-  },
-};
-
-function createBaseMcpAttachmentRef(): McpAttachmentRef {
-  return { attachmentRef: "", mime: "", sizeBytes: 0, suggestedFilename: "" };
-}
-
-export const McpAttachmentRef: MessageFns<McpAttachmentRef> = {
-  encode(message: McpAttachmentRef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
-    }
-    if (message.mime !== "") {
-      writer.uint32(18).string(message.mime);
-    }
-    if (message.sizeBytes !== 0) {
-      writer.uint32(24).int64(message.sizeBytes);
-    }
-    if (message.suggestedFilename !== "") {
-      writer.uint32(34).string(message.suggestedFilename);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): McpAttachmentRef {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseMcpAttachmentRef();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.attachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.mime = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 24) {
-            break;
-          }
-
-          message.sizeBytes = longToNumber(reader.int64());
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.suggestedFilename = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): McpAttachmentRef {
-    return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
-        : "",
-      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
-      sizeBytes: isSet(object.sizeBytes)
-        ? globalThis.Number(object.sizeBytes)
-        : isSet(object.size_bytes)
-        ? globalThis.Number(object.size_bytes)
-        : 0,
-      suggestedFilename: isSet(object.suggestedFilename)
-        ? globalThis.String(object.suggestedFilename)
-        : isSet(object.suggested_filename)
-        ? globalThis.String(object.suggested_filename)
-        : "",
-    };
-  },
-
-  toJSON(message: McpAttachmentRef): unknown {
-    const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
-    }
-    if (message.mime !== "") {
-      obj.mime = message.mime;
-    }
-    if (message.sizeBytes !== 0) {
-      obj.sizeBytes = Math.round(message.sizeBytes);
-    }
-    if (message.suggestedFilename !== "") {
-      obj.suggestedFilename = message.suggestedFilename;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<McpAttachmentRef>, I>>(base?: I): McpAttachmentRef {
-    return McpAttachmentRef.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<McpAttachmentRef>, I>>(object: I): McpAttachmentRef {
-    const message = createBaseMcpAttachmentRef();
-    message.attachmentRef = object.attachmentRef ?? "";
-    message.mime = object.mime ?? "";
-    message.sizeBytes = object.sizeBytes ?? 0;
-    message.suggestedFilename = object.suggestedFilename ?? "";
+    message.resultJson = object.resultJson ?? undefined;
+    message.errorMessage = object.errorMessage ?? "";
+    message.callSent = object.callSent ?? false;
     return message;
   },
 };
 
 function createBaseListMcpToolsRequest(): ListMcpToolsRequest {
-  return { workspaceId: "", sessionId: "", mcpServerName: "" };
+  return { workspaceId: "", sessionId: "", mcpServerName: "", agentName: "", refresh: false };
 }
 
 export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
@@ -4601,6 +4455,12 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
     }
     if (message.mcpServerName !== "") {
       writer.uint32(26).string(message.mcpServerName);
+    }
+    if (message.agentName !== "") {
+      writer.uint32(34).string(message.agentName);
+    }
+    if (message.refresh !== false) {
+      writer.uint32(40).bool(message.refresh);
     }
     return writer;
   },
@@ -4636,6 +4496,22 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
           message.mcpServerName = reader.string();
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.agentName = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.refresh = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4662,6 +4538,12 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
         : isSet(object.mcp_server_name)
         ? globalThis.String(object.mcp_server_name)
         : "",
+      agentName: isSet(object.agentName)
+        ? globalThis.String(object.agentName)
+        : isSet(object.agent_name)
+        ? globalThis.String(object.agent_name)
+        : "",
+      refresh: isSet(object.refresh) ? globalThis.Boolean(object.refresh) : false,
     };
   },
 
@@ -4676,6 +4558,12 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
     if (message.mcpServerName !== "") {
       obj.mcpServerName = message.mcpServerName;
     }
+    if (message.agentName !== "") {
+      obj.agentName = message.agentName;
+    }
+    if (message.refresh !== false) {
+      obj.refresh = message.refresh;
+    }
     return obj;
   },
 
@@ -4687,12 +4575,14 @@ export const ListMcpToolsRequest: MessageFns<ListMcpToolsRequest> = {
     message.workspaceId = object.workspaceId ?? "";
     message.sessionId = object.sessionId ?? "";
     message.mcpServerName = object.mcpServerName ?? "";
+    message.agentName = object.agentName ?? "";
+    message.refresh = object.refresh ?? false;
     return message;
   },
 };
 
 function createBaseListMcpToolsResponse(): ListMcpToolsResponse {
-  return { tools: [], manifestEtag: "", omittedTools: [] };
+  return { tools: [], omittedTools: [], serverTitle: "" };
 }
 
 export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
@@ -4700,11 +4590,11 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
     for (const v of message.tools) {
       McpToolDefinition.encode(v!, writer.uint32(10).fork()).join();
     }
-    if (message.manifestEtag !== "") {
-      writer.uint32(18).string(message.manifestEtag);
-    }
     for (const v of message.omittedTools) {
       McpOmittedTool.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.serverTitle !== "") {
+      writer.uint32(34).string(message.serverTitle);
     }
     return writer;
   },
@@ -4724,20 +4614,20 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
           message.tools.push(McpToolDefinition.decode(reader, reader.uint32()));
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.manifestEtag = reader.string();
-          continue;
-        }
         case 3: {
           if (tag !== 26) {
             break;
           }
 
           message.omittedTools.push(McpOmittedTool.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.serverTitle = reader.string();
           continue;
         }
       }
@@ -4752,16 +4642,16 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
   fromJSON(object: any): ListMcpToolsResponse {
     return {
       tools: globalThis.Array.isArray(object?.tools) ? object.tools.map((e: any) => McpToolDefinition.fromJSON(e)) : [],
-      manifestEtag: isSet(object.manifestEtag)
-        ? globalThis.String(object.manifestEtag)
-        : isSet(object.manifest_etag)
-        ? globalThis.String(object.manifest_etag)
-        : "",
       omittedTools: globalThis.Array.isArray(object?.omittedTools)
         ? object.omittedTools.map((e: any) => McpOmittedTool.fromJSON(e))
         : globalThis.Array.isArray(object?.omitted_tools)
         ? object.omitted_tools.map((e: any) => McpOmittedTool.fromJSON(e))
         : [],
+      serverTitle: isSet(object.serverTitle)
+        ? globalThis.String(object.serverTitle)
+        : isSet(object.server_title)
+        ? globalThis.String(object.server_title)
+        : "",
     };
   },
 
@@ -4770,11 +4660,11 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
     if (message.tools?.length) {
       obj.tools = message.tools.map((e) => McpToolDefinition.toJSON(e));
     }
-    if (message.manifestEtag !== "") {
-      obj.manifestEtag = message.manifestEtag;
-    }
     if (message.omittedTools?.length) {
       obj.omittedTools = message.omittedTools.map((e) => McpOmittedTool.toJSON(e));
+    }
+    if (message.serverTitle !== "") {
+      obj.serverTitle = message.serverTitle;
     }
     return obj;
   },
@@ -4785,14 +4675,24 @@ export const ListMcpToolsResponse: MessageFns<ListMcpToolsResponse> = {
   fromPartial<I extends Exact<DeepPartial<ListMcpToolsResponse>, I>>(object: I): ListMcpToolsResponse {
     const message = createBaseListMcpToolsResponse();
     message.tools = object.tools?.map((e) => McpToolDefinition.fromPartial(e)) || [];
-    message.manifestEtag = object.manifestEtag ?? "";
     message.omittedTools = object.omittedTools?.map((e) => McpOmittedTool.fromPartial(e)) || [];
+    message.serverTitle = object.serverTitle ?? "";
     return message;
   },
 };
 
 function createBaseMcpToolDefinition(): McpToolDefinition {
-  return { name: "", description: "", inputSchemaJson: "" };
+  return {
+    name: "",
+    description: "",
+    inputSchemaJson: "",
+    title: "",
+    outputSchemaJson: undefined,
+    readOnlyHint: undefined,
+    destructiveHint: undefined,
+    idempotentHint: undefined,
+    openWorldHint: undefined,
+  };
 }
 
 export const McpToolDefinition: MessageFns<McpToolDefinition> = {
@@ -4805,6 +4705,24 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
     }
     if (message.inputSchemaJson !== "") {
       writer.uint32(26).string(message.inputSchemaJson);
+    }
+    if (message.title !== "") {
+      writer.uint32(34).string(message.title);
+    }
+    if (message.outputSchemaJson !== undefined) {
+      writer.uint32(42).string(message.outputSchemaJson);
+    }
+    if (message.readOnlyHint !== undefined) {
+      writer.uint32(48).bool(message.readOnlyHint);
+    }
+    if (message.destructiveHint !== undefined) {
+      writer.uint32(56).bool(message.destructiveHint);
+    }
+    if (message.idempotentHint !== undefined) {
+      writer.uint32(64).bool(message.idempotentHint);
+    }
+    if (message.openWorldHint !== undefined) {
+      writer.uint32(72).bool(message.openWorldHint);
     }
     return writer;
   },
@@ -4840,6 +4758,54 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
           message.inputSchemaJson = reader.string();
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.title = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.outputSchemaJson = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.readOnlyHint = reader.bool();
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.destructiveHint = reader.bool();
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.idempotentHint = reader.bool();
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.openWorldHint = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4858,6 +4824,32 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
         : isSet(object.input_schema_json)
         ? globalThis.String(object.input_schema_json)
         : "",
+      title: isSet(object.title) ? globalThis.String(object.title) : "",
+      outputSchemaJson: isSet(object.outputSchemaJson)
+        ? globalThis.String(object.outputSchemaJson)
+        : isSet(object.output_schema_json)
+        ? globalThis.String(object.output_schema_json)
+        : undefined,
+      readOnlyHint: isSet(object.readOnlyHint)
+        ? globalThis.Boolean(object.readOnlyHint)
+        : isSet(object.read_only_hint)
+        ? globalThis.Boolean(object.read_only_hint)
+        : undefined,
+      destructiveHint: isSet(object.destructiveHint)
+        ? globalThis.Boolean(object.destructiveHint)
+        : isSet(object.destructive_hint)
+        ? globalThis.Boolean(object.destructive_hint)
+        : undefined,
+      idempotentHint: isSet(object.idempotentHint)
+        ? globalThis.Boolean(object.idempotentHint)
+        : isSet(object.idempotent_hint)
+        ? globalThis.Boolean(object.idempotent_hint)
+        : undefined,
+      openWorldHint: isSet(object.openWorldHint)
+        ? globalThis.Boolean(object.openWorldHint)
+        : isSet(object.open_world_hint)
+        ? globalThis.Boolean(object.open_world_hint)
+        : undefined,
     };
   },
 
@@ -4872,6 +4864,24 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
     if (message.inputSchemaJson !== "") {
       obj.inputSchemaJson = message.inputSchemaJson;
     }
+    if (message.title !== "") {
+      obj.title = message.title;
+    }
+    if (message.outputSchemaJson !== undefined) {
+      obj.outputSchemaJson = message.outputSchemaJson;
+    }
+    if (message.readOnlyHint !== undefined) {
+      obj.readOnlyHint = message.readOnlyHint;
+    }
+    if (message.destructiveHint !== undefined) {
+      obj.destructiveHint = message.destructiveHint;
+    }
+    if (message.idempotentHint !== undefined) {
+      obj.idempotentHint = message.idempotentHint;
+    }
+    if (message.openWorldHint !== undefined) {
+      obj.openWorldHint = message.openWorldHint;
+    }
     return obj;
   },
 
@@ -4883,6 +4893,12 @@ export const McpToolDefinition: MessageFns<McpToolDefinition> = {
     message.name = object.name ?? "";
     message.description = object.description ?? "";
     message.inputSchemaJson = object.inputSchemaJson ?? "";
+    message.title = object.title ?? "";
+    message.outputSchemaJson = object.outputSchemaJson ?? undefined;
+    message.readOnlyHint = object.readOnlyHint ?? undefined;
+    message.destructiveHint = object.destructiveHint ?? undefined;
+    message.idempotentHint = object.idempotentHint ?? undefined;
+    message.openWorldHint = object.openWorldHint ?? undefined;
     return message;
   },
 };

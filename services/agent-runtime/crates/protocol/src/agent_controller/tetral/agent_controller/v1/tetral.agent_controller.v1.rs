@@ -211,7 +211,7 @@ pub struct RetryBudgets {
     #[prost(int64, tag="2")]
     pub compaction_reschedule: i64,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct LoadedThread {
     #[prost(string, tag="1")]
     pub session_thread_id: ::prost::alloc::string::String,
@@ -245,6 +245,8 @@ pub struct LoadedThread {
     pub settled_interrupt_order: i64,
     #[prost(int32, tag="20")]
     pub background_summary_failures: i32,
+    #[prost(message, repeated, tag="21")]
+    pub script_notices: ::prost::alloc::vec::Vec<ScriptNotice>,
     #[prost(oneof="loaded_thread::Agent", tags="17, 18, 19")]
     pub agent: ::core::option::Option<loaded_thread::Agent>,
 }
@@ -258,6 +260,88 @@ pub mod loaded_thread {
         SelfCopy(super::SelfCopyAgent),
         #[prost(message, tag="19")]
         Inline(super::InlineAgent),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptNotice {
+    #[prost(string, tag="1")]
+    pub execution_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub notice: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptOwnResult {
+    #[prost(string, tag="1")]
+    pub tool_use_event_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="2")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptDriveSyncEntry {
+    #[prost(string, tag="1")]
+    pub computer_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub entry_json: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ScriptDriveSync {
+    #[prost(int64, tag="1")]
+    pub committed: i64,
+    #[prost(int64, tag="2")]
+    pub deleted: i64,
+    #[prost(message, repeated, tag="3")]
+    pub unmounted: ::prost::alloc::vec::Vec<ScriptDriveSyncEntry>,
+    #[prost(message, repeated, tag="4")]
+    pub rejected: ::prost::alloc::vec::Vec<ScriptDriveSyncEntry>,
+    #[prost(message, repeated, tag="5")]
+    pub not_synced: ::prost::alloc::vec::Vec<ScriptDriveSyncEntry>,
+    #[prost(int64, optional, tag="6")]
+    pub unmounted_total: ::core::option::Option<i64>,
+    #[prost(int64, optional, tag="7")]
+    pub rejected_total: ::core::option::Option<i64>,
+    #[prost(int64, optional, tag="8")]
+    pub not_synced_total: ::core::option::Option<i64>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ScriptCallOutcome {
+    #[prost(message, optional, tag="3")]
+    pub drive_sync: ::core::option::Option<ScriptDriveSync>,
+    #[prost(oneof="script_call_outcome::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<script_call_outcome::Outcome>,
+}
+/// Nested message and enum types in `ScriptCallOutcome`.
+pub mod script_call_outcome {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(string, tag="1")]
+        DataJson(::prost::alloc::string::String),
+        #[prost(string, tag="2")]
+        Thrown(::prost::alloc::string::String),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptRunning {
+    #[prost(string, tag="1")]
+    pub cell_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptEnded {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptResultState {
+    #[prost(string, tag="1")]
+    pub script_execution_id: ::prost::alloc::string::String,
+    #[prost(oneof="script_result_state::State", tags="2, 3")]
+    pub state: ::core::option::Option<script_result_state::State>,
+}
+/// Nested message and enum types in `ScriptResultState`.
+pub mod script_result_state {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum State {
+        #[prost(message, tag="2")]
+        Running(super::ScriptRunning),
+        #[prost(message, tag="3")]
+        Ended(super::ScriptEnded),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -557,6 +641,8 @@ pub struct CommitInputsInterruptApplication {
     pub committed_entries: ::prost::alloc::vec::Vec<LoadedEntry>,
     #[prost(bool, tag="4")]
     pub thread_closed: bool,
+    #[prost(message, repeated, tag="5")]
+    pub script_notices: ::prost::alloc::vec::Vec<ScriptNotice>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommitInputsCommitted {
@@ -716,13 +802,13 @@ pub mod commit_mcp_tool_result_response {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct McpToolCommitCommitted {
-    #[prost(string, tag="1")]
-    pub attachment_ref: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub result_json: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct McpToolCommitDuplicate {
-    #[prost(string, tag="1")]
-    pub attachment_ref: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub result_json: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct McpToolCommitStale {
@@ -958,10 +1044,12 @@ pub struct RuntimeToolDeclaration {
     pub evaluation_json: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, optional, tag="11")]
     pub deny_message: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="12")]
+    pub script_execution_id: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteEventResponse {
-    #[prost(oneof="write_event_response::Outcome", tags="1, 2, 3, 4")]
+    #[prost(oneof="write_event_response::Outcome", tags="1, 2, 3, 4, 5")]
     pub outcome: ::core::option::Option<write_event_response::Outcome>,
 }
 /// Nested message and enum types in `WriteEventResponse`.
@@ -976,10 +1064,15 @@ pub mod write_event_response {
         Stale(super::WriteEventStale),
         #[prost(message, tag="4")]
         RefusedByInterrupt(super::WriteRefusedByInterrupt),
+        #[prost(message, tag="5")]
+        RefusedByClosedScript(super::WriteRefusedByClosedScript),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteRefusedByInterrupt {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WriteRefusedByClosedScript {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteEventCommitted {
@@ -998,21 +1091,25 @@ pub struct WriteEventDuplicate {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteEventStale {
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SettleToolResultRequest {
     #[prost(message, optional, tag="1")]
     pub scope: ::core::option::Option<RuntimeScope>,
     #[prost(message, optional, tag="2")]
     pub settlement: ::core::option::Option<RuntimeToolSettlement>,
+    #[prost(message, optional, tag="4")]
+    pub script_state: ::core::option::Option<ScriptResultState>,
+    #[prost(message, optional, tag="5")]
+    pub script_drive_sync: ::core::option::Option<ScriptDriveSync>,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SettleToolResultResponse {
     #[prost(oneof="settle_tool_result_response::Outcome", tags="1, 2, 3")]
     pub outcome: ::core::option::Option<settle_tool_result_response::Outcome>,
 }
 /// Nested message and enum types in `SettleToolResultResponse`.
 pub mod settle_tool_result_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Committed(super::ToolResultCommitted),
@@ -1022,15 +1119,19 @@ pub mod settle_tool_result_response {
         Stale(super::ToolResultStale),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToolResultCommitted {
     #[prost(message, optional, tag="1")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(message, optional, tag="2")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToolResultDuplicate {
     #[prost(message, optional, tag="1")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(message, optional, tag="2")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolResultStale {
@@ -1874,14 +1975,14 @@ pub struct SettleMachineCallResultRequest {
     #[prost(string, tag="2")]
     pub tool_use_event_id: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SettleMachineCallResultResponse {
     #[prost(oneof="settle_machine_call_result_response::Outcome", tags="1, 2")]
     pub outcome: ::core::option::Option<settle_machine_call_result_response::Outcome>,
 }
 /// Nested message and enum types in `SettleMachineCallResultResponse`.
 pub mod settle_machine_call_result_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Settled(super::MachineCallResultSettled),
@@ -1889,12 +1990,14 @@ pub mod settle_machine_call_result_response {
         Stale(super::ToolCallStale),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct MachineCallResultSettled {
     #[prost(message, optional, tag="1")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
     #[prost(int64, optional, tag="2")]
     pub model_session_id: ::core::option::Option<i64>,
+    #[prost(message, optional, tag="3")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CloseOutApprovalReviewerCallRequest {
@@ -1930,14 +2033,14 @@ pub struct SettleSubAgentCallRequest {
     #[prost(string, tag="2")]
     pub tool_use_event_id: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SettleSubAgentCallResponse {
     #[prost(oneof="settle_sub_agent_call_response::Outcome", tags="1, 2")]
     pub outcome: ::core::option::Option<settle_sub_agent_call_response::Outcome>,
 }
 /// Nested message and enum types in `SettleSubAgentCallResponse`.
 pub mod settle_sub_agent_call_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Settled(super::SubAgentCallSettled),
@@ -1945,10 +2048,12 @@ pub mod settle_sub_agent_call_response {
         Stale(super::ToolCallStale),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SubAgentCallSettled {
     #[prost(message, optional, tag="1")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(message, optional, tag="2")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RegisterRuntimeProcessRequest {
@@ -2403,6 +2508,125 @@ pub struct RecordModelRequestSpansDuplicate {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RecordModelRequestSpansStale {
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListLocalMcpToolsRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, repeated, tag="2")]
+    pub servers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListLocalMcpToolsResponse {
+    #[prost(oneof="list_local_mcp_tools_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<list_local_mcp_tools_response::Outcome>,
+}
+/// Nested message and enum types in `ListLocalMcpToolsResponse`.
+pub mod list_local_mcp_tools_response {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Listed(super::LocalMcpToolsListed),
+        #[prost(message, tag="2")]
+        Stale(super::LocalMcpToolsStale),
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct LocalMcpToolsListed {
+    #[prost(message, repeated, tag="1")]
+    pub lists: ::prost::alloc::vec::Vec<LocalMcpToolList>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LocalMcpToolList {
+    #[prost(string, tag="1")]
+    pub computer_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub server: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="3")]
+    pub server_info_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="4")]
+    pub tools_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="5")]
+    pub error_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, tag="6")]
+    pub reported_at: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LocalMcpToolsStale {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadMcpToolResultRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub tool_use_event_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadMcpToolResultResponse {
+    #[prost(oneof="read_mcp_tool_result_response::Outcome", tags="1, 2, 3")]
+    pub outcome: ::core::option::Option<read_mcp_tool_result_response::Outcome>,
+}
+/// Nested message and enum types in `ReadMcpToolResultResponse`.
+pub mod read_mcp_tool_result_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Stored(super::McpToolResultStored),
+        #[prost(message, tag="2")]
+        None(super::McpToolResultNone),
+        #[prost(message, tag="3")]
+        Stale(super::McpToolResultReadStale),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct McpToolResultStored {
+    #[prost(string, tag="1")]
+    pub result_json: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct McpToolResultNone {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct McpToolResultReadStale {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SettleLostScriptRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub execution_id: ::prost::alloc::string::String,
+    #[prost(enumeration="ScriptLossCause", tag="3")]
+    pub cause: i32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SettleLostScriptResponse {
+    #[prost(oneof="settle_lost_script_response::Outcome", tags="1, 2, 3")]
+    pub outcome: ::core::option::Option<settle_lost_script_response::Outcome>,
+}
+/// Nested message and enum types in `SettleLostScriptResponse`.
+pub mod settle_lost_script_response {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Settled(super::LostScriptSettled),
+        #[prost(message, tag="2")]
+        LeftToInterrupt(super::LostScriptLeftToInterrupt),
+        #[prost(message, tag="3")]
+        Stale(super::LostScriptStale),
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct LostScriptSettled {
+    #[prost(message, repeated, tag="1")]
+    pub results: ::prost::alloc::vec::Vec<ScriptOwnResult>,
+    #[prost(string, optional, tag="2")]
+    pub notice: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LostScriptLeftToInterrupt {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LostScriptStale {
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum ChildLifecycleDisposition {
@@ -2581,6 +2805,7 @@ pub enum RuntimeToolEventKind {
     Unspecified = 0,
     Tool = 1,
     Mcp = 2,
+    Custom = 3,
 }
 impl RuntimeToolEventKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2592,6 +2817,7 @@ impl RuntimeToolEventKind {
             Self::Unspecified => "RUNTIME_TOOL_EVENT_KIND_UNSPECIFIED",
             Self::Tool => "RUNTIME_TOOL_EVENT_KIND_TOOL",
             Self::Mcp => "RUNTIME_TOOL_EVENT_KIND_MCP",
+            Self::Custom => "RUNTIME_TOOL_EVENT_KIND_CUSTOM",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2600,6 +2826,7 @@ impl RuntimeToolEventKind {
             "RUNTIME_TOOL_EVENT_KIND_UNSPECIFIED" => Some(Self::Unspecified),
             "RUNTIME_TOOL_EVENT_KIND_TOOL" => Some(Self::Tool),
             "RUNTIME_TOOL_EVENT_KIND_MCP" => Some(Self::Mcp),
+            "RUNTIME_TOOL_EVENT_KIND_CUSTOM" => Some(Self::Custom),
             _ => None,
         }
     }
@@ -2722,6 +2949,35 @@ impl RuntimeBindingPresence {
             "RUNTIME_BINDING_PRESENCE_UNSPECIFIED" => Some(Self::Unspecified),
             "RUNTIME_BINDING_PRESENCE_PRESENT" => Some(Self::Present),
             "RUNTIME_BINDING_PRESENCE_ABSENT" => Some(Self::Absent),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ScriptLossCause {
+    Unspecified = 0,
+    TurnEnd = 1,
+    Lost = 2,
+}
+impl ScriptLossCause {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SCRIPT_LOSS_CAUSE_UNSPECIFIED",
+            Self::TurnEnd => "SCRIPT_LOSS_CAUSE_TURN_END",
+            Self::Lost => "SCRIPT_LOSS_CAUSE_LOST",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SCRIPT_LOSS_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SCRIPT_LOSS_CAUSE_TURN_END" => Some(Self::TurnEnd),
+            "SCRIPT_LOSS_CAUSE_LOST" => Some(Self::Lost),
             _ => None,
         }
     }

@@ -416,6 +416,52 @@ pub struct ResolveToolConfirmationRejected {
     pub retryable: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResolveCustomToolResultRequest {
+    #[prost(string, tag="1")]
+    pub workspace_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub session_thread_id: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub binding_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="5")]
+    pub binding_generation: i64,
+    #[prost(string, tag="6")]
+    pub target_runtime_id: ::prost::alloc::string::String,
+    #[prost(string, tag="7")]
+    pub runtime_input_id: ::prost::alloc::string::String,
+    #[prost(string, tag="8")]
+    pub custom_tool_use_event_id: ::prost::alloc::string::String,
+    #[prost(string, tag="9")]
+    pub content_json: ::prost::alloc::string::String,
+    #[prost(bool, tag="10")]
+    pub is_error: bool,
+    #[prost(string, tag="11")]
+    pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="12")]
+    pub input_order: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResolveCustomToolResultResponse {
+    #[prost(oneof="resolve_custom_tool_result_response::Outcome", tags="1, 2, 3, 4")]
+    pub outcome: ::core::option::Option<resolve_custom_tool_result_response::Outcome>,
+}
+/// Nested message and enum types in `ResolveCustomToolResultResponse`.
+pub mod resolve_custom_tool_result_response {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Accepted(super::ResolveToolConfirmationAccepted),
+        #[prost(message, tag="2")]
+        Duplicate(super::ResolveToolConfirmationDuplicate),
+        #[prost(message, tag="3")]
+        Stale(super::ResolveToolConfirmationStale),
+        #[prost(message, tag="4")]
+        Rejected(super::ResolveToolConfirmationRejected),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ApplyRuntimeConfigRequest {
     #[prost(string, tag="1")]
     pub workspace_id: ::prost::alloc::string::String,

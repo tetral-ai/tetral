@@ -15,3 +15,10 @@ pub mod tetral {
         }
     }
 }
+pub mod codex {
+    pub mod code_mode {
+        pub mod v1 {
+            include!("code_mode_host/codex/code_mode/v1/codex.code_mode.v1.rs");
+        }
+    }
+}

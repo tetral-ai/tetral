@@ -1112,6 +1112,13 @@ impl AgentRuntimeService for RuntimeCommands {
         ))
     }
 
+    async fn resolve_custom_tool_result(
+        &self,
+        _request: Request<agent_runtime::ResolveCustomToolResultRequest>,
+    ) -> Result<Response<agent_runtime::ResolveCustomToolResultResponse>, Status> {
+        Err(Status::unimplemented("custom tool results are not served"))
+    }
+
     async fn apply_runtime_config(
         &self,
         request: Request<agent_runtime::ApplyRuntimeConfigRequest>,

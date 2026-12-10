@@ -90,6 +90,16 @@ func TestRuntimeAPIServiceLocalBufGenerationFreshness(t *testing.T) {
 	assertGeneratedOutputClean(t, root, "services/agent-controller/gen", "services/gateway/packages/protocol/src/gen-agent-controller", "services/agent-runtime/crates/protocol/src/agent_controller", "services/agent-runtime/crates/grpc/src/agent_controller")
 }
 
+func TestScriptHostClientLocalBufGenerationFreshness(t *testing.T) {
+	root := finalArchitectureEngineRoot(t)
+	cmd := exec.Command("buf", "generate", "--template", "services/script-host/buf.gen.yaml") //nolint:gosec
+	cmd.Dir = root
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("script host buf generate failed: %v\n%s", err, output)
+	}
+	assertGeneratedOutputClean(t, root, "services/agent-runtime/crates/protocol/src/code_mode_host", "services/agent-runtime/crates/grpc/src/code_mode_host")
+}
+
 func assertGeneratedOutputClean(t *testing.T, root string, paths ...string) {
 	t.Helper()
 	if stale := staleGeneratedPaths(t, root, paths...); len(stale) > 0 {

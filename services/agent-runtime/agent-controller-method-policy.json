@@ -270,5 +270,23 @@
     "path": "/tetral.agent_controller.v1.AgentControllerService/RecordModelRequestSpans",
     "timeoutMs": 3000,
     "kind": "fixed"
+  },
+  {
+    "method": "ListLocalMcpTools",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ListLocalMcpTools",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "ReadMcpToolResult",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ReadMcpToolResult",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "SettleLostScript",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/SettleLostScript",
+    "timeoutMs": 3000,
+    "kind": "fixed"
   }
 ]

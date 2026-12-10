@@ -403,6 +403,7 @@ impl StoredThread {
                 let _ = held.answer(&agent_controller::SettleSubAgentCallResponse {
                     outcome: Some(settle_sub_agent_call_response::Outcome::Settled(
                         agent_controller::SubAgentCallSettled {
+                            script_outcome: None,
                             result: Some(result),
                         },
                     )),

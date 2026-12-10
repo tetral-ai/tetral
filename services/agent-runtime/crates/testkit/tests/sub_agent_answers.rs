@@ -313,7 +313,10 @@ fn an_answer_about_a_child_that_lacks_its_outcome_or_a_part_of_it_is_malformed_a
                 settled,
                 agent_controller::SettleSubAgentCallResponse {
                     outcome: Some(settle_sub_agent_call_response::Outcome::Settled(
-                        agent_controller::SubAgentCallSettled { result: None },
+                        agent_controller::SubAgentCallSettled {
+                            result: None,
+                            script_outcome: None,
+                        },
                     )),
                 },
             )

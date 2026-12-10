@@ -64,6 +64,9 @@ const (
 	AgentControllerService_CommitCompaction_FullMethodName              = "/tetral.agent_controller.v1.AgentControllerService/CommitCompaction"
 	AgentControllerService_VoidSummary_FullMethodName                   = "/tetral.agent_controller.v1.AgentControllerService/VoidSummary"
 	AgentControllerService_RecordModelRequestSpans_FullMethodName       = "/tetral.agent_controller.v1.AgentControllerService/RecordModelRequestSpans"
+	AgentControllerService_ListLocalMcpTools_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ListLocalMcpTools"
+	AgentControllerService_ReadMcpToolResult_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ReadMcpToolResult"
+	AgentControllerService_SettleLostScript_FullMethodName              = "/tetral.agent_controller.v1.AgentControllerService/SettleLostScript"
 )
 
 // AgentControllerServiceClient is the client API for AgentControllerService service.
@@ -115,6 +118,9 @@ type AgentControllerServiceClient interface {
 	CommitCompaction(ctx context.Context, in *CommitCompactionRequest, opts ...grpc.CallOption) (*CommitCompactionResponse, error)
 	VoidSummary(ctx context.Context, in *VoidSummaryRequest, opts ...grpc.CallOption) (*VoidSummaryResponse, error)
 	RecordModelRequestSpans(ctx context.Context, in *RecordModelRequestSpansRequest, opts ...grpc.CallOption) (*RecordModelRequestSpansResponse, error)
+	ListLocalMcpTools(ctx context.Context, in *ListLocalMcpToolsRequest, opts ...grpc.CallOption) (*ListLocalMcpToolsResponse, error)
+	ReadMcpToolResult(ctx context.Context, in *ReadMcpToolResultRequest, opts ...grpc.CallOption) (*ReadMcpToolResultResponse, error)
+	SettleLostScript(ctx context.Context, in *SettleLostScriptRequest, opts ...grpc.CallOption) (*SettleLostScriptResponse, error)
 }
 
 type agentControllerServiceClient struct {
@@ -575,6 +581,36 @@ func (c *agentControllerServiceClient) RecordModelRequestSpans(ctx context.Conte
 	return out, nil
 }
 
+func (c *agentControllerServiceClient) ListLocalMcpTools(ctx context.Context, in *ListLocalMcpToolsRequest, opts ...grpc.CallOption) (*ListLocalMcpToolsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListLocalMcpToolsResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_ListLocalMcpTools_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentControllerServiceClient) ReadMcpToolResult(ctx context.Context, in *ReadMcpToolResultRequest, opts ...grpc.CallOption) (*ReadMcpToolResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadMcpToolResultResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_ReadMcpToolResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentControllerServiceClient) SettleLostScript(ctx context.Context, in *SettleLostScriptRequest, opts ...grpc.CallOption) (*SettleLostScriptResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SettleLostScriptResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_SettleLostScript_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentControllerServiceServer is the server API for AgentControllerService service.
 // All implementations must embed UnimplementedAgentControllerServiceServer
 // for forward compatibility.
@@ -624,6 +660,9 @@ type AgentControllerServiceServer interface {
 	CommitCompaction(context.Context, *CommitCompactionRequest) (*CommitCompactionResponse, error)
 	VoidSummary(context.Context, *VoidSummaryRequest) (*VoidSummaryResponse, error)
 	RecordModelRequestSpans(context.Context, *RecordModelRequestSpansRequest) (*RecordModelRequestSpansResponse, error)
+	ListLocalMcpTools(context.Context, *ListLocalMcpToolsRequest) (*ListLocalMcpToolsResponse, error)
+	ReadMcpToolResult(context.Context, *ReadMcpToolResultRequest) (*ReadMcpToolResultResponse, error)
+	SettleLostScript(context.Context, *SettleLostScriptRequest) (*SettleLostScriptResponse, error)
 	mustEmbedUnimplementedAgentControllerServiceServer()
 }
 
@@ -768,6 +807,15 @@ func (UnimplementedAgentControllerServiceServer) VoidSummary(context.Context, *V
 }
 func (UnimplementedAgentControllerServiceServer) RecordModelRequestSpans(context.Context, *RecordModelRequestSpansRequest) (*RecordModelRequestSpansResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RecordModelRequestSpans not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) ListLocalMcpTools(context.Context, *ListLocalMcpToolsRequest) (*ListLocalMcpToolsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListLocalMcpTools not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) ReadMcpToolResult(context.Context, *ReadMcpToolResultRequest) (*ReadMcpToolResultResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadMcpToolResult not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) SettleLostScript(context.Context, *SettleLostScriptRequest) (*SettleLostScriptResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SettleLostScript not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) mustEmbedUnimplementedAgentControllerServiceServer() {
 }
@@ -1601,6 +1649,60 @@ func _AgentControllerService_RecordModelRequestSpans_Handler(srv interface{}, ct
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentControllerService_ListLocalMcpTools_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListLocalMcpToolsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).ListLocalMcpTools(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_ListLocalMcpTools_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).ListLocalMcpTools(ctx, req.(*ListLocalMcpToolsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentControllerService_ReadMcpToolResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadMcpToolResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).ReadMcpToolResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_ReadMcpToolResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).ReadMcpToolResult(ctx, req.(*ReadMcpToolResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentControllerService_SettleLostScript_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SettleLostScriptRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).SettleLostScript(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_SettleLostScript_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).SettleLostScript(ctx, req.(*SettleLostScriptRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentControllerService_ServiceDesc is the grpc.ServiceDesc for AgentControllerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1787,6 +1889,18 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RecordModelRequestSpans",
 			Handler:    _AgentControllerService_RecordModelRequestSpans_Handler,
+		},
+		{
+			MethodName: "ListLocalMcpTools",
+			Handler:    _AgentControllerService_ListLocalMcpTools_Handler,
+		},
+		{
+			MethodName: "ReadMcpToolResult",
+			Handler:    _AgentControllerService_ReadMcpToolResult_Handler,
+		},
+		{
+			MethodName: "SettleLostScript",
+			Handler:    _AgentControllerService_SettleLostScript_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

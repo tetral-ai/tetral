@@ -140,6 +140,7 @@ delegating!(
     accept_non_starting_input: AcceptNonStartingInputRequest => AcceptNonStartingInputResponse,
     interrupt: InterruptRequest => InterruptResponse,
     resolve_tool_confirmation: ResolveToolConfirmationRequest => ResolveToolConfirmationResponse,
+    resolve_custom_tool_result: ResolveCustomToolResultRequest => ResolveCustomToolResultResponse,
     cleanup_session: CleanupSessionRequest => CleanupSessionResponse,
 );
 
@@ -319,6 +320,7 @@ answering!(
     accept_non_starting_input: AcceptNonStartingInputRequest => AcceptNonStartingInputResponse,
     interrupt: InterruptRequest => InterruptResponse,
     resolve_tool_confirmation: ResolveToolConfirmationRequest => ResolveToolConfirmationResponse,
+    resolve_custom_tool_result: ResolveCustomToolResultRequest => ResolveCustomToolResultResponse,
     apply_runtime_config: ApplyRuntimeConfigRequest => ApplyRuntimeConfigResponse,
     cleanup_session: CleanupSessionRequest => CleanupSessionResponse,
 );

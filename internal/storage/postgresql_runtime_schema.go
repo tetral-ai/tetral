@@ -86,7 +86,7 @@ const createPostgreSQLSessionToolDispatchesTable = `CREATE TABLE session_tool_di
  workspace_id TEXT NOT NULL,
  session_id TEXT NOT NULL,
  message_id TEXT NOT NULL CHECK(message_id ~ '^msg_[0-9a-f]{16}$'),
- type TEXT NOT NULL CHECK(type IN ('tool.execute','tool.stdin','tool.cancel')),
+ type TEXT NOT NULL CHECK(type IN ('tool.execute','tool.stdin','tool.cancel','mcp.call')),
  session_thread_id TEXT NOT NULL,
  tool_use_event_id TEXT NOT NULL CHECK(char_length(tool_use_event_id)>=1),
  task_id TEXT NOT NULL CHECK(task_id ~ '^task_[0-9a-f]{16}$'),
@@ -105,8 +105,8 @@ const createPostgreSQLSessionToolDispatchesTable = `CREATE TABLE session_tool_di
  FOREIGN KEY(workspace_id,session_id,session_thread_id) REFERENCES session_threads(workspace_id,session_id,id) ON DELETE CASCADE,
  FOREIGN KEY(workspace_id,session_id,computer_id) REFERENCES computers(workspace_id,session_id,id) ON DELETE CASCADE,
  CHECK((type='tool.execute')=(last_write_seq IS NOT NULL)),
- CHECK(state<>'waiting_instance' OR (type='tool.execute' AND request_id IS NOT NULL)),
- CHECK(state<>'waiting_preparation' OR (type='tool.execute' AND instance_id IS NOT NULL AND connection_id IS NOT NULL)),
+ CHECK(state<>'waiting_instance' OR (type IN ('tool.execute','mcp.call') AND request_id IS NOT NULL)),
+ CHECK(state<>'waiting_preparation' OR (type IN ('tool.execute','mcp.call') AND instance_id IS NOT NULL AND connection_id IS NOT NULL)),
  CHECK(state NOT IN ('ready','reported') OR (instance_id IS NOT NULL AND connection_id IS NOT NULL AND binding_id IS NOT NULL))
 )`
 

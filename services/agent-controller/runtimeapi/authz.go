@@ -64,7 +64,10 @@ func isRuntimeMethod(method string) bool {
 		agentcontrollerv1.AgentControllerService_StoreSummary_FullMethodName,
 		agentcontrollerv1.AgentControllerService_CommitCompaction_FullMethodName,
 		agentcontrollerv1.AgentControllerService_VoidSummary_FullMethodName,
-		agentcontrollerv1.AgentControllerService_RecordModelRequestSpans_FullMethodName:
+		agentcontrollerv1.AgentControllerService_RecordModelRequestSpans_FullMethodName,
+		agentcontrollerv1.AgentControllerService_ListLocalMcpTools_FullMethodName,
+		agentcontrollerv1.AgentControllerService_ReadMcpToolResult_FullMethodName,
+		agentcontrollerv1.AgentControllerService_SettleLostScript_FullMethodName:
 		return true
 	default:
 		return false

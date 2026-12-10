@@ -171,21 +171,21 @@ const (
 				AND tool_use_event_id IS NULL
 				AND session_thread_id IS NOT NULL
 				AND model_request_id IS NOT NULL AND model_request_id <> '')
-			OR (type = 'agent.tool_result'
+			OR (type IN ('agent.tool_use', 'agent.mcp_tool_use', 'agent.custom_tool_use')
+				AND model_tool_call_id IS NULL
+				AND tool_use_event_id IS NULL
+				AND session_thread_id IS NOT NULL
+				AND model_request_id IS NULL)
+			OR (type IN ('agent.tool_result', 'agent.mcp_tool_result')
 				AND model_tool_call_id IS NULL
 				AND tool_use_event_id IS NOT NULL AND tool_use_event_id <> ''
 				AND session_thread_id IS NOT NULL
-				AND model_request_id IS NOT NULL AND model_request_id <> '')
-			OR (type = 'agent.mcp_tool_result'
-				AND model_tool_call_id IS NULL
-				AND tool_use_event_id IS NOT NULL AND tool_use_event_id <> ''
-				AND session_thread_id IS NOT NULL
-				AND model_request_id IS NOT NULL AND model_request_id <> '')
-			OR (type NOT IN ('agent.tool_use', 'agent.mcp_tool_use', 'agent.tool_result', 'agent.mcp_tool_result')
+				AND (model_request_id IS NULL OR model_request_id <> ''))
+			OR (type NOT IN ('agent.tool_use', 'agent.mcp_tool_use', 'agent.custom_tool_use', 'agent.tool_result', 'agent.mcp_tool_result')
 				AND model_tool_call_id IS NULL
 				AND tool_use_event_id IS NULL),
 			FALSE)),
-		CONSTRAINT session_events_tool_use_jsonb_storable CHECK (CASE WHEN type IN ('agent.tool_use','agent.mcp_tool_use')
+		CONSTRAINT session_events_tool_use_jsonb_storable CHECK (CASE WHEN type IN ('agent.tool_use','agent.mcp_tool_use','agent.custom_tool_use')
 			THEN payload_json::jsonb IS NOT NULL
 			ELSE TRUE END)
 	)`
@@ -317,7 +317,7 @@ const (
 		session_thread_id TEXT NOT NULL,
 		tool_use_event_id TEXT NOT NULL,
 		model_request_id TEXT,
-		model_tool_call_id TEXT NOT NULL,
+		model_tool_call_id TEXT,
 		tool_name TEXT NOT NULL,
 		route_capability TEXT NOT NULL,
 		evaluated_permission TEXT NOT NULL,
@@ -329,6 +329,7 @@ const (
 		provider_input TEXT,
 		mcp_server_name TEXT,
 		result_event_id TEXT,
+		result_json TEXT,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id),
@@ -341,14 +342,43 @@ const (
 		CONSTRAINT session_tool_calls_permission_shape CHECK (evaluated_permission IN ('allow', 'ask', 'deny')),
 		CONSTRAINT session_tool_calls_status_shape CHECK (
 			(status = 'pending' AND decision IS NULL AND result_event_id IS NULL)
-			OR (status = 'resolving' AND decision IS NOT NULL AND result_event_id IS NULL)
+			OR (status = 'resolving' AND result_event_id IS NULL
+				AND ((decision IS NOT NULL) <> (route_capability = 'custom_tool')))
 			OR (status = 'resolved' AND result_event_id IS NOT NULL)
 			OR status = 'cancelled'
 		),
 		CONSTRAINT session_tool_calls_identity_shape CHECK (
-			tool_use_event_id <> '' AND model_tool_call_id <> '' AND tool_name <> '' AND route_capability <> ''
+			tool_use_event_id <> '' AND tool_name <> '' AND route_capability <> ''
+			AND (model_tool_call_id IS NULL OR model_tool_call_id <> '')
+			AND (model_tool_call_id IS NOT NULL OR model_request_id IS NULL)
 			AND (result_event_id IS NULL OR result_event_id <> '')
-		)
+		),
+		CONSTRAINT session_tool_calls_result_json_shape CHECK (result_json IS NULL OR model_request_id IS NULL)
+	)`
+
+	createPostgreSQLSessionScriptsTable = `CREATE TABLE IF NOT EXISTS session_scripts (
+		workspace_id TEXT NOT NULL,
+		session_id TEXT NOT NULL,
+		execution_id TEXT NOT NULL,
+		session_thread_id TEXT NOT NULL,
+		execute_tool_use_event_id TEXT NOT NULL,
+		cell_id TEXT,
+		status TEXT NOT NULL,
+		call_event_ids TEXT[] NOT NULL DEFAULT '{}',
+		notice TEXT,
+		created_at TIMESTAMPTZ NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL,
+		PRIMARY KEY (workspace_id, session_id, execution_id),
+		CONSTRAINT session_scripts_execute_key UNIQUE (workspace_id, session_id, session_thread_id, execute_tool_use_event_id),
+		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
+		CONSTRAINT session_scripts_execute_fkey
+			FOREIGN KEY (workspace_id, session_id, session_thread_id, execute_tool_use_event_id)
+			REFERENCES session_tool_calls(workspace_id, session_id, session_thread_id, tool_use_event_id) ON DELETE CASCADE,
+		CONSTRAINT session_scripts_status_shape CHECK (status IN ('running', 'ended', 'lost')),
+		CONSTRAINT session_scripts_identity_shape CHECK (
+			execution_id <> '' AND execute_tool_use_event_id <> '' AND (cell_id IS NULL OR cell_id <> '')
+		),
+		CONSTRAINT session_scripts_notice_shape CHECK (notice IS NULL OR (notice <> '' AND status <> 'running'))
 	)`
 
 	createPostgreSQLSessionThreadContextPrefixesTable = `CREATE TABLE IF NOT EXISTS session_thread_context_prefixes (
@@ -491,7 +521,7 @@ const (
 		delivery_call_id TEXT,
 		PRIMARY KEY (workspace_id, runtime_input_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_runtime_inbox_kind_shape CHECK (input_kind IN ('messages', 'interrupt_control', 'resume_control', 'tool_confirmation', 'task_notification', 'agent_mail', 'approval_review', 'rejection', 'machine_message', 'drive_sync')),
+		CONSTRAINT session_runtime_inbox_kind_shape CHECK (input_kind IN ('messages', 'interrupt_control', 'resume_control', 'tool_confirmation', 'task_notification', 'agent_mail', 'approval_review', 'rejection', 'machine_message', 'drive_sync', 'custom_tool_result')),
 		CONSTRAINT session_runtime_inbox_status_shape CHECK (status IN ('queued', 'delivering', 'accepted', 'parked', 'committed', 'cancelled', 'dead_lettered')),
 		CONSTRAINT session_runtime_inbox_delivery_shape CHECK (
 			delivery_tries >= 0 AND (delivery_call_id IS NULL OR delivery_call_id <> '')
@@ -700,14 +730,14 @@ const (
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_runtime_tool_results_kind_shape CHECK (tool_kind IN ('mcp', 'machine_tool', 'machine_control')),
+		CONSTRAINT session_runtime_tool_results_kind_shape CHECK (tool_kind IN ('mcp', 'machine_tool', 'machine_control', 'machine_mcp')),
 		CONSTRAINT session_runtime_tool_results_ack_shape CHECK (ack_status IN ('committed', 'rejected')),
 		CONSTRAINT session_runtime_tool_results_execution_state_shape CHECK (
 			execution_state IS NULL OR execution_state IN ('pending', 'terminal_unconsumed', 'consumed')
 		),
 		CONSTRAINT session_runtime_tool_results_execution_shape CHECK (
-			(tool_kind IN ('machine_tool', 'machine_control')
-				AND model_tool_call_id IS NOT NULL AND model_tool_call_id <> ''
+			(tool_kind IN ('machine_tool', 'machine_control', 'machine_mcp')
+				AND (model_tool_call_id IS NULL OR model_tool_call_id <> '')
 				AND execution_state IN ('pending', 'terminal_unconsumed', 'consumed')
 				AND task_id IS NOT NULL AND task_id <> ''
 				AND ((execution_state = 'terminal_unconsumed') = (result_json IS NOT NULL))
@@ -985,6 +1015,7 @@ END $$`
 	createPostgreSQLSessionModelRequestsThreadIndex         = `CREATE INDEX IF NOT EXISTS idx_session_model_requests_thread ON session_model_requests(workspace_id, session_id, session_thread_id, start_sequence)`
 	createPostgreSQLSessionThreadSummariesOneStoredIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS session_thread_summaries_one_stored_idx ON session_thread_summaries (workspace_id, session_id, session_thread_id) WHERE state = 'stored'`
 	createPostgreSQLSessionToolCallsStatusIndex             = `CREATE INDEX IF NOT EXISTS idx_session_tool_calls_status ON session_tool_calls(workspace_id, session_id, session_thread_id, status)`
+	createPostgreSQLSessionScriptsRunningIndex              = `CREATE INDEX IF NOT EXISTS idx_session_scripts_running ON session_scripts(workspace_id, session_id, session_thread_id) WHERE status = 'running' OR notice IS NOT NULL`
 	createPostgreSQLSessionMessagePartsToolIdentityIndex    = `CREATE UNIQUE INDEX IF NOT EXISTS idx_session_message_parts_tool_identity ON session_message_parts(workspace_id, message_id, part_kind, model_tool_call_id) WHERE model_tool_call_id IS NOT NULL`
 	createPostgreSQLSessionRuntimeInboxControlIndex         = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_control_lookup ON session_runtime_inbox(workspace_id, session_id, control_source_tool_use_event_id, control_operation_id) WHERE control_operation_id IS NOT NULL`
 	createPostgreSQLSessionRuntimeInboxAttachmentIndex      = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_attachment_authority_lookup ON session_runtime_inbox(workspace_id, session_id, session_thread_id, runtime_input_id) INCLUDE (input_kind, status)`
@@ -1061,6 +1092,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_thread_prompts", createPostgreSQLSessionThreadPromptsTable},
 		{"create_session_thread_summaries", createPostgreSQLSessionThreadSummariesTable},
 		{"create_session_tool_calls", createPostgreSQLSessionToolCallsTable},
+		{"create_session_scripts", createPostgreSQLSessionScriptsTable},
 		{"create_session_background_tasks", createPostgreSQLSessionBackgroundTasksTable},
 		{"create_session_runtime_inbox", createPostgreSQLSessionRuntimeInboxTable},
 		{"create_session_runtime_binding_generation_sequence", createPostgreSQLSessionRuntimeBindingGenerationSequence},
@@ -1117,6 +1149,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_model_requests_thread", createPostgreSQLSessionModelRequestsThreadIndex},
 		{"index_session_thread_summaries_one_stored", createPostgreSQLSessionThreadSummariesOneStoredIndex},
 		{"index_session_tool_calls_status", createPostgreSQLSessionToolCallsStatusIndex},
+		{"index_session_scripts_running", createPostgreSQLSessionScriptsRunningIndex},
 		{"index_session_message_parts_tool_identity", createPostgreSQLSessionMessagePartsToolIdentityIndex},
 		{"index_session_runtime_inbox_attachment_authority", createPostgreSQLSessionRuntimeInboxAttachmentIndex},
 		{"index_session_runtime_inbox_control_lookup", createPostgreSQLSessionRuntimeInboxControlIndex},

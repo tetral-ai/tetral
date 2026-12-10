@@ -12,6 +12,7 @@ service AgentRuntimeService {
   rpc AcceptNonStartingInput(AcceptNonStartingInputRequest) returns (AcceptNonStartingInputResponse);
   rpc Interrupt(InterruptRequest) returns (InterruptResponse);
   rpc ResolveToolConfirmation(ResolveToolConfirmationRequest) returns (ResolveToolConfirmationResponse);
+  rpc ResolveCustomToolResult(ResolveCustomToolResultRequest) returns (ResolveCustomToolResultResponse);
   rpc ApplyRuntimeConfig(ApplyRuntimeConfigRequest) returns (ApplyRuntimeConfigResponse);
   rpc CleanupSession(CleanupSessionRequest) returns (CleanupSessionResponse);
 }
@@ -326,6 +327,30 @@ enum ResolveToolConfirmationFailure {
   RESOLVE_TOOL_CONFIRMATION_FAILURE_DURABLE_COMMIT_UNAVAILABLE = 6;
   RESOLVE_TOOL_CONFIRMATION_FAILURE_DURABLE_COMMIT_REJECTED = 7;
   RESOLVE_TOOL_CONFIRMATION_FAILURE_SESSION_INTERRUPT_BARRIER_STALE = 8;
+}
+
+message ResolveCustomToolResultRequest {
+  string workspace_id = 1;
+  string session_id = 2;
+  string session_thread_id = 3;
+  string binding_id = 4;
+  int64 binding_generation = 5;
+  string target_runtime_id = 6;
+  string runtime_input_id = 7;
+  string custom_tool_use_event_id = 8;
+  string content_json = 9;
+  bool is_error = 10;
+  string runtime_process_id = 11;
+  int64 input_order = 12;
+}
+
+message ResolveCustomToolResultResponse {
+  oneof outcome {
+    ResolveToolConfirmationAccepted accepted = 1;
+    ResolveToolConfirmationDuplicate duplicate = 2;
+    ResolveToolConfirmationStale stale = 3;
+    ResolveToolConfirmationRejected rejected = 4;
+  }
 }
 
 message ApplyRuntimeConfigRequest {

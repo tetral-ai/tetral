@@ -337,30 +337,21 @@ pub struct RunMcpToolRequest {
     pub runtime_binding_token: ::prost::alloc::string::String,
     #[prost(string, tag="12")]
     pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(string, tag="13")]
+    pub agent_name: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RunMcpToolResponse {
     #[prost(enumeration="RunMcpToolStatus", tag="1")]
     pub status: i32,
-    #[prost(string, tag="2")]
-    pub result_text: ::prost::alloc::string::String,
-    #[prost(message, repeated, tag="3")]
-    pub attachments: ::prost::alloc::vec::Vec<McpAttachmentRef>,
     #[prost(enumeration="McpErrorKind", optional, tag="4")]
     pub error_kind: ::core::option::Option<i32>,
-    #[prost(enumeration="McpRetryStatus", optional, tag="5")]
-    pub retry_status: ::core::option::Option<i32>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct McpAttachmentRef {
-    #[prost(string, tag="1")]
-    pub attachment_ref: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub mime: ::prost::alloc::string::String,
-    #[prost(int64, tag="3")]
-    pub size_bytes: i64,
-    #[prost(string, tag="4")]
-    pub suggested_filename: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="7")]
+    pub result_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, tag="8")]
+    pub error_message: ::prost::alloc::string::String,
+    #[prost(bool, tag="9")]
+    pub call_sent: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListMcpToolsRequest {
@@ -370,15 +361,19 @@ pub struct ListMcpToolsRequest {
     pub session_id: ::prost::alloc::string::String,
     #[prost(string, tag="3")]
     pub mcp_server_name: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub agent_name: ::prost::alloc::string::String,
+    #[prost(bool, tag="5")]
+    pub refresh: bool,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListMcpToolsResponse {
     #[prost(message, repeated, tag="1")]
     pub tools: ::prost::alloc::vec::Vec<McpToolDefinition>,
-    #[prost(string, tag="2")]
-    pub manifest_etag: ::prost::alloc::string::String,
     #[prost(message, repeated, tag="3")]
     pub omitted_tools: ::prost::alloc::vec::Vec<McpOmittedTool>,
+    #[prost(string, tag="4")]
+    pub server_title: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct McpToolDefinition {
@@ -388,6 +383,18 @@ pub struct McpToolDefinition {
     pub description: ::prost::alloc::string::String,
     #[prost(string, tag="3")]
     pub input_schema_json: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub title: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="5")]
+    pub output_schema_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bool, optional, tag="6")]
+    pub read_only_hint: ::core::option::Option<bool>,
+    #[prost(bool, optional, tag="7")]
+    pub destructive_hint: ::core::option::Option<bool>,
+    #[prost(bool, optional, tag="8")]
+    pub idempotent_hint: ::core::option::Option<bool>,
+    #[prost(bool, optional, tag="9")]
+    pub open_world_hint: ::core::option::Option<bool>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct McpOmittedTool {
@@ -684,7 +691,6 @@ impl ProviderFinishReason {
 pub enum RunMcpToolStatus {
     Unspecified = 0,
     Completed = 1,
-    ToolError = 2,
     RuntimeError = 3,
 }
 impl RunMcpToolStatus {
@@ -696,7 +702,6 @@ impl RunMcpToolStatus {
         match self {
             Self::Unspecified => "RUN_MCP_TOOL_STATUS_UNSPECIFIED",
             Self::Completed => "RUN_MCP_TOOL_STATUS_COMPLETED",
-            Self::ToolError => "RUN_MCP_TOOL_STATUS_TOOL_ERROR",
             Self::RuntimeError => "RUN_MCP_TOOL_STATUS_RUNTIME_ERROR",
         }
     }
@@ -705,7 +710,6 @@ impl RunMcpToolStatus {
         match value {
             "RUN_MCP_TOOL_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
             "RUN_MCP_TOOL_STATUS_COMPLETED" => Some(Self::Completed),
-            "RUN_MCP_TOOL_STATUS_TOOL_ERROR" => Some(Self::ToolError),
             "RUN_MCP_TOOL_STATUS_RUNTIME_ERROR" => Some(Self::RuntimeError),
             _ => None,
         }
@@ -715,7 +719,6 @@ impl RunMcpToolStatus {
 #[repr(i32)]
 pub enum McpErrorKind {
     Unspecified = 0,
-    ToolError = 1,
     InvalidInput = 2,
     ConnectionFailed = 3,
     AuthenticationFailed = 4,
@@ -726,6 +729,7 @@ pub enum McpErrorKind {
     CredentialRequired = 9,
     Internal = 10,
     CustodyLost = 11,
+    ResultTooLarge = 12,
 }
 impl McpErrorKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -735,7 +739,6 @@ impl McpErrorKind {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "MCP_ERROR_KIND_UNSPECIFIED",
-            Self::ToolError => "MCP_ERROR_KIND_TOOL_ERROR",
             Self::InvalidInput => "MCP_ERROR_KIND_INVALID_INPUT",
             Self::ConnectionFailed => "MCP_ERROR_KIND_CONNECTION_FAILED",
             Self::AuthenticationFailed => "MCP_ERROR_KIND_AUTHENTICATION_FAILED",
@@ -746,13 +749,13 @@ impl McpErrorKind {
             Self::CredentialRequired => "MCP_ERROR_KIND_CREDENTIAL_REQUIRED",
             Self::Internal => "MCP_ERROR_KIND_INTERNAL",
             Self::CustodyLost => "MCP_ERROR_KIND_CUSTODY_LOST",
+            Self::ResultTooLarge => "MCP_ERROR_KIND_RESULT_TOO_LARGE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "MCP_ERROR_KIND_UNSPECIFIED" => Some(Self::Unspecified),
-            "MCP_ERROR_KIND_TOOL_ERROR" => Some(Self::ToolError),
             "MCP_ERROR_KIND_INVALID_INPUT" => Some(Self::InvalidInput),
             "MCP_ERROR_KIND_CONNECTION_FAILED" => Some(Self::ConnectionFailed),
             "MCP_ERROR_KIND_AUTHENTICATION_FAILED" => Some(Self::AuthenticationFailed),
@@ -763,38 +766,7 @@ impl McpErrorKind {
             "MCP_ERROR_KIND_CREDENTIAL_REQUIRED" => Some(Self::CredentialRequired),
             "MCP_ERROR_KIND_INTERNAL" => Some(Self::Internal),
             "MCP_ERROR_KIND_CUSTODY_LOST" => Some(Self::CustodyLost),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
-pub enum McpRetryStatus {
-    Unspecified = 0,
-    Retrying = 1,
-    Exhausted = 2,
-    Terminal = 3,
-}
-impl McpRetryStatus {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "MCP_RETRY_STATUS_UNSPECIFIED",
-            Self::Retrying => "MCP_RETRY_STATUS_RETRYING",
-            Self::Exhausted => "MCP_RETRY_STATUS_EXHAUSTED",
-            Self::Terminal => "MCP_RETRY_STATUS_TERMINAL",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "MCP_RETRY_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
-            "MCP_RETRY_STATUS_RETRYING" => Some(Self::Retrying),
-            "MCP_RETRY_STATUS_EXHAUSTED" => Some(Self::Exhausted),
-            "MCP_RETRY_STATUS_TERMINAL" => Some(Self::Terminal),
+            "MCP_ERROR_KIND_RESULT_TOO_LARGE" => Some(Self::ResultTooLarge),
             _ => None,
         }
     }

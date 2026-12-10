@@ -128,6 +128,7 @@ fn tool_declaration(declared: ToolDeclaration) -> agent_controller::RuntimeToolD
         leading_reasoning: declared.reasoning.iter().map(reasoning).collect(),
         evaluation_json: declared.evaluation.map(|evaluation| evaluation.to_string()),
         deny_message: declared.deny_message.map(|message| message.to_string()),
+        script_execution_id: None,
     }
 }
 
@@ -283,7 +284,9 @@ fn event_answer(
         }
         Some(write_event_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
         Some(write_event_response::Outcome::RefusedByInterrupt(_)) => Ok(WriteAnswer::BarrierStale),
-        None => Err(TurnWriteError::of_malformed_answer()),
+        Some(write_event_response::Outcome::RefusedByClosedScript(_)) | None => {
+            Err(TurnWriteError::of_malformed_answer())
+        }
     }
 }
 
@@ -801,6 +804,8 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                 output_json,
                 is_error,
             }),
+            script_state: None,
+            script_drive_sync: None,
         };
         self.durable::<SettleToolResult, _>(owner, request, general, |response| {
             match response.outcome {

@@ -290,8 +290,7 @@ func (s *PostgreSQLStore) CommitMcpToolResult(ctx context.Context, request *agen
 			return err
 		}
 		if replayed {
-			cleanupReplayedBlob = attachment != nil &&
-				response.GetDuplicate().GetAttachmentRef() != attachment.GetAttachmentRef()
+			cleanupReplayedBlob = attachment != nil
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
@@ -335,7 +334,7 @@ func (s *PostgreSQLStore) CommitMcpToolResult(ctx context.Context, request *agen
 		if attachment != nil {
 			attachmentRef = attachment.GetAttachmentRef()
 		}
-		commitResultJSON, err := runtimecontrol.MarshalJSON(mcpToolCommitResult{AttachmentRef: &attachmentRef})
+		commitResultJSON, err := runtimecontrol.MarshalJSON(mcpToolCommitResult{AttachmentRef: &attachmentRef, ResultJSON: refsOnlyResultJSON})
 		if err != nil {
 			return err
 		}
@@ -352,7 +351,7 @@ func (s *PostgreSQLStore) CommitMcpToolResult(ctx context.Context, request *agen
 		); err != nil {
 			return err
 		}
-		response = &agentcontrollerv1.CommitMcpToolResultResponse{Outcome: &agentcontrollerv1.CommitMcpToolResultResponse_Committed{Committed: &agentcontrollerv1.McpToolCommitCommitted{AttachmentRef: attachmentRef}}}
+		response = &agentcontrollerv1.CommitMcpToolResultResponse{Outcome: &agentcontrollerv1.CommitMcpToolResultResponse_Committed{Committed: &agentcontrollerv1.McpToolCommitCommitted{ResultJson: refsOnlyResultJSON}}}
 		return nil
 	}, func() { commitOutcomeUnknown = true })
 	if err != nil {
@@ -371,6 +370,7 @@ func (s *PostgreSQLStore) CommitMcpToolResult(ctx context.Context, request *agen
 
 type mcpToolCommitResult struct {
 	AttachmentRef *string `json:"attachment_ref"`
+	ResultJSON    string  `json:"result_json"`
 }
 
 func replayMCPCommitTx(
@@ -403,7 +403,7 @@ func replayMCPCommitTx(
 		return nil, false, status.Error(codes.FailedPrecondition, "mcp tool commit result is invalid")
 	}
 	return &agentcontrollerv1.CommitMcpToolResultResponse{
-		Outcome: &agentcontrollerv1.CommitMcpToolResultResponse_Duplicate{Duplicate: &agentcontrollerv1.McpToolCommitDuplicate{AttachmentRef: *result.AttachmentRef}},
+		Outcome: &agentcontrollerv1.CommitMcpToolResultResponse_Duplicate{Duplicate: &agentcontrollerv1.McpToolCommitDuplicate{ResultJson: result.ResultJSON}},
 	}, true, nil
 }
 

@@ -1638,6 +1638,7 @@ fn receipt_of(cancelled: &[&str]) -> agent_controller::CommitInputsCommitted {
     agent_controller::CommitInputsCommitted {
         application: Some(commit_inputs_committed::Application::Interrupt(
             agent_controller::CommitInputsInterruptApplication {
+                script_notices: Vec::new(),
                 interrupt_tool_results: vec![cancelled_tool("evt-tool")],
                 cancelled_runtime_input_ids: cancelled.iter().map(|id| (*id).to_owned()).collect(),
                 committed_entries: vec![agent_controller::LoadedEntry {

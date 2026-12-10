@@ -894,6 +894,7 @@ impl StoredThread {
         if let Some(result) = self.stored_result(index) {
             let _ = held.answer(&answer(settle_tool_result_response::Outcome::Duplicate(
                 agent_controller::ToolResultDuplicate {
+                    script_outcome: None,
                     result: Some(result),
                 },
             )));
@@ -922,6 +923,7 @@ impl StoredThread {
         let result = self.give_result(index, output, is_error, None);
         let _ = held.answer(&answer(settle_tool_result_response::Outcome::Committed(
             agent_controller::ToolResultCommitted {
+                script_outcome: None,
                 result: Some(result),
             },
         )));
@@ -1099,6 +1101,7 @@ impl StoredThread {
         let answer = |result, session| agent_controller::SettleMachineCallResultResponse {
             outcome: Some(settle_machine_call_result_response::Outcome::Settled(
                 agent_controller::MachineCallResultSettled {
+                    script_outcome: None,
                     result: Some(result),
                     model_session_id: session,
                 },
@@ -1491,6 +1494,7 @@ impl StoredThread {
             }
         }
         let receipt = agent_controller::CommitInputsInterruptApplication {
+            script_notices: Vec::new(),
             interrupt_tool_results,
             cancelled_runtime_input_ids,
             committed_entries,

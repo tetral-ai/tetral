@@ -50,6 +50,9 @@ service AgentControllerService {
   rpc CommitCompaction(CommitCompactionRequest) returns (CommitCompactionResponse);
   rpc VoidSummary(VoidSummaryRequest) returns (VoidSummaryResponse);
   rpc RecordModelRequestSpans(RecordModelRequestSpansRequest) returns (RecordModelRequestSpansResponse);
+  rpc ListLocalMcpTools(ListLocalMcpToolsRequest) returns (ListLocalMcpToolsResponse);
+  rpc ReadMcpToolResult(ReadMcpToolResultRequest) returns (ReadMcpToolResultResponse);
+  rpc SettleLostScript(SettleLostScriptRequest) returns (SettleLostScriptResponse);
 }
 
 enum ChildLifecycleDisposition {
@@ -245,6 +248,55 @@ message LoadedThread {
     InlineAgent inline = 19;
   }
   int32 background_summary_failures = 20;
+  repeated ScriptNotice script_notices = 21;
+}
+
+message ScriptNotice {
+  string execution_id = 1;
+  string notice = 2;
+}
+
+message ScriptOwnResult {
+  string tool_use_event_id = 1;
+  RuntimeContextToolResult result = 2;
+}
+
+message ScriptDriveSyncEntry {
+  string computer_id = 1;
+  string entry_json = 2;
+}
+
+message ScriptDriveSync {
+  int64 committed = 1;
+  int64 deleted = 2;
+  repeated ScriptDriveSyncEntry unmounted = 3;
+  repeated ScriptDriveSyncEntry rejected = 4;
+  repeated ScriptDriveSyncEntry not_synced = 5;
+  optional int64 unmounted_total = 6;
+  optional int64 rejected_total = 7;
+  optional int64 not_synced_total = 8;
+}
+
+message ScriptCallOutcome {
+  oneof outcome {
+    string data_json = 1;
+    string thrown = 2;
+  }
+  ScriptDriveSync drive_sync = 3;
+}
+
+message ScriptRunning {
+  string cell_id = 1;
+}
+
+message ScriptEnded {}
+
+message ScriptResultState {
+  string script_execution_id = 1;
+  oneof state {
+    ScriptRunning running = 2;
+    ScriptEnded ended = 3;
+  }
 }
 
 message PredefinedAgent {
@@ -435,6 +487,7 @@ message CommitInputsInterruptApplication {
   repeated string cancelled_runtime_input_ids = 2;
   repeated LoadedEntry committed_entries = 3;
   bool thread_closed = 4;
+  repeated ScriptNotice script_notices = 5;
 }
 
 message CommitInputsCommitted {
@@ -540,10 +593,14 @@ message CommitMcpToolResultResponse {
 }
 
 message McpToolCommitCommitted {
-  string attachment_ref = 1;
+  reserved 1;
+  reserved "attachment_ref";
+  string result_json = 2;
 }
 message McpToolCommitDuplicate {
-  string attachment_ref = 1;
+  reserved 1;
+  reserved "attachment_ref";
+  string result_json = 2;
 }
 message McpToolCommitStale {}
 
@@ -690,6 +747,7 @@ enum RuntimeToolEventKind {
   RUNTIME_TOOL_EVENT_KIND_UNSPECIFIED = 0;
   RUNTIME_TOOL_EVENT_KIND_TOOL = 1;
   RUNTIME_TOOL_EVENT_KIND_MCP = 2;
+  RUNTIME_TOOL_EVENT_KIND_CUSTOM = 3;
 }
 
 message RuntimeToolDeclaration {
@@ -704,6 +762,7 @@ message RuntimeToolDeclaration {
   repeated RuntimeContextReasoning leading_reasoning = 9;
   optional string evaluation_json = 10;
   optional string deny_message = 11;
+  optional string script_execution_id = 12;
 }
 
 message WriteEventResponse {
@@ -712,9 +771,11 @@ message WriteEventResponse {
     WriteEventDuplicate duplicate = 2;
     WriteEventStale stale = 3;
     WriteRefusedByInterrupt refused_by_interrupt = 4;
+    WriteRefusedByClosedScript refused_by_closed_script = 5;
   }
 }
 message WriteRefusedByInterrupt {}
+message WriteRefusedByClosedScript {}
 message WriteEventCommitted {
   string event_id = 1;
   reserved 2;
@@ -737,6 +798,8 @@ message SettleToolResultRequest {
   RuntimeScope scope = 1;
   RuntimeToolSettlement settlement = 2;
   reserved 3;
+  ScriptResultState script_state = 4;
+  ScriptDriveSync script_drive_sync = 5;
 }
 
 message SettleToolResultResponse {
@@ -749,9 +812,11 @@ message SettleToolResultResponse {
 
 message ToolResultCommitted {
   RuntimeContextToolResult result = 1;
+  ScriptCallOutcome script_outcome = 2;
 }
 message ToolResultDuplicate {
   RuntimeContextToolResult result = 1;
+  ScriptCallOutcome script_outcome = 2;
 }
 message ToolResultStale {}
 
@@ -1256,6 +1321,7 @@ message SettleMachineCallResultResponse {
 message MachineCallResultSettled {
   RuntimeContextToolResult result = 1;
   optional int64 model_session_id = 2;
+  ScriptCallOutcome script_outcome = 3;
 }
 
 message CloseOutApprovalReviewerCallRequest {
@@ -1288,6 +1354,7 @@ message SettleSubAgentCallResponse {
 
 message SubAgentCallSettled {
   RuntimeContextToolResult result = 1;
+  ScriptCallOutcome script_outcome = 2;
 }
 
 enum RuntimeProcessPhase {
@@ -1544,3 +1611,78 @@ message RecordModelRequestSpansDuplicate {
   int32 background_summary_failures = 1;
 }
 message RecordModelRequestSpansStale {}
+
+message ListLocalMcpToolsRequest {
+  RuntimeScope scope = 1;
+  repeated string servers = 2;
+}
+
+message ListLocalMcpToolsResponse {
+  oneof outcome {
+    LocalMcpToolsListed listed = 1;
+    LocalMcpToolsStale stale = 2;
+  }
+}
+
+message LocalMcpToolsListed {
+  repeated LocalMcpToolList lists = 1;
+}
+
+message LocalMcpToolList {
+  string computer_id = 1;
+  string server = 2;
+  optional string server_info_json = 3;
+  optional string tools_json = 4;
+  optional string error_json = 5;
+  string reported_at = 6;
+}
+
+message LocalMcpToolsStale {}
+
+message ReadMcpToolResultRequest {
+  RuntimeScope scope = 1;
+  string tool_use_event_id = 2;
+}
+
+message ReadMcpToolResultResponse {
+  oneof outcome {
+    McpToolResultStored stored = 1;
+    McpToolResultNone none = 2;
+    McpToolResultReadStale stale = 3;
+  }
+}
+
+message McpToolResultStored {
+  string result_json = 1;
+}
+
+message McpToolResultNone {}
+message McpToolResultReadStale {}
+
+enum ScriptLossCause {
+  SCRIPT_LOSS_CAUSE_UNSPECIFIED = 0;
+  SCRIPT_LOSS_CAUSE_TURN_END = 1;
+  SCRIPT_LOSS_CAUSE_LOST = 2;
+}
+
+message SettleLostScriptRequest {
+  RuntimeScope scope = 1;
+  string execution_id = 2;
+  ScriptLossCause cause = 3;
+}
+
+message SettleLostScriptResponse {
+  oneof outcome {
+    LostScriptSettled settled = 1;
+    LostScriptLeftToInterrupt left_to_interrupt = 2;
+    LostScriptStale stale = 3;
+  }
+}
+
+message LostScriptSettled {
+  repeated ScriptOwnResult results = 1;
+  optional string notice = 2;
+}
+
+message LostScriptLeftToInterrupt {}
+message LostScriptStale {}

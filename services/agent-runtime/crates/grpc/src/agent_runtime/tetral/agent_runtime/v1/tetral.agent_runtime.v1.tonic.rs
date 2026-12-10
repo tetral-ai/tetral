@@ -321,6 +321,39 @@ pub mod agent_runtime_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn resolve_custom_tool_result(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveCustomToolResultRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveCustomToolResultResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveCustomToolResult",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
+                        "ResolveCustomToolResult",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn apply_runtime_config(
             &mut self,
             request: impl tonic::IntoRequest<
@@ -476,6 +509,17 @@ pub mod agent_runtime_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveToolConfirmationResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn resolve_custom_tool_result(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveCustomToolResultRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveCustomToolResultResponse,
             >,
             tonic::Status,
         >;
@@ -919,6 +963,60 @@ pub mod agent_runtime_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = ResolveToolConfirmationSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveCustomToolResult" => {
+                    #[allow(non_camel_case_types)]
+                    struct ResolveCustomToolResultSvc<T: AgentRuntimeService>(
+                        pub Arc<T>,
+                    );
+                    impl<
+                        T: AgentRuntimeService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveCustomToolResultRequest,
+                    > for ResolveCustomToolResultSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveCustomToolResultResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveCustomToolResultRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentRuntimeService>::resolve_custom_tool_result(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ResolveCustomToolResultSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

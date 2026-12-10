@@ -1577,6 +1577,105 @@ pub mod agent_controller_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn list_local_mcp_tools(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ListLocalMcpToolsRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ListLocalMcpToolsResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/ListLocalMcpTools",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "ListLocalMcpTools",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn read_mcp_tool_result(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadMcpToolResultRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadMcpToolResultResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/ReadMcpToolResult",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "ReadMcpToolResult",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn settle_lost_script(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/SettleLostScript",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "SettleLostScript",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -2084,6 +2183,39 @@ pub mod agent_controller_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::agent_controller::v1::RecordModelRequestSpansResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn list_local_mcp_tools(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ListLocalMcpToolsRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ListLocalMcpToolsResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn read_mcp_tool_result(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadMcpToolResultRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadMcpToolResultResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn settle_lost_script(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptResponse,
             >,
             tonic::Status,
         >;
@@ -4518,6 +4650,162 @@ pub mod agent_controller_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = RecordModelRequestSpansSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/ListLocalMcpTools" => {
+                    #[allow(non_camel_case_types)]
+                    struct ListLocalMcpToolsSvc<T: AgentControllerService>(pub Arc<T>);
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::ListLocalMcpToolsRequest,
+                    > for ListLocalMcpToolsSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::ListLocalMcpToolsResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::ListLocalMcpToolsRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::list_local_mcp_tools(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ListLocalMcpToolsSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/ReadMcpToolResult" => {
+                    #[allow(non_camel_case_types)]
+                    struct ReadMcpToolResultSvc<T: AgentControllerService>(pub Arc<T>);
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadMcpToolResultRequest,
+                    > for ReadMcpToolResultSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadMcpToolResultResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadMcpToolResultRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::read_mcp_tool_result(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ReadMcpToolResultSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/SettleLostScript" => {
+                    #[allow(non_camel_case_types)]
+                    struct SettleLostScriptSvc<T: AgentControllerService>(pub Arc<T>);
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptRequest,
+                    > for SettleLostScriptSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::settle_lost_script(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = SettleLostScriptSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

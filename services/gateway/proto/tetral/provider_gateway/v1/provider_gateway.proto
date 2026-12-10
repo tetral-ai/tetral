@@ -85,14 +85,16 @@ enum ProviderFinishReason {
 
 enum RunMcpToolStatus {
   RUN_MCP_TOOL_STATUS_UNSPECIFIED = 0;
+  reserved 2;
+  reserved "RUN_MCP_TOOL_STATUS_TOOL_ERROR";
   RUN_MCP_TOOL_STATUS_COMPLETED = 1;
-  RUN_MCP_TOOL_STATUS_TOOL_ERROR = 2;
   RUN_MCP_TOOL_STATUS_RUNTIME_ERROR = 3;
 }
 
 enum McpErrorKind {
+  reserved 1;
+  reserved "MCP_ERROR_KIND_TOOL_ERROR";
   MCP_ERROR_KIND_UNSPECIFIED = 0;
-  MCP_ERROR_KIND_TOOL_ERROR = 1;
   MCP_ERROR_KIND_INVALID_INPUT = 2;
   MCP_ERROR_KIND_CONNECTION_FAILED = 3;
   MCP_ERROR_KIND_AUTHENTICATION_FAILED = 4;
@@ -103,13 +105,7 @@ enum McpErrorKind {
   MCP_ERROR_KIND_CREDENTIAL_REQUIRED = 9;
   MCP_ERROR_KIND_INTERNAL = 10;
   MCP_ERROR_KIND_CUSTODY_LOST = 11;
-}
-
-enum McpRetryStatus {
-  MCP_RETRY_STATUS_UNSPECIFIED = 0;
-  MCP_RETRY_STATUS_RETRYING = 1;
-  MCP_RETRY_STATUS_EXHAUSTED = 2;
-  MCP_RETRY_STATUS_TERMINAL = 3;
+  MCP_ERROR_KIND_RESULT_TOO_LARGE = 12;
 }
 
 message ProviderRequest {
@@ -324,41 +320,45 @@ message RunMcpToolRequest {
   int64 binding_generation = 10;
   string runtime_binding_token = 11;
   string runtime_process_id = 12;
+  string agent_name = 13;
 }
 
 message RunMcpToolResponse {
   RunMcpToolStatus status = 1;
-  string result_text = 2;
-  repeated McpAttachmentRef attachments = 3;
+  reserved 2, 3, 5, 6;
+  reserved "result_text", "attachments", "retry_status", "materialization_handle";
   optional McpErrorKind error_kind = 4;
-  optional McpRetryStatus retry_status = 5;
-  reserved 6;
-  reserved "materialization_handle";
-}
-
-message McpAttachmentRef {
-  string attachment_ref = 1;
-  string mime = 2;
-  int64 size_bytes = 3;
-  string suggested_filename = 4;
+  optional string result_json = 7;
+  string error_message = 8;
+  bool call_sent = 9;
 }
 
 message ListMcpToolsRequest {
   string workspace_id = 1;
   string session_id = 2;
   string mcp_server_name = 3;
+  string agent_name = 4;
+  bool refresh = 5;
 }
 
 message ListMcpToolsResponse {
   repeated McpToolDefinition tools = 1;
-  string manifest_etag = 2;
+  reserved 2;
+  reserved "manifest_etag";
   repeated McpOmittedTool omitted_tools = 3;
+  string server_title = 4;
 }
 
 message McpToolDefinition {
   string name = 1;
   string description = 2;
   string input_schema_json = 3;
+  string title = 4;
+  optional string output_schema_json = 5;
+  optional bool read_only_hint = 6;
+  optional bool destructive_hint = 7;
+  optional bool idempotent_hint = 8;
+  optional bool open_world_hint = 9;
 }
 
 message McpOmittedTool {
