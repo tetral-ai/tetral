@@ -703,7 +703,12 @@ inputs of the open run).
   `isError: true` on a result that is an error and no such member otherwise. Its
   `output` is one text, or a list of `{type:"text", text}` and
   `{type:"media", attachmentRef, mimeType}` parts; the output bound counts the
-  text alone. The result of a script (`execute` or `wait` with `script_state`)
+  text alone. The text of an error result that a tool other than a script
+  declares is refused when it reads as a diagnostic (a credential, a
+  connection string, a URL, a temporary path, among others). A script's
+  result is held to no such check: its texts are what the script wrote and
+  threw, data of the model's own, and its error mark only says the script
+  failed. The result of a script (`execute` or `wait` with `script_state`)
   declares a picture as `{type:"media", attachmentRef}` alone: the settlement
   takes the media type and the size from the Session's stored attachment
   (`ResolveResultMediaTx`), and writes a reference that names no stored

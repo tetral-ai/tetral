@@ -4,6 +4,7 @@ use crate::ids::{CellId, TokenCount};
 use crate::ports::script_port::{CellEnd, OutputItem, ResultItem};
 
 const BYTES_PER_TOKEN: usize = 4;
+const LARGEST_TEXT: usize = 262_144;
 const COULD_NOT_START: &str =
     "The script could not be started and did not run. You may retry with a fresh execute call.";
 
@@ -98,7 +99,8 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> Vec<ResultItem> {
         .sum();
     let allowed = usize::try_from(budget.0.max(0))
         .unwrap_or(usize::MAX)
-        .saturating_mul(BYTES_PER_TOKEN);
+        .saturating_mul(BYTES_PER_TOKEN)
+        .min(LARGEST_TEXT);
     if total <= allowed {
         return items;
     }

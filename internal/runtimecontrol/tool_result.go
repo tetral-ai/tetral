@@ -84,7 +84,16 @@ func (r ToolResult) eventContent() []map[string]any {
 }
 
 func DeclaredToolResult(outputJSON string, isError bool) (ToolResult, error) {
-	return declaredResult(outputJSON, isError, storedMediaFields)
+	result, err := declaredResult(outputJSON, isError, storedMediaFields)
+	if err != nil || !isError {
+		return result, err
+	}
+	for _, item := range result.Items {
+		if item.Media == nil && !runtimeAlreadyCanonicalText(item.Text) {
+			return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
+		}
+	}
+	return result, nil
 }
 
 func DeclaredScriptResult(outputJSON string, isError bool) (ToolResult, error) {
@@ -114,13 +123,6 @@ func declaredResult(outputJSON string, isError bool, mediaFields []string) (Tool
 				return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
 			}
 			result.Items = append(result.Items, ResultItem{Text: text})
-		}
-	}
-	if isError {
-		for _, item := range result.Items {
-			if item.Media == nil && !runtimeAlreadyCanonicalText(item.Text) {
-				return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
-			}
 		}
 	}
 	return result, nil

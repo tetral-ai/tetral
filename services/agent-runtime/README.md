@@ -492,10 +492,17 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   counted from the start of the call; the texts and images the script gave
   follow in their order, empty texts left out, and a failed script's last
   text is `Script error:\n<message>`. The texts after the first are cut to 4
-  bytes a token of the budget: the first and last halves of the budget stay,
+  bytes a token of the budget, and never to more than 262,144 bytes whatever
+  the budget: the first and last halves of what is allowed stay,
   the first kept text starts with `Warning: truncated output (original token
   count: <n>)\n` and the cut is marked `…<n> tokens truncated…`; an image
-  counts nothing (`tools/script_result.rs`).
+  counts nothing (`tools/script_result.rs`). Agent Controller stores no
+  result with more than 524,288 bytes of text, and the text it adds to a
+  script's result, the drive sync block and the call list, stays well under
+  the other half, so a script's own text never makes its result one that
+  cannot be stored. The texts are the script's own data: Agent Controller
+  does not hold them to the diagnostic-text check it applies to the error
+  text of another tool's result.
 - **Running.** A result that leaves the script running names its cell. While
   a call of the thread waits for its client, such a result is held, and it is
   written once nothing waits for the client. A turn waits for every first
@@ -570,8 +577,12 @@ The calls of the thread's scripts have their own bounds: at most 64 of them
 unanswered together, beyond which a call throws `Too many unanswered tool
 calls in this script.` and the Runtime records `script.calls_over_limit`; at
 most 64 run at once; a call of a script that has ended throws `cell is
-closed`; and a result whose answer to the host would pass 64 MiB reaches the
-script as the thrown `The tool result is larger than a script can receive.`
+closed`; a result whose answer to the host would pass 64 MiB reaches the
+script as the thrown `The tool result is larger than a script can receive.`;
+and a call whose input, as compact JSON, passes 4 MiB (4,194,304 bytes), the
+most input Agent Controller stores for a call, throws `The tool input is
+larger than a call of a script can carry.` before it is declared, so it writes
+no event and stands in no call list.
 
 The seam to the script host (`crates/ports/src/script_host.rs`): the Runtime
 reaches it at `TETRAL_RUNTIME_SCRIPT_HOST_ADDR`, which it requires, over

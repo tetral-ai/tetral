@@ -18,7 +18,7 @@ func TestEachBadScriptEndsAsAResultTheModelReadsAndTheNextScriptRuns(t *testing.
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
-	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 
 	unreadable := map[string]any{"code": `text("open";`}
 	pictures := map[string]any{"code": `try { image("data:image/png;base64,AAAA"); } catch (error) { text("data threw " + error); }
@@ -29,12 +29,23 @@ text("pictures tried");`}
 try { await tools.exec_command({}); } catch (error) { text("no command threw " + error); }
 text("went on");`}
 	hogs := map[string]any{"code": `const hog = []; for (;;) { hog.push("x".repeat(1 << 20) + hog.length); }`}
+	linked := map[string]any{"code": `text("https://example.org/"); throw Error("oops");`}
+	wordy := map[string]any{"code": `text("head" + "x".repeat(530000) + "tail");`, "max_output_tokens": 150000}
+	heavy := map[string]any{"code": fmt.Sprintf(`try { await tools.exec_command({cmd: "echo " + "x".repeat(4200000), computer_id: %q}); } catch (error) { text("heavy threw " + error); }
+text("went on after the heavy call");`, computers[0])}
+	busy := map[string]any{"code": `for (let call = 0; call < 41; call++) { try { await tools.custom.missing({pad: "y".repeat(1000)}); } catch (error) {} }
+text("z".repeat(600000));
+throw Error("after many calls");`, "max_output_tokens": 150000}
 	v.provider.expect(providerExpectation{ID: "unreadable", Contains: "try them", Answer: calls(callOf("execute", unreadable))})
 	v.provider.expect(providerExpectation{ID: "pictures", Contains: "SyntaxError", Answer: calls(callOf("execute", pictures))})
 	v.provider.expect(providerExpectation{ID: "nowhere", Contains: "pictures tried", Answer: calls(callOf("wait", nowhere))})
 	v.provider.expect(providerExpectation{ID: "misses", Contains: "No script with cell ID 99", Answer: calls(callOf("execute", misses))})
 	v.provider.expect(providerExpectation{ID: "hogs", Contains: "went on", Answer: calls(callOf("execute", hogs))})
-	v.provider.expect(providerExpectation{ID: "answers", Contains: "heap limit", Answer: textReply("Recovered.")})
+	v.provider.expect(providerExpectation{ID: "linked", Contains: "heap limit", Answer: calls(callOf("execute", linked))})
+	v.provider.expect(providerExpectation{ID: "wordy", Contains: "oops", Answer: calls(callOf("execute", wordy))})
+	v.provider.expect(providerExpectation{ID: "heavy", Contains: "tokens truncated", Answer: calls(callOf("execute", heavy))})
+	v.provider.expect(providerExpectation{ID: "busy", Contains: "went on after the heavy call", Answer: calls(callOf("execute", busy))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "after many calls", Answer: textReply("Recovered.")})
 	c.sendMessage(v.key, session, "try them")
 
 	asked := v.provider.reached("answers", "finished", 60*time.Second).asked(t)
@@ -45,7 +56,22 @@ text("went on");`}
 	noCell := "Script error:\nNo script with cell ID 99 is running."
 	noComputer := "computer_id is required: name one of this session's computers."
 	overTheHeap := "Script error:\nScript exceeded the heap limit of 268435456 bytes."
-	if got, want := withoutScriptTimes(asked.history), []string{
+	oops := "Script error:\nError: oops\n    at exec_main.mjs:1:37"
+	cut := "Warning: truncated output (original token count: 132502)\nhead" + strings.Repeat("x", 131068) + "…66966 tokens truncated…" + strings.Repeat("x", 131068) + "tail"
+	heavyThrew := "heavy threw The tool input is larger than a call of a script can carry."
+	afterMany := "Script error:\nError: after many calls\n    at exec_main.mjs:3:7"
+	busyTotal := 600000 + len(afterMany)
+	busyCut := fmt.Sprintf("Warning: truncated output (original token count: %d)\n", (busyTotal+3)/4) + strings.Repeat("z", 131072) +
+		fmt.Sprintf("…%d tokens truncated…", (busyTotal-262144+3)/4) + strings.Repeat("z", 131072-len(afterMany))
+	callList := "Tool calls made by this script:\n... and 1 earlier calls"
+	var refusals []string
+	for call := 1; call <= 41; call++ {
+		if call > 1 {
+			callList += fmt.Sprintf("\n%d. custom.missing {\"pad\":\"%s…: failed\ntool not available", call, strings.Repeat("y", 392))
+		}
+		refusals = append(refusals, "agent.tool_use custom.missing deny", "agent.tool_result error tool not available")
+	}
+	if got, want := withLongRunsCounted(withoutScriptTimes(asked.history)), withLongRunsCounted([]string{
 		"user: try them",
 		callLine("execute", unreadable),
 		resultLine("execute", failed, unread),
@@ -57,10 +83,18 @@ text("went on");`}
 		resultLine("execute", completed, "missing threw tool not available", "no command threw "+noComputer, "went on"),
 		callLine("execute", hogs),
 		resultLine("execute", failed, overTheHeap),
-	}; !reflect.DeepEqual(got, want) {
+		callLine("execute", linked),
+		resultLine("execute", failed, "https://example.org/", oops),
+		callLine("execute", wordy),
+		resultLine("execute", completed, cut),
+		callLine("execute", heavy),
+		resultLine("execute", completed, heavyThrew, "went on after the heavy call"),
+		callLine("execute", busy),
+		resultLine("execute", failed, busyCut, afterMany, callList),
+	}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the model reads\n%s\nwant the end of each script as the result of its call\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got, want := withoutRequestSpans(withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))), []string{
+	if got, want := withLongRunsCounted(withoutRequestSpans(withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session)))))), withLongRunsCounted(append([]string{
 		"session.thread_created",
 		"user.message try them",
 		"session.status_running",
@@ -78,15 +112,46 @@ text("went on");`}
 		"agent.tool_result ok " + completed + "|missing threw tool not available|no command threw " + noComputer + "|went on",
 		"agent.tool_use execute allow",
 		"agent.tool_result error " + failed + "|" + overTheHeap,
+		"agent.tool_use execute allow",
+		"agent.tool_result error " + failed + "|https://example.org/|" + oops,
+		"agent.tool_use execute allow",
+		"agent.tool_result ok " + completed + "|" + cut,
+		"agent.tool_use execute allow",
+		"agent.tool_result ok " + completed + "|" + heavyThrew + "|went on after the heavy call",
+		"agent.tool_use execute allow",
+	}, append(refusals,
+		"agent.tool_result error "+failed+"|"+busyCut+"|"+afterMany+"|"+callList,
 		"agent.message Recovered.",
 		"session.status_idle end_turn",
-	}; !reflect.DeepEqual(got, want) {
+	)...)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the Session shows\n%s\nwant each script's end and each refused call, and no call for a client to answer\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if waiting := c.count(`SELECT count(*) FROM session_tool_calls WHERE session_id = $1 AND route_capability = 'custom_tool'`, session); waiting != 0 {
 		t.Fatalf("the call of a custom tool that is not declared left %d rows a client could answer; want none", waiting)
 	}
 	laptop.wasSentNoOtherTool()
+}
+
+func withLongRunsCounted(lines []string) []string {
+	counted := make([]string, len(lines))
+	for index, line := range lines {
+		var out strings.Builder
+		runes := []rune(line)
+		for start := 0; start < len(runes); {
+			end := start
+			for end < len(runes) && runes[end] == runes[start] {
+				end++
+			}
+			if end-start >= 64 {
+				fmt.Fprintf(&out, "<%d×%c>", end-start, runes[start])
+			} else {
+				out.WriteString(string(runes[start:end]))
+			}
+			start = end
+		}
+		counted[index] = out.String()
+	}
+	return counted
 }
 
 func withoutRequestSpans(lines []string) []string {

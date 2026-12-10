@@ -68,6 +68,8 @@ const CELL_IS_CLOSED: &str = "cell is closed";
 const TOO_MANY_CALLS: &str = "Too many unanswered tool calls in this script.";
 const RESULT_TOO_LARGE: &str = "The tool result is larger than a script can receive.";
 const SCRIPT_TOO_LARGE: &str = "The script is larger than a script can be.";
+const INPUT_TOO_LARGE: &str = "The tool input is larger than a call of a script can carry.";
+const LARGEST_CALL_INPUT: usize = 4 * 1024 * 1024;
 const CALLS_OVER_LIMIT: &str = "script.calls_over_limit";
 const SESSION_ENDED: &str = "script.session_ended";
 const MOST_RUNNING_CALLS: usize = 64;
@@ -1556,6 +1558,16 @@ where
         };
         return complete(desk, thread, commands, about, completion).await;
     }
+    let input = match parsed {
+        Value::Object(input) => input,
+        _ => Map::new(),
+    };
+    if serde_json::to_string(&input).map_or(usize::MAX, |encoded| encoded.len())
+        > LARGEST_CALL_INPUT
+    {
+        let refusal = Completion::Failed(INPUT_TOO_LARGE.into());
+        return complete(desk, thread, commands, about, refusal).await;
+    }
     let unanswered = thread
         .scripts
         .calls
@@ -1573,10 +1585,6 @@ where
         let refusal = Completion::Failed(CELL_IS_CLOSED.into());
         return complete(desk, thread, commands, about, refusal).await;
     }
-    let input = match parsed {
-        Value::Object(input) => input,
-        _ => Map::new(),
-    };
     let parked = Parked {
         path: path_of(call.namespace.as_deref(), &call.name).into(),
         execution: call.execution,
