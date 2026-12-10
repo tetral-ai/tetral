@@ -2,6 +2,7 @@ package integration
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"testing"
@@ -181,6 +182,24 @@ func TestAPersistentMachineServesTwoSessionsAtOnceIsNeverAskedForWhenOfflineAndS
 		map[string]any{"instance_id": box.instance, "working_directory": "/srv/app", "networking": map[string]any{"type": "blocked"}}}})
 	if got := refusal(t, refused); got != "400 invalid_request_error" {
 		t.Fatalf("networking on a computer of a permissive instance is answered %s %s; want 400 invalid_request_error", got, refused.body)
+	}
+	bare, _ := c.createSessionOn(v.key, agent, map[string]any{})
+	for i, kind := range []struct {
+		name  string
+		entry map[string]any
+	}{{"an ephemeral computer", map[string]any{"working_directory": "/srv/app"}}, {"a computer of a sandboxed instance", map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/app"}}} {
+		for at, networking := range []map[string]any{{}, {"type": ""}, {"type": "other"}} {
+			entry := maps.Clone(kind.entry)
+			entry["networking"] = networking
+			created := c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{"agent": agent, "vault_ids": []any{}, "computers": []any{entry}})
+			added := c.call(http.MethodPost, "/v1/sessions/"+bare+"/computers", withIdempotencyKey(v.key, fmt.Sprintf("refused-%d-%d", i, at)), entry)
+			if got, also := refusal(t, created), refusal(t, added); got != "400 invalid_request_error" || also != "400 invalid_request_error" {
+				t.Fatalf("the networking %v on %s is answered %s at a Session's creation and %s when added to one; want 400 invalid_request_error both times", networking, kind.name, got, also)
+			}
+		}
+	}
+	if got, want := c.computersOf(v.key, bare), [][]any{{"ephemeral", "permissive", nil, "/workspace", "unrestricted"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the refused additions the Session holds the computers %v; want its first alone, %v", got, want)
 	}
 
 	first, onFirst := c.createSessionOn(v.key, agent, onTheLaptop(laptop), map[string]any{"instance_id": box.instance, "working_directory": "/srv/app"})

@@ -68,11 +68,11 @@ func CheckEntries(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessio
 		}
 		if entry.Networking != nil {
 			networking = *entry.Networking
-		}
-		if networking != "" {
 			if networking != NetworkingBlocked && networking != NetworkingUnrestricted {
 				return nil, &InvalidError{Message: `networking type must be "blocked" or "unrestricted"`}
 			}
+		}
+		if networking != "" {
 			result.Networking = json.RawMessage(`{"type":"` + networking + `"}`)
 		}
 		exclude, err := checkDriveExclude(entry.DriveExclude)

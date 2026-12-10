@@ -19,7 +19,11 @@ this package owns computer association and execution state.
   computer, its instance's isolation copied at the addition. networking is
   set on every computer but a persistent computer of a permissive instance,
   whose public object shows null and whose machine row leaves the member
-  out. current_instance_id is a persistent computer's instance_id and an
+  out. The default, unrestricted on an ephemeral computer and blocked on a
+  sandboxed instance's, is taken only by an entry that gives no networking:
+  a networking object that is given must hold the type blocked or
+  unrestricted, and one with no type, an empty one or any other is
+  invalid. current_instance_id is a persistent computer's instance_id and an
   ephemeral computer's instance once one serves it. cwd, connection_id, binding_id
   and error_code/error_message describe the latest preparation;
   last_failed_code is the code of the failure since the last success, so
