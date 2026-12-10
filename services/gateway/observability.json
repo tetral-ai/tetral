@@ -253,7 +253,6 @@
         "component": "string",
         "event.kind": "string",
         "grpc.method": "string",
-        "mcp.manifest_etag": "string",
         "mcp.server.name": "string",
         "mcp.tool_count": "integer",
         "operation": "string",
@@ -459,15 +458,15 @@
           "message_safe": "MCP connector call failed.",
           "cause": true
         },
+        "mcp_result_too_large": {
+          "class": "mcp_result_too_large",
+          "message_safe": "MCP connector call failed.",
+          "cause": true
+        },
         "mcp_timeout": {
           "class": "mcp_timeout",
           "message_safe": "MCP connector call failed.",
           "cause": true
-        },
-        "mcp_tool_error": {
-          "class": "mcp_tool_error",
-          "message_safe": "MCP connector call failed.",
-          "no_cause": "mcp_server_response"
         },
         "mcp_transport_failed": {
           "class": "mcp_transport_failed",
@@ -1172,8 +1171,8 @@
           "mcp_internal_error",
           "mcp_invalid_input",
           "mcp_not_ready",
+          "mcp_result_too_large",
           "mcp_timeout",
-          "mcp_tool_error",
           "mcp_transport_failed",
           "mcp_unauthenticated",
           "runtime_binding_token_rejected"
@@ -1181,7 +1180,6 @@
         "status": [
           "completed",
           "runtime_error",
-          "tool_error",
           "unspecified"
         ],
         "tool": "MCP tool name from the AgentController-returned executor payload (any name an installed MCP server exposes, up to the shared ID byte bound); empty string when the call settled before an executor was resolved"
@@ -1203,8 +1201,8 @@
           "mcp_internal_error",
           "mcp_invalid_input",
           "mcp_not_ready",
+          "mcp_result_too_large",
           "mcp_timeout",
-          "mcp_tool_error",
           "mcp_transport_failed",
           "mcp_unauthenticated",
           "runtime_binding_token_rejected"
@@ -1212,7 +1210,6 @@
         "status": [
           "completed",
           "runtime_error",
-          "tool_error",
           "unspecified"
         ],
         "tool": "MCP tool name from the AgentController-returned executor payload (any name an installed MCP server exposes, up to the shared ID byte bound); empty string when the call settled before an executor was resolved"

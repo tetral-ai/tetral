@@ -6,7 +6,6 @@ export type FixtureResult = "valid" | "wrong-type" | "missing" | "plain-text" | 
 export interface ProtocolCounts { initialize: number; list: number; call: number; effects: number; cancelledCalls: number; notifications: number }
 export interface ProtocolRequest { method: string; session: string; origin: string; protocolVersion?: string; accept: string; contentType: string; cursor?: string; nonce?: string; tool?: string; credentialLabel: string; toolset?: string }
 
-/** Controlled protocol peer. The production SDK owns all HTTP parsing and validation. */
 export class McpHTTPProtocolFixture {
 	readonly counts: ProtocolCounts = { initialize: 0, list: 0, call: 0, effects: 0, cancelledCalls: 0, notifications: 0 };
 	readonly requests: ProtocolRequest[] = [];
@@ -20,6 +19,9 @@ export class McpHTTPProtocolFixture {
 	readonly credentials = new Map<string, string>();
 	readonly faults = new Map<string, number[]>();
 	faultBody = "controlled protocol rejection";
+	callResult: unknown;
+	serverTitle: string | undefined;
+	closeCallAfterAccept = false;
 	#sessionCounter = 0;
 	#streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
 	#held = new Map<string, { entered: Barrier; release: Barrier }>();
@@ -32,7 +34,6 @@ export class McpHTTPProtocolFixture {
 	get pendingRequests(): number { return this.server.pendingRequests; }
 	get notificationStreamCount(): number { return this.#streams.size; }
 	resetCounts(): void { for (const key of Object.keys(this.counts) as (keyof ProtocolCounts)[]) this.counts[key] = 0; this.requests.length = 0; }
-	/** Ordered request trace: origin, method (a cursor page as `tools/list@cursor`), MCP session and authentication fixture label. */
 	trace(): string[] { return this.requests.map((request) => `${request.origin} ${request.method}${request.cursor === undefined ? "" : `@${request.cursor}`} ${request.session} ${request.credentialLabel}`); }
 	hold(method: string, cursor?: string): { entered: Promise<void>; release: () => void } {
 		const entered = barrier(), release = barrier();
@@ -51,8 +52,6 @@ export class McpHTTPProtocolFixture {
 		this.#held.clear();
 		for (const stream of this.#streams) { try { stream.close(); } catch {} }
 		this.#streams.clear();
-		// Let completed SSE response bodies leave the server before closing its
-		// listener. Force-stopping while a stream is draining can retain a request.
 		await until(() => this.server.pendingRequests === 0);
 		await this.server.stop(true);
 	}
@@ -82,6 +81,7 @@ export class McpHTTPProtocolFixture {
 		if (fault !== undefined && fault !== 0) return new Response(this.faultBody, { status: fault });
 		if (method === "tools/call" && this.rejectUnknownTools && !this.tools.some(tool => tool.name === message.params?.name)) return this.#json({ jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "controlled tool name is unavailable" } }, session);
 		if (method === "tools/call" && this.effectBeforeHeldResponse) this.counts.effects += 1;
+		if (method === "tools/call" && this.closeCallAfterAccept) return new Response(new ReadableStream({ start(controller) { queueMicrotask(() => controller.error(new Error("controlled connection close"))); } }), { headers: { "content-type": "application/json" } });
 		const hold = this.#held.get(`${method}\0${message.params?.cursor ?? ""}`) ?? this.#held.get(method);
 		if (hold !== undefined) {
 			hold.entered.resolve();
@@ -94,7 +94,7 @@ export class McpHTTPProtocolFixture {
 			if (request.signal.aborted) return new Response(null, { status: 499 });
 		}
 		let result: unknown;
-		if (method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: true } }, serverInfo: { name: `${this.adapter}-fixture`, version: "1" } };
+		if (method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: true } }, serverInfo: { name: `${this.adapter}-fixture`, version: "1", ...(this.serverTitle === undefined ? {} : { title: this.serverTitle }) } };
 		else if (method === "tools/list") {
 			if (this.pages === undefined) result = { tools: this.tools };
 			else {
@@ -106,6 +106,7 @@ export class McpHTTPProtocolFixture {
 		}
 		else if (method === "tools/call") {
 			if (!this.effectBeforeHeldResponse) this.counts.effects += 1;
+			if (this.callResult !== undefined) return this.#json({ jsonrpc: "2.0", id: message.id, result: this.callResult }, session);
 			if (this.result === "jsonrpc-401" || this.result === "jsonrpc-403") return this.#json({ jsonrpc: "2.0", id: message.id, error: { code: this.result === "jsonrpc-401" ? 401 : 403, message: "controlled application rejection" } }, session);
 			const structuredContent = { ok: this.result === "wrong-type" || this.result === "error-malformed" ? "invalid" : true, source: `${this.adapter}-fixture`, nonce: message.params?.arguments?.nonce ?? "" };
 			result = this.result === "missing" || this.result === "plain-text" ? { content: [{ type: "text", text: this.result === "missing" ? "missing structured result" : "plain tool output" }], isError: false } : this.result === "tool-error" ? { content: [{ type: "text", text: "controlled tool error" }], isError: true } : { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent, ...(this.result === "error-malformed" ? { isError: true } : {}) };

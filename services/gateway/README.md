@@ -806,8 +806,9 @@ defined beside the provider service in
 `proto/tetral/provider_gateway/v1/provider_gateway.proto`), holds the MCP client
 sessions to registered GitHub and Slack server adapters, discovers each server's
 tools, resolves the per-call MCP credential from the session's vault, executes
-the tool, maps the result through a closed content formatter, and classifies
-failures into a bounded taxonomy. It contains no provider-lowering code and never
+the tool, prepares its whole result (images stored through Agent Controller,
+other binary content replaced by a line of text), and classifies failures into
+a bounded taxonomy. It contains no provider-lowering code and never
 talks to a model provider. It owns no writable store: replay records and transient
 attachments are Agent Controller-owned, and the connector is
 read-only on the attachment store — the single durable write it performs is the
@@ -825,7 +826,13 @@ requires a registered adapter. Adapters own endpoints and service headers; the
 generic client owns bearer Authorization; the pinned SDK owns MCP protocol and session headers.
 
 `SQLMcpServerResolver` reads Workspace-scoped
-`sessions.installed_tools_json.mcp_servers`. Configured names such as `work-slack`
+`sessions.installed_tools_json.mcp_servers` when a call's `agent_name` is empty
+(the Session's copy) or names the Session's own Agent. Any other `agent_name`
+must name an Agent listed in `multiagent.subagents.predefined_agents` of the
+Session's pinned Agent version; that Agent's listed version supplies its
+`mcp_servers`, and its `<agent_id>@<version>` keys the connection. A name no
+listed Agent has is refused with gRPC `INVALID_ARGUMENT` before any credential
+or MCP work. Configured names such as `work-slack`
 are independent of adapter IDs and tool names. One attempt binds that resolved
 endpoint to credential selection, refresh and transport construction. GitHub's
 adapter pins `X-MCP-Toolsets: default,actions`; Slack sends no GitHub header.
@@ -846,10 +853,11 @@ the same `RunMcpTool` pipeline as any other MCP tool.
 #### `RunMcpTool` turn (`packages/mcp-connector/src/service.ts`)
 
 `McpConnectorServiceShell` drives one tool call as an ordered pipeline, with a
-Agent Controller-backed durable reservation bracketing the external side effect. The
-`RunMcpTool` caller is a Runtime; `ListMcpTools` admits no caller. A caller is
-identified by its role token (`packages/protocol/src/role-token.ts`);
-`RunMcpTool` additionally verifies the per-thread runtime binding token.
+Agent Controller-backed durable reservation bracketing the external side effect.
+Both `RunMcpTool` and `ListMcpTools` admit only a Runtime: the `runtime` role
+token (`packages/protocol/src/role-token.ts`) with one `tetral-runtime-id`.
+`RunMcpTool` additionally verifies the per-thread runtime binding token;
+`ListMcpTools` takes none.
 
 | Stage | Action | Failure |
 | --- | --- | --- |
@@ -857,10 +865,10 @@ identified by its role token (`packages/protocol/src/role-token.ts`);
 | Validate | `validateRunMcpToolRequest` (`bounds.ts`) | gRPC `INVALID_ARGUMENT` |
 | Claim | Create one execution-attempt `claimId`, then call `ClaimMcpToolResult` with `(scope, tool_use_event_id, claimId)`; Agent Controller loads the durable server, tool, and canonical input and compares its normalized hash internally | same-claim replay renews the lease; an unexpired different claim remains in flight; an expired lease admits a new claim; a terminal result replays directly |
 | Resolve Server + credential | Match one session-vault credential (table below) | fail closed, no MCP call is made |
-| Establish + execute | Complete SDK connect and every discovery page before caching or calling; call within `MCP_CALL_TIMEOUT_SECONDS` (120) | reconnect/auth policy below; timeout → `mcp_timeout` |
-| Format | `formatMcpToolResult` → `result_text` + at most one attachment, decoded bytes held in memory only | bounds rejection before commit |
-| Commit | `CommitMcpToolResult` with the same `claimId` plus result/media; Agent Controller fences the current claimant, creates transient-attachment rows, and persists the refs-only result in one transaction | stale claimant → custody lost; post-effect commit failure → retryable `runtime_error` |
-| Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only after a deterministic post-acquisition failure has proved no result commit is uncertain | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
+| Establish + execute | Complete SDK connect and every discovery page before caching or calling; a tool missing from the cached list re-lists once and, still missing, sends nothing; call within `MCP_CALL_TIMEOUT_SECONDS` (120) | reconnect/auth policy below; timeout → `mcp_timeout`; missing tool → `mcp_invalid_input` `tool not available` |
+| Prepare | `prepareMcpToolResult` → the whole `CallToolResult` without `_meta`, images to store as `inline_media`, decoded bytes held in memory only | over a bound → `RESULT_TOO_LARGE`, nothing stored |
+| Commit | `CommitMcpToolResult` with the same `claimId`, `result_json` and `inline_media`; Agent Controller fences the current claimant, stores each medium, fills its `attachment_ref` and `size_bytes`, and answers the stored `result_json` | stale claimant → custody lost, the result is dropped; post-effect commit failure → `mcp_commit_failed` |
+| Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only when the call failed before `tools/call` was sent | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
 
 Local execution ownership is keyed by `(Tool target, claimId)`, never by the
 Tool target alone. Every post-acquisition validation and external execution is
@@ -868,9 +876,15 @@ inside exact-claim cleanup: deterministic rejection terminally settles or
 relinquishes that claim, and an expired-lease takeover cannot be suppressed by
 an older uncertain attempt.
 
-`MCP isError: true` maps to `status = tool_error` with the formatted error as
-`result_text` so the model can self-repair; transport/auth failures after the
-reconnect policy map to `status = runtime_error`.
+`RunMcpToolResponse` is `COMPLETED` exactly when `result_json` is set, the
+committed result, also when the server answered `isError: true`, so the model
+reads the server's own error and can repair its call. Every other outcome is
+`RUNTIME_ERROR` with `error_kind` and `error_message`. `call_sent` is true only
+on `CONNECTION_FAILED` or `TIMEOUT` whose failure came after `tools/call` was
+sent and before its answer was read; the client records each call's step, so an
+overall timeout answers with the step it interrupted. Errors are never
+committed: a call that failed after it was sent keeps its claim, and a retry
+answers `mcp_in_flight` until the lease ends.
 
 #### Credential resolution by vault match (`packages/mcp-connector/src/credential.ts`)
 
@@ -919,10 +933,14 @@ policy. An HTTP-200 `{ok:false}` token response fails without row mutation.
 
 #### MCP client connection (`packages/mcp-connector/src/client.ts`)
 
-`McpSDKClient` uses the pinned SDK's `StreamableHTTPClientTransport` and SDK
-output validators. Connect plus a successful all-page listing is the readiness
-barrier. Cache identity is `(workspace_id, session_id, configured_server_name,
-vault_id, credential_id, sha256(token))` with unambiguous framing. An installed
+`McpSDKClient` uses the pinned SDK's `StreamableHTTPClientTransport`, whose
+fetch comes from `createMcpFetch` (`http-fetch.ts`) wrapped so a refused
+connection or a connection closed mid-answer is a transport failure; the SDK's
+output-schema validation is not used, so a result reaches the model as the
+server sent it. Connect plus a successful all-page listing is the readiness
+barrier. Cache identity is `(workspace_id, session_id, resolved agent,
+configured_server_name, vault_id, credential_id, sha256(token))` with
+unambiguous framing. An installed
 endpoint change retires a mismatched ready/pending entry even under the same key.
 New credential material also retires superseded pending initialization in that
 scope; its waiters fail with `mcp_connection_failed` without replay, while aliases
@@ -930,8 +948,11 @@ of the same refreshed opening keep their shared ownership and spent allowances.
 Concurrent openings coalesce. Each waiter owns its cancellation/deadline; one
 leaving preserves initialization for others, while all leaving aborts it. Failed
 initialization never publishes a ready client. Idle expiry closes and evicts.
-Only the SDK retains output schema metadata; full definitions remain local to
-initialization or explicit discovery. Warm calls do not list.
+Each ready entry holds its last complete listing: a second `ListMcpTools` is
+answered from it, `refresh` re-lists and replaces it, and a
+`notifications/tools/list_changed` from the server re-lists and replaces it. A
+failed re-list keeps the previous listing. Warm calls do not list unless the
+tool is missing from the held listing.
 A native SDK request timeout retires the transport when that execution is its
 sole owner, even if the total execution timer has not fired. Warm discovery and
 other concurrent operations retain ownership of their shared ready client.
@@ -940,9 +961,9 @@ other concurrent operations retain ownership of their shared ready client.
 | --- | --- | --- |
 | Establish | first use (discovery or first call) | `initialize` handshake within 10 s plus complete listing before readiness |
 | Idle close | `MCP_SESSION_IDLE_SECONDS` (1800) without a call | close the client |
-| Reconnect | connection loss | 3 attempts, backoff 1 s / 4 s / 16 s (`MCP_RECONNECT_DELAYS_MS`, `MCP_RECONNECT_MAX_RETRIES`); in-flight call reports `retry_status: retrying` then `exhausted` |
+| Reconnect | connection loss | 3 attempts, backoff 1 s / 4 s / 16 s (`MCP_RECONNECT_DELAYS_MS`, `MCP_RECONNECT_MAX_RETRIES`); an in-flight call fails with `mcp_connection_failed` |
 | Auth retry | typed HTTP 401/403 or pinned SDK auth error | bounded handshake/operation allowances above; repeated auth failure is terminal |
-| Exhaustion settlement | terminal reconnect exhaustion | the connector's own `Client.onerror` synthesizes `mcp_connection_failed` / `retry_status = exhausted`, settles every in-flight call on that client exactly once, evicts the cached entry, and clears the idle timer; late responses are ignored |
+| Exhaustion settlement | terminal reconnect exhaustion | the connector's own `Client.onerror` synthesizes `mcp_connection_failed`, settles every in-flight call on that client exactly once, evicts the cached entry, and clears the idle timer; late responses are ignored |
 
 With default ceilings and sufficient shared/caller time, exhaustion settlement
 (~21 s after loss) precedes the 120 s call ceiling. A shorter shared budget or
@@ -980,9 +1001,8 @@ remaining shared budget; shorter caller deadlines are preserved. Expiry stops
 new external dispatch and cancels owned work. The first Commit attempt retains a
 10-second reserve within the 180-second lease. A lost Commit ACK continues the
 same immutable result/claim receipt recovery beyond that reserve; it never grants
-another external invocation or extends the lease. On replay a media attachment whose transient ref is
-no longer resolvable renders an omission line `[MCP attachment unavailable:
-<mime> (<size>)]` rather than serving stale bytes.
+another external invocation or extends the lease. A replay answers the stored
+`result_json` as it is, with its attachment refs.
 
 A finite-bound `RunMcpTool` caller cancellation settles `mcp_timeout`, including
 early abandonment while the reconstructed server deadline still has time.
@@ -991,21 +1011,32 @@ claim and does not authorize another external invocation.
 
 #### Discovery
 
-`ListMcpTools` returns each tool's `{name, description, input_schema}`
-verbatim, plus a `manifest_etag` (content hash via `manifestEtag`) and
-`omitted_tools` (platform-tool name collisions the connector filtered via
-`filterManifestTools`, `reason = builtin_name_collision`). The Connector
-client's `tools/list_changed` callback starts no listing; a failed SDK refresh
-is logged as `mcp_tools_list_changed_refresh_failed`.
+`ListMcpTools(workspace_id, session_id, mcp_server_name, agent_name, refresh)`
+answers, for each tool, `name`, `title` (the tool's `title`, else
+`annotations.title`, else empty), `description`, `input_schema_json`,
+`output_schema_json` when the tool declares one, and `read_only_hint`,
+`destructive_hint`, `idempotent_hint` and `open_world_hint`, each absent when
+the server gives none; `server_title` is the server's `serverInfo.title`, empty
+when it has none; and `omitted_tools` holds the platform-tool name collisions
+the connector filtered via `filterManifestTools`
+(`reason = builtin_name_collision`). Schemas are canonical JSON; a cyclic
+`$ref` passes as it is. The listing is cached per workspace, Session, resolved
+agent, server and credential: a second read is served from the cache, and
+`refresh` re-lists and replaces it. A server's `tools/list_changed` re-lists and
+replaces the cache; a failed re-list there is logged as
+`mcp_tools_list_changed_refresh_failed`. A listing failure keeps its gRPC
+status and its `tetral-mcp-failure-kind` trailer, with the message
+`mcp manifest discovery failed`.
 
-The connector invokes inherited SDK `listTools()` once per complete discovery.
-`DiscoverySDKClient` overrides the public `request()` method for `tools/list`
-only: each page uses `super.request()`, validates the response, and appends to a
-request-local array. The complete result returns to SDK `listTools()`, which
-updates output validators and task metadata once for the entire directory. A
-failed page leaves the previous SDK metadata intact. Other protocol methods
-retain the SDK implementation; no private SDK fields are modified. SDK clients
-remain isolated by workspace, session, server, credential identity and token.
+`DiscoverySDKClient` overrides `listTools()` to request `tools/list` directly,
+so the SDK keeps no output validators, and records only which tools require
+task-based execution. It overrides `callTool()` to refuse such a tool as the SDK
+does and otherwise send `tools/call` without output-schema validation. Its
+`request()` override for `tools/list` follows every page with
+`super.request()`, validates the response and appends to a request-local
+array. Other protocol methods keep the SDK implementation; no private SDK
+fields are modified. SDK clients remain isolated by workspace, session,
+resolved agent, server, credential identity and token.
 
 Each discovery starts cursorless and follows every present opaque `nextCursor`,
 including an empty string, until the field is absent. Repeated cursors, more
@@ -1021,7 +1052,7 @@ without a cursor, within the same deadline.
 
 Protocol/bound failures use a discovery-specific error and the existing typed
 `manifest_invalid` trailer, with safe reason/page/tool counts in operator logs.
-SDK output-schema rejection settles non-success without refresh or re-execution. JSON-RPC 401/403 and SDK validation errors containing those numbers are not authentication provenance; HTTP 500 bodies mentioning 401 are not authentication. JSON-RPC invalid-parameter errors retain their original classification; an
+JSON-RPC 401/403 and SDK validation errors containing those numbers are not authentication provenance; HTTP 500 bodies mentioning 401 are not authentication. JSON-RPC invalid-parameter errors retain their original classification; an
 unregistered-endpoint rejection or rejected request is not logged as a pagination-bound
 violation. Discovery timeouts name tool discovery, including SDK timeout paths;
 tool-call timeouts continue to name the tool call. During discovery, terminal or
@@ -1034,8 +1065,8 @@ Tool selection is independent of call authorization. The three Actions read
 tools are published upstream with public-read visibility, so a credential
 without `repo` scope does not hide their definitions; any call — including any
 `actions_run_trigger` operation — can still be denied by GitHub at execution
-time, and that denial returns as a model-visible `tool_error` result, never a
-success. The connector performs no Actions permission preflight and infers no
+time, and that denial returns as the server's own result with `isError: true`,
+which the model reads. The connector performs no Actions permission preflight and infers no
 missing scope from an absent tool.
 
 The explicit GitHub/Slack live runner and environment adapter contract are
@@ -1047,32 +1078,36 @@ execution supply separate live evidence.
 
 | Concern | Rule |
 | --- | --- |
-| Definition | MCP `{name, description, inputSchema}` verbatim |
+| Definition | MCP `name`, `title`, `description`, `inputSchema`, `outputSchema` and the four annotation hints, verbatim |
 | Route | `gateway`, `kind = mcp` |
 | Scheduler | `parallel_safe`, no conflict key (server-side effects remain the external service's concurrency domain) |
 | Name collision | the connector filters platform-tool collisions into `omitted_tools` and logs a warning; it does not know the Session's builtin family and filters no family-builtin collision |
 | Schema | the same per-provider schema transform every tool gets in lowering; no MCP-specific branch |
 
-#### Result formatter (`packages/mcp-connector/src/formatter.ts`, closed table)
+#### Result preparation (`packages/mcp-connector/src/formatter.ts`)
 
-`formatMcpToolResult` maps the SDK `CallToolResult` content union. A result
-carries at most one media attachment with aggregate decoded bytes ≤
-`MCP_BLOB_MAX_BYTES` (10 MiB); `result_text` is capped at
-`MCP_RESULT_TEXT_MAX_BYTES` (50 KiB) / `MCP_RESULT_TEXT_MAX_LINES` (2000) with a
-truncation marker.
+`prepareMcpToolResult` keeps the whole `CallToolResult` but `_meta`:
+`content` in order, `structuredContent` and `isError`. It first checks two
+bounds, and a result over either is answered `RESULT_TOO_LARGE` with a message
+that names the bound; nothing is stored and nothing is truncated:
 
-| Content item | Mapping |
+- every `data` and `blob` decodes to at most `MCP_RESULT_MEDIA_MAX_BYTES`
+  (10,485,760 bytes) in all;
+- the result with those strings emptied is at most `MCP_RESULT_JSON_MAX_BYTES`
+  (262,144 bytes) of compact JSON.
+
+Then each binary block becomes one of:
+
+| Block | Becomes |
 | --- | --- |
-| `text` | appended to `result_text` |
-| `image` | decoded and bounded, carried to Agent Controller for the in-transaction transient write, surfaces to Runtime refs-only; a placeholder line names it |
-| `resource` with `text` | appended to `result_text` |
-| `resource` with `blob`, mime ∈ `MCP_ATTACHMENT_MIME_ALLOWLIST`, size ≤ 10 MiB | refs-only attachment, same commit-carried path as `image` |
-| `resource` with `blob`, otherwise | omission line `[Binary MCP resource omitted: … ]` |
-| any other content type | omission line `[Unsupported MCP content omitted: <type>]` |
+| an `image` block or a `resource` `blob` whose `mimeType` is `image/png`, `image/jpeg`, `image/gif` or `image/webp`, whose bytes really are that type with a pixel size in their header (`image-header.ts`), and within the image limits | stored: an `image` block `{type, attachment_ref, size_bytes, mimeType}` or a `resource` block `{type, resource: {uri, mimeType, attachment_ref, size_bytes}}`, its bytes sent as the next `inline_media` with a suggested file name |
+| such an image over `MCP_IMAGE_MAX_BYTES` (7,500,000), over `MCP_IMAGE_MAX_SIDE_PIXELS` (8000) on a side, or over `MCP_IMAGE_MAX_PATCHES` (30000) patches of 32x32 pixels | the text block `Image omitted: it is <N> bytes and <width>x<height> pixels, larger than the supported models accept (at most 7500000 bytes, 8000 pixels per side and 30000 patches of 32x32 pixels).` |
+| any other binary content: an image whose bytes are another type or whose header gives no size, any `audio` block, a blob of another type | the text block `[Binary MCP content omitted: <mimeType>, <N> bytes]` |
 
-`structuredContent` folds into `result_text` as canonical JSON **only when
-`content[]` produced no text** (servers mirror it as a `text` block for backward
-compatibility, so appending unconditionally would duplicate it).
+Every other block passes as it is. In the sent `result_json` a block to store
+carries `"attachment_ref": ""`; the n-th such block is `inline_media[n]`, and
+Agent Controller answers the result with each ref filled. The Runtime gets that
+committed `result_json`; image bytes never reach it.
 
 #### Error taxonomy (`packages/mcp-connector/src/errors.ts`, closed)
 
@@ -1080,24 +1115,33 @@ compatibility, so appending unconditionally would duplicate it).
 `mcpErrorKind`. Every `RunMcpTool` produces exactly one terminal record;
 `mcp_in_flight` is its own kind and is never logged as `mcp_connection_failed`.
 
-| `error_kind` | Trigger | Delivery |
+An MCP server's `isError: true` is not an error kind: it is a `COMPLETED`
+result. Every row below answers `RUNTIME_ERROR` with that `error_kind` and the
+message shown or the connector's own text; `call_sent` is false unless the row
+says otherwise.
+
+| `error_kind` | Trigger | Message and `call_sent` |
 | --- | --- | --- |
-| `mcp_tool_error` | MCP `isError: true` | `tool_error` result — model-visible |
-| `mcp_invalid_input` | server rejects arguments (JSON-RPC invalid params) | `tool_error` result — model-visible |
-| `mcp_connection_failed` | reconnect exhausted / terminal | `session.error` wrapping `mcp_connection_failed_error`; call settles `runtime_error` |
-| `mcp_authentication_failed` | auth retry failed (an existing credential was rejected) | `session.error` wrapping `mcp_authentication_failed_error`; call settles `runtime_error` |
-| `mcp_credential_required` | zero matching credential to try | `session.error` wrapping `mcp_authentication_failed_error` with `retry_status = terminal`; call settles `runtime_error` |
-| `mcp_timeout` | shared preparation/execution allowance or an owning phase ceiling exhausted, or a finite-bound execution caller expired or abandoned its request (including before external dispatch) | `tool_error` result naming the timeout |
-| `mcp_claim_conflict` | Claim stored-result hash mismatch | `session.error` wrapping `unknown_error` with `retry_status = terminal`; call settles `runtime_error` |
-| `mcp_in_flight` | live unexpired reservation on claim | retryable `runtime_error`, no `session.error` |
-| `mcp_commit_failed` | post-effect Commit/store failure after the side effect ran | retryable `runtime_error`, no `session.error` |
-| `mcp_custody_lost` | Claim or Commit finds that the requesting Runtime binding or process no longer holds custody (stale custody) | `runtime_error` with no `retry_status` and no `session.error`; Runtime treats the response as stale custody and does not settle the call |
-| `mcp_internal_error` | an unclassified connector-side exception during execution | retryable `runtime_error`, no `session.error`, no `retry_status` |
+| `mcp_invalid_input` | server rejects arguments (JSON-RPC invalid params); a tool still missing after one re-list; a configured server that does not resolve | `MCP server rejected the arguments.`, `tool not available`, or the resolution's text |
+| `mcp_connection_failed` | a refused connection, a connection closed before the answer, reconnect exhausted / terminal | `The MCP server could not be reached.`, `The MCP connection closed before the tool answered.` (`call_sent` true) or the client's text |
+| `mcp_authentication_failed` | auth retry failed (an existing credential was rejected) | the connector's text |
+| `mcp_credential_required` | zero matching credential to try | `MCP server requires a configured credential.` |
+| `mcp_timeout` | shared preparation/execution allowance or an owning phase ceiling exhausted, or a finite-bound execution caller expired or abandoned its request (including before external dispatch) | the step's text; `call_sent` true when `tools/call` was sent and not answered |
+| `mcp_result_too_large` | the result is over the media or the JSON bound | `MCP tool result is too large: <the bound>.` |
+| `mcp_claim_conflict` | Claim stored-result hash mismatch | the connector's text |
+| `mcp_in_flight` | live unexpired reservation on claim | `MCP tool result is already in flight.` |
+| `mcp_commit_failed` | post-effect Commit failure after the side effect ran | `MCP tool outcome could not be confirmed.` or `MCP tool result could not be committed.` |
+| `mcp_custody_lost` | Claim or Commit finds that the requesting Runtime binding or process no longer holds custody (stale custody) | `MCP tool execution lost runtime custody.`; the Runtime treats it as stale custody and does not settle the call |
+| `mcp_internal_error` | an unclassified connector-side exception | `internal error` |
+
+An `agent_name` no listed Agent has is gRPC `INVALID_ARGUMENT` with
+`agent_name names no agent the session lists`, on both calls.
 
 #### Event mapping
 
-For tool execution, Runtime Core writes the public events; the connector supplies `mcp_server_name`,
-`retry_status`, and result payloads through the `RunMcpTool` envelope. A gated
+For tool execution, Runtime Core writes the public events; the connector supplies
+the status, `error_kind`, `call_sent` and the committed `result_json` through the
+`RunMcpTool` envelope. A gated
 call emits `agent.mcp_tool_use`; the settlement emits `agent.mcp_tool_result`
 linked by `mcp_tool_use_id`. Each error surfaces as `session.error` wrapping a
 fork-SDK inner member (`mcp_connection_failed_error`,
@@ -1122,24 +1166,24 @@ it preserves the stated invariants and passes the named suites.
 - **Lifecycle.** Each call is a complete snapshot for one tool use; there is no
   cross-call protocol state. The ops plane is the gateway process's one HTTP
   listener (`packages/gateway/src/http-server.ts`).
-- **Invariants.** `RunMcpTool` is caller-authenticated as a Runtime by its role token plus a
-  binding-token check; `ListMcpTools` admits no caller; identity
-  failures are gRPC status errors, never tool results. Exactly one terminal
+- **Invariants.** Both calls are caller-authenticated as a Runtime by its role
+  token and one `tetral-runtime-id`; `RunMcpTool` adds a binding-token check;
+  identity failures are gRPC status errors, never tool results. Exactly one terminal
   `run_mcp_tool` record per call, carrying the configured `mcp.server.name`,
   `mcp.tool.name`, `status`, `mcp.credential.refresh_triggered`,
   `mcp.result.content_count` and `mcp.result.attachment_count`; a failed call
   also carries the shared `error.class`/`error.code`/`error.message_safe`
   tuple. Omitted platform-name collisions are WARN records subject to the
-  shared repeated-warning limiter. `RunMcpToolResponse.attachments[]` carry refs
-  only — raw/base64 media bytes never appear.
+  shared repeated-warning limiter. `RunMcpToolResponse.result_json` carries
+  attachment refs only — raw/base64 media bytes never appear.
   An MCP server's own error is the tool's output and never enters a record; a
   record's message is the connector's own text, followed by the error of an
   Engine dependency or a typed error's cause. A log or metric sink that fails
   never changes discovery or a tool settlement. A call forcibly cancelled at
   shutdown stays owned until it joins, and a command closes the clients it
   requires only after that.
-- **Conformance.** `service.test.ts`, `bounds.test.ts` and
-  `packages/gateway/test/unit/http-server.test.ts`.
+- **Conformance.** `service.test.ts`, `app-admission.test.ts`, `bounds.test.ts`
+  and `packages/gateway/test/unit/http-server.test.ts`.
 
 The shared logger emits fixed owner phase records for server/credential resolution,
 refresh, connect, complete readiness, call, Claim and first
@@ -1164,17 +1208,23 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   and session headers; the common connector owns bearer authorization. Discovery
   follows opaque cursors into one complete list; repeated cursors, page/tool/byte
   bounds and the shared deadline fail without publishing partial definitions.
-  There is no second retained tool-definition cache. The composite cache key is
-  Workspace, Session, configured name, Vault, credential ID and `sha256(token)`;
+  The one retained tool-definition cache is each ready entry's listing. The
+  composite cache key is Workspace, Session, resolved agent, configured name,
+  Vault, credential ID and `sha256(token)`;
   an endpoint mismatch retires an entry even if that key remains equal. Pending
   waiters share readiness and inherit spent refresh allowances. Each caller keeps
   its own deadline; shared SDK phases use the finite opening allowance and phase
   ceiling, and the initializer aborts when its last waiter leaves. Reconnect
   exhaustion is synthesized by the connector and settles every in-flight call
   exactly once; SDK message wording never establishes authentication provenance.
+  The transport's fetch is the one module `http-fetch.ts`; the Gateway test
+  bundle of `integration/fakeprovider` replaces that module alone to reach its
+  fake MCP servers ([its README](../../integration/fakeprovider/README.md)).
 - **Conformance.** `adapter-routing.test.ts`, `client.test.ts`,
-  `client-readiness.test.ts`, `discovery.test.ts`, `execution-budget.test.ts` and
-  `rpc-readiness.test.ts` exercise the owning boundaries, including real SDK HTTP.
+  `client-readiness.test.ts`, `discovery.test.ts`, `execution-budget.test.ts`,
+  `manifest-cache.test.ts`, `rpc-readiness.test.ts` and
+  `server-resolver-postgresql.test.ts` exercise the owning boundaries, including
+  real SDK HTTP.
 
 #### Credential resolution and single-flight refresh
 
@@ -1199,10 +1249,14 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 
 - **Contract.** `AgentControllerMcpToolResultIdempotencyStore` (Claim/Commit) in
   `agent-controller-client.ts`. Commit channel message size is
-  `AgentControllerMcpCommitGrpcMessageBytes` (10 MiB + 256 KiB) to admit the inline-media
-  leg.
+  `AgentControllerMcpCommitGrpcMessageBytes` (11 MiB) to admit up to 10 MiB of
+  `inline_media` beside a 256 KiB `result_json`.
 - **Lifecycle.** Claim reserves create-only under `MCP_CLAIM_LEASE_SECONDS`;
-  Commit persists refs-only and creates transient rows in one transaction.
+  Commit stores every `inline_media` in result order, fills each block's
+  `attachment_ref` and `size_bytes`, and answers the stored `result_json` in
+  `committed` or `duplicate`, in one transaction. The connector checks that
+  every ref of the answered result is filled before it returns it. A claim
+  that finds a stored result replays that `result_json`.
 - **Invariants.** Owner-fenced Commit persists at most one result per
   `tool_use_event_id`; an active remote claim returns `in_flight`, stale Runtime
   custody returns `stale`, and an expired lease admits a new `claimId` without
@@ -1211,28 +1265,32 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 - **Conformance.** `agent-controller-client.test.ts`, plus the reservation/lease paths in
   `service.test.ts`.
 
-#### Result formatter
+#### Result preparation
 
-- **Contract.** `formatMcpToolResult` (`formatter.ts`) over the SDK
-  `CallToolResult` content union, with `MCP_BLOB_MAX_BYTES`,
-  `MCP_ATTACHMENT_MIME_ALLOWLIST`, and the `result_text` caps.
+- **Contract.** `prepareMcpToolResult` (`formatter.ts`) and `readImageHeader`
+  (`image-header.ts`), with `MCP_RESULT_MEDIA_MAX_BYTES`,
+  `MCP_RESULT_JSON_MAX_BYTES` and the three image limits.
 - **Lifecycle.** Pure mapping per call; decoded bytes held in memory only until
   the Commit leg.
-- **Invariants.** At most one media attachment, aggregate ≤ 10 MiB; every closed
-  row maps deterministically (unmapped content becomes an omission line);
-  `structuredContent` is folded only when `content[]` produced no text.
-- **Conformance.** `formatter.test.ts` (one golden per content row).
+- **Invariants.** The whole result but `_meta` is kept; a result over a bound is
+  refused whole, never truncated; only images of a real, sized stored type
+  within the limits are stored, in content order; other binary content becomes
+  one text block.
+- **Conformance.** `formatter.test.ts`.
 
 ### Testing guide
 
 | Suite | Proves |
 | --- | --- |
-| `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, terminal-record uniqueness, manifest production |
+| `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, relinquish only for an unsent call, too-large and stale results stored nowhere, the committed result answered, terminal-record uniqueness, manifest production with titles, schemas and hints |
+| `app-admission.test.ts` | `ListMcpTools` admits only a Runtime role token with one runtime ID |
+| `manifest-cache.test.ts` | Over real SDK HTTP: cache reads, `refresh`, `list_changed`, the one re-list for a missing tool and `tool not available`, one entry per resolved agent, `call_sent` on a closed and a refused connection, and the step an overall timeout interrupted |
+| `server-resolver-postgresql.test.ts` | `agent_name` resolution against a database: the Session's copy, the Session's own Agent, a listed Agent's version, an unlisted name refused |
 | `bounds.test.ts` | Request/response envelope validation |
 | `client.test.ts` | Connection cache keying, idle close, reconnect backoff, auth-retry, terminal-exhaustion settlement and cache eviction |
 | `credential.test.ts`, `credential-postgresql.test.ts` | The full match/fail-closed enumeration, single-flight refresh, rotation write-back, and the `mcp-credential-vectors.json` set |
 | `agent-controller-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
-| `formatter.test.ts` | Closed content mapping goldens, attachment bounds, omission lines, `structuredContent` guard |
+| `formatter.test.ts` | The kept result, both bounds at their exact limit, stored images and blobs, the image limits, omission texts, image headers |
 | `static-boundaries.test.ts` | The no-`lowering`/no-`provider-gateway` import guard |
 
 If a PR changes the adapter registry, the installed Server resolver, the credential match or refresh path, the connection
@@ -1393,8 +1451,9 @@ media of a request in this folder, it updates the matching section here.
 
 ## Caller identity
 
-`ListMcpTools` admits no caller. `RunMcpTool` admits only the `runtime` role
-and verifies its signed Session binding against the Runtime ID the call names.
+`ListMcpTools` and `RunMcpTool` admit only the `runtime` role with one Runtime
+ID; `RunMcpTool` also verifies its signed Session binding against the Runtime ID
+the call names.
 Provider model execution likewise admits only a Runtime. Provider Gateway has
 only the Agent Controller attachment methods; MCP has only the Agent Controller result methods.
 The process verifies callers with `TETRAL_ROLE_PUBLIC_KEY` and calls Agent

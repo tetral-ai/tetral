@@ -3,7 +3,7 @@ function peerFor(adapter: 'github'|'slack') { return new McpHTTPProtocolFixture(
 import { createHmac } from 'node:crypto';
 import { Server, ServerCredentials, Metadata, credentials, status } from '@grpc/grpc-js';
 import { AgentControllerServiceService } from '@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js';
-import type { AgentControllerServiceServer, CommitMcpToolResultRequest } from '@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js';
+import type { AgentControllerServiceServer, CommitMcpToolResultRequest, RelinquishMcpToolResultRequest } from '@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js';
 import { McpConnectorServiceClient, McpErrorKind, RunMcpToolStatus } from '@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js';
 import type { RunMcpToolRequest, RunMcpToolResponse } from '@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js';
 import { createRuntimeBindingTokenVerifier } from '@tetral/gateway-protocol/src/binding-token.js';
@@ -25,12 +25,12 @@ interface ClockCharges {
 }
 async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges){
  const lines:string[]=[];const logger=createJsonLogger({write:line=>{if(sinkFails)throw new Error("fixture-sink-secret");lines.push(line);}});
- const peer=peerFor('github');peer.notificationsEnabled=false;const commits:CommitMcpToolResultRequest[]=[];const stored=new Map<string,string>();
+ const peer=peerFor('github');peer.notificationsEnabled=false;const commits:CommitMcpToolResultRequest[]=[];const relinquishes:RelinquishMcpToolResultRequest[]=[];const stored=new Map<string,string>();const claimed=new Set<string>();
  let rpc:McpConnectorServiceClient|undefined;
  const agentController=new Server();agentController.addService(AgentControllerServiceService,{
-  claimMcpToolResult:(call,callback)=>{const result=stored.get(call.request.toolUseEventId);clock?.claim();callback(null,result===undefined?{acquired:{mcpServerName:'work-github',toolName:peer.tools[0]!.name,inputJson:'{"nonce":"rpc-control"}'}}:{alreadyCompleted:{resultJson:result}});},
-  commitMcpToolResult:(call,callback)=>{commits.push(call.request);stored.set(call.request.toolUseEventId,call.request.resultJson);if(loseAck&&commits.length===1){callback({code:status.UNAVAILABLE,message:'fixture-ack-sentinel'});return;}callback(null,loseAck?{duplicate:{attachmentRef:''}}:{committed:{attachmentRef:''}});},
-  relinquishMcpToolResult:(_call,callback)=>callback(null,{relinquished:{}}),
+  claimMcpToolResult:(call,callback)=>{const event=call.request.toolUseEventId;const result=stored.get(event);clock?.claim();if(result!==undefined){callback(null,{alreadyCompleted:{resultJson:result}});return;}if(claimed.has(event)){callback(null,{inFlight:{}});return;}claimed.add(event);callback(null,{acquired:{mcpServerName:'work-github',toolName:peer.tools[0]!.name,inputJson:'{"nonce":"rpc-control"}'}});},
+  commitMcpToolResult:(call,callback)=>{commits.push(call.request);stored.set(call.request.toolUseEventId,call.request.resultJson);if(loseAck&&commits.length===1){callback({code:status.UNAVAILABLE,message:'fixture-ack-sentinel'});return;}callback(null,loseAck?{duplicate:{resultJson:call.request.resultJson}}:{committed:{resultJson:call.request.resultJson}});},
+  relinquishMcpToolResult:(call,callback)=>{relinquishes.push(call.request);claimed.delete(call.request.toolUseEventId);callback(null,{relinquished:{}});},
  }as AgentControllerServiceServer);
  const port=await new Promise<number>((resolve,reject)=>agentController.bindAsync('127.0.0.1:0',ServerCredentials.createInsecure(),(error,port)=>error?reject(error):resolve(port)));
  const store=new AgentControllerMcpToolResultIdempotencyStore({address:'127.0.0.1:'+port,roleToken: "role-token",logger});
@@ -61,52 +61,63 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
   return {outcome,cancel:()=>call.cancel()};
  };
  const runShell=(event:string,timeoutMs?:number)=>service.runMcpTool(request(event),metadata(),timeoutMs===undefined?undefined:{timeoutMs});
- return {peer,client,commits,run,start,runShell,clientTimeouts,sdkTimeouts,lines,logger,close:async()=>{rpc!.close();await service.shutdown(new Date(Date.now()+5000));await client.closeAll();await store.close();await server.shutdown();agentController.forceShutdown();await peer.close();}};
+ return {peer,client,commits,relinquishes,run,start,runShell,clientTimeouts,sdkTimeouts,lines,logger,close:async()=>{rpc!.close();await service.shutdown(new Date(Date.now()+5000));await client.closeAll();await store.close();await server.shutdown();agentController.forceShutdown();await peer.close();}};
 }
 function metadata(){const metadata=new Metadata();metadata.set('authorization','Bearer component-caller');return metadata;}
 function request(toolUseEventId:string):RunMcpToolRequest{
  const identity={workspaceId:'wksp_rpc',sessionId:'sesn_rpc',sessionThreadId:'thrd_rpc',bindingId:'bind_rpc',bindingGeneration:1,runtimeProcessId:'rpc-process'};
  const payload=Buffer.from(JSON.stringify({v:1,workspace_id:identity.workspaceId,session_id:identity.sessionId,session_thread_id:identity.sessionThreadId,binding_id:identity.bindingId,binding_generation:identity.bindingGeneration,runtime_id:'rpc-runtime',runtime_process_id:identity.runtimeProcessId,exp:Math.floor(Date.now()/1000)+60})).toString('base64url');
- return {...identity,toolUseEventId,runtimeBindingToken:`rtbt_v1.${payload}.${createHmac('sha256',key).update(payload).digest('base64url')}`};
+ return {...identity,toolUseEventId,agentName:'',runtimeBindingToken:`rtbt_v1.${payload}.${createHmac('sha256',key).update(payload).digest('base64url')}`};
 }
 
 test('execution-created readiness reports outside initializer and AgentController verification re-lists published SDK client',async()=>{
  const f=await composition();try{await expect(f.run('sevt_rpc_cold')).resolves.toMatchObject({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED});expect(f.peer.counts).toMatchObject({initialize:1,list:1,call:1});await f.run('sevt_rpc_warm');expect(f.peer.counts).toMatchObject({initialize:1,list:1,call:2});expect(f.commits.map(commit=>commit.toolUseEventId)).toEqual(['sevt_rpc_cold','sevt_rpc_warm']);const records=f.lines.map(line=>JSON.parse(line));for(const phase of ['server_resolution','credential_resolution','connect','readiness','tool_call','claim','execution','first_commit'])expect(records.some(record=>record.phase===phase&&record['workspace.id']==='wksp_rpc'&&record['session.id']==='sesn_rpc'&&typeof record['duration.ms']==='number')).toBe(true);const callRecord=records.find(record=>record.phase==='tool_call');expect(callRecord).toMatchObject({'mcp.tool_use_event_id':'sevt_rpc_cold',attempt:1});expect(callRecord['timeout.elapsed_ms']).toBeGreaterThanOrEqual(0);expect(callRecord['timeout.remaining_ms']).toBeGreaterThan(0);const claim=records.find(record=>record.phase==='claim');expect(callRecord['request.id']).toBe(claim['request.id']);expect(records.find(record=>record.phase==='first_commit')).toMatchObject({'request.id':claim['request.id'],'mcp.tool_use_event_id':'sevt_rpc_cold',outcome:'ack_received',attempt:1});expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call'),sent('tools/call')]);}finally{await f.close();}
 },10000);
 
-test('actual caller gRPC deadline cancels held HTTP and commits mcp_timeout on original Tool Use, then replay has no call',async()=>{
+test('actual caller gRPC deadline cancels held HTTP, commits nothing and keeps the claim so a replay sends no call',async()=>{
  const f=await composition();await f.client.listTools({workspaceId:'wksp_rpc',sessionId:'sesn_rpc',mcpServerName:'work-github'});const held=f.peer.hold('tools/call');
  const operation=f.run('sevt_rpc_deadline',1000);void operation.catch(()=>undefined);
- try{await held.entered;await expect(operation).rejects.toMatchObject({code:4});await until(()=>f.commits.length===1&&f.peer.counts.cancelledCalls===1);const result=JSON.parse(f.commits[0]!.resultJson);expect(result.response).toMatchObject({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR,error_kind:McpErrorKind.MCP_ERROR_KIND_TIMEOUT});expect(f.peer.counts.call).toBe(1);expect(f.peer.counts.effects).toBe(1);await expect(f.run('sevt_rpc_deadline')).resolves.toMatchObject({errorKind:McpErrorKind.MCP_ERROR_KIND_TIMEOUT});expect(f.peer.counts.call).toBe(1);expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);}finally{held.release();await f.close();}
+ try{await held.entered;await expect(operation).rejects.toMatchObject({code:4});await until(()=>f.peer.counts.cancelledCalls===1);const execution=await waitForRecord(f.lines,record=>record['event.kind']==='mcpconnector.call');expect(execution).toMatchObject({'error.code':'mcp_timeout','tool.use.event.id':'sevt_rpc_deadline'});expect(f.commits).toEqual([]);expect(f.relinquishes).toEqual([]);expect(f.peer.counts.call).toBe(1);expect(f.peer.counts.effects).toBe(1);await expect(f.run('sevt_rpc_deadline')).resolves.toEqual({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,errorKind:McpErrorKind.MCP_ERROR_KIND_IN_FLIGHT,errorMessage:'MCP tool result is already in flight.',callSent:false});expect(f.peer.counts.call).toBe(1);expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);}finally{held.release();await f.close();}
 },10000);
 
-for(const phase of ['before-dispatch','after-dispatch'] as const)for(const finite of [true,false])test(`actual gRPC early caller cancellation ${phase} ${finite?'finite':'unbounded'}`,async()=>{
+for(const finite of [true,false])test(`actual gRPC early caller cancellation before dispatch ${finite?'finite':'unbounded'} relinquishes the claim so a replay runs the call`,async()=>{
  const f=await composition();
- if(phase==='after-dispatch')await f.client.listTools({workspaceId:'wksp_rpc',sessionId:'sesn_rpc',mcpServerName:'work-github'});
- const held=f.peer.hold(phase==='before-dispatch'?'tools/list':'tools/call');
- const event=`sevt_rpc_cancel_${phase}_${finite}`;
+ const held=f.peer.hold('tools/list');
+ const event=`sevt_rpc_cancel_before_${finite}`;
  const operation=f.start(event,finite?5000:undefined);void operation.outcome.catch(()=>undefined);
  try{
   await held.entered;operation.cancel();
   await expect(operation.outcome).rejects.toMatchObject({code:status.CANCELLED});
-  await until(()=>f.commits.length===1&&(phase==='before-dispatch'||f.peer.counts.cancelledCalls===1));
-  const response=JSON.parse(f.commits[0]!.resultJson).response;
-  const expectedKind=finite?McpErrorKind.MCP_ERROR_KIND_TIMEOUT:McpErrorKind.MCP_ERROR_KIND_INTERNAL;
-  expect(response).toMatchObject({status:finite?RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,error_kind:expectedKind});
+  await until(()=>f.relinquishes.length===1);
   const execution=f.lines.map(line=>JSON.parse(line)).find(record=>record.phase==='execution');
-  expect(execution['timeout.remaining_ms']).toBeGreaterThan(0);
-  expect(f.commits[0]!.toolUseEventId).toBe(event);expect(f.commits[0]!.claimId).toBe(execution['request.id']);
-  expect(f.peer.counts.call).toBe(phase==='before-dispatch'?0:1);expect(f.peer.counts.effects).toBe(phase==='before-dispatch'?0:1);
-  held.release();await expect(f.run(event)).resolves.toMatchObject({errorKind:expectedKind});
-  expect(f.commits).toHaveLength(1);expect(f.peer.counts.call).toBe(phase==='before-dispatch'?0:1);
-  const dispatched=phase==='after-dispatch'?1:0;
-  expect(f.peer.counts).toEqual({initialize:1,list:1,call:dispatched,effects:dispatched,cancelledCalls:dispatched,notifications:0});
-  expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),...(dispatched===1?[sent('tools/call')]:[])]);
+  expect(f.relinquishes[0]!.toolUseEventId).toBe(event);expect(f.relinquishes[0]!.claimId).toBe(execution['request.id']);
+  expect(f.commits).toEqual([]);expect(f.peer.counts.call).toBe(0);
+  held.release();await expect(f.run(event)).resolves.toMatchObject({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED,callSent:false});
+  expect(f.commits.map(commit=>commit.toolUseEventId)).toEqual([event]);expect(f.peer.counts.call).toBe(1);
+ }finally{held.release();await f.close();}
+},10000);
+
+for(const finite of [true,false])test(`actual gRPC early caller cancellation after dispatch ${finite?'finite':'unbounded'} commits nothing and keeps the claim`,async()=>{
+ const f=await composition();
+ await f.client.listTools({workspaceId:'wksp_rpc',sessionId:'sesn_rpc',mcpServerName:'work-github'});
+ const held=f.peer.hold('tools/call');
+ const event=`sevt_rpc_cancel_after_${finite}`;
+ const operation=f.start(event,finite?5000:undefined);void operation.outcome.catch(()=>undefined);
+ try{
+  await held.entered;operation.cancel();
+  await expect(operation.outcome).rejects.toMatchObject({code:status.CANCELLED});
+  await until(()=>f.peer.counts.cancelledCalls===1);
+  const record=await waitForRecord(f.lines,record=>record['event.kind']==='mcpconnector.call');
+  expect(record['error.code']).toBe(finite?'mcp_timeout':'mcp_internal_error');
+  expect(f.commits).toEqual([]);expect(f.relinquishes).toEqual([]);
+  held.release();await expect(f.run(event)).resolves.toMatchObject({errorKind:McpErrorKind.MCP_ERROR_KIND_IN_FLIGHT});
+  expect(f.peer.counts).toEqual({initialize:1,list:1,call:1,effects:1,cancelledCalls:1,notifications:0});
+  expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);
  }finally{held.release();await f.close();}
 },10000);
 
 test('actual SDK dependency diagnostics stay out of owner logs and throwing sink preserves receipt',async()=>{
- const f=await composition();try{const sentinel='SENTINEL_RAW_HTTP_BODY';f.peer.faultBody=sentinel;f.peer.faults.set('tools/call',[500]);await expect(f.run('sevt_safe_failure')).resolves.toMatchObject({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,errorKind:McpErrorKind.MCP_ERROR_KIND_INTERNAL});expect(f.commits).toHaveLength(1);expect(f.lines.join('')).not.toContain(sentinel);expect(f.lines.map(line=>JSON.parse(line)).find(record=>record.phase==='tool_call')).toMatchObject({outcome:'failed'});expect(f.peer.counts.effects).toBe(0);expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);}finally{await f.close();}
+ const f=await composition();try{const sentinel='SENTINEL_RAW_HTTP_BODY';f.peer.faultBody=sentinel;f.peer.faults.set('tools/call',[500]);await expect(f.run('sevt_safe_failure')).resolves.toEqual({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,errorKind:McpErrorKind.MCP_ERROR_KIND_INTERNAL,errorMessage:'internal error',callSent:false});expect(f.commits).toEqual([]);expect(f.relinquishes).toEqual([]);expect(f.lines.join('')).not.toContain(sentinel);expect(f.lines.map(line=>JSON.parse(line)).find(record=>record.phase==='tool_call')).toMatchObject({outcome:'failed'});expect(f.peer.counts.effects).toBe(0);expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);}finally{await f.close();}
  const broken=await composition(true);try{await expect(broken.run('sevt_sink_failure')).resolves.toMatchObject({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED});expect(broken.commits).toHaveLength(1);expect(broken.peer.counts.effects).toBe(1);expect(broken.logger.stats().sinkFailures).toBeGreaterThan(0);expect(broken.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);}finally{await broken.close();}
 },10000);
 
@@ -133,3 +144,9 @@ for(const row of [
   expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call')]);
  }finally{await f.close();}
 },10000);
+
+async function waitForRecord(lines:string[],predicate:(record:Record<string,unknown>)=>boolean):Promise<Record<string,unknown>>{
+ let found:Record<string,unknown>|undefined;
+ await until(()=>{found=lines.map(line=>JSON.parse(line) as Record<string,unknown>).find(predicate);return found!==undefined;});
+ return found!;
+}

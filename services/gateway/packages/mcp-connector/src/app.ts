@@ -17,7 +17,10 @@ import type { McpConnectorLogger } from "./logger.js";
 import type { McpConnectorGrpcServer } from "./server.js";
 import type { McpClient } from "./service.js";
 
-const McpMethods: ReadonlySet<string> = new Set(["/tetral.provider_gateway.v1.McpConnectorService/RunMcpTool"]);
+const McpMethods: ReadonlySet<string> = new Set([
+  "/tetral.provider_gateway.v1.McpConnectorService/RunMcpTool",
+  "/tetral.provider_gateway.v1.McpConnectorService/ListMcpTools",
+]);
 
 export interface McpConnectorAppOptions {
   readonly config: McpConnectorConfig;

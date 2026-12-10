@@ -118,7 +118,6 @@
   "mcp.discovery.pages",
   "mcp.discovery.tool_count",
   "mcp.failure.kind",
-  "mcp.manifest_etag",
   "mcp.omission.reason",
   "mcp.result.attachment_count",
   "mcp.result.content_count",

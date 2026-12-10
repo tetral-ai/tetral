@@ -120,7 +120,6 @@ var approvedDiagnosticFields = map[string]bool{
 	"mcp.discovery.pages":                 true,
 	"mcp.discovery.tool_count":            true,
 	"mcp.failure.kind":                    true,
-	"mcp.manifest_etag":                   true,
 	"mcp.omission.reason":                 true,
 	"mcp.result.attachment_count":         true,
 	"mcp.result.content_count":            true,

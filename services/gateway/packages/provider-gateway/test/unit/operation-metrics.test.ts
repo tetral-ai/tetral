@@ -20,7 +20,6 @@ test("declared long operations use the long buckets, success records as ok, an u
   expect(text).toContain('tetral_operation_duration_seconds_count{service="provider-gateway",operation="complete_frame_write",outcome="cancelled"} 1');
   expect(text).toContain('tetral_long_operation_duration_seconds_bucket{service="provider-gateway",operation="shutdown_drain",outcome="ok",le="0.5"} 1');
   expect(text).toContain('tetral_long_operation_duration_seconds_count{service="provider-gateway",operation="shutdown_drain",outcome="timeout"} 1');
-  // unknown_method declares no code, so its cancellations are errors.
   expect(text).toContain('operation="unknown_method",outcome="error",le="10"} 1');
   expect(text).toContain('operation="unknown_method",outcome="error",le="+Inf"} 2');
   expect(text).not.toContain('outcome="success"');
@@ -38,9 +37,9 @@ test("Gateway stages render only seconds histograms and MCP terminal calls keep 
   expect(gatewayText).not.toContain("providergateway_provider_first_fragment_");
   expect(gatewayText).not.toContain("providergateway_provider_stage_");
   const mcp = new McpConnectorMetricsRegistry();
-  for (const tool of ["foreign-tool-one", "foreign-tool-two"]) { mcp.recordRunTool({tool,status:"tool_error",errorKind:"mcp_timeout",durationSeconds:5}); mcp.operations.observe("RunMcpTool","timeout",5); }
+  for (const tool of ["foreign-tool-one", "foreign-tool-two"]) { mcp.recordRunTool({tool,status:"runtime_error",errorKind:"mcp_timeout",durationSeconds:5}); mcp.operations.observe("RunMcpTool","timeout",5); }
   const mcpText = mcp.render();
   expect(mcpText).toContain('tetral_long_operation_duration_seconds_count{service="mcp-connector",operation="RunMcpTool",outcome="timeout"} 2');
   expect(mcpText.split("\n").filter(line=>/^tetral_(long_)?operation_/.test(line)).join("\n")).not.toContain("foreign-tool");
-  expect(mcpText).toContain('mcpconnector_call_latency_seconds_sum{tool="foreign-tool-one",status="tool_error",error_kind="mcp_timeout"} 5');
+  expect(mcpText).toContain('mcpconnector_call_latency_seconds_sum{tool="foreign-tool-one",status="runtime_error",error_kind="mcp_timeout"} 5');
 });

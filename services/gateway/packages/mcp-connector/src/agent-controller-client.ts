@@ -10,12 +10,6 @@ import type {
   ServiceError,
 } from "@grpc/grpc-js";
 import { AgentControllerServiceClient } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
-import {
-  McpErrorKind,
-  McpRetryStatus,
-  RunMcpToolStatus,
-} from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import type { RunMcpToolResponse } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
   ClaimMcpToolResultRequest,
   ClaimMcpToolResultResponse,
@@ -26,12 +20,12 @@ import type {
 } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import { roleMetadata } from "@tetral/gateway-protocol/src/role-token.js";
 import {
+  McpIdempotencyRejectedResultError,
   McpIdempotencyStaleCustodyError,
   McpIdempotencyOutcomeUnknownError,
-  parseStoredRunMcpToolResponse,
-  serializePendingRunMcpToolResponse,
+  storedResultIsComplete,
 } from "./idempotency.js";
-import type { IdempotencyClaim, IdempotencyKey, McpIdempotencyContext, McpIdempotencyStore, PendingStoredRunMcpToolResponse } from "./idempotency.js";
+import type { IdempotencyClaim, IdempotencyKey, McpIdempotencyContext, McpIdempotencyStore, PendingMcpToolResult } from "./idempotency.js";
 import { mcpGrpcClientKeepaliveOptions } from "./transport.js";
 import { MCP_CLAIM_RPC_TIMEOUT_MS, MCP_COMMIT_RPC_TIMEOUT_MS } from "./phase-budgets.js";
 
@@ -39,19 +33,7 @@ export { MCP_CLAIM_RPC_TIMEOUT_MS, MCP_COMMIT_RPC_TIMEOUT_MS } from "./phase-bud
 
 const MCP_COMMIT_RETRY_BACKOFF_MS = [100, 300, 1_000] as const;
 
-const MCP_COMMIT_PAYLOAD_REJECTION_RESULT: PendingStoredRunMcpToolResponse = {
-  response: {
-    status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-    resultText: "MCP tool result could not be committed.",
-    attachments: [],
-    errorKind: McpErrorKind.MCP_ERROR_KIND_COMMIT_FAILED,
-    retryStatus: McpRetryStatus.MCP_RETRY_STATUS_TERMINAL,
-  },
-  contentItems: 0,
-  refreshTriggered: false,
-};
-
-export const AgentControllerMcpCommitGrpcMessageBytes = 10 * 1024 * 1024 + 256 * 1024;
+export const AgentControllerMcpCommitGrpcMessageBytes = 11 * 1024 * 1024;
 
 export function agentControllerMcpCommitGrpcChannelOptions(): ChannelOptions {
   return {
@@ -89,8 +71,8 @@ type McpToolClaimResult =
   | { readonly type: "stale" };
 
 type McpToolCommitResult =
-  | { readonly type: "committed"; readonly attachmentRef: string }
-  | { readonly type: "duplicate"; readonly attachmentRef: string }
+  | { readonly type: "committed"; readonly resultJson: string }
+  | { readonly type: "duplicate"; readonly resultJson: string }
   | { readonly type: "stale" };
 
 type McpToolRelinquishResult =
@@ -175,9 +157,9 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
     }
     const result = parseMcpToolClaimResult(response);
     if (result.type === "already_completed") {
-      const stored = parseStoredRunMcpToolResponse(result.resultJson);
+      if (!storedResultIsComplete(result.resultJson, undefined)) throw new AgentControllerMcpResultContractError("ClaimMcpToolResult");
       this.releaseLocalClaim(key, context);
-      return { status: "replay", stored };
+      return { status: "replay", resultJson: result.resultJson };
     }
     if (result.type === "acquired") {
       const localKey = localMcpClaimKey(key, context);
@@ -200,10 +182,10 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
     if (attempt > 0) return operation();
     const started = performance.now(); let outcome = "failed";
     try { const value = await operation(); outcome = "ack_received"; return value; }
-    finally { try { this.options.logger?.info(mcpPhaseCompletedLogRecord({...context,toolUseEventId:key.toolUseEventId,phase:"first_commit",outcome,attempt:1,durationMs:performance.now()-started})); } catch { /* receipt ownership is independent of logging */ } }
+    finally { try { this.options.logger?.info(mcpPhaseCompletedLogRecord({...context,toolUseEventId:key.toolUseEventId,phase:"first_commit",outcome,attempt:1,durationMs:performance.now()-started})); } catch { } }
   }
 
-  async store(key: IdempotencyKey, stored: PendingStoredRunMcpToolResponse, context?: McpIdempotencyContext) {
+  async store(key: IdempotencyKey, pending: PendingMcpToolResult, context?: McpIdempotencyContext): Promise<string> {
     if (context === undefined) {
       throw new Error("mcp tool idempotency context is required");
     }
@@ -211,18 +193,14 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
       scope: claimMcpToolResultRequest(key, context).scope,
       toolUseEventId: key.toolUseEventId,
       claimId: context.claimId,
-      resultJson: serializePendingRunMcpToolResponse(stored),
-      inlineMedia: stored.response.attachments.map((attachment) => ({
-        data: new Uint8Array(attachment.data),
-        mime: attachment.mime,
-        suggestedFilename: attachment.suggestedFilename,
+      resultJson: pending.resultJson,
+      inlineMedia: pending.media.map((media) => ({
+        data: new Uint8Array(media.data),
+        mime: media.mime,
+        suggestedFilename: media.suggestedFilename,
       })),
     });
-    let activeRequest = request;
-    let activeStored = stored;
-    let committingPayloadRejection = false;
     let result: McpToolCommitResult;
-    let committedResponse: RunMcpToolResponse | undefined;
     let outcomeUnknown = false;
     let recoveryStarted: number | undefined;
     let recoveryAttempts=0;
@@ -266,7 +244,7 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
         if(outcomeUnknown){recoveryStarted??=performance.now();recoveryAttempts++;}
         const response = await this.observeFirstCommit(attempt,key,context, () => commitMcpToolResult(
           this.client,
-          activeRequest,
+          request,
           metadata,
           {
             deadline: new Date(
@@ -281,8 +259,8 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
         ));
         try {
           result = parseMcpToolCommitResult(response);
-          if (result.type !== "stale") {
-            committedResponse = materializeCommittedMcpToolResponse(activeStored, result.attachmentRef);
+          if (result.type !== "stale" && !storedResultIsComplete(result.resultJson, pending.media.length)) {
+            throw new AgentControllerMcpResultContractError("CommitMcpToolResult");
           }
         } catch (error) {
           lastError = error;
@@ -306,18 +284,11 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
         break;
       } catch (error) {
         const disposition = mcpCommitFailureDisposition(error);
-        if (disposition === "result_payload_rejected" && !committingPayloadRejection) {
-          activeRequest = freezeCommitRequest({
-            ...request,
-            resultJson: serializePendingRunMcpToolResponse(MCP_COMMIT_PAYLOAD_REJECTION_RESULT),
-            inlineMedia: [],
-          });
-          activeStored = MCP_COMMIT_PAYLOAD_REJECTION_RESULT;
-          committingPayloadRejection = true;
-          outcomeUnknown = false;
-          continue;
+        if (disposition === "result_payload_rejected") {
+          this.releaseLocalClaim(key, context);
+          throw new McpIdempotencyRejectedResultError({ cause: error });
         }
-        if (disposition === "stale_custody" || disposition === "result_payload_rejected") {
+        if (disposition === "stale_custody") {
           this.releaseLocalClaim(key, context);
           throw new McpIdempotencyStaleCustodyError();
         }
@@ -345,7 +316,7 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
     }
     this.releaseLocalClaim(key, context);
     if(recoveryStarted!==undefined) { try { this.options.logger?.info(mcpPhaseCompletedLogRecord({...context,toolUseEventId:key.toolUseEventId,phase:"receipt_recovery",outcome:"converged",attempt:recoveryAttempts,durationMs:performance.now()-recoveryStarted})); } catch {} }
-    return committedResponse!;
+    return result.resultJson;
   }
 
   async fail(key: IdempotencyKey, context?: McpIdempotencyContext): Promise<void> {
@@ -630,41 +601,12 @@ function parseMcpToolCommitResult(response: CommitMcpToolResultResponse): McpToo
     throw new AgentControllerMcpResultContractError("CommitMcpToolResult");
   }
   if (response.committed !== undefined) {
-    return { type: "committed", attachmentRef: response.committed.attachmentRef };
+    return { type: "committed", resultJson: response.committed.resultJson };
   }
   if (response.duplicate !== undefined) {
-    return { type: "duplicate", attachmentRef: response.duplicate.attachmentRef };
+    return { type: "duplicate", resultJson: response.duplicate.resultJson };
   }
   return { type: "stale" };
-}
-
-function materializeCommittedMcpToolResponse(
-  stored: PendingStoredRunMcpToolResponse,
-  attachmentRef: string,
-): RunMcpToolResponse {
-  const pendingAttachments = stored.response.attachments;
-  if (pendingAttachments.length === 0) {
-    if (attachmentRef !== "") {
-      throw new AgentControllerMcpResultContractError("CommitMcpToolResult");
-    }
-    return {
-      ...stored.response,
-      attachments: [],
-    };
-  }
-  if (pendingAttachments.length !== 1 || attachmentRef === "") {
-    throw new AgentControllerMcpResultContractError("CommitMcpToolResult");
-  }
-  const attachment = pendingAttachments[0]!;
-  return {
-    ...stored.response,
-    attachments: [{
-      attachmentRef,
-      mime: attachment.mime,
-      sizeBytes: attachment.data.byteLength,
-      suggestedFilename: attachment.suggestedFilename,
-    }],
-  };
 }
 
 function parseMcpToolRelinquishResult(response: RelinquishMcpToolResultResponse): McpToolRelinquishResult {

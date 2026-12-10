@@ -1,6 +1,7 @@
 import { createEmulator } from "emulate";
 
 import { AskedURLHeader } from "./asked-url.ts";
+import { startFakeMcp } from "./mcp.ts";
 import { decide, nothingRemembered, type Model } from "./model.ts";
 import { decideReview } from "./review-model.ts";
 import { matchesReview, readReview, type Review, type ReviewMatch, type ReviewRead } from "./review.ts";
@@ -97,9 +98,10 @@ export async function startFakeProvider(options: { readonly port: number; readon
     changed = [];
     for (const wake of waiting) wake();
   };
+  const mcp = await startFakeMcp({ violation: (text) => { violations.push(text); notify(); }, violations: () => violations });
   const state = (): State => ({
     arrivals,
-    unmet: scripted.filter((entry) => entry.arrival === undefined).map((entry) => entry.expectation.id),
+    unmet: [...scripted.filter((entry) => entry.arrival === undefined).map((entry) => entry.expectation.id), ...mcp.unmet()],
     violations,
   });
 
@@ -368,6 +370,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     idleTimeout: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname.split("/").filter((part) => part !== "");
+      if (path[0] === "_control" && path[1] === "mcp") return mcp.control(request, path.slice(2).map(decodeURIComponent));
       if (path[0] === "_control") return control(request, path.slice(1).map(decodeURIComponent));
       return provider(request);
     },
@@ -380,6 +383,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     url: `http://127.0.0.1:${server.port}`,
     close: async () => {
       await server.stop(true);
+      await mcp.close();
       await replies.close();
     },
   };

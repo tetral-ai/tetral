@@ -14,11 +14,6 @@ import type {
   RelinquishMcpToolResultResponse,
 } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import {
-  McpErrorKind,
-  McpRetryStatus,
-  RunMcpToolStatus,
-} from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import {
   AgentControllerMcpToolResultIdempotencyStore,
   AgentControllerMcpCommitGrpcMessageBytes,
   MCP_CLAIM_RPC_TIMEOUT_MS,
@@ -30,12 +25,13 @@ import type {
 } from "../../src/agent-controller-client.js";
 import {
   McpIdempotencyOutcomeUnknownError,
+  McpIdempotencyRejectedResultError,
   McpIdempotencyStaleCustodyError,
 } from "../../src/idempotency.js";
 import { InMemoryMcpIdempotencyStore } from "../fixtures/in-memory-idempotency.js";
 import type {
   McpIdempotencyContext,
-  PendingStoredRunMcpToolResponse,
+  PendingMcpToolResult,
 } from "../../src/idempotency.js";
 import { createMcpConnectorGrpcServer } from "../../src/server.js";
 import type { McpConnectorServiceShell } from "../../src/service.js";
@@ -54,7 +50,7 @@ const executor = {
 
 describe("Agent Controller gRPC channels", () => {
   test("admits the bounded MCP inline-media commit on both gRPC directions", () => {
-    expect(AgentControllerMcpCommitGrpcMessageBytes).toBe(10 * 1024 * 1024 + 256 * 1024);
+    expect(AgentControllerMcpCommitGrpcMessageBytes).toBe(11 * 1024 * 1024);
     expect(agentControllerMcpCommitGrpcChannelOptions()).toEqual({
       "grpc.max_receive_message_length": AgentControllerMcpCommitGrpcMessageBytes,
       "grpc.max_send_message_length": AgentControllerMcpCommitGrpcMessageBytes,
@@ -90,8 +86,8 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
     store.store(key, pendingResult("main"), main);
     store.store(key, pendingResult("child"), child);
 
-    expect(store.claim(key, main)).toMatchObject({ status: "replay", stored: { response: { resultText: "main" } } });
-    expect(store.claim(key, child)).toMatchObject({ status: "replay", stored: { response: { resultText: "child" } } });
+    expect(store.claim(key, main)).toEqual({ status: "replay", resultJson: textResult("main") });
+    expect(store.claim(key, child)).toEqual({ status: "replay", resultJson: textResult("child") });
   });
 
   test("claims only target and custody while Agent Controller supplies executor facts", async () => {
@@ -151,12 +147,19 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
 
   test("reads already-completed direct durable facts without a receipt", async () => {
     const client = new ScriptedMcpClient([{
-      response: { alreadyCompleted: { resultJson: storedResultJSON("durable") } },
+      response: { alreadyCompleted: { resultJson: textResult("durable") } },
     }]);
-    await expect(durableStore(client).claim(key, mcpContext())).resolves.toMatchObject({
+    await expect(durableStore(client).claim(key, mcpContext())).resolves.toEqual({
       status: "replay",
-      stored: { response: { resultText: "durable" } },
+      resultJson: textResult("durable"),
     });
+  });
+
+  test("refuses an already-completed result that still names unstored media", async () => {
+    const client = new ScriptedMcpClient([{
+      response: { alreadyCompleted: { resultJson: imageResult("") } },
+    }]);
+    await expect(durableStore(client).claim(key, mcpContext())).rejects.toThrow("ClaimMcpToolResult returned an invalid result variant");
   });
 
   test("maps in-flight, stale, and conflict claim results", async () => {
@@ -206,18 +209,18 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
       { error: serviceError(status.UNAVAILABLE) },
     ], [
       { error: serviceError(status.UNKNOWN) },
-      { response: { committed: { attachmentRef: "" } } },
+      { response: { committed: { resultJson: textResult("ok") } } },
     ]);
     const delays: number[] = [];
     const store = durableStore(client, async (delayMs) => { delays.push(delayMs); });
 
     await store.claim(key, mcpContext());
-    await expect(store.store(key, pendingResult("ok"), mcpContext())).resolves.toMatchObject({ resultText: "ok" });
+    await expect(store.store(key, pendingResult("ok"), mcpContext())).resolves.toBe(textResult("ok"));
 
     expect(delays).toEqual([100]);
     expect(client.commitRequests).toHaveLength(2);
     expect(client.commitRequests[0]).toBe(client.commitRequests[1]);
-    expect(client.commitRequests[0]).toEqual(commitRequest(storedResultJSON("ok")));
+    expect(client.commitRequests[0]).toEqual(commitRequest(textResult("ok")));
     expect(client.claimRequests).toHaveLength(1);
   });
 
@@ -240,49 +243,36 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
     expect((unknown as Error).cause).toBe(lastFailure);
   });
 
-  test("materializes one terminal failure after Agent Controller rejects provider result bytes", async () => {
-    const terminal = storedTerminalFailureJSON();
+  test("reports a result Agent Controller refuses without retrying or replacing it", async () => {
     const client = new ScriptedMcpClient([
       { response: { acquired: executor } },
     ], [
       { error: serviceError(status.INVALID_ARGUMENT) },
-      { response: { committed: { attachmentRef: "" } } },
     ]);
     const store = durableStore(client, async () => {
       throw new Error("deterministic rejection must not back off");
     });
 
     await store.claim(key, mcpContext());
-    await expect(store.store(key, pendingResult("provider output"), mcpContext())).resolves.toMatchObject({
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-      resultText: "MCP tool result could not be committed.",
-      errorKind: McpErrorKind.MCP_ERROR_KIND_COMMIT_FAILED,
-      retryStatus: McpRetryStatus.MCP_RETRY_STATUS_TERMINAL,
-    });
-    expect(client.commitRequests).toHaveLength(2);
-    expect(client.commitRequests[1]).not.toBe(client.commitRequests[0]);
-    expect(client.commitRequests[1]?.inlineMedia).toEqual([]);
-    expect(client.commitRequests[1]?.resultJson).toBe(terminal);
+    await expect(store.store(key, pendingResult("provider output"), mcpContext())).rejects.toBeInstanceOf(McpIdempotencyRejectedResultError);
+    expect(client.commitRequests).toEqual([commitRequest(textResult("provider output"))]);
   });
 
-  test("retries the same canonical failure bytes after an unknown outcome", async () => {
+  test("retries a committed answer whose result leaves stored media without a ref", async () => {
     const client = new ScriptedMcpClient([
       { response: { acquired: executor } },
     ], [
-      { error: serviceError(status.INVALID_ARGUMENT) },
-      { error: serviceError(status.UNKNOWN) },
-      { response: { committed: { attachmentRef: "" } } },
+      { response: { committed: { resultJson: imageResult("") } } },
+      { response: { duplicate: { resultJson: imageResult("att_1") } } },
     ]);
     const delays: number[] = [];
     const store = durableStore(client, async (delayMs) => { delays.push(delayMs); });
 
     await store.claim(key, mcpContext());
-    await store.store(key, pendingResult("provider output"), mcpContext());
-
-    expect(delays).toEqual([300]);
-    expect(client.commitRequests).toHaveLength(3);
-    expect(client.commitRequests[1]).not.toBe(client.commitRequests[0]);
-    expect(client.commitRequests[2]).toBe(client.commitRequests[1]);
+    await expect(store.store(key, { resultJson: imageResult(""), media: [{ data: new Uint8Array([1]), mime: "image/png", suggestedFilename: "mcp-image-1.png" }] }, mcpContext())).resolves.toBe(imageResult("att_1"));
+    expect(delays).toEqual([100]);
+    expect(client.commitRequests).toHaveLength(2);
+    expect(client.commitRequests[1]).toBe(client.commitRequests[0]);
   });
 
   test("relinquishes custody without fabricating a replacement on a stale commit", async () => {
@@ -309,18 +299,18 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
       .rejects.toBeInstanceOf(McpIdempotencyStaleCustodyError);
 
     for (const response of [{}, {
-      committed: { attachmentRef: "att_invalid_committed" },
-      duplicate: { attachmentRef: "att_invalid_duplicate" },
+      committed: { resultJson: textResult("invalid committed") },
+      duplicate: { resultJson: textResult("invalid duplicate") },
     }]) {
       const store = durableStore(new ScriptedMcpClient(
         [
           { response: { acquired: executor } },
         ],
-        [{ response }, { response: { duplicate: { attachmentRef: "" } } }],
+        [{ response }, { response: { duplicate: { resultJson: textResult("converged") } } }],
       ));
       await store.claim(key, mcpContext());
       await expect(store.store(key, pendingResult("converged"), mcpContext()))
-        .resolves.toMatchObject({ resultText: "converged" });
+        .resolves.toBe(textResult("converged"));
     }
   });
 
@@ -333,7 +323,7 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
       { error: serviceError(status.UNKNOWN) },
       { error: serviceError(status.INTERNAL) },
       { error: serviceError(status.RESOURCE_EXHAUSTED) },
-      { response: { duplicate: { attachmentRef: "att_agent_controller_1" } } },
+      { response: { duplicate: { resultJson: imageResult("att_agent_controller_1") } } },
     ]);
     const delays: number[] = [];
     const store = new AgentControllerMcpToolResultIdempotencyStore({
@@ -351,12 +341,9 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
 
     await store.claim(key, mcpContext());
     await expect(store.store(key, {
-      ...pendingResult("ok"),
-      response: {
-        ...pendingResult("ok").response,
-        attachments: [{ data: attachmentBytes, mime: "image/png", suggestedFilename: "plot.png" }],
-      },
-    }, mcpContext())).resolves.toMatchObject({ resultText: "ok" });
+      resultJson: imageResult(""),
+      media: [{ data: attachmentBytes, mime: "image/png", suggestedFilename: "plot.png" }],
+    }, mcpContext())).resolves.toBe(imageResult("att_agent_controller_1"));
 
     expect(client.claimOptions).toEqual([
       { deadline: new Date(1_321) },
@@ -508,44 +495,16 @@ function commitRequest(resultJson: string): CommitMcpToolResultRequest {
   };
 }
 
-function pendingResult(resultText: string): PendingStoredRunMcpToolResponse {
-  return {
-    response: {
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED,
-      resultText,
-      attachments: [],
-    },
-    contentItems: 1,
-    refreshTriggered: false,
-  };
+function pendingResult(text: string): PendingMcpToolResult {
+  return { resultJson: textResult(text), media: [] };
 }
 
-function storedResultJSON(resultText: string): string {
-  return JSON.stringify({
-    response: {
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED,
-      result_text: resultText,
-      attachments: [],
-      error_kind: null,
-      retry_status: null,
-    },
-    content_items: 1,
-    refresh_triggered: false,
-  });
+function textResult(text: string): string {
+  return JSON.stringify({ content: [{ type: "text", text }] });
 }
 
-function storedTerminalFailureJSON(): string {
-  return JSON.stringify({
-    response: {
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-      result_text: "MCP tool result could not be committed.",
-      attachments: [],
-      error_kind: McpErrorKind.MCP_ERROR_KIND_COMMIT_FAILED,
-      retry_status: McpRetryStatus.MCP_RETRY_STATUS_TERMINAL,
-    },
-    content_items: 0,
-    refresh_triggered: false,
-  });
+function imageResult(attachmentRef: string): string {
+  return JSON.stringify({ content: [{ type: "image", attachment_ref: attachmentRef, size_bytes: 3, mimeType: "image/png" }] });
 }
 
 function serviceError(code: number | undefined): ServiceError {

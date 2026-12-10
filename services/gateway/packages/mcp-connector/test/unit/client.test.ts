@@ -23,7 +23,7 @@ describe("McpSDKClient", () => {
     const sdk=new RecordingSDKClient();let created:unknown;
     const client=new McpSDKClient({serverResolver:fixtureServerResolver,credentialResolver:new RotatingCredentialResolver(["token-a"]),createClient:identity=>{created=identity;return sdk;},createTransport:input=>input,setTimer:fakeSetTimer,clearTimer:()=>undefined});
     await client.callTool({...validIdentity(),sessionThreadId:"thrd_1",toolName:"create_issue",input:{body:"INPUT_RETENTION_SENTINEL"}},{executionObservation:()=>({claimId:"claim_1",toolUseEventId:"tool_1",elapsedMs:1,remainingMs:10})});
-    expect(created).toEqual(validIdentity());expect(Object.keys(created as object).sort()).toEqual(["mcpServerName","sessionId","workspaceId"]);expect(Object.isFrozen(created)).toBe(true);await client.closeAll();
+    expect(created).toEqual({...validIdentity(),agentName:"",agentKey:""});expect(Object.keys(created as object).sort()).toEqual(["agentKey","agentName","mcpServerName","sessionId","workspaceId"]);expect(Object.isFrozen(created)).toBe(true);await client.closeAll();
   });
 
   test("shutdown closes an opening client once and joins its cancelled initialize callback", async () => {
@@ -210,7 +210,7 @@ describe("McpSDKClient", () => {
       toolName: "create_issue",
       input: {},
     });
-    const list = client.listTools(validIdentity());
+    const list = client.listTools({ ...validIdentity(), refresh: true });
     let outcomes: PromiseSettledResult<unknown>[] | undefined;
     const settled = Promise.allSettled([tool, list]).then((result) => {
       outcomes = result;
@@ -218,7 +218,7 @@ describe("McpSDKClient", () => {
     try {
       await until(() => clients.length === 1 && clients[0]?.callToolOptions.length === 1 && clients[0]?.listToolsOptions.length === 2);
       clients[0]?.onerror?.(new Error("Maximum reconnection attempts (3) exceeded."));
-      await flushMicrotasks(10);
+      await until(() => outcomes !== undefined);
 
       expect(outcomes).toHaveLength(2);
       for (const outcome of outcomes ?? []) {
@@ -236,7 +236,7 @@ describe("McpSDKClient", () => {
       await flushMicrotasks(10);
       expect(clients[0]?.closeCount).toBe(1);
 
-      await expect(client.listTools(validIdentity())).resolves.toHaveLength(1);
+      expect((await client.listTools(validIdentity())).tools).toHaveLength(1);
       expect(clients).toHaveLength(2);
       expect(client.connectionCount()).toBe(1);
     } finally {
@@ -267,15 +267,15 @@ describe("McpSDKClient", () => {
 
     const tools = await client.listTools(validIdentity());
 
-    expect(tools).toEqual([{ name: "create_issue", description: "Create an issue.", inputSchema: { type: "object" } }]);
-    expect(transports).toEqual([{ url: new URL("https://api.githubcopilot.com/mcp/"), token: "token-a", requestHeaders: { "X-MCP-Toolsets": "default,actions" } }]);
+    expect(tools).toEqual({ serverTitle: "", tools: [{ name: "create_issue", title: "", description: "Create an issue.", inputSchema: { type: "object" } }] });
+    expect(transports).toEqual([{ url: new URL("https://api.githubcopilot.com/mcp/"), token: "token-a", requestHeaders: { "X-MCP-Toolsets": "default,actions" }, fetch: expect.any(Function) }]);
     expect(clients).toHaveLength(1);
     expect(clients[0]?.connects).toBe(1);
   });
 
   test("sends the catalog toolset selection on every newly created transport, including credential replacement", async () => {
     const credentials = new RotatingCredentialResolver(["token-a", "token-b"]);
-    const transports: Array<{ readonly url: URL; readonly token?: string | undefined; readonly requestHeaders?: Readonly<Record<string, string>> | undefined }> = [];
+    const transports: Array<{ readonly url: URL; readonly token?: string | undefined; readonly requestHeaders?: Readonly<Record<string, string>> | undefined; readonly fetch?: unknown }> = [];
     const client = new McpSDKClient({serverResolver: fixtureServerResolver,
       credentialResolver: credentials,
       createClient: () => new RecordingSDKClient(),
@@ -291,8 +291,8 @@ describe("McpSDKClient", () => {
     await client.listTools(validIdentity());
 
     expect(transports).toEqual([
-      { url: new URL("https://api.githubcopilot.com/mcp/"), token: "token-a", requestHeaders: { "X-MCP-Toolsets": "default,actions" } },
-      { url: new URL("https://api.githubcopilot.com/mcp/"), token: "token-b", requestHeaders: { "X-MCP-Toolsets": "default,actions" } },
+      { url: new URL("https://api.githubcopilot.com/mcp/"), token: "token-a", requestHeaders: { "X-MCP-Toolsets": "default,actions" }, fetch: expect.any(Function) },
+      { url: new URL("https://api.githubcopilot.com/mcp/"), token: "token-b", requestHeaders: { "X-MCP-Toolsets": "default,actions" }, fetch: expect.any(Function) },
     ]);
     expect(client.connectionCount()).toBe(1);
   });
@@ -317,10 +317,10 @@ describe("McpSDKClient", () => {
 
     const tools = await client.listTools(validIdentity());
 
-    expect(tools).toEqual([
-      { name: "create_issue", description: "Create an issue.", inputSchema: { type: "object" } },
-      { name: "disabled_tool", description: "Hidden.", inputSchema: { type: "object" }, enabled: false },
-    ]);
+    expect(tools).toEqual({ serverTitle: "", tools: [
+      { name: "create_issue", title: "", description: "Create an issue.", inputSchema: { type: "object" } },
+      { name: "disabled_tool", title: "", description: "Hidden.", inputSchema: { type: "object" }, enabled: false },
+    ] });
   });
 
   test("credential_required failures surface before network I/O", async () => {
@@ -432,7 +432,7 @@ describe("McpSDKClient", () => {
       clearTimer: () => undefined,
     });
 
-    await expect(client.listTools(validIdentity())).resolves.toHaveLength(1);
+    expect((await client.listTools(validIdentity())).tools).toHaveLength(1);
     expect(credentials.refreshInputs).toHaveLength(1);
     expect(credentials.refreshInputs[0]).toMatchObject({
       vaultId: "vlt_1",
@@ -469,8 +469,8 @@ describe("McpSDKClient", () => {
       clearTimer: () => undefined,
     });
 
-    await expect(client.listTools(validIdentity())).resolves.toHaveLength(1);
-    await expect(client.listTools(validIdentity())).resolves.toHaveLength(1);
+    expect((await client.listTools(validIdentity())).tools).toHaveLength(1);
+    expect((await client.listTools(validIdentity())).tools).toHaveLength(1);
 
     expect(clients).toHaveLength(2);
     expect(clients[0]?.closed).toBe(true);

@@ -162,7 +162,7 @@ class SuccessfulSDKTransport implements Transport {
         result = { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "oauth-proof", version: "1.0.0" } };
         break;
       case "tools/list":
-        result = { tools: [] };
+        result = { tools: [{ name: "search", inputSchema: { type: "object" } }] };
         break;
       case "tools/call":
         result = { content: [{ type: "text", text: "ok" }] };

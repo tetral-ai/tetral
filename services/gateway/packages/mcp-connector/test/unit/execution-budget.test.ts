@@ -10,7 +10,6 @@ import { registeredServer } from '../fixtures/registered-server.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 const identity={workspaceId:'w',sessionId:'s',mcpServerName:'work-github',sessionThreadId:'t',toolName:'read_echo',input:{nonce:'budget-control'}};
-// Every request here carries the unregistered fixture bearer through the direct SDK client.
 const sent=(method:string,session=1)=>`direct-sdk ${method} github-session-${session} unrecognized`;
 
 test('one monotonic allowance clips a remaining phase and never follows wall-clock changes',()=>{
@@ -106,7 +105,7 @@ test('native SDK warm discovery timeout preserves ready transport and concurrent
  try{
   await client.listTools(identity);peer.resetCounts();heldCall=peer.hold('tools/call');
   survivor=client.callTool({...identity,input:{nonce:'discovery-survivor'}},{timeoutMs:5000});void survivor.catch(()=>undefined);await heldCall.entered;
-  warm=true;heldList=peer.hold('tools/list');const listing=client.listTools(identity,{timeoutMs:1000});void listing.catch(()=>undefined);
+  warm=true;heldList=peer.hold('tools/list');const listing=client.listTools({...identity,refresh:true},{timeoutMs:1000});void listing.catch(()=>undefined);
   await heldList.entered;await expect(listing).rejects.toMatchObject({code:'mcp_timeout'});
   expect(client.connectionCount()).toBe(1);expect(peer.counts).toMatchObject({initialize:0,list:1,call:1,effects:1,cancelledCalls:0});
   heldList.release();heldCall.release();await expect(survivor).resolves.toMatchObject({structuredContent:{nonce:'discovery-survivor'}});

@@ -3,13 +3,12 @@ import type { RuntimeCaller, RuntimeCallerResult } from "@tetral/gateway-protoco
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import { McpExecutionBudget, MCP_EXECUTION_TIMEOUT_MS, MCP_FIRST_COMMIT_RESERVE_MS } from "./execution-budget.js";
 import { Metadata, status } from "@grpc/grpc-js";
-import { createHash, randomUUID } from "node:crypto";
-import { causeOf, noCause, operationMetricsText, semanticErrorFields } from "@tetral/ts-observability";
+import { randomUUID } from "node:crypto";
+import { causeOf, operationMetricsText, semanticErrorFields } from "@tetral/ts-observability";
 import type { FailureCause, MetricSample } from "@tetral/ts-observability";
 import type { TetralLogRecord } from "@tetral/ts-observability";
 import {
   McpErrorKind,
-  McpRetryStatus,
   RunMcpToolStatus,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { RuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
@@ -20,11 +19,12 @@ import type {
   RunMcpToolRequest,
   RunMcpToolResponse,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { validateListMcpToolsRequest, validateListMcpToolsResponse, validateMcpExecutorPayload, validatePendingRunMcpToolResponse, validateRunMcpToolRequest } from "./bounds.js";
-import { McpConnectorError, fromEngineDependency, isEngineDependencyError, mcpErrorKind, mcpFailureCause } from "./errors.js";
-import { formatMcpToolResult } from "./formatter.js";
+import { validateListMcpToolsRequest, validateListMcpToolsResponse, validateMcpExecutorPayload, validateRunMcpToolRequest, validateRunMcpToolResponse } from "./bounds.js";
+import { McpAgentNotListedError, McpConnectorError, fromEngineDependency, isEngineDependencyError, mcpErrorKind, mcpFailureCause } from "./errors.js";
+import { prepareMcpToolResult } from "./formatter.js";
 import { McpDiscoveryError } from "./discovery.js";
 import {
+  McpIdempotencyRejectedResultError,
   McpIdempotencyStaleCustodyError,
   McpIdempotencyOutcomeUnknownError,
   canonicalJson,
@@ -32,11 +32,21 @@ import {
 import { McpConnectorMetricsRegistry } from "./metrics.js";
 import type { McpConnectorErrorCode } from "./errors.js";
 import type { McpCallToolResult } from "./formatter.js";
-import type { McpIdempotencyContext, McpIdempotencyStore, PendingRunMcpToolResponse } from "./idempotency.js";
+import type { IdempotencyKey, McpIdempotencyContext, McpIdempotencyStore } from "./idempotency.js";
 import type { McpConnectorRunToolMetric } from "./metrics.js";
 
 export interface McpAuthenticator {
   authenticate(input: { readonly metadata: Metadata; readonly method: string }): RuntimeCallerResult | Promise<RuntimeCallerResult>;
+}
+
+export interface McpCallProgress {
+  sent: boolean;
+  answered?: boolean;
+}
+
+export interface McpToolList {
+  readonly serverTitle: string;
+  readonly tools: readonly McpClientTool[];
 }
 
 export interface McpClient {
@@ -45,27 +55,36 @@ export interface McpClient {
       readonly workspaceId: string;
       readonly sessionId: string;
       readonly mcpServerName: string;
+      readonly agentName: string;
+      readonly refresh: boolean;
     },
     options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly executionObservation?: () => McpExecutionObservation },
-  ): Promise<readonly McpClientTool[]>;
+  ): Promise<McpToolList>;
   callTool(
     input: {
       readonly workspaceId: string;
       readonly sessionId: string;
       readonly sessionThreadId: string;
       readonly mcpServerName: string;
+      readonly agentName: string;
       readonly toolName: string;
       readonly input: Record<string, unknown>;
     },
-    options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly executionObservation?: () => McpExecutionObservation },
+    options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly executionObservation?: () => McpExecutionObservation; readonly progress?: McpCallProgress },
   ): Promise<McpCallToolResult>;
   connectionCount?: (() => number) | undefined;
 }
 
 export interface McpClientTool {
   readonly name: string;
+  readonly title?: string | undefined;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
+  readonly outputSchema?: Record<string, unknown> | undefined;
+  readonly readOnlyHint?: boolean | undefined;
+  readonly destructiveHint?: boolean | undefined;
+  readonly idempotentHint?: boolean | undefined;
+  readonly openWorldHint?: boolean | undefined;
   readonly enabled?: boolean | undefined;
 }
 
@@ -76,6 +95,8 @@ export interface McpConnectorLogger {
 }
 
 export const MCP_FAILURE_KIND_METADATA_KEY = "tetral-mcp-failure-kind";
+export const MCP_AGENT_NOT_LISTED_MESSAGE = "agent_name names no agent the session lists";
+export const MCP_INTERNAL_ERROR_MESSAGE = "internal error";
 
 export type McpLogRecord = TetralLogRecord;
 
@@ -105,6 +126,14 @@ type ResolvedMcpToolRequest = RunMcpToolRequest & {
   readonly toolName: string;
   readonly inputJson: string;
 };
+
+type McpToolExecution = {
+  readonly contentItems: number;
+  readonly mediaItems: number;
+  readonly refreshTriggered: boolean;
+};
+
+const noExecution: McpToolExecution = { contentItems: 0, mediaItems: 0, refreshTriggered: false };
 
 export interface McpConnectorServiceOptions {
   readonly authenticator: McpAuthenticator;
@@ -256,14 +285,19 @@ export class McpConnectorServiceShell {
     if (!validation.ok) {
       throw new GrpcStatusError(status.INVALID_ARGUMENT, validation.message);
     }
-    let listed: readonly McpClientTool[];
+    let listed: McpToolList;
     try {
       listed = await this.options.client.listTools({
         workspaceId: request.workspaceId,
         sessionId: request.sessionId,
         mcpServerName: request.mcpServerName,
+        agentName: request.agentName,
+        refresh: request.refresh,
       }, options);
     } catch (error) {
+      if (error instanceof McpAgentNotListedError) {
+        throw new GrpcStatusError(status.INVALID_ARGUMENT, MCP_AGENT_NOT_LISTED_MESSAGE);
+      }
       const failure = initialDiscoveryFailure(error);
       logInitialDiscoveryFailure(this.options.logger, request, failure, connectorCause(error));
       if (failure !== undefined) {
@@ -271,11 +305,11 @@ export class McpConnectorServiceShell {
       }
       throw error;
     }
-    const { tools, omittedTools } = filterManifestTools(listed, PlatformBuiltinToolNames);
+    const { tools, omittedTools } = filterManifestTools(listed.tools, PlatformBuiltinToolNames);
     const response: ListMcpToolsResponse = {
       tools,
       omittedTools,
-      manifestEtag: manifestEtag(tools),
+      serverTitle: listed.serverTitle,
     };
     const responseValidation = validateListMcpToolsResponse(response);
     if (!responseValidation.ok) {
@@ -309,7 +343,6 @@ export class McpConnectorServiceShell {
       "workspace.id": request.workspaceId,
       "session.id": request.sessionId,
       "mcp.server.name": request.mcpServerName,
-      "mcp.manifest_etag": response.manifestEtag,
       "mcp.tool_count": response.tools.length,
     });
     return response;
@@ -376,176 +409,86 @@ export class McpConnectorServiceShell {
       deadline: Date.now() + budget.remainingMs(),
       phaseDeadline: () => this.shutdownDeadline,
     };
-    const idempotencyKey = {
+    const idempotencyKey: IdempotencyKey = {
       toolUseEventId: request.toolUseEventId,
     };
     budget.timeoutMs();
     signal.throwIfAborted();
     const claim = await this.observePhase(request, claimId, "claim", budget, () => fromEngineDependency(() => this.#idempotencyStore.claim(idempotencyKey, idempotencyContext)));
     const unresolved = resolvedMcpRequest(request, claimId);
-    if (claim.status === "replay") {
-      return this.finishRunMcpTool(unresolved, claim.stored.response, claim.stored, started);
-    }
-    if (claim.status === "wait") {
-      const stored = await claim.stored;
-      if (stored === undefined) {
-        return this.finishRunMcpTool(unresolved, mcpIdempotencyRuntimeError("mcp_in_flight", "MCP tool result is still in flight."), { contentItems: 0, refreshTriggered: false }, started);
-      }
-      return this.finishRunMcpTool(unresolved, stored.response, stored, started);
-    }
-    if (claim.status === "in_flight") {
-      const response: RunMcpToolResponse = {
-        status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-        resultText: "MCP tool result is already in flight.",
-        attachments: [],
-        errorKind: McpErrorKind.MCP_ERROR_KIND_IN_FLIGHT,
-        retryStatus: McpRetryStatus.MCP_RETRY_STATUS_RETRYING,
-      };
-      const execution = { contentItems: 0, refreshTriggered: false };
-      return this.finishRunMcpTool(unresolved, response, execution, started);
-    }
-    if (claim.status === "stale_custody") {
-      return this.finishRunMcpTool(
-        unresolved,
-        mcpIdempotencyRuntimeError("mcp_custody_lost", "MCP tool execution lost runtime custody."),
-        { contentItems: 0, refreshTriggered: false },
-        started,
-      );
-    }
-    if (claim.status === "conflict") {
-      return this.finishRunMcpTool(unresolved, mcpIdempotencyRuntimeError("mcp_claim_conflict", "MCP tool idempotency conflict."), { contentItems: 0, refreshTriggered: false }, started);
+    switch (claim.status) {
+      case "replay":
+        return this.finishRunMcpTool(unresolved, completedResponse(claim.resultJson), storedExecution(claim.resultJson), started);
+      case "in_flight":
+        return this.finishRunMcpTool(unresolved, runtimeError("mcp_in_flight", "MCP tool result is already in flight."), noExecution, started);
+      case "stale_custody":
+        return this.finishRunMcpTool(unresolved, runtimeError("mcp_custody_lost", "MCP tool execution lost runtime custody."), noExecution, started);
+      case "conflict":
+        return this.finishRunMcpTool(unresolved, runtimeError("mcp_claim_conflict", "MCP tool idempotency conflict."), noExecution, started);
+      case "new":
+        break;
     }
     const executionRequest = resolvedMcpRequest(request, claimId, claim.executor);
-    try {
-      const executorAccepted = validateMcpExecutorPayload(claim.executor).ok;
-      const execution = executorAccepted
-        ? await this.observePhase(request, claimId, "execution", budget, () => this.executeTool(
-            executionRequest,
-            JSON.parse(executionRequest.inputJson) as Record<string, unknown>,
-            signal,
-            budget,
-          ))
-        : durableExecutorRejection();
-      const response = execution.response;
-      const responseValidation = validatePendingRunMcpToolResponse(response);
-      if (!responseValidation.ok) {
-        throw new GrpcStatusError(status.INTERNAL, "mcp connector response contract violation");
-      }
-      try {
-        const storedResponse = await this.#idempotencyStore.store(idempotencyKey, {
-          response,
-          contentItems: execution.contentItems,
-          refreshTriggered: execution.refreshTriggered,
-        }, { ...idempotencyContext, deadline: undefined, firstCommitDeadline: Date.now() + MCP_FIRST_COMMIT_RESERVE_MS });
-        return this.finishRunMcpTool(executionRequest, storedResponse, execution, started, execution.failure);
-      } catch (error) {
-        if (error instanceof McpIdempotencyOutcomeUnknownError)
-          return this.finishRunMcpTool(
-            executionRequest,
-            mcpIdempotencyRuntimeError(
-              "mcp_commit_failed",
-              "MCP tool outcome could not be confirmed.",
-            ),
-            execution,
-            started,
-            error,
-          );
-        await fromEngineDependency(() => this.#idempotencyStore.fail(idempotencyKey, idempotencyContext));
-        if (error instanceof McpIdempotencyStaleCustodyError) {
-          return this.finishRunMcpTool(
-            executionRequest,
-            mcpIdempotencyRuntimeError("mcp_custody_lost", "MCP tool execution lost runtime custody."),
-            execution,
-            started,
-          );
-        }
-        return this.finishRunMcpTool(executionRequest, mcpIdempotencyRuntimeError("mcp_commit_failed", "MCP tool result could not be committed."), execution, started, error);
-      }
-    } catch (error) {
-      await fromEngineDependency(() => this.#idempotencyStore.fail(idempotencyKey, idempotencyContext));
-      throw error;
+    const progress: McpCallProgress = { sent: false };
+    const relinquish = () => fromEngineDependency(() => this.#idempotencyStore.fail(idempotencyKey, idempotencyContext));
+    if (!validateMcpExecutorPayload(claim.executor).ok) {
+      await relinquish();
+      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_internal_error", MCP_INTERNAL_ERROR_MESSAGE), noExecution, started, new Error("the claimed MCP call metadata was rejected"));
     }
+    let result: McpCallToolResult;
+    try {
+      result = await this.observePhase(request, claimId, "execution", budget, () => this.options.client.callTool(
+        {
+          workspaceId: executionRequest.workspaceId,
+          sessionId: executionRequest.sessionId,
+          sessionThreadId: executionRequest.sessionThreadId,
+          mcpServerName: executionRequest.mcpServerName,
+          agentName: executionRequest.agentName,
+          toolName: executionRequest.toolName,
+          input: JSON.parse(executionRequest.inputJson) as Record<string, unknown>,
+        },
+        { signal, timeoutMs: budget.timeoutMs(), progress, executionObservation: () => ({claimId, toolUseEventId: request.toolUseEventId, elapsedMs: budget.elapsedMs(), remainingMs: budget.remainingMs()}) },
+      ));
+    } catch (error) {
+      if (!progress.sent) await relinquish();
+      if (error instanceof McpAgentNotListedError) {
+        throw new GrpcStatusError(status.INVALID_ARGUMENT, MCP_AGENT_NOT_LISTED_MESSAGE);
+      }
+      const callSent = progress.sent && progress.answered !== true;
+      if (error instanceof McpConnectorError) {
+        const response = runtimeError(error.code, error.message, callSent);
+        return this.finishRunMcpTool(executionRequest, response, noExecution, started, error.cause);
+      }
+      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_internal_error", MCP_INTERNAL_ERROR_MESSAGE), noExecution, started, isEngineDependencyError(error) ? error : undefined);
+    }
+    const prepared = prepareMcpToolResult(result);
+    if (!prepared.ok) {
+      const execution = { contentItems: result.content?.length ?? 0, mediaItems: 0, refreshTriggered: result.refreshTriggered === true };
+      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_result_too_large", `MCP tool result is too large: ${prepared.message}.`), execution, started);
+    }
+    const execution: McpToolExecution = { contentItems: prepared.contentItems, mediaItems: prepared.media.length, refreshTriggered: result.refreshTriggered === true };
+    let committed: string;
+    try {
+      committed = await this.#idempotencyStore.store(idempotencyKey, { resultJson: prepared.resultJson, media: prepared.media }, { ...idempotencyContext, deadline: undefined, firstCommitDeadline: Date.now() + MCP_FIRST_COMMIT_RESERVE_MS });
+    } catch (error) {
+      if (error instanceof McpIdempotencyOutcomeUnknownError) {
+        return this.finishRunMcpTool(executionRequest, runtimeError("mcp_commit_failed", "MCP tool outcome could not be confirmed."), execution, started, error);
+      }
+      if (error instanceof McpIdempotencyStaleCustodyError) {
+        return this.finishRunMcpTool(executionRequest, runtimeError("mcp_custody_lost", "MCP tool execution lost runtime custody."), execution, started);
+      }
+      if (error instanceof McpIdempotencyRejectedResultError) {
+        return this.finishRunMcpTool(executionRequest, runtimeError("mcp_commit_failed", "MCP tool result could not be committed."), execution, started, error);
+      }
+      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_commit_failed", "MCP tool result could not be committed."), execution, started, isEngineDependencyError(error) ? error : undefined);
+    }
+    return this.finishRunMcpTool(executionRequest, completedResponse(committed), execution, started);
   }
 
   private async observePhase<T>(request: RunMcpToolRequest, claimId: string, phase: string, budget: McpExecutionBudget, operation: () => Promise<T>): Promise<T> {
     const now = this.options.monotonicNow ?? (() => performance.now()); const started = now(); let outcome = "failed";
     try { const value = await operation(); outcome = "completed"; return value; }
     finally { safeConnectorLog(this.options.logger,"info",mcpPhaseCompletedLogRecord({...request,claimId,phase,outcome,durationMs:now()-started,elapsedMs:budget.elapsedMs(),remainingMs:budget.remainingMs(),attempt:1})); }
-  }
-
-  private async executeTool(
-    request: ResolvedMcpToolRequest,
-    input: Record<string, unknown>,
-    signal: AbortSignal,
-    budget: McpExecutionBudget,
-  ): Promise<McpToolExecution> {
-    try {
-      const result = await this.options.client.callTool(
-        {
-          workspaceId: request.workspaceId,
-          sessionId: request.sessionId,
-          sessionThreadId: request.sessionThreadId,
-          mcpServerName: request.mcpServerName,
-          toolName: request.toolName,
-          input,
-        },
-        { signal, timeoutMs: budget.timeoutMs(), executionObservation: () => ({claimId: request.claimId,toolUseEventId:request.toolUseEventId,elapsedMs:budget.elapsedMs(),remainingMs:budget.remainingMs()}) },
-      );
-      budget.timeoutMs();
-      const formatted = formatMcpToolResult(result);
-      budget.timeoutMs();
-      if (result.isError === true) {
-        return {
-          response: {
-            status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR,
-            resultText: formatted.resultText,
-            attachments: [...formatted.attachments],
-            errorKind: mcpErrorKind("mcp_tool_error"),
-            retryStatus: undefined,
-          },
-          contentItems: result.content?.length ?? 0,
-          refreshTriggered: result.refreshTriggered === true,
-        };
-      }
-      return {
-        response: {
-          status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED,
-          resultText: formatted.resultText,
-          attachments: [...formatted.attachments],
-          errorKind: undefined,
-          retryStatus: undefined,
-        },
-        contentItems: result.content?.length ?? 0,
-        refreshTriggered: result.refreshTriggered === true,
-      };
-    } catch (error) {
-      if (error instanceof McpConnectorError) {
-        return {
-          response: {
-            status: modelVisibleMcpError(error.code) ? RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR : RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-            resultText: error.message,
-            attachments: [],
-            errorKind: mcpErrorKind(error.code),
-            retryStatus: mcpRetryStatus(error.retryStatus),
-          },
-          contentItems: 0,
-          refreshTriggered: false,
-          failure: error.cause,
-        };
-      }
-      return {
-        response: {
-          status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-          resultText: "MCP connector failed.",
-          attachments: [],
-          errorKind: mcpErrorKind("mcp_internal_error"),
-          retryStatus: undefined,
-        },
-        contentItems: 0,
-        refreshTriggered: false,
-        failure: isEngineDependencyError(error) ? error : undefined,
-      };
-    }
   }
 
   private async authorize(metadata: Metadata, method: string): Promise<RuntimeCaller> {
@@ -578,27 +521,22 @@ export class McpConnectorServiceShell {
     return this.#metrics.operations.collect();
   }
 
-  private recordRunToolMetrics(
-    request: ResolvedMcpToolRequest,
-    response: RunMcpToolResponse,
-    started: number,
-  ): void {
-    this.#metrics.recordRunTool({
-      tool: request.toolName,
-      status: runToolMetricStatus(response.status),
-      errorKind: metricErrorKind(response.errorKind),
-      durationSeconds: Math.max(0, performance.now() - started) / 1000,
-    });
-  }
-
   private finishRunMcpTool(
     request: ResolvedMcpToolRequest,
     response: RunMcpToolResponse,
-    execution: { readonly contentItems: number; readonly refreshTriggered: boolean },
+    execution: McpToolExecution,
     started: number,
     failure?: unknown,
   ): RunMcpToolResponse {
-    this.recordRunToolMetrics(request, response, started);
+    if (!validateRunMcpToolResponse(response).ok) {
+      throw new GrpcStatusError(status.INTERNAL, MCP_INTERNAL_ERROR_MESSAGE, undefined, { cause: new Error("the MCP tool response broke its contract") });
+    }
+    this.#metrics.recordRunTool({
+      tool: request.toolName,
+      status: runToolMetricStatus(response.status),
+      errorKind: response.errorKind === undefined ? "" : mcpErrorKindName(response.errorKind),
+      durationSeconds: Math.max(0, performance.now() - started) / 1000,
+    });
     safeConnectorLog(this.options.logger, "info", runMcpToolLogRecord(request, response, execution, started, failure));
     return response;
   }
@@ -612,6 +550,30 @@ export class McpConnectorServiceShell {
     });
     safeConnectorLog(this.options.logger, "info", runMcpToolFailureLogRecord(request, errorCode, cause, started));
   }
+}
+
+function storedExecution(resultJson: string): McpToolExecution {
+  const content = (JSON.parse(resultJson) as { readonly content?: unknown }).content;
+  const blocks = Array.isArray(content) ? content as unknown[] : [];
+  const mediaItems = blocks.filter((block) => {
+    const carrier = typeof block === "object" && block !== null && (block as { type?: unknown }).type === "resource" ? (block as { resource?: unknown }).resource : block;
+    return typeof carrier === "object" && carrier !== null && "attachment_ref" in carrier;
+  }).length;
+  return { contentItems: blocks.length, mediaItems, refreshTriggered: false };
+}
+
+function completedResponse(resultJson: string): RunMcpToolResponse {
+  return { status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED, resultJson, errorMessage: "", callSent: false };
+}
+
+function runtimeError(code: McpConnectorErrorCode, message: string, callSent = false): RunMcpToolResponse {
+  const errorKind = mcpErrorKind(code);
+  return {
+    status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
+    errorKind,
+    errorMessage: message,
+    callSent: callSent && (errorKind === McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED || errorKind === McpErrorKind.MCP_ERROR_KIND_TIMEOUT),
+  };
 }
 
 function safeConnectorLog(logger: McpConnectorLogger, level: "info" | "warn" | "error", record: McpLogRecord): void {
@@ -649,13 +611,11 @@ function runMcpToolThrownErrorKind(error: unknown): string {
 function runMcpToolLogRecord(
   request: ResolvedMcpToolRequest,
   response: RunMcpToolResponse,
-  execution: { readonly contentItems: number; readonly refreshTriggered: boolean },
+  execution: McpToolExecution,
   started: number,
   failure?: unknown,
 ): RunMcpToolLogRecord {
-  const status = runToolMetricStatus(response.status);
   const errorCode = response.errorKind === undefined ? "" : mcpErrorKindName(response.errorKind);
-  const durationMs = Math.round(performance.now() - started);
   const record: RunMcpToolLogRecord = {
     "request.id": request.claimId,
     "workspace.id": request.workspaceId,
@@ -665,16 +625,17 @@ function runMcpToolLogRecord(
     operation: "run_mcp_tool",
     "event.kind": "mcpconnector.call",
     component: "mcp-connector",
-    "duration.ms": durationMs,
+    "duration.ms": Math.round(performance.now() - started),
     "mcp.server.name": request.mcpServerName,
     "mcp.tool.name": request.toolName,
-    status,
+    status: runToolMetricStatus(response.status),
     "mcp.credential.refresh_triggered": execution.refreshTriggered,
     "mcp.result.content_count": execution.contentItems,
-    "mcp.result.attachment_count": response.attachments.length,
+    "mcp.result.attachment_count": execution.mediaItems,
   };
   if (errorCode !== "") {
-    const cause = errorCode === "mcp_tool_error" ? noCause : causeOf(failure === undefined ? response.resultText : new Error(response.resultText.replace(/\.$/, ""), { cause: failure }));
+    const message = response.errorMessage.replace(/\.$/, "");
+    const cause = failure === undefined ? causeOf(response.errorMessage) : causeOf(new Error(message, { cause: failure }));
     return { ...record, ...semanticErrorFields({ errorCode, cause }) };
   }
   return record;
@@ -790,26 +751,6 @@ function mcpIdempotencyContext(request: RunMcpToolRequest, runtimeId: string, cl
   };
 }
 
-type McpToolExecution = {
-  readonly response: PendingRunMcpToolResponse;
-  readonly contentItems: number;
-  readonly refreshTriggered: boolean;
-  readonly failure?: unknown;
-};
-
-function durableExecutorRejection(): McpToolExecution {
-  return {
-    response: {
-      status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-      resultText: "MCP tool execution metadata was rejected.",
-      attachments: [],
-      errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL,
-    },
-    contentItems: 0,
-    refreshTriggered: false,
-  };
-}
-
 function resolvedMcpRequest(
   request: RunMcpToolRequest,
   claimId: string,
@@ -840,19 +781,17 @@ export function filterManifestTools(
     }
     emitted.push({
       name: tool.name,
+      title: tool.title ?? "",
       description: tool.description,
       inputSchemaJson: canonicalJson(tool.inputSchema),
+      ...(tool.outputSchema === undefined ? {} : { outputSchemaJson: canonicalJson(tool.outputSchema) }),
+      ...(tool.readOnlyHint === undefined ? {} : { readOnlyHint: tool.readOnlyHint }),
+      ...(tool.destructiveHint === undefined ? {} : { destructiveHint: tool.destructiveHint }),
+      ...(tool.idempotentHint === undefined ? {} : { idempotentHint: tool.idempotentHint }),
+      ...(tool.openWorldHint === undefined ? {} : { openWorldHint: tool.openWorldHint }),
     });
   }
   return { tools: emitted, omittedTools };
-}
-
-export function manifestEtag(tools: readonly McpToolDefinition[]): string {
-  return createHash("sha256").update(canonicalJson(tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    input_schema: JSON.parse(tool.inputSchemaJson) as unknown,
-  })))).digest("hex");
 }
 
 const PlatformBuiltinToolNames = new Set([
@@ -866,27 +805,8 @@ const PlatformBuiltinToolNames = new Set([
   "list_agents",
 ]);
 
-function mcpRetryStatus(status: McpConnectorError["retryStatus"]): McpRetryStatus | undefined {
-  switch (status) {
-    case "retrying":
-      return McpRetryStatus.MCP_RETRY_STATUS_RETRYING;
-    case "exhausted":
-      return McpRetryStatus.MCP_RETRY_STATUS_EXHAUSTED;
-    case "terminal":
-      return McpRetryStatus.MCP_RETRY_STATUS_TERMINAL;
-    case undefined:
-      return undefined;
-  }
-}
-
-function modelVisibleMcpError(code: McpConnectorErrorCode): boolean {
-  return code === "mcp_tool_error" || code === "mcp_invalid_input" || code === "mcp_timeout";
-}
-
 function mcpErrorKindName(kind: McpErrorKind): McpConnectorErrorCode | "" {
   switch (kind) {
-    case McpErrorKind.MCP_ERROR_KIND_TOOL_ERROR:
-      return "mcp_tool_error";
     case McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT:
       return "mcp_invalid_input";
     case McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED:
@@ -907,46 +827,22 @@ function mcpErrorKindName(kind: McpErrorKind): McpConnectorErrorCode | "" {
       return "mcp_custody_lost";
     case McpErrorKind.MCP_ERROR_KIND_INTERNAL:
       return "mcp_internal_error";
+    case McpErrorKind.MCP_ERROR_KIND_RESULT_TOO_LARGE:
+      return "mcp_result_too_large";
     default:
       return "";
   }
-}
-
-function mcpIdempotencyRuntimeError(code: "mcp_claim_conflict" | "mcp_in_flight" | "mcp_commit_failed" | "mcp_custody_lost", message: string): RunMcpToolResponse {
-  return {
-    status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
-    resultText: message,
-    attachments: [],
-    errorKind: mcpErrorKind(code),
-    retryStatus: code === "mcp_custody_lost"
-      ? undefined
-      : code === "mcp_claim_conflict"
-        ? McpRetryStatus.MCP_RETRY_STATUS_TERMINAL
-        : McpRetryStatus.MCP_RETRY_STATUS_RETRYING,
-  };
 }
 
 function runToolMetricStatus(status: RunMcpToolStatus): McpConnectorRunToolMetric["status"] {
   switch (status) {
     case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED:
       return "completed";
-    case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_TOOL_ERROR:
-      return "tool_error";
     case RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR:
       return "runtime_error";
     default:
       return "unspecified";
   }
-}
-
-function metricErrorKind(errorKind: McpErrorKind | undefined): string {
-  if (errorKind === undefined) {
-    return "";
-  }
-  if (errorKind === McpErrorKind.MCP_ERROR_KIND_INTERNAL) {
-    return "mcp_internal_error";
-  }
-  return mcpErrorKindName(errorKind);
 }
 
 function mcpOperationFailureOutcome(error: unknown): "error" | "cancelled" | "timeout" | "rejected" {

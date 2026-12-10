@@ -1,18 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Adapts the generated MCP connector gRPC service to the service shell on the
- * process's dedicated internal listener. Runtime-facing RunMcpTool carries
- * bounded JSON input and refs-only results; ListMcpTools carries scoped
- * configured Server requests and tool definitions and admits no caller. Raw decoded media leaves the
- * connector only through its separate AgentController commit client. This adapter applies
- * symmetric message limits and preserves only intentional service status errors,
- * mapping every unexpected failure to a bounded internal error. The process
- * command creates and controls the listener; generated handlers call the service
- * shell, which authenticates callers and verifies Runtime binding identity before
- * tool execution.
- */
-
 import { grpcCloseBy } from "@tetral/gateway-protocol/src/service-lifecycle.js";
 import { McpConnectorError } from "./errors.js";
 import {
@@ -31,27 +16,20 @@ import {
 import type {
   McpConnectorServiceServer,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { MCP_BLOB_MAX_BYTES } from "./formatter.js";
+import { MCP_RESULT_MEDIA_MAX_BYTES } from "./formatter.js";
 import { continueGrpcTraces } from "@tetral/ts-observability";
 import { mcpGrpcServerKeepaliveOptions } from "./transport.js";
 import { GrpcStatusError, type McpConnectorServiceShell } from "./service.js";
 
-/** Compatibility reserve used to derive the connector listener's message ceiling. */
 export const MCP_CONNECTOR_GRPC_OVERHEAD_BYTES = 1024 * 1024;
-/** Bounds both inbound and outbound messages on the connector's gRPC listener. */
-export const MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES = MCP_BLOB_MAX_BYTES + MCP_CONNECTOR_GRPC_OVERHEAD_BYTES;
+export const MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES = MCP_RESULT_MEDIA_MAX_BYTES + MCP_CONNECTOR_GRPC_OVERHEAD_BYTES;
 
-/** Exposes the underlying listener together with explicit bind and drain operations. */
 export interface McpConnectorGrpcServer {
   readonly server: Server;
   readonly bind: (address: string) => Promise<number>;
   readonly shutdown: (deadline?: Date) => Promise<void>;
 }
 
-/**
- * Creates the bounded gRPC listener adapter for tool execution and manifest
- * discovery without binding a network address until the caller requests it.
- */
 export function createMcpConnectorGrpcServer(service: McpConnectorServiceShell): McpConnectorGrpcServer {
   const server = new Server({
     "grpc.max_receive_message_length": MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES,
@@ -63,9 +41,6 @@ export function createMcpConnectorGrpcServer(service: McpConnectorServiceShell):
       const controller = new AbortController();
       const cancel = () => {
         const deadline = call.getDeadline();
-        // grpc-js reconstructs this deadline from a relative wire timeout;
-        // cancellation cannot distinguish client expiry from early abandonment.
-        // Both end a finite caller's execution allowance without replay authority.
         const bounded = Number.isFinite(deadline instanceof Date ? deadline.getTime() : deadline);
         controller.abort(bounded ? new McpConnectorError("mcp_timeout", "MCP tool call timed out.") : new Error("MCP execution caller cancelled"));
       };
@@ -140,10 +115,9 @@ function toServiceError(error: unknown): ServiceError {
   if (error instanceof GrpcStatusError) {
     return serviceError(error.code, error.message, error.metadata, error.cause);
   }
-  return serviceError(status.INTERNAL, "mcp connector failed");
+  return serviceError(status.INTERNAL, "internal error");
 }
 
-/** cause stays in this process: the gRPC record reads it, the caller gets only code, message and metadata. */
 function serviceError(code: status, message: string, metadata = new Metadata(), cause?: unknown): ServiceError {
   const error = new Error(message, cause === undefined ? undefined : { cause }) as ServiceError;
   error.code = code;
