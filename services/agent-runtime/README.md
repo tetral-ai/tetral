@@ -546,6 +546,13 @@ with the cause `lost` for a thread whose interrupt Agent Controller holds and ha
 answered as left to that interrupt: the Runtime writes nothing, and the
 interrupt's commit closes the script.
 
+Agent Controller's closeout of a script voids each answer of a client or a
+developer to one of its calls that no commit took, without naming it to the
+Runtime. The Runtime therefore drops, each time a turn looks for work and
+after an interrupt, every answer it holds outside a run that names a call
+neither the thread nor one of its scripts still holds: it commits none of
+them, since the commit of a voided input is answered as a lost scope.
+
 A script closed before its `execute` was answered gets that call's result
 from Agent Controller, `Script terminated` for a turn end or an interrupt and
 `Script failed` for a loss, and no notice. A script whose `execute` was

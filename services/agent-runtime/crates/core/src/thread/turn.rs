@@ -1253,6 +1253,7 @@ where
         return Err(Halt::Leaves(ThreadExit::Reload));
     };
     scripts::interrupted(desk, thread, commands).await;
+    thread.drop_answers_to_calls_it_no_longer_holds();
     receive(thread, &desk.pressure, receipt)?;
     thread.stored.inputs.settle(delivered.order);
     thread.stored.facts.retry_in = None;

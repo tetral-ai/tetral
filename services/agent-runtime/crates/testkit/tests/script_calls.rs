@@ -829,6 +829,127 @@ fn a_host_session_lost_while_a_clients_answer_is_handed_to_the_host_answers_the_
     });
 }
 
+#[test]
+fn a_clients_answer_held_when_its_script_is_lost_is_never_committed_and_the_turn_goes_on() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config());
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        let (first, second) = (json!({"what": "first"}), json!({"what": "second"}));
+        script.calls_a_tool("inv_first", Some("custom"), "approve", first.clone());
+        script.calls_a_tool("inv_second", Some("custom"), "approve", second.clone());
+        turns
+            .until_stored(|stored| stored.script_calls().len() == 2 && stored.status().1.is_some())
+            .await;
+        let first = script_call_event(&turns, &first);
+        let second = script_call_event(&turns, &second);
+        let resolving = custom_answer(&mut turns, "rin_first", &first);
+        let resolved = turns.answered(resolving).await.map(|_| ());
+        let HostCall::Complete(completion) = turns.serving(fake.next()).await else {
+            panic!("the client's answer completes the script's call at the host");
+        };
+        let resolving = custom_answer(&mut turns, "rin_second", &second);
+        let held = turns.answered(resolving).await.map(|_| ());
+        completion.refuse(tonic::Status::unavailable("the host went away"));
+        let asked = closes_with_text(&mut turns, "noted").await;
+
+        assert_eq!(
+            (
+                resolved,
+                held,
+                turns.stored.committed_inputs().to_vec(),
+                result_of(&turns, "run"),
+                reply_parts(&asked),
+                stop(&turns),
+            ),
+            (
+                Ok(()),
+                Ok(()),
+                vec!["rin_1".to_owned(), "rin_first".to_owned()],
+                Some((
+                    json!([
+                        {"type": "text", "text": "Script failed\nWall time 0.0 seconds\nOutput:\n"},
+                        {"type": "text", "text": LOST_SCRIPT_TEXT},
+                    ]),
+                    true,
+                )),
+                vec![
+                    ("call".to_owned(), "run".to_owned()),
+                    ("result".to_owned(), "run".to_owned()),
+                ],
+                ("idle".to_owned(), Some("end_turn".to_owned()), Vec::new()),
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_clients_answer_held_when_an_interrupt_ends_its_script_is_never_committed_and_the_next_message_is_answered()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config());
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        let (first, second) = (json!({"what": "first"}), json!({"what": "second"}));
+        script.calls_a_tool("inv_first", Some("custom"), "approve", first.clone());
+        script.calls_a_tool("inv_second", Some("custom"), "approve", second.clone());
+        turns
+            .until_stored(|stored| stored.script_calls().len() == 2 && stored.status().1.is_some())
+            .await;
+        let first = script_call_event(&turns, &first);
+        let second = script_call_event(&turns, &second);
+        let resolving = custom_answer(&mut turns, "rin_first", &first);
+        let resolved = turns.answered(resolving).await.map(|_| ());
+        let HostCall::Complete(completion) = turns.serving(fake.next()).await else {
+            panic!("the client's answer completes the script's call at the host");
+        };
+        let resolving = custom_answer(&mut turns, "rin_second", &second);
+        let held = turns.answered(resolving).await.map(|_| ());
+        let interrupt = turns.interrupt_request("rin_stop");
+        let interrupting = turns.harness.interrupt(interrupt);
+        let interrupted = turns.answered(interrupting).await.map(|_| ());
+        completion.answer(host::CompleteToolCallResponse::default());
+        let HostCall::Close(closing) = turns.serving(fake.next()).await else {
+            panic!("the interrupt closes the host session of the thread");
+        };
+        closing.answer(host::CloseSessionResponse::default());
+        turns.until_stored(runs_rested(2)).await;
+        let stream = replying(&mut turns, "rin_2", &[]).await;
+        drop(stream);
+
+        assert_eq!(
+            (
+                resolved,
+                held,
+                interrupted,
+                turns.stored.committed_inputs().to_vec(),
+            ),
+            (
+                Ok(()),
+                Ok(()),
+                Ok(()),
+                vec![
+                    "rin_1".to_owned(),
+                    "rin_first".to_owned(),
+                    "rin_2".to_owned(),
+                ],
+            )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
 fn script_call_answer(
     turns: &mut ToolTurns<'_>,
     input: &str,

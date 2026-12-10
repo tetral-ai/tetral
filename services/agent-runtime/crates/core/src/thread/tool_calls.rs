@@ -648,6 +648,7 @@ where
     R: ReviewerPort,
 {
     while thread.interrupt.is_none() {
+        thread.drop_answers_to_calls_it_no_longer_holds();
         work.enqueue(desk, thread);
         let a_request_is_open = thread.stored.requests.open.is_some();
         if let Some(input) = thread

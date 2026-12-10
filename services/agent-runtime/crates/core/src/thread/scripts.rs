@@ -333,6 +333,10 @@ impl Scripts {
             })
     }
 
+    pub(super) fn declared_the_call(&self, call: &EventId) -> bool {
+        self.calls.iter().any(|held| held.event == *call)
+    }
+
     pub(super) fn hold(&self, call: &EventId) -> bool {
         self.held.iter().any(|held| held.result.call == *call)
     }

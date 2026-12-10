@@ -679,6 +679,31 @@ impl Resident {
         self.yielding.is_some()
     }
 
+    pub(super) fn drop_answers_to_calls_it_no_longer_holds(&mut self) {
+        let unheld: Vec<RuntimeInputId> = self
+            .stored
+            .inputs
+            .accepted()
+            .iter()
+            .filter(|held| held.run.is_none())
+            .filter(|held| match &held.content {
+                InputContent::Confirmation { call, .. }
+                | InputContent::CustomResult { call, .. } => {
+                    self.stored.calls.find(call).is_none() && !self.scripts.declared_the_call(call)
+                }
+                InputContent::Messages(_)
+                | InputContent::Rejection
+                | InputContent::TaskNotification
+                | InputContent::AgentMail(_)
+                | InputContent::Stored { .. } => false,
+            })
+            .map(|held| held.id.clone())
+            .collect();
+        for input in &unheld {
+            self.stored.inputs.cancel(input);
+        }
+    }
+
     pub(super) fn next_review_token(&mut self) -> ReviewToken {
         self.reviews_begun = ReviewToken(self.reviews_begun.0 + 1);
         self.reviews_begun

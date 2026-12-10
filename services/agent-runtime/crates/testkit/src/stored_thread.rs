@@ -47,6 +47,7 @@ const AGENT_MAIL: &str = "agent_mail";
 const CUSTOM_RESULT: &str = "custom_tool_result";
 const DRIVE_SYNC: &str = "drive_sync";
 const PARKED: &str = "parked";
+const CANCELLED: &str = "cancelled";
 const CLOSED: &str = "closed_for_runtime";
 const MACHINE_TOOL: &str = "machine_tool";
 
@@ -1367,6 +1368,31 @@ impl StoredThread {
         });
     }
 
+    fn void_answers_to_the_calls_of(&mut self, execution: Option<&str>) -> Vec<String> {
+        let closed: Vec<String> = self
+            .script_calls
+            .iter()
+            .filter(|call| execution.is_none_or(|execution| call.execution == execution))
+            .map(|call| call.event.clone())
+            .collect();
+        let mut voided = Vec::new();
+        for (input, row) in &mut self.rows {
+            let field = match row.kind {
+                CUSTOM_RESULT => "custom_tool_use_id",
+                CONFIRMATION => "tool_use_id",
+                _ => continue,
+            };
+            let answers_a_closed_call = parsed(&row.content)[0][field]
+                .as_str()
+                .is_some_and(|event| closed.iter().any(|call| call == event));
+            if answers_a_closed_call && !self.settled.contains(input) {
+                row.status = CANCELLED;
+                voided.push(input.clone());
+            }
+        }
+        voided
+    }
+
     fn settle_lost_script(&mut self, held: HeldCall) {
         let asked = held.request::<agent_controller::SettleLostScriptRequest>();
         let execute = self.calls.iter().position(|call| {
@@ -1384,6 +1410,7 @@ impl StoredThread {
             );
         };
         let tool_use_event_id = self.calls[index].event.clone();
+        self.void_answers_to_the_calls_of(Some(&asked.execution_id));
         let output = json!([
             {"type": "text", "text": "Script failed\nWall time 0.0 seconds\nOutput:\n"},
             {"type": "text", "text": LOST_SCRIPT_TEXT},
@@ -1716,6 +1743,8 @@ impl StoredThread {
         let committed_entries = taken.iter().map(|input| self.input_entry(input)).collect();
         let thread_closed = self.closes.contains(interrupt);
         let reach = if thread_closed { i64::MAX } else { barrier };
+        let voided = self.void_answers_to_the_calls_of(None);
+        self.settled.extend(voided);
         let cancelled_runtime_input_ids: Vec<String> = self
             .mailbox
             .range(..reach)
@@ -1784,6 +1813,16 @@ impl StoredThread {
             method if CHILD_METHODS.contains(&method) => return self.answer_about_children(held),
             method if SUMMARY_METHODS.contains(&method) => {
                 return self.answer_about_summaries(held);
+            }
+            "CommitInputs" => {
+                let asked = held.request::<agent_controller::CommitInputsRequest>();
+                let voided = self
+                    .rows
+                    .get(&asked.runtime_input_id)
+                    .is_some_and(|row| row.status == CANCELLED);
+                if voided {
+                    return answer_stale(held);
+                }
             }
             _ => {}
         }
