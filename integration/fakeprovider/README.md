@@ -342,7 +342,9 @@ script holds one to three steps and catches what each throws. A step has a
 mark no other step of the test has (the reply's mark and the step's place; a
 request that comes again adds `-again<n>`), so a test finds the script of a
 call by what the call was given. About two steps in three make one of the told
-calls; the others call a custom tool the Session has not, a command with no
+calls: one step in ten makes it twice at once under `Promise.all`, the second
+time under the step's mark followed by `-and`, so that two calls of one script
+wait together, and the others of those make it once; the remaining steps call a custom tool the Session has not, a command with no
 input, `image` with a `data:` URL, `store` or `load`, or let a moment pass.
 A script then writes what its steps returned and ends, throws, calls
 `yield_control`, or stays for ten minutes; one that stays names a short

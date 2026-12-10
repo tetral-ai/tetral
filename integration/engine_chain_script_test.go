@@ -450,7 +450,7 @@ func TestAScriptThatOutlastsItsYieldTimeIsResumedByWaitWithOnlyItsNewOutput(t *t
 	})
 }
 
-func TestWaitStopsARunningScriptWhenItIsToldToTerminateIt(t *testing.T) {
+func TestWaitStopsARunningScriptWhenItIsToldToTerminateItAndGivesWhatItSaidSinceItYieldedAndTheListOfItsCalls(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -458,7 +458,12 @@ func TestWaitStopsARunningScriptWhenItIsToldToTerminateIt(t *testing.T) {
 	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
 	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 
-	starts := map[string]any{"yield_time_ms": 200, "code": `text("first"); await new Promise((done) => setTimeout(done, 600000)); text("second");`}
+	starts := map[string]any{"yield_time_ms": 200, "code": `text("first");
+try { await tools.nothing({}); } catch (error) { text("caught " + error); }
+yield_control();
+text("second");
+await new Promise((done) => setTimeout(done, 600000));
+text("third");`}
 	stops := map[string]any{"cell_id": "1", "terminate": true}
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "never end", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}}})
 	v.provider.expect(providerExpectation{ID: "stops", Contains: "Script running with cell ID 1", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("wait", stops)}}})
@@ -466,6 +471,7 @@ func TestWaitStopsARunningScriptWhenItIsToldToTerminateIt(t *testing.T) {
 	c.sendMessage(v.key, session, "never end")
 
 	running, terminated := "Script running with cell ID 1\nWall time N seconds\nOutput:\n", "Script terminated\nWall time N seconds\nOutput:\n"
+	made := scriptCallsHeading + "1. nothing {}: failed\ntool not available"
 	v.awaitTheScriptTurn(t, session, "answers", []string{
 		"session.thread_created",
 		"user.message never end",
@@ -473,11 +479,13 @@ func TestWaitStopsARunningScriptWhenItIsToldToTerminateIt(t *testing.T) {
 		"span.model_request_start",
 		"agent.tool_use execute allow",
 		"span.model_request_end is_error=false",
-		"agent.tool_result ok " + running + "|first",
+		"agent.tool_use nothing deny",
+		"agent.tool_result error tool not available",
+		"agent.tool_result ok " + running + "|first|caught tool not available",
 		"span.model_request_start",
 		"agent.tool_use wait allow",
 		"span.model_request_end is_error=false",
-		"agent.tool_result ok " + terminated,
+		"agent.tool_result ok " + terminated + "|second|" + made,
 		"span.model_request_start",
 		"agent.message Stopped.",
 		"span.model_request_end is_error=false",
@@ -485,9 +493,9 @@ func TestWaitStopsARunningScriptWhenItIsToldToTerminateIt(t *testing.T) {
 	}, []string{
 		"user: never end",
 		callLine("execute", starts),
-		resultLine("execute", running, "first"),
+		resultLine("execute", running, "first", "caught tool not available"),
 		callLine("wait", stops),
-		resultLine("wait", terminated),
+		resultLine("wait", terminated, "second", made),
 	})
 }
 
@@ -545,7 +553,7 @@ null.field;`, listing)}
 	laptop.wasSentNoOtherTool()
 }
 
-func TestAScriptSearchesTheToolsItCanCallAndItsSearchWritesNoEvent(t *testing.T) {
+func TestAScriptSearchesTheToolsItCanCallByPathAndByWordsRankedBestFirstAndItsSearchWritesNoEvent(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -564,9 +572,13 @@ func TestAScriptSearchesTheToolsItCanCallAndItsSearchWritesNoEvent(t *testing.T)
 	searches := map[string]any{"code": `const spaces = await search({});
 const exact = await search({query: "tools.custom.lookup"});
 const limited = await search({namespace: "custom", limit: 1});
+const worded = await search({query: "order back"});
+const first = await search({query: "order back", namespace: "custom", limit: 1});
 text(JSON.stringify(spaces));
 text(JSON.stringify(exact));
-text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.remaining);`}
+text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.remaining);
+text(JSON.stringify(worded));
+text(first.items[0].path + " " + first.remaining + " " + (typeof eval(first.items[0].path)));`}
 	v.provider.expect(providerExpectation{ID: "searches", Contains: "look around", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", searches)}}})
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "tools.custom", Answer: textReply("Seen.")})
 	c.sendMessage(v.key, session, "look around")
@@ -576,6 +588,12 @@ text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.rema
 	exact := `{"items":[{"description":"Looks an order up in the shop.","path":"tools.custom.lookup",` +
 		`"signature":"tools.custom.lookup(input: { order: string }): Promise<{ content: unknown[]; is_error?: boolean }>","type":"tool"}],"remaining":0}`
 	limited := `["tools.custom.lookup"] 1`
+	signature := func(name string) string {
+		return `"signature":"tools.custom.` + name + `(input: { order: string }): Promise<{ content: unknown[]; is_error?: boolean }>"`
+	}
+	worded := `{"items":[{"description":"Pays an order back.","path":"tools.custom.refund",` + signature("refund") + `,"type":"tool"},` +
+		`{"description":"Looks an order up in the shop.","path":"tools.custom.lookup",` + signature("lookup") + `,"type":"tool"}],"remaining":0}`
+	first := "tools.custom.refund 1 function"
 	v.awaitTheScriptTurn(t, session, "answers", []string{
 		"session.thread_created",
 		"user.message look around",
@@ -583,7 +601,7 @@ text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.rema
 		"span.model_request_start",
 		"agent.tool_use execute allow",
 		"span.model_request_end is_error=false",
-		"agent.tool_result ok " + heading + "|" + spaces + "|" + exact + "|" + limited,
+		"agent.tool_result ok " + heading + "|" + spaces + "|" + exact + "|" + limited + "|" + worded + "|" + first,
 		"span.model_request_start",
 		"agent.message Seen.",
 		"span.model_request_end is_error=false",
@@ -591,7 +609,7 @@ text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.rema
 	}, []string{
 		"user: look around",
 		callLine("execute", searches),
-		resultLine("execute", heading, spaces, exact, limited),
+		resultLine("execute", heading, spaces, exact, limited, worded, first),
 	})
 }
 

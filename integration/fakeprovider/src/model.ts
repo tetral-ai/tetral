@@ -361,7 +361,11 @@ function callsOfAScripter(speaker: Speaker, mark: string, calls: readonly string
   for (let index = 0; index < steps; index += 1) {
     const step = `${mark}-${index}`;
     const kind = random();
-    if (kind < 0.64 && calls.length > 0) lines.push(`await attempt("${step}", () => ${pick(calls).replaceAll("{mark}", step).replaceAll("{computer}", computer)});`);
+    if (kind < 0.1 && calls.length > 0) {
+      const call = pick(calls);
+      const both = [step, `${step}-and`].map((label) => `attempt("${label}", () => ${call.replaceAll("{mark}", label).replaceAll("{computer}", computer)})`);
+      lines.push(`await Promise.all([${both.join(", ")}]);`);
+    } else if (kind < 0.64 && calls.length > 0) lines.push(`await attempt("${step}", () => ${pick(calls).replaceAll("{mark}", step).replaceAll("{computer}", computer)});`);
     else if (kind < 0.72) lines.push(`await attempt("${step}", () => tools.custom.missing({ of: "${step}" }));`);
     else if (kind < 0.78) lines.push(`await attempt("${step}", () => tools.exec_command({}));`);
     else if (kind < 0.84) lines.push(`await attempt("${step}", async () => image("data:image/png;base64,AAAA"));`);

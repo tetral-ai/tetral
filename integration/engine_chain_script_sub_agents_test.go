@@ -213,9 +213,23 @@ text(said.join("\n"));`
 	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Done.", Answer: textReply("Noted.")})
 	c.sendMessage(v.key, session, "start it")
 	starting.await(30 * time.Second)
-	c.eventually("the script waits for the child whose first turn has not begun", 30*time.Second, func() (bool, string) {
-		lines := transcript(c.sessionEvents(v.key, session))
-		return lines[len(lines)-1] == "agent.tool_use wait_agent allow", strings.Join(lines, "\n")
+	c.eventually("the wait of the script is answered that the child it opened is idle and owes its first turn", 30*time.Second, func() (bool, string) {
+		var seen []string
+		for _, call := range v.controller.callsOf("ListChildThreads") {
+			for _, answer := range call.answers {
+				var listed agentcontrollerv1.ListChildThreadsResponse
+				if proto.Unmarshal(answer, &listed) != nil {
+					continue
+				}
+				for _, child := range listed.GetCompleted().GetChildren() {
+					if child.GetTaskName() == "worker" && child.GetStatus() == "idle" && child.GetOwesATurn() {
+						return true, ""
+					}
+					seen = append(seen, fmt.Sprintf("%s %s owes=%t", child.GetTaskName(), child.GetStatus(), child.GetOwesATurn()))
+				}
+			}
+		}
+		return false, strings.Join(seen, "; ")
 	})
 	starting.release()
 	ended := v.provider.reached("ends", "finished", 60*time.Second).asked(t)

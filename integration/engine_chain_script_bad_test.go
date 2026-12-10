@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -237,7 +238,7 @@ func onePagePDF() []byte {
 	return []byte(body.String())
 }
 
-func TestAScriptShowsTheModelThePictureItViewedAndTheOneItsClientGaveAndItsTextIsCutToWhatItsCallAllows(t *testing.T) {
+func TestAScriptShowsTheModelThePictureItViewedAndTheOneItsClientGaveWhoseKeyedAnswerReplaysOnceStoredUntilItExpiresAndItsTextIsCutToWhatItsCallAllows(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -276,14 +277,19 @@ image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
 	mine, theirs := picture(t, 200), picture(t, 10)
 	laptop.views(laptop.nextTool(30*time.Second), mine, nil)
 	asked := c.customToolUse(v.key, session, 30*time.Second)
-	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "is_error": true, "content": []any{
-			map[string]any{"type": "text", "text": "a rough one"},
-			map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(theirs)}},
-			map[string]any{"type": "document", "source": map[string]any{"type": "base64", "media_type": "application/pdf", "data": base64.StdEncoding.EncodeToString(onePagePDF())}},
-			map[string]any{"type": "search_result", "source": "https://example.com/a", "title": "A", "content": []any{map[string]any{"type": "text", "text": "the page"}}},
-		}},
-	}})
+	keyed := apiKey(v.key)
+	keyed.Set("Idempotency-Key", "drawn-once")
+	answerOf := func(text string) map[string]any {
+		return map[string]any{"events": []any{
+			map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "is_error": true, "content": []any{
+				map[string]any{"type": "text", "text": text},
+				map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(theirs)}},
+				map[string]any{"type": "document", "source": map[string]any{"type": "base64", "media_type": "application/pdf", "data": base64.StdEncoding.EncodeToString(onePagePDF())}},
+				map[string]any{"type": "search_result", "source": "https://example.com/a", "title": "A", "content": []any{map[string]any{"type": "text", "text": "the page"}}},
+			}},
+		}}
+	}
+	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", keyed, answerOf("a rough one"))
 	if answer.status != http.StatusOK {
 		t.Fatalf("the client's answer of the custom tool = %d %s; want 200", answer.status, answer.body)
 	}
@@ -333,4 +339,46 @@ image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
 		resultLine("execute", completed, cut),
 	}, withoutAttachments)
 	laptop.wasSentNoOtherTool()
+
+	stored := func() string {
+		var facts string
+		if err := c.admin.QueryRow(`SELECT concat_ws(' ',
+			(SELECT count(*) FROM session_attachments WHERE session_id = $1),
+			(SELECT count(*) FROM session_attachment_uploads WHERE workspace_id = (SELECT workspace_id FROM sessions WHERE id = $1)),
+			(SELECT string_agg(status, ',') FROM session_runtime_inbox WHERE session_id = $1 AND input_kind = 'custom_tool_result'),
+			(SELECT count(*) FROM session_events WHERE session_id = $1 AND type = 'user.custom_tool_result'))`, session).Scan(&facts); err != nil {
+			t.Fatal(err)
+		}
+		return facts
+	}
+	if got := stored(); got != "3 0 committed 1" {
+		t.Fatalf("the answered Session stores attachments, staged uploads, the answer's inbox states and answer events %q; want the viewed picture, the client's picture and PDF, no staged upload, one committed answer and one event", got)
+	}
+	if again := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", keyed, answerOf("a rough one")); again.status != answer.status || !bytes.Equal(again.body, answer.body) {
+		t.Fatalf("the same answer under its key after the script ended = %d %s; want the first answer %d %s", again.status, again.body, answer.status, answer.body)
+	}
+	if other := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", keyed, answerOf("another one")); other.status != http.StatusConflict || !strings.Contains(string(other.body), "idempotency key was used with a different request") {
+		t.Fatalf("another answer under the same key = %d %s; want 409 for a key used with a different request", other.status, other.body)
+	}
+	if got := stored(); got != "3 0 committed 1" {
+		t.Fatalf("after the replay and the conflict the Session stores %q; want what it stored before", got)
+	}
+	if _, err := c.admin.Exec(`UPDATE session_attachments SET created_at = created_at - interval '2 hours' WHERE session_id = $1`, session); err != nil {
+		t.Fatal(err)
+	}
+	expired := 0
+	for _, event := range c.sessionEvents(v.key, session) {
+		if event["type"] != "user.custom_tool_result" {
+			continue
+		}
+		expired++
+		content, _ := event["content"].([]any)
+		if got := quoted(content); got != `[{"text":"a rough one","type":"text"},{"text":"[image expired]","type":"text"},{"text":"[document expired]","type":"text"},`+
+			`{"content":[{"text":"the page","type":"text"}],"source":"https://example.com/a","title":"A","type":"search_result"}]` {
+			t.Fatalf("the client's answer whose attachments expired reads %s; want its picture and PDF expired and its text and search result as they were", got)
+		}
+	}
+	if expired != 1 {
+		t.Fatalf("the Session lists %d answers of its client after their attachments expired; want the one", expired)
+	}
 }

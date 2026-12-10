@@ -147,6 +147,40 @@ text("child read " + found.content[0].text);`, computers[0])
 	}
 	feed.givesEachListed("the Session's stream", func() []map[string]any { return c.sessionEvents(v.key, session) }, beforeTheFeed)
 	onTheChild.givesAsListed("the child's stream", func() []map[string]any { return c.eventsAt(v.key, workerPath+"/events") }, beforeTheChilds)
+	positives := map[string]bool{}
+	for _, event := range onTheThread {
+		kind, _ := event["type"].(string)
+		if kind == "agent.custom_tool_use" || kind == "user.custom_tool_result" || kind == "user.tool_confirmation" || (kind == "agent.tool_use" && event["name"] == "edit") {
+			positives[event["id"].(string)] = true
+		}
+	}
+	for _, seen := range []struct {
+		what   string
+		events []map[string]any
+		frames bool
+	}{{"the Session's list", c.sessionEvents(v.key, session), false}, {"the Session's stream", feed.inOrder(), true}} {
+		held := map[string]int{}
+		for _, event := range seen.events {
+			id, _ := event["id"].(string)
+			if !seen.frames || held[id] == 0 {
+				held[id]++
+			}
+			if positives[id] && event["session_thread_id"] != worker {
+				t.Fatalf("%s shows the child's event %s as of the thread %v; want %s", seen.what, id, event["session_thread_id"], worker)
+			}
+		}
+		for _, event := range onTheThread {
+			id, _ := event["id"].(string)
+			kind, _ := event["type"].(string)
+			shared := strings.HasPrefix(kind, "session.") || strings.HasPrefix(kind, "agent.thread_message_")
+			switch {
+			case positives[id] && held[id] != 1:
+				t.Fatalf("%s shows the child's %s %s %d times; want once", seen.what, kind, id, held[id])
+			case !positives[id] && !shared && held[id] != 0:
+				t.Fatalf("%s shows the child's %s %s, which only the child's thread holds, whatever thread it names", seen.what, kind, id)
+			}
+		}
+	}
 	laptop.wasSentNoOtherTool()
 
 	helping := fmt.Sprintf(`await Promise.all([tools.custom.lookup({order: "B-8"}), tools.edit({path: "b.txt", old_string: "x", new_string: "y", computer_id: %q})]);
