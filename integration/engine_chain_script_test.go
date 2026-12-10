@@ -43,14 +43,21 @@ func resultLine(tool string, parts ...string) string {
 	return "user: result of " + tool + " " + strings.Join(quoted, " + ")
 }
 
-func (v *conversation) awaitTheScriptTurn(t *testing.T, session, last string, events, history []string) {
+func (v *conversation) awaitTheScriptTurn(t *testing.T, session, last string, events, history []string, masks ...func([]string) []string) {
 	t.Helper()
+	masked := func(lines []string) []string {
+		lines = withoutScriptTimes(lines)
+		for _, mask := range masks {
+			lines = mask(lines)
+		}
+		return lines
+	}
 	asked := v.provider.reached(last, "finished", 30*time.Second).asked(t)
 	v.c.eventually("the turn that ran the scripts rests idle", 20*time.Second, func() (bool, string) {
-		lines := withoutScriptTimes(timeless(transcript(v.c.sessionEvents(v.key, session))))
+		lines := masked(timeless(transcript(v.c.sessionEvents(v.key, session))))
 		return reflect.DeepEqual(lines, events), fmt.Sprintf("%q", lines)
 	})
-	if got := withoutScriptTimes(asked.history); !reflect.DeepEqual(got, history) {
+	if got := masked(asked.history); !reflect.DeepEqual(got, history) {
 		t.Fatalf("the model was asked last with the history %q; want %q", got, history)
 	}
 }

@@ -20,6 +20,13 @@ import (
 const (
 	ToolCallResolved  = "resolved"
 	ToolCallCancelled = "cancelled"
+
+	ImageNotFoundText = "[image not found]"
+)
+
+var (
+	storedMediaFields = []string{"type", "attachmentRef", "mimeType"}
+	scriptMediaFields = []string{"type", "attachmentRef"}
 )
 
 type ResultMedia struct {
@@ -77,8 +84,16 @@ func (r ToolResult) eventContent() []map[string]any {
 }
 
 func DeclaredToolResult(outputJSON string, isError bool) (ToolResult, error) {
+	return declaredResult(outputJSON, isError, storedMediaFields)
+}
+
+func DeclaredScriptResult(outputJSON string, isError bool) (ToolResult, error) {
+	return declaredResult(outputJSON, isError, scriptMediaFields)
+}
+
+func declaredResult(outputJSON string, isError bool, mediaFields []string) (ToolResult, error) {
 	output, err := DecodeRuntimeDeclarationValue(outputJSON)
-	if err != nil || validateToolResultOutput(output) != nil {
+	if err != nil || validateResultOutput(output, mediaFields) != nil {
 		return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
 	}
 	result := ToolResult{IsError: isError}
@@ -123,11 +138,20 @@ func ResolveResultMediaTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcon
 			  WHERE workspace_id = $1 AND session_id = $2 AND attachment_id = $3`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), media.AttachmentID,
 		).Scan(&mediaType, &media.SizeBytes)
-		if dbconnect.IsNoRows(err) || (err == nil && mediaType != media.MediaType) {
-			return status.Error(codes.InvalidArgument, "runtime tool result names no stored attachment")
-		}
-		if err != nil {
+		if err != nil && !dbconnect.IsNoRows(err) {
 			return err
+		}
+		stored := err == nil
+		if media.MediaType == "" {
+			if stored && strings.HasPrefix(mediaType, "image/") {
+				media.MediaType = mediaType
+			} else {
+				result.Items[index] = ResultItem{Text: ImageNotFoundText}
+			}
+			continue
+		}
+		if !stored || mediaType != media.MediaType {
+			return status.Error(codes.InvalidArgument, "runtime tool result names no stored attachment")
 		}
 	}
 	return nil
@@ -166,6 +190,10 @@ func validateStoredToolResultPart(part map[string]any) error {
 }
 
 func validateToolResultOutput(output any) error {
+	return validateResultOutput(output, storedMediaFields)
+}
+
+func validateResultOutput(output any, mediaFields []string) error {
 	textBytes := 0
 	switch typed := output.(type) {
 	case string:
@@ -187,8 +215,10 @@ func validateToolResultOutput(output any) error {
 				}
 				textBytes += len(text)
 			case "media":
-				if RequireRuntimeObjectFields(part, []string{"type", "attachmentRef", "mimeType"}, []string{"type", "attachmentRef", "mimeType"}) != nil ||
-					!RuntimeAlreadyCanonicalIdentifier(part["attachmentRef"]) || !RuntimeAlreadyCanonicalIdentifier(part["mimeType"]) {
+				if RequireRuntimeObjectFields(part, mediaFields, mediaFields) != nil || !RuntimeAlreadyCanonicalIdentifier(part["attachmentRef"]) {
+					return fmt.Errorf("invalid tool result media")
+				}
+				if _, typed := part["mimeType"]; typed && !RuntimeAlreadyCanonicalIdentifier(part["mimeType"]) {
 					return fmt.Errorf("invalid tool result media")
 				}
 			default:

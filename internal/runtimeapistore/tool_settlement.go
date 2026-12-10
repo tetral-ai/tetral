@@ -32,10 +32,18 @@ func (s *PostgreSQLStore) SettleToolResult(
 		return nil, status.Error(codes.InvalidArgument, "Tool settlement target is required")
 	}
 	evidence.Kind = "schema"
+	script, err := declaredScriptSettlement(request)
+	if err != nil {
+		return nil, err
+	}
 	var declared *runtimecontrol.ToolResult
 	var canonicalOutput any
 	if settlement.OutputJson != nil {
-		result, err := runtimecontrol.DeclaredToolResult(settlement.GetOutputJson(), settlement.GetIsError())
+		declare := runtimecontrol.DeclaredToolResult
+		if script.state != nil {
+			declare = runtimecontrol.DeclaredScriptResult
+		}
+		result, err := declare(settlement.GetOutputJson(), settlement.GetIsError())
 		if err != nil {
 			return nil, err
 		}
@@ -44,10 +52,6 @@ func (s *PostgreSQLStore) SettleToolResult(
 			return nil, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
 		}
 		declared, canonicalOutput = &result, json.RawMessage(canonical)
-	}
-	script, err := declaredScriptSettlement(request)
-	if err != nil {
-		return nil, err
 	}
 	requestJSON, err := json.Marshal(map[string]any{
 		"operation_kind":    runtimeAPIOpSettleToolResult,

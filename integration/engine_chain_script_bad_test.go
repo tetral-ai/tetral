@@ -1,0 +1,271 @@
+package integration
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEachBadScriptEndsAsAResultTheModelReadsAndTheNextScriptRuns(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	unreadable := map[string]any{"code": `text("open";`}
+	pictures := map[string]any{"code": `try { image("data:image/png;base64,AAAA"); } catch (error) { text("data threw " + error); }
+try { image({type: "document", attachment_ref: "att_none"}); } catch (error) { text("document threw " + error); }
+text("pictures tried");`}
+	nowhere := map[string]any{"cell_id": "99"}
+	misses := map[string]any{"code": `try { await tools.custom.missing({}); } catch (error) { text("missing threw " + error); }
+try { await tools.exec_command({}); } catch (error) { text("no command threw " + error); }
+text("went on");`}
+	hogs := map[string]any{"code": `const hog = []; for (;;) { hog.push("x".repeat(1 << 20) + hog.length); }`}
+	v.provider.expect(providerExpectation{ID: "unreadable", Contains: "try them", Answer: calls(callOf("execute", unreadable))})
+	v.provider.expect(providerExpectation{ID: "pictures", Contains: "SyntaxError", Answer: calls(callOf("execute", pictures))})
+	v.provider.expect(providerExpectation{ID: "nowhere", Contains: "pictures tried", Answer: calls(callOf("wait", nowhere))})
+	v.provider.expect(providerExpectation{ID: "misses", Contains: "No script with cell ID 99", Answer: calls(callOf("execute", misses))})
+	v.provider.expect(providerExpectation{ID: "hogs", Contains: "went on", Answer: calls(callOf("execute", hogs))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "heap limit", Answer: textReply("Recovered.")})
+	c.sendMessage(v.key, session, "try them")
+
+	asked := v.provider.reached("answers", "finished", 60*time.Second).asked(t)
+	c.awaitRest(v.key, session)
+	failed, completed := "Script failed\nWall time N seconds\nOutput:\n", "Script completed\nWall time N seconds\nOutput:\n"
+	unread := "Script error:\nSyntaxError: missing ) after argument list"
+	notAPicture := `TypeError: image expects one object { type: "image", attachment_ref: string }, such as a view_image result`
+	noCell := "Script error:\nNo script with cell ID 99 is running."
+	noComputer := "computer_id is required: name one of this session's computers."
+	overTheHeap := "Script error:\nScript exceeded the heap limit of 268435456 bytes."
+	if got, want := withoutScriptTimes(asked.history), []string{
+		"user: try them",
+		callLine("execute", unreadable),
+		resultLine("execute", failed, unread),
+		callLine("execute", pictures),
+		resultLine("execute", completed, "data threw "+notAPicture, "document threw "+notAPicture, "pictures tried"),
+		callLine("wait", nowhere),
+		resultLine("wait", failed, noCell),
+		callLine("execute", misses),
+		resultLine("execute", completed, "missing threw tool not available", "no command threw "+noComputer, "went on"),
+		callLine("execute", hogs),
+		resultLine("execute", failed, overTheHeap),
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model reads\n%s\nwant the end of each script as the result of its call\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := withoutRequestSpans(withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))), []string{
+		"session.thread_created",
+		"user.message try them",
+		"session.status_running",
+		"agent.tool_use execute allow",
+		"agent.tool_result error " + failed + "|" + unread,
+		"agent.tool_use execute allow",
+		"agent.tool_result ok " + completed + "|data threw " + notAPicture + "|document threw " + notAPicture + "|pictures tried",
+		"agent.tool_use wait allow",
+		"agent.tool_result error " + failed + "|" + noCell,
+		"agent.tool_use execute allow",
+		"agent.tool_use custom.missing deny",
+		"agent.tool_result error tool not available",
+		"agent.tool_use exec_command deny",
+		"agent.tool_result error " + noComputer,
+		"agent.tool_result ok " + completed + "|missing threw tool not available|no command threw " + noComputer + "|went on",
+		"agent.tool_use execute allow",
+		"agent.tool_result error " + failed + "|" + overTheHeap,
+		"agent.message Recovered.",
+		"session.status_idle end_turn",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Session shows\n%s\nwant each script's end and each refused call, and no call for a client to answer\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if waiting := c.count(`SELECT count(*) FROM session_tool_calls WHERE session_id = $1 AND route_capability = 'custom_tool'`, session); waiting != 0 {
+		t.Fatalf("the call of a custom tool that is not declared left %d rows a client could answer; want none", waiting)
+	}
+	laptop.wasSentNoOtherTool()
+}
+
+func withoutRequestSpans(lines []string) []string {
+	kept := []string{}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "span.model_request_") {
+			kept = append(kept, line)
+		}
+	}
+	return kept
+}
+
+func TestAScriptClearsATimerYieldsOnItsOwnAndItsLateThrowEndsTheWaitWithItsCallsAndNoNotice(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	starts := map[string]any{"code": `const never = setTimeout(() => text("never"), 20);
+clearTimeout(never);
+await new Promise((done) => setTimeout(done, 100));
+text("timers done");
+try { await tools.nothing({}); } catch (error) { text("caught " + error); }
+yield_control();
+await new Promise((done) => setTimeout(done, 400));
+text("after the yield");
+throw new Error("late");`}
+	resumes := map[string]any{"cell_id": "1", "yield_time_ms": 20000}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "time it", Answer: calls(callOf("execute", starts))})
+	v.provider.expect(providerExpectation{ID: "resumes", Contains: "Script running with cell ID 1", Answer: calls(callOf("wait", resumes))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "after the yield", Answer: textReply("It threw.")})
+	c.sendMessage(v.key, session, "time it")
+
+	running, failed := "Script running with cell ID 1\nWall time N seconds\nOutput:\n", "Script failed\nWall time N seconds\nOutput:\n"
+	thrown := "Script error:\nError: late\n    at exec_main.mjs:9:7"
+	made := "Tool calls made by this script:\n1. nothing {}: failed\ntool not available"
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message time it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use nothing deny",
+		"agent.tool_result error tool not available",
+		"agent.tool_result ok " + running + "|timers done|caught tool not available",
+		"span.model_request_start",
+		"agent.tool_use wait allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result error " + failed + "|after the yield|" + thrown + "|" + made,
+		"span.model_request_start",
+		"agent.message It threw.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: time it",
+		callLine("execute", starts),
+		resultLine("execute", running, "timers done", "caught tool not available"),
+		callLine("wait", resumes),
+		resultLine("wait", failed, "after the yield", thrown, made),
+	})
+	laptop.wasSentNoOtherTool()
+}
+
+var attachmentID = regexp.MustCompile(`att_[0-9a-f]{16}`)
+
+func onePagePDF() []byte {
+	var body strings.Builder
+	body.WriteString("%PDF-1.4\n")
+	offsets := make([]int, 4)
+	for number, value := range []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"} {
+		offsets[number+1] = body.Len()
+		fmt.Fprintf(&body, "%d 0 obj\n%s\nendobj\n", number+1, value)
+	}
+	table := body.Len()
+	fmt.Fprintf(&body, "xref\n0 4\n0000000000 65535 f \n")
+	for number := 1; number < 4; number++ {
+		fmt.Fprintf(&body, "%010d 00000 n \n", offsets[number])
+	}
+	fmt.Fprintf(&body, "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", table)
+	return []byte(body.String())
+}
+
+func TestAScriptShowsTheModelThePictureItViewedAndTheOneItsClientGaveAndItsTextIsCutToWhatItsCallAllows(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentAs(v.key, map[string]any{"name": "with pictures", "model": anthropicModel, "tools": []any{
+		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}},
+		map[string]any{"type": "custom", "name": "sketch", "description": "Draws what it is told.", "input_schema": map[string]any{"type": "object"}},
+	}})
+	other, others := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	v.provider.expect(providerExpectation{ID: "looks elsewhere", Contains: "look there", Answer: calls(callOf("view_image", map[string]any{"path": "/home/dev/project/b.png", "computer_id": others[0]}))})
+	v.provider.expect(providerExpectation{ID: "looked elsewhere", Contains: "look there", Answer: textReply("Looked.")})
+	c.sendMessage(v.key, other, "look there")
+	laptop.views(laptop.nextTool(30*time.Second), picture(t, 90), nil)
+	v.provider.reached("looked elsewhere", "finished", 30*time.Second)
+	var elsewhere string
+	if err := c.admin.QueryRow(`SELECT attachment_id FROM session_attachments WHERE session_id = $1`, other).Scan(&elsewhere); err != nil {
+		t.Fatalf("the picture of the other Session: %v", err)
+	}
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	shows := map[string]any{"code": fmt.Sprintf(`const seen = await tools.view_image({path: "/home/dev/project/a.png", computer_id: %q});
+text("seen " + JSON.stringify(seen));
+image(seen);
+const drawn = await tools.custom.sketch({of: "a cat"});
+text("drawn " + JSON.stringify(drawn));
+image(drawn.content[1]);
+try { image(drawn.content[2]); } catch (error) { text("the document threw " + error); }
+image({type: "image", attachment_ref: drawn.content[2].attachment_ref});
+image({type: "image", attachment_ref: "att_never"});
+image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
+	wordy := map[string]any{"max_output_tokens": 40, "code": `text("head " + "word ".repeat(2000) + "tail");`}
+	v.provider.expect(providerExpectation{ID: "shows", Contains: "show me", Answer: calls(callOf("execute", shows))})
+	v.provider.expect(providerExpectation{ID: "wordy", Contains: "the document threw", Answer: calls(callOf("execute", wordy))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "head word", Answer: textReply("Seen both.")})
+	c.sendMessage(v.key, session, "show me")
+	mine, theirs := picture(t, 200), picture(t, 10)
+	laptop.views(laptop.nextTool(30*time.Second), mine, nil)
+	asked := c.customToolUse(v.key, session, 30*time.Second)
+	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
+		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "is_error": true, "content": []any{
+			map[string]any{"type": "text", "text": "a rough one"},
+			map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(theirs)}},
+			map[string]any{"type": "document", "source": map[string]any{"type": "base64", "media_type": "application/pdf", "data": base64.StdEncoding.EncodeToString(onePagePDF())}},
+			map[string]any{"type": "search_result", "source": "https://example.com/a", "title": "A", "content": []any{map[string]any{"type": "text", "text": "the page"}}},
+		}},
+	}})
+	if answer.status != http.StatusOK {
+		t.Fatalf("the client's answer of the custom tool = %d %s; want 200", answer.status, answer.body)
+	}
+	completed := "Script completed\nWall time N seconds\nOutput:\n"
+	seen := `seen {"attachment_ref":"att_N","mimeType":"image/png","size_bytes":102,"type":"image"}`
+	drawn := `drawn {"content":[{"text":"a rough one","type":"text"},{"attachment_ref":"att_N","mimeType":"image/png","size_bytes":102,"type":"image"},` +
+		`{"attachment_ref":"att_N","mimeType":"application/pdf","type":"document"},` +
+		`{"content":[{"text":"the page","type":"text"}],"source":"https://example.com/a","title":"A","type":"search_result"}],"is_error":true}`
+	notAPicture := `the document threw TypeError: image expects one object { type: "image", attachment_ref: string }, such as a view_image result`
+	cut := "Warning: truncated output (original token count: 2503)\nhead" + strings.Repeat(" word", 15) + " …2463 tokens truncated…" + strings.Repeat(" word", 15) + " tail"
+	withoutAttachments := func(lines []string) []string {
+		out := make([]string, len(lines))
+		for i, line := range lines {
+			out[i] = attachmentID.ReplaceAllString(line, "att_N")
+		}
+		return out
+	}
+	shown := func(image []byte) string { return fmt.Sprintf("image image/png sha256:%x", sha256.Sum256(image)) }
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message show me",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use view_image allow",
+		"agent.tool_result ok <image>",
+		"agent.custom_tool_use",
+		"session.status_idle requires_action",
+		"user.custom_tool_result",
+		"session.status_running",
+		"agent.tool_result ok " + completed + "|" + seen + "|<image>|" + drawn + "|<image>|" + notAPicture + "|[image not found]|[image not found]|[image not found]",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + completed + "|" + cut,
+		"span.model_request_start",
+		"agent.message Seen both.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: show me",
+		withoutAttachments([]string{callLine("execute", shows)})[0],
+		strings.Join([]string{"user: result of execute " + quoted(completed), quoted(seen), shown(mine), quoted(drawn), shown(theirs),
+			quoted(notAPicture), quoted("[image not found]"), quoted("[image not found]"), quoted("[image not found]")}, " + "),
+		callLine("execute", wordy),
+		resultLine("execute", completed, cut),
+	}, withoutAttachments)
+	laptop.wasSentNoOtherTool()
+}

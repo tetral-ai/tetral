@@ -703,7 +703,12 @@ inputs of the open run).
   `isError: true` on a result that is an error and no such member otherwise. Its
   `output` is one text, or a list of `{type:"text", text}` and
   `{type:"media", attachmentRef, mimeType}` parts; the output bound counts the
-  text alone. A call that an interrupt, the turn's end or an archive closes
+  text alone. The result of a script (`execute` or `wait` with `script_state`)
+  declares a picture as `{type:"media", attachmentRef}` alone: the settlement
+  takes the media type and the size from the Session's stored attachment
+  (`ResolveResultMediaTx`), and writes a reference that names no stored
+  picture of this Session as the text `[image not found]`. A call that an
+  interrupt, the turn's end or an archive closes
   holds an error result whose text says either that the call took no effect or
   that it may have run. The settlement answer returns the stored result, and the
   Runtime places that result in its context.
