@@ -60,10 +60,61 @@ test("complete SDK pagination keeps the required-task guard and passes structure
     : { tools: [checked, { ...tool("task_only"), execution: { taskSupport: "required" } }], nextCursor: "page2" });
   expect((await f.client.listTools(identity)).tools.map(t => t.name)).toEqual(["checked", "task_only", "actions_list", "actions_get", "get_job_logs", "actions_run_trigger"]);
   await expect(f.call("checked")).resolves.toEqual({ content: [], structuredContent: { ok: "invalid" }, refreshTriggered: false });
-  await expect(f.call("task_only")).rejects.toThrow("requires task-based execution");
+  const progress = { sent: false };
+  await expect(f.client.callTool({ ...identity, sessionThreadId: "thr_test", toolName: "task_only", input: {} }, { progress })).rejects.toMatchObject({ code: "mcp_invalid_input", message: "tool not available" });
+  expect(progress.sent).toBe(false);
   expect(f.calls).toHaveLength(1);
   await f.call("actions_run_trigger", { method: "run_workflow", owner: "tetral-ai", repo: "tetral", workflow_id: "ci.yaml", ref: "main" });
   expect(f.calls[1]).toMatchObject({ name: "actions_run_trigger", arguments: { method: "run_workflow", owner: "tetral-ai", repo: "tetral" } });
+});
+
+test("each refresh a list change starts leaves no listener on the connector's lifetime once it ends, eviction adds none, and a refresh still running stops at shutdown", async () => {
+  let server!: Server;
+  let lists = 0;
+  let holdNext = false;
+  const waits: { held?: () => void; idle?: () => void } = {};
+  const client = new McpSDKClient({ serverResolver: fixtureServerResolver,
+    credentialResolver: { resolve: async () => credential, refresh: async () => credential },
+    setTimer: (callback) => { waits.idle = callback; return 0 as unknown as ReturnType<typeof setTimeout>; },
+    clearTimer: () => { delete waits.idle; },
+    createTransport: () => {
+      server = new Server({ name: "test", version: "1" }, { capabilities: { tools: { listChanged: true } } });
+      server.setRequestHandler(ListToolsRequestSchema, async () => {
+        lists += 1;
+        if (holdNext) {
+          holdNext = false;
+          await new Promise<void>((resolve) => { waits.held = resolve; });
+        }
+        return { tools: [tool("listed")] };
+      });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      void server.connect(serverTransport);
+      cleanups.push(() => server.close());
+      return clientTransport;
+    },
+  });
+  cleanups.push(() => client.closeAll());
+  const drained = () => new Promise<void>((resolve) => setImmediate(resolve));
+  await client.listTools(identity);
+  await drained();
+  const baseline = client.lifetimeListenerCount();
+  for (let refresh = 1; refresh <= 5; refresh += 1) {
+    await server.sendToolListChanged();
+    while (lists < 1 + refresh) await drained();
+    await client.listTools(identity);
+    await drained();
+  }
+  expect([lists, client.lifetimeListenerCount()]).toEqual([6, baseline]);
+  waits.idle?.();
+  while (client.connectionCount() > 0) await drained();
+  expect(client.lifetimeListenerCount()).toBe(baseline);
+  await client.listTools(identity);
+  holdNext = true;
+  await server.sendToolListChanged();
+  while (waits.held === undefined) await drained();
+  await client.closeAll();
+  expect(client.connectionCount()).toBe(0);
+  waits.held();
 });
 
 test("empty opaque cursor is followed and each complete listing restarts without a cursor", async () => {

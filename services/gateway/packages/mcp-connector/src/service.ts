@@ -430,7 +430,7 @@ export class McpConnectorServiceShell {
     }
     const executionRequest = resolvedMcpRequest(request, claimId, claim.executor);
     const progress: McpCallProgress = { sent: false };
-    const relinquish = () => fromEngineDependency(() => this.#idempotencyStore.fail(idempotencyKey, idempotencyContext));
+    const relinquish = () => fromEngineDependency(() => this.#idempotencyStore.fail(idempotencyKey, { ...idempotencyContext, deadline: undefined }));
     if (!validateMcpExecutorPayload(claim.executor).ok) {
       await relinquish();
       return this.finishRunMcpTool(executionRequest, runtimeError("mcp_internal_error", MCP_INTERNAL_ERROR_MESSAGE), noExecution, started, new Error("the claimed MCP call metadata was rejected"));
@@ -574,7 +574,7 @@ function runtimeError(code: McpConnectorErrorCode, message: string, callSent = f
     status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
     errorKind,
     errorMessage: message,
-    callSent: callSent && (errorKind === McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED || errorKind === McpErrorKind.MCP_ERROR_KIND_TIMEOUT),
+    callSent: callSent && (errorKind === McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED || errorKind === McpErrorKind.MCP_ERROR_KIND_TIMEOUT || errorKind === McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT),
   };
 }
 

@@ -90,21 +90,47 @@ func (v *conversation) localMcpSession(name, policy string, machines ...*connect
 	return v.c.createSessionOn(v.key, agent, on...)
 }
 
-func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHoldsTheToolsLatestVersion(t *testing.T) {
+func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHoldsTheToolsLatestVersionUnderANamespaceOfItsOwnServer(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{}))
 	desktop := c.connectMachineWithLocalMcp(v.key, "desktop", protocol.Some(protocol.LocalMcpCapability{}))
 	tablet := c.connectMachine(v.key, "tablet")
-	session, computers := v.localMcpSession("with a local server", "always_allow", laptop, desktop, tablet)
+	agent := c.createAgentAs(v.key, map[string]any{"name": "with local servers", "model": anthropicModel,
+		"mcp_servers": []any{
+			map[string]any{"type": "local", "name": localMcpServer},
+			map[string]any{"type": "local", "name": "custom"},
+			map[string]any{"type": "local", "name": "custom_6cdfd2"},
+			map[string]any{"type": "local", "name": "desk"},
+		},
+		"tools": []any{
+			map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}},
+			mcpToolset(localMcpServer, "always_allow"),
+			mcpToolset("custom", "always_allow"),
+			mcpToolset("custom_6cdfd2", "always_allow"),
+			map[string]any{"type": "mcp_toolset", "mcp_server_name": "desk", "default_config": map[string]any{"enabled": false}},
+		}})
+	session, computers := c.createSessionOn(v.key, agent,
+		map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"},
+		map[string]any{"instance_id": desktop.instance, "working_directory": "/home/dev/project"},
+		map[string]any{"instance_id": tablet.instance, "working_directory": "/home/dev/project"})
 	onLaptop, onDesktop, onTablet := computers[0], computers[1], computers[2]
 	drawn, redrawn := picture(t, 30), picture(t, 160)
 	point := func(required ...any) map[string]any {
 		return map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "integer"}}, "required": required}
 	}
-	typed := mcpTool{Name: "type", Description: "Types a text. It presses no key.", InputSchema: map[string]any{"type": "object",
+	typed := mcpTool{Name: "type", Description: "Types a text. " + strings.Repeat("It presses no key. ", 120000), InputSchema: map[string]any{"type": "object",
 		"properties": map[string]any{"text": map[string]any{"type": "string"}}, "required": []any{"text"}}}
+	if listed, _ := json.Marshal(typed); 2*len(listed) <= 4194304 {
+		t.Fatalf("the two computers' lists of the tool type are %d bytes; want more than one RPC of 4 MiB holds", 2*len(listed))
+	}
+	reads := func(whose string) mcpTool {
+		return mcpTool{Name: "read", Description: "Reads " + whose + ".", InputSchema: map[string]any{"type": "object"}}
+	}
+	laptop.reportsMcpTools("custom", "", reads("ours"))
+	laptop.reportsMcpTools("custom_6cdfd2", "", reads("theirs"))
+	laptop.reportsMcpTools("desk", "", reads("the desk"))
 	laptop.reportsMcpTools(localMcpServer, "An older title", typed,
 		mcpTool{Name: "click", Description: "Clicks as it once did.", InputSchema: point()},
 		mcpTool{Name: "own", Description: "Names a computer itself.", InputSchema: map[string]any{"type": "object",
@@ -125,15 +151,18 @@ await attempt("unnamed", () => tools.cua.type({text: "hi"}));
 await attempt("elsewhere", () => tools.cua.type({text: "hi", computer_id: "cmp_elsewhere"}));
 await attempt("untooled", () => tools.cua.type({text: "hi", computer_id: tablet}));
 await attempt("missing", () => tools.cua.press({computer_id: laptop}));
+await attempt("ours", () => tools.custom_6cdfd27.read({computer_id: laptop}));
+await attempt("theirs", () => tools.custom_6cdfd2.read({computer_id: laptop}));
+await attempt("off", () => tools.desk.read({computer_id: laptop}));
 text(said.join("\n"));
 image(typed.content[1]);
 image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 	v.provider.expect(providerExpectation{ID: "runs", Contains: "use the computers", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}})
-	v.provider.expect(providerExpectation{ID: "answers", Contains: "missing threw", Answer: textReply("Typed and clicked.")})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "off threw", Answer: textReply("Typed and clicked.")})
 	c.sendMessage(v.key, session, "use the computers")
 
 	first := v.provider.reached("runs", "finished", 30*time.Second)
-	if got, want := first.scriptToolList(t), "cua:\n- tools.cua.click: Clicks a point.\n- tools.cua.type: Types a text."; got != want {
+	if got, want := first.scriptToolList(t), "cua:\n- tools.cua.click: Clicks a point.\n- tools.cua.type: Types a text.\ncustom:\n- tools.custom_6cdfd27.read: Reads ours.\ncustom_6cdfd2:\n- tools.custom_6cdfd2.read: Reads theirs."; got != want {
 		t.Fatalf("the model was told of the tools %q; want %q", got, want)
 	}
 	typing, sent := laptop.nextMcpCall(30 * time.Second)
@@ -175,6 +204,13 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 		t.Fatalf("the desktop was sent %s; want %s", sent, want)
 	}
 	desktop.reportsMcpCall(enginetest.McpCallErrored(desktop.machine.ConnectionID, clicking.event, -32602, "x is off the screen"))
+	for _, read := range []struct{ sent, answer string }{{`custom.read {}`, "Read ours."}, {`custom_6cdfd2.read {}`, "Read theirs."}} {
+		reading, sent := laptop.nextMcpCall(30 * time.Second)
+		if sent != read.sent {
+			t.Fatalf("the laptop was sent %s; want %s, the call of the server its namespace belongs to", sent, read.sent)
+		}
+		laptop.reportsMcpCall(enginetest.McpCallSucceeded(laptop.machine.ConnectionID, reading.event, enginetest.McpCallResult(enginetest.McpTextContent(read.answer))))
+	}
 
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
 	both := fmt.Sprintf("%q | %q", onLaptop, onDesktop)
@@ -186,7 +222,7 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 		fmt.Sprintf("tools.cua.type(input: { text: string; computer_id: %s }): Promise<CallToolResult<{ [key: string]: unknown }>>", both),
 	}, "\x00"), `"`, `\"`) + `"]`
 	signatures = strings.ReplaceAll(signatures, "\x00", `","`)
-	spaces := `{"items":[{"description":"Computer Use","path":"tools.cua","tools":2,"type":"namespace"}],"remaining":0}`
+	spaces := `{"items":[{"description":"Computer Use","path":"tools.cua","tools":2,"type":"namespace"},{"description":"custom_6cdfd2","path":"tools.custom_6cdfd2","tools":1,"type":"namespace"},{"description":"custom","path":"tools.custom_6cdfd27","tools":1,"type":"namespace"}],"remaining":0}`
 	olderOn, conflict := "tool not available on "+onLaptop, "tools.cua.own cannot be called: its own parameter computer_id conflicts with the computer_id that names the call's computer."
 	unnamed, elsewhere := "computer_id is required: name one of this session's computers.", "Unknown computer_id cmp_elsewhere: it is not one of this session's computers."
 	untooled := "tool not available on " + onTablet
@@ -201,7 +237,10 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 		"unnamed threw " + unnamed,
 		"elsewhere threw " + elsewhere,
 		"untooled threw " + untooled,
-		"missing threw tool not available",
+		"missing threw " + olderOn,
+		`ours returned {"content":[{"text":"Read ours.","type":"text"}]}`,
+		`theirs returned {"content":[{"text":"Read theirs.","type":"text"}]}`,
+		"off threw tool not available",
 	}, "\n")
 	var pictures []string
 	withoutPictures := func(lines []string) []string {
@@ -236,6 +275,12 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 		"agent.mcp_tool_use cua.type deny",
 		"agent.mcp_tool_result error " + untooled,
 		"agent.mcp_tool_use cua.press deny",
+		"agent.mcp_tool_result error " + olderOn,
+		"agent.mcp_tool_use custom.read allow",
+		"agent.mcp_tool_result ok Read ours.",
+		"agent.mcp_tool_use custom_6cdfd2.read allow",
+		"agent.mcp_tool_result ok Read theirs.",
+		"agent.mcp_tool_use desk.read deny",
 		"agent.mcp_tool_result error tool not available",
 		"agent.tool_result ok " + heading + "|" + signatures + "|" + spaces + "|" + said + "|<image>|<image>",
 		"span.model_request_start",
@@ -268,7 +313,7 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 			inputs = append(inputs, event["input"])
 		}
 	}
-	if want := []any{map[string]any{"text": "hi", "computer_id": onLaptop}, map[string]any{"x": float64(4), "computer_id": onDesktop}}; !reflect.DeepEqual(inputs, want) {
+	if want := []any{map[string]any{"text": "hi", "computer_id": onLaptop}, map[string]any{"x": float64(4), "computer_id": onDesktop}, map[string]any{"computer_id": onLaptop}, map[string]any{"computer_id": onLaptop}}; !reflect.DeepEqual(inputs, want) {
 		t.Fatalf("the calls that ran were written with the inputs %v; want %v, each with the computer it named", inputs, want)
 	}
 }

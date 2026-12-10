@@ -511,24 +511,34 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
         scope: &ThreadScope,
         servers: Vec<Arc<str>>,
     ) -> Result<Vec<LocalReport>, ListFailure> {
-        let request = agent_controller::ListLocalMcpToolsRequest {
-            scope: Some(wire_scope(scope)),
-            servers: servers.iter().map(|server| server.to_string()).collect(),
-        };
-        let answered = self
-            .calls
-            .call::<ListLocalMcpTools>(request, None)
-            .await
-            .map_err(|_| ListFailure::Unreadable)?;
-        let Some(list_local_mcp_tools_response::Outcome::Listed(listed)) = answered.outcome else {
-            return Err(ListFailure::Unreadable);
-        };
-        listed
-            .lists
-            .into_iter()
-            .map(local_report)
-            .collect::<Option<Vec<_>>>()
-            .ok_or(ListFailure::Unreadable)
+        let mut reports = Vec::new();
+        let mut after = None;
+        loop {
+            let request = agent_controller::ListLocalMcpToolsRequest {
+                scope: Some(wire_scope(scope)),
+                servers: servers.iter().map(|server| server.to_string()).collect(),
+                after,
+            };
+            let answered = self
+                .calls
+                .call::<ListLocalMcpTools>(request, None)
+                .await
+                .map_err(|_| ListFailure::Unreadable)?;
+            let Some(list_local_mcp_tools_response::Outcome::Listed(listed)) = answered.outcome
+            else {
+                return Err(ListFailure::Unreadable);
+            };
+            if listed.next.is_some() && listed.lists.is_empty() {
+                return Err(ListFailure::Unreadable);
+            }
+            for list in listed.lists {
+                reports.push(local_report(list).ok_or(ListFailure::Unreadable)?);
+            }
+            match listed.next {
+                Some(next) => after = Some(next),
+                None => return Ok(reports),
+            }
+        }
     }
 
     async fn run_remote(

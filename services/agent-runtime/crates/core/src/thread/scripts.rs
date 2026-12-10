@@ -50,8 +50,8 @@ use crate::tools::calls::{Decision, Standing};
 use crate::tools::catalog::{GateClass, ScriptDefaults, Tool, ToolFamily};
 use crate::tools::gate::{Gate, ToolPressure};
 use crate::tools::mcp_tools::{
-    Source, TARGET, entries_of, listed_of, local_tools, not_on, sources, space_of, target_conflict,
-    thrown, unlisted,
+    Source, TARGET, entries_of, listed_of, local_tools, not_on, offered, sources, space_of,
+    target_conflict, thrown, unlisted,
 };
 use crate::tools::permission::{
     GateInput, Judgement, McpJudgement, judge, judge_an_mcp_call, target,
@@ -1213,7 +1213,7 @@ where
     R: ReviewerPort,
 {
     let config = Arc::clone(&thread.config);
-    let sources = sources(&config.tool_policy);
+    let sources = offered(&config.tool_policy);
     let wanted: Vec<&Source<'_>> = sources.iter().collect();
     let lists = lists_of(desk, thread, commands, &wanted).await;
     sources
@@ -1243,7 +1243,7 @@ where
     let config = Arc::clone(&thread.config);
     let mut catalog = Catalog::of(&thread.toolbox, &config);
     let scope = searched_namespace(asked);
-    let sources = sources(&config.tool_policy);
+    let sources = offered(&config.tool_policy);
     let read: Vec<&Source<'_>> = sources
         .iter()
         .filter(|source| scope.is_none_or(|namespace| namespace == &*source.namespace))
@@ -1332,15 +1332,16 @@ where
             .machines
             .into_iter()
             .find(|(name, _)| *name == call.name);
-        return of_the_server(match (hints, machines) {
-            (Some(hints), Some((_, machines))) => Callee::Local {
-                server: Arc::clone(&source.toolset.server),
-                tool: Arc::clone(&call.name),
-                policy: source.toolset.policy.permission(&call.name),
-                hints,
-                machines,
-            },
-            _ => Callee::Refused(NOT_AVAILABLE.into()),
+        let (hints, machines) = match (hints, machines) {
+            (Some(hints), Some((_, machines))) => (hints, machines),
+            _ => (Hints::default(), Vec::new()),
+        };
+        return of_the_server(Callee::Local {
+            server: Arc::clone(&source.toolset.server),
+            tool: Arc::clone(&call.name),
+            policy: source.toolset.policy.permission(&call.name),
+            hints,
+            machines,
         });
     }
     let agent = agent_of(thread);
@@ -2091,7 +2092,9 @@ where
         RemoteRun::Failed { failure, message } => (
             OwnCallResult::Thrown(thrown(failure, &message).into()),
             match failure {
-                RunFailure::BeforeTheCall | RunFailure::Authorization => Run::DidNotRun,
+                RunFailure::BeforeTheCall
+                | RunFailure::InputRefusedBeforeTheCall
+                | RunFailure::Authorization => Run::DidNotRun,
                 RunFailure::ResultTooLarge
                 | RunFailure::AfterTheCall
                 | RunFailure::InvalidInput

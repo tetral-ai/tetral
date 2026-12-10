@@ -162,12 +162,61 @@ fn plain(server: &str) -> String {
     namespace
 }
 
-fn suffixed(namespace: &str, server: &str) -> String {
-    let digest = sha256(server.as_bytes());
-    format!(
-        "{namespace}_{:02x}{:02x}{:02x}",
-        digest[0], digest[1], digest[2]
-    )
+const SUFFIX_DIGITS: usize = 6;
+
+fn reserved(namespace: &str) -> bool {
+    namespace == CUSTOM || Tool::named(namespace).is_some()
+}
+
+fn hex_of(server: &str) -> String {
+    sha256(server.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn namespaces(servers: &[&str]) -> Vec<String> {
+    let plains: Vec<String> = servers.iter().map(|server| plain(server)).collect();
+    let digests: Vec<String> = servers.iter().map(|server| hex_of(server)).collect();
+    let mut digits: Vec<Option<usize>> = plains
+        .iter()
+        .zip(servers)
+        .enumerate()
+        .map(|(at, (namespace, server))| {
+            let shared = plains
+                .iter()
+                .enumerate()
+                .any(|(other, held)| other != at && held == namespace);
+            (reserved(namespace) || (shared && namespace != server)).then_some(SUFFIX_DIGITS)
+        })
+        .collect();
+    loop {
+        let names: Vec<String> = plains
+            .iter()
+            .zip(&digests)
+            .zip(&digits)
+            .map(|((namespace, digest), digits)| match digits {
+                Some(digits) => format!("{namespace}_{}", &digest[..*digits]),
+                None => namespace.clone(),
+            })
+            .collect();
+        let crowded: Vec<usize> = (0..names.len())
+            .filter(|&at| {
+                digits[at].is_some_and(|held| held < digests[at].len())
+                    && (reserved(&names[at])
+                        || names
+                            .iter()
+                            .enumerate()
+                            .any(|(other, name)| other != at && *name == names[at]))
+            })
+            .collect();
+        if crowded.is_empty() {
+            return names;
+        }
+        for at in crowded {
+            digits[at] = digits[at].map(|held| held + 1);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,34 +226,22 @@ pub struct Source<'a> {
 }
 
 pub fn sources(policy: &ToolPolicy) -> Vec<Source<'_>> {
-    let plains: Vec<String> = policy
-        .mcp
-        .iter()
-        .map(|toolset| plain(&toolset.server))
-        .collect();
+    let servers: Vec<&str> = policy.mcp.iter().map(|toolset| &*toolset.server).collect();
     policy
         .mcp
         .iter()
-        .zip(&plains)
-        .enumerate()
-        .filter(|(_, (toolset, _))| toolset.policy.leaves_a_tool_enabled())
-        .map(|(at, (toolset, namespace))| {
-            let changed = **namespace != *toolset.server;
-            let reserved = namespace == CUSTOM || Tool::named(namespace).is_some();
-            let shared = plains
-                .iter()
-                .enumerate()
-                .any(|(other, held)| other != at && held == namespace);
-            let namespace = if reserved || (shared && changed) {
-                suffixed(namespace, &toolset.server)
-            } else {
-                namespace.clone()
-            };
-            Source {
-                toolset,
-                namespace: namespace.into(),
-            }
+        .zip(namespaces(&servers))
+        .map(|(toolset, namespace)| Source {
+            toolset,
+            namespace: namespace.into(),
         })
+        .collect()
+}
+
+pub fn offered(policy: &ToolPolicy) -> Vec<Source<'_>> {
+    sources(policy)
+        .into_iter()
+        .filter(|source| source.toolset.policy.leaves_a_tool_enabled())
         .collect()
 }
 
@@ -396,7 +433,7 @@ pub fn thrown(failure: RunFailure, message: &str) -> String {
             "{}: the call may have run; check effects before retrying.",
             message.strip_suffix('.').unwrap_or(message)
         ),
-        RunFailure::InvalidInput => message.to_owned(),
+        RunFailure::InvalidInput | RunFailure::InputRefusedBeforeTheCall => message.to_owned(),
         RunFailure::Authorization => {
             "MCP authorization is unavailable. Reconnect the integration and try again.".to_owned()
         }

@@ -2532,6 +2532,8 @@ pub struct ListLocalMcpToolsRequest {
     pub scope: ::core::option::Option<RuntimeScope>,
     #[prost(string, repeated, tag="2")]
     pub servers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, optional, tag="3")]
+    pub after: ::core::option::Option<LocalMcpToolListPosition>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListLocalMcpToolsResponse {
@@ -2552,6 +2554,15 @@ pub mod list_local_mcp_tools_response {
 pub struct LocalMcpToolsListed {
     #[prost(message, repeated, tag="1")]
     pub lists: ::prost::alloc::vec::Vec<LocalMcpToolList>,
+    #[prost(message, optional, tag="2")]
+    pub next: ::core::option::Option<LocalMcpToolListPosition>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LocalMcpToolListPosition {
+    #[prost(string, tag="1")]
+    pub computer_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub server: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LocalMcpToolList {

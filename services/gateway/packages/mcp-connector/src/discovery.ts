@@ -39,6 +39,10 @@ export class DiscoverySDKClient extends Client {
     return listed;
   }
 
+  requiresTask(name: string): boolean {
+    return this.#taskRequiredTools.has(name);
+  }
+
   override async callTool(params: Parameters<Client["callTool"]>[0], _resultSchema?: unknown, options?: RequestOptions): Promise<SchemaOutput<typeof CallToolResultSchema>> {
     if (this.#taskRequiredTools.has(params.name)) {
       throw new McpError(ErrorCode.InvalidRequest, `Tool "${params.name}" requires task-based execution. Use client.experimental.tasks.callToolStream() instead.`);

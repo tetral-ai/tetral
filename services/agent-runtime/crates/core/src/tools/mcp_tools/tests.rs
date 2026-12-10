@@ -118,7 +118,28 @@ fn of_two_servers_with_one_namespace_the_unchanged_name_keeps_it_and_two_changed
 }
 
 #[test]
-fn a_server_whose_toolset_leaves_no_tool_enabled_is_no_source() {
+fn a_namespace_that_another_server_holds_once_suffixed_takes_one_more_digit_until_it_is_unique() {
+    assert_eq!(
+        [
+            namespaces(&["custom", "custom_6cdfd2"]),
+            namespaces(&["custom_6cdfd2", "custom", "custom_6cdfd27"]),
+        ],
+        [
+            pairs(&[
+                ("custom", "custom_6cdfd27"),
+                ("custom_6cdfd2", "custom_6cdfd2"),
+            ]),
+            pairs(&[
+                ("custom_6cdfd2", "custom_6cdfd2"),
+                ("custom", "custom_6cdfd271"),
+                ("custom_6cdfd27", "custom_6cdfd27"),
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_server_whose_toolset_leaves_no_tool_enabled_is_offered_by_no_list_and_keeps_its_namespace() {
     let config = config(
         &["on", "off", "one"],
         json!([
@@ -132,11 +153,19 @@ fn a_server_whose_toolset_leaves_no_tool_enabled_is_no_source() {
             },
         ]),
     );
-    let named: Vec<String> = sources(&config.tool_policy)
-        .into_iter()
-        .map(|source| source.namespace.to_string())
-        .collect();
-    assert_eq!(named, ["on", "one"]);
+    let named = |sources: Vec<Source<'_>>| -> Vec<String> {
+        sources
+            .into_iter()
+            .map(|source| source.namespace.to_string())
+            .collect()
+    };
+    assert_eq!(
+        [
+            named(offered(&config.tool_policy)),
+            named(sources(&config.tool_policy))
+        ],
+        [vec!["on", "one"], vec!["on", "off", "one"]]
+    );
 }
 
 #[test]

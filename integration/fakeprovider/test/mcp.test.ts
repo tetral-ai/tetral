@@ -156,6 +156,23 @@ test("a tool added without a notification stays unseen until list_changed, which
   expect((await client.listTools(identity("github"))).tools.map((entry) => entry.name)).toEqual(["search", "added"]);
 });
 
+test("a list set with a page size comes back over pages, and a held page answers once released as it was when asked, telling first that the list changed when asked to", async () => {
+  const hinted = (name: string, readOnlyHint: boolean) => ({ ...tool(name), annotations: { readOnlyHint } });
+  await send("PUT", "/github/tools", { tools: [hinted("search", false), tool("gone")], page_size: 1 });
+  await send("POST", "/github/lists/hold", { cursor: "1", tell_changed: true });
+  const listing = client.listTools(identity("github"));
+  const lists = async () => (await record("github")).filter((request) => request.method === "tools/list").map((request) => `${(request.params as { cursor?: string } | undefined)?.cursor ?? ""} ${request.answered}`);
+  const deadline = Date.now() + 5_000;
+  while (!(await lists()).includes("1 false") && Date.now() < deadline) await Bun.sleep(5);
+  expect(await lists()).toEqual([" true", "1 false"]);
+  await send("PUT", "/github/tools", { tools: [hinted("search", true)], page_size: 1 });
+  expect(await send("POST", "/github/lists/release")).toEqual({ released: 1 });
+  expect((await listing).tools.map((entry) => [entry.name, entry.readOnlyHint])).toEqual([["search", true]]);
+  expect(await lists()).toEqual([" true", "1 true", " true"]);
+  await expect(call("github", "gone")).rejects.toThrow("tool not available");
+  expect((await record("github")).filter((request) => request.method === "tools/call")).toEqual([]);
+});
+
 test("a call with no result scripted for it is a violation, and a result never called is unmet", async () => {
   await script("slack", { id: "unused", tool: "other", answer: { kind: "result", result: { content: [] } } });
   await client.listTools(identity("slack"));

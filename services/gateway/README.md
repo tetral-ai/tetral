@@ -865,10 +865,10 @@ token (`packages/protocol/src/role-token.ts`) with one `tetral-runtime-id`.
 | Validate | `validateRunMcpToolRequest` (`bounds.ts`) | gRPC `INVALID_ARGUMENT` |
 | Claim | Create one execution-attempt `claimId`, then call `ClaimMcpToolResult` with `(scope, tool_use_event_id, claimId)`; Agent Controller loads the durable server, tool, and canonical input and compares its normalized hash internally | same-claim replay renews the lease; an unexpired different claim remains in flight; an expired lease admits a new claim; a terminal result replays directly |
 | Resolve Server + credential | Match one session-vault credential (table below) | fail closed, no MCP call is made |
-| Establish + execute | Complete SDK connect and every discovery page before caching or calling; a tool missing from the cached list re-lists once and, still missing, sends nothing; call within `MCP_CALL_TIMEOUT_SECONDS` (120) | reconnect/auth policy below; timeout → `mcp_timeout`; missing tool → `mcp_invalid_input` `tool not available` |
+| Establish + execute | Complete SDK connect and every discovery page before caching or calling; a tool missing from the cached list re-lists once and, still missing, sends nothing; a tool the server lists as requiring a task is never sent; call within `MCP_CALL_TIMEOUT_SECONDS` (120) | reconnect/auth policy below; timeout → `mcp_timeout`; missing or task-only tool → `mcp_invalid_input` `tool not available` |
 | Prepare | `prepareMcpToolResult` → the whole `CallToolResult` without `_meta`, images to store as `inline_media`, decoded bytes held in memory only | over a bound → `RESULT_TOO_LARGE`, nothing stored |
 | Commit | `CommitMcpToolResult` with the same `claimId`, `result_json` and `inline_media`; Agent Controller fences the current claimant, stores each medium, fills its `attachment_ref` and `size_bytes`, and answers the stored `result_json` | stale claimant → custody lost, the result is dropped; post-effect commit failure → `mcp_commit_failed` |
-| Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only when the call failed before `tools/call` was sent | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
+| Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only when the call failed before `tools/call` was sent; its deadline is its own ten-second policy within the shutdown phase, never the execution allowance the failure may have spent | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
 
 Local execution ownership is keyed by `(Tool target, claimId)`, never by the
 Tool target alone, and is forgotten when the claim is stored, relinquished or
@@ -883,9 +883,11 @@ an older uncertain attempt.
 committed result, also when the server answered `isError: true`, so the model
 reads the server's own error and can repair its call. Every other outcome is
 `RUNTIME_ERROR` with `error_kind` and `error_message`. `call_sent` is true only
-on `CONNECTION_FAILED` or `TIMEOUT` whose failure came after `tools/call` was
-sent and before its answer was read; the client records each call's step, so an
-overall timeout answers with the step it interrupted. Errors are never
+on `CONNECTION_FAILED`, `TIMEOUT` or `INVALID_INPUT` whose failure came after
+`tools/call` was sent and before its answer was read; the client records each
+call's step, so an overall timeout answers with the step it interrupted, and an
+`INVALID_INPUT` refused before the send, such as `tool not available`, answers
+`call_sent` false. Errors are never
 committed: a call that failed after it was sent keeps its claim, and a retry
 answers `mcp_in_flight` until the lease ends.
 
@@ -954,7 +956,13 @@ initialization never publishes a ready client. Idle expiry closes and evicts.
 Each ready entry holds its last complete listing: a second `ListMcpTools` is
 answered from it, `refresh` re-lists and replaces it, and a
 `notifications/tools/list_changed` from the server re-lists and replaces it. A
-failed re-list keeps the previous listing. Warm calls do not list unless the
+failed re-list keeps the previous listing. The client counts each client's
+`list_changed` notices, also while it opens and while a listing reads its
+pages: a listing that began before the last notice is published but stays
+stale, and a read or a call lists again until it holds a listing that began
+after it. Each refresh a notice starts has its own abort signal tied to the
+client's lifetime while it runs and untied when it ends, so the lifetime holds
+no listener per refresh and shutdown stops a refresh still running. Warm calls do not list unless the
 tool is missing from the held listing.
 A native SDK request timeout retires the transport when that execution is its
 sole owner, even if the total execution timer has not fired. Warm discovery and
@@ -1033,8 +1041,10 @@ status and its `tetral-mcp-failure-kind` trailer, with the message
 
 `DiscoverySDKClient` overrides `listTools()` to request `tools/list` directly,
 so the SDK keeps no output validators, and records only which tools require
-task-based execution. It overrides `callTool()` to refuse such a tool as the SDK
-does and otherwise send `tools/call` without output-schema validation. Its
+task-based execution; `requiresTask()` answers it, and the client refuses such
+a tool `tool not available` before it marks the call sent. It overrides
+`callTool()` to refuse such a tool as the SDK does and otherwise send
+`tools/call` without output-schema validation. Its
 `request()` override for `tools/list` follows every page with
 `super.request()`, validates the response and appends to a request-local
 array. Other protocol methods keep the SDK implementation; no private SDK
@@ -1125,7 +1135,7 @@ says otherwise.
 
 | `error_kind` | Trigger | Message and `call_sent` |
 | --- | --- | --- |
-| `mcp_invalid_input` | server rejects arguments (JSON-RPC invalid params); a tool still missing after one re-list; a configured server that does not resolve | `MCP server rejected the arguments.`, `tool not available`, or the resolution's text |
+| `mcp_invalid_input` | server rejects arguments (JSON-RPC invalid params); a tool still missing after one re-list or one the server lists as requiring a task; a configured server that does not resolve | `MCP server rejected the arguments.` (`call_sent` true), `tool not available`, or the resolution's text |
 | `mcp_connection_failed` | a refused connection, a connection closed before the answer, reconnect exhausted / terminal | `The MCP server could not be reached.`, `The MCP connection closed before the tool answered.` (`call_sent` true) or the client's text |
 | `mcp_authentication_failed` | auth retry failed (an existing credential was rejected) | the connector's text |
 | `mcp_credential_required` | zero matching credential to try | `MCP server requires a configured credential.` |

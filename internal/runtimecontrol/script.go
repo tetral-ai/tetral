@@ -507,20 +507,20 @@ func closeScriptCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontro
 }
 
 func cancelUndeliveredAnswerTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, inputKind, identityField, toolUseEventID string, now time.Time) (bool, error) {
-	var runtimeInputID, eventIDsJSON string
+	var runtimeInputID, eventIDsJSON, answerStatus string
 	var runID sql.NullString
 	err := tx.QueryRow(ctx,
-		`SELECT runtime_input_id, run_id, event_ids_json FROM session_runtime_inbox
+		`SELECT runtime_input_id, run_id, event_ids_json, status FROM session_runtime_inbox
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND input_kind = $4
-		    AND status IN ('queued', 'delivering', 'accepted', 'parked')
+		    AND status <> 'committed'
 		    AND content_json::jsonb -> 0 ->> $5 = $6
 		  FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), inputKind, identityField, toolUseEventID,
-	).Scan(&runtimeInputID, &runID, &eventIDsJSON)
+	).Scan(&runtimeInputID, &runID, &eventIDsJSON, &answerStatus)
 	if dbconnect.IsNoRows(err) {
 		return false, nil
 	}
-	if err != nil || runID.Valid {
+	if err != nil || runID.Valid || answerStatus == "cancelled" || answerStatus == "dead_lettered" {
 		return err == nil, err
 	}
 	if _, err := tx.Exec(ctx,

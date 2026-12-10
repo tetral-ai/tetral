@@ -1984,6 +1984,7 @@ export interface RecordModelRequestSpansStale {
 export interface ListLocalMcpToolsRequest {
   scope: RuntimeScope | undefined;
   servers: string[];
+  after: LocalMcpToolListPosition | undefined;
 }
 
 export interface ListLocalMcpToolsResponse {
@@ -1993,6 +1994,12 @@ export interface ListLocalMcpToolsResponse {
 
 export interface LocalMcpToolsListed {
   lists: LocalMcpToolList[];
+  next: LocalMcpToolListPosition | undefined;
+}
+
+export interface LocalMcpToolListPosition {
+  computerId: string;
+  server: string;
 }
 
 export interface LocalMcpToolList {
@@ -26955,7 +26962,7 @@ export const RecordModelRequestSpansStale: MessageFns<RecordModelRequestSpansSta
 };
 
 function createBaseListLocalMcpToolsRequest(): ListLocalMcpToolsRequest {
-  return { scope: undefined, servers: [] };
+  return { scope: undefined, servers: [], after: undefined };
 }
 
 export const ListLocalMcpToolsRequest: MessageFns<ListLocalMcpToolsRequest> = {
@@ -26965,6 +26972,9 @@ export const ListLocalMcpToolsRequest: MessageFns<ListLocalMcpToolsRequest> = {
     }
     for (const v of message.servers) {
       writer.uint32(18).string(v!);
+    }
+    if (message.after !== undefined) {
+      LocalMcpToolListPosition.encode(message.after, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -26992,6 +27002,14 @@ export const ListLocalMcpToolsRequest: MessageFns<ListLocalMcpToolsRequest> = {
           message.servers.push(reader.string());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.after = LocalMcpToolListPosition.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -27005,6 +27023,7 @@ export const ListLocalMcpToolsRequest: MessageFns<ListLocalMcpToolsRequest> = {
     return {
       scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
       servers: globalThis.Array.isArray(object?.servers) ? object.servers.map((e: any) => globalThis.String(e)) : [],
+      after: isSet(object.after) ? LocalMcpToolListPosition.fromJSON(object.after) : undefined,
     };
   },
 
@@ -27015,6 +27034,9 @@ export const ListLocalMcpToolsRequest: MessageFns<ListLocalMcpToolsRequest> = {
     }
     if (message.servers?.length) {
       obj.servers = message.servers;
+    }
+    if (message.after !== undefined) {
+      obj.after = LocalMcpToolListPosition.toJSON(message.after);
     }
     return obj;
   },
@@ -27028,6 +27050,9 @@ export const ListLocalMcpToolsRequest: MessageFns<ListLocalMcpToolsRequest> = {
       ? RuntimeScope.fromPartial(object.scope)
       : undefined;
     message.servers = object.servers?.map((e) => e) || [];
+    message.after = (object.after !== undefined && object.after !== null)
+      ? LocalMcpToolListPosition.fromPartial(object.after)
+      : undefined;
     return message;
   },
 };
@@ -27113,13 +27138,16 @@ export const ListLocalMcpToolsResponse: MessageFns<ListLocalMcpToolsResponse> = 
 };
 
 function createBaseLocalMcpToolsListed(): LocalMcpToolsListed {
-  return { lists: [] };
+  return { lists: [], next: undefined };
 }
 
 export const LocalMcpToolsListed: MessageFns<LocalMcpToolsListed> = {
   encode(message: LocalMcpToolsListed, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     for (const v of message.lists) {
       LocalMcpToolList.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.next !== undefined) {
+      LocalMcpToolListPosition.encode(message.next, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -27139,6 +27167,14 @@ export const LocalMcpToolsListed: MessageFns<LocalMcpToolsListed> = {
           message.lists.push(LocalMcpToolList.decode(reader, reader.uint32()));
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.next = LocalMcpToolListPosition.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -27151,6 +27187,7 @@ export const LocalMcpToolsListed: MessageFns<LocalMcpToolsListed> = {
   fromJSON(object: any): LocalMcpToolsListed {
     return {
       lists: globalThis.Array.isArray(object?.lists) ? object.lists.map((e: any) => LocalMcpToolList.fromJSON(e)) : [],
+      next: isSet(object.next) ? LocalMcpToolListPosition.fromJSON(object.next) : undefined,
     };
   },
 
@@ -27158,6 +27195,9 @@ export const LocalMcpToolsListed: MessageFns<LocalMcpToolsListed> = {
     const obj: any = {};
     if (message.lists?.length) {
       obj.lists = message.lists.map((e) => LocalMcpToolList.toJSON(e));
+    }
+    if (message.next !== undefined) {
+      obj.next = LocalMcpToolListPosition.toJSON(message.next);
     }
     return obj;
   },
@@ -27168,6 +27208,89 @@ export const LocalMcpToolsListed: MessageFns<LocalMcpToolsListed> = {
   fromPartial<I extends Exact<DeepPartial<LocalMcpToolsListed>, I>>(object: I): LocalMcpToolsListed {
     const message = createBaseLocalMcpToolsListed();
     message.lists = object.lists?.map((e) => LocalMcpToolList.fromPartial(e)) || [];
+    message.next = (object.next !== undefined && object.next !== null)
+      ? LocalMcpToolListPosition.fromPartial(object.next)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseLocalMcpToolListPosition(): LocalMcpToolListPosition {
+  return { computerId: "", server: "" };
+}
+
+export const LocalMcpToolListPosition: MessageFns<LocalMcpToolListPosition> = {
+  encode(message: LocalMcpToolListPosition, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.computerId !== "") {
+      writer.uint32(10).string(message.computerId);
+    }
+    if (message.server !== "") {
+      writer.uint32(18).string(message.server);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocalMcpToolListPosition {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLocalMcpToolListPosition();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.computerId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.server = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LocalMcpToolListPosition {
+    return {
+      computerId: isSet(object.computerId)
+        ? globalThis.String(object.computerId)
+        : isSet(object.computer_id)
+        ? globalThis.String(object.computer_id)
+        : "",
+      server: isSet(object.server) ? globalThis.String(object.server) : "",
+    };
+  },
+
+  toJSON(message: LocalMcpToolListPosition): unknown {
+    const obj: any = {};
+    if (message.computerId !== "") {
+      obj.computerId = message.computerId;
+    }
+    if (message.server !== "") {
+      obj.server = message.server;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LocalMcpToolListPosition>, I>>(base?: I): LocalMcpToolListPosition {
+    return LocalMcpToolListPosition.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocalMcpToolListPosition>, I>>(object: I): LocalMcpToolListPosition {
+    const message = createBaseLocalMcpToolListPosition();
+    message.computerId = object.computerId ?? "";
+    message.server = object.server ?? "";
     return message;
   },
 };

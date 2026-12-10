@@ -1624,6 +1624,7 @@ message RecordModelRequestSpansStale {}
 message ListLocalMcpToolsRequest {
   RuntimeScope scope = 1;
   repeated string servers = 2;
+  LocalMcpToolListPosition after = 3;
 }
 
 message ListLocalMcpToolsResponse {
@@ -1635,6 +1636,12 @@ message ListLocalMcpToolsResponse {
 
 message LocalMcpToolsListed {
   repeated LocalMcpToolList lists = 1;
+  LocalMcpToolListPosition next = 2;
+}
+
+message LocalMcpToolListPosition {
+  string computer_id = 1;
+  string server = 2;
 }
 
 message LocalMcpToolList {

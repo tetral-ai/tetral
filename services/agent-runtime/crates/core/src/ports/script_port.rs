@@ -261,6 +261,7 @@ pub enum RunFailure {
     BeforeTheCall,
     AfterTheCall,
     InvalidInput,
+    InputRefusedBeforeTheCall,
     Authorization,
     CommitFailed,
     InFlight,

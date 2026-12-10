@@ -60,8 +60,11 @@ interface Listener {
   port: number;
   server: ReturnType<typeof Bun.serve> | undefined;
   tools: readonly unknown[];
+  pageSize: number | undefined;
   title: string | undefined;
   sessions: number;
+  readonly listHolds: Map<string, boolean>;
+  readonly heldLists: Set<() => void>;
   readonly streams: Set<ReadableStreamDefaultController<Uint8Array>>;
   readonly scripted: Scripted[];
   readonly records: McpRecord[];
@@ -164,7 +167,30 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       } });
     }
     if (method === "ping") return json({ jsonrpc: "2.0", id: message.id, result: {} });
-    if (method === "tools/list") return json({ jsonrpc: "2.0", id: message.id, result: { tools: at.tools } });
+    if (method === "tools/list") {
+      const cursor = typeof message.params?.cursor === "string" ? message.params.cursor : "";
+      const tellChanged = at.listHolds.get(cursor);
+      const from = cursor === "" ? 0 : Number(cursor);
+      const end = at.pageSize === undefined ? at.tools.length : from + at.pageSize;
+      const page = { jsonrpc: "2.0", id: message.id, result: { tools: at.tools.slice(from, end), ...(end < at.tools.length ? { nextCursor: String(end) } : {}) } };
+      if (tellChanged !== undefined) {
+        at.listHolds.delete(cursor);
+        await new Promise<void>((resolve) => {
+          at.heldLists.add(resolve);
+          request.signal.addEventListener("abort", () => { at.heldLists.delete(resolve); resolve(); }, { once: true });
+        });
+        if (request.signal.aborted) {
+          arrived.disconnected = true;
+          notify();
+          return new Response(null, { status: 499 });
+        }
+      }
+      if (tellChanged !== true) return json(page);
+      arrived.answered = true;
+      notify();
+      const told = [{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }, page].map((sent) => `event: message\ndata: ${JSON.stringify(sent)}\n\n`).join("");
+      return new Response(told, { headers: { "content-type": "text/event-stream", "mcp-session-id": session } });
+    }
     if (method !== "tools/call") return json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `the fake MCP server answers no ${method}` } });
     const tool = typeof message.params?.name === "string" ? message.params.name : "";
     const entry = at.scripted.find((candidate) => candidate.script.every !== true && candidate.record === undefined && candidate.script.tool === tool)
@@ -234,10 +260,12 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
     const at = listeners[name];
     const route = path.slice(1);
     if (request.method === "PUT" && route.length === 1 && route[0] === "tools") {
-      const given = await request.json() as { readonly tools?: unknown; readonly server_title?: unknown };
+      const given = await request.json() as { readonly tools?: unknown; readonly server_title?: unknown; readonly page_size?: unknown };
       if (!Array.isArray(given.tools)) return Response.json({ error: "tools is a list of MCP tools" }, { status: 400 });
       if (given.server_title !== undefined && given.server_title !== null && typeof given.server_title !== "string") return Response.json({ error: "server_title is a text" }, { status: 400 });
+      if (given.page_size !== undefined && (!Number.isInteger(given.page_size) || (given.page_size as number) < 1)) return Response.json({ error: "page_size is a whole number above 0" }, { status: 400 });
       at.tools = given.tools;
+      at.pageSize = given.page_size as number | undefined;
       at.title = typeof given.server_title === "string" ? given.server_title : undefined;
       return Response.json({});
     }
@@ -257,6 +285,20 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
         if (left <= 0) return Response.json({ error: `the fake MCP server ${name} holds ${at.streams.size} notification streams; want at least ${atLeast}`, open: at.streams.size }, { status: 408 });
         await settled(left);
       }
+    }
+    if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "hold") {
+      const given = await request.json() as { readonly cursor?: unknown; readonly tell_changed?: unknown };
+      if (typeof given.cursor !== "string") return Response.json({ error: "cursor is the text of the page to hold, empty for the first" }, { status: 400 });
+      if (given.tell_changed !== undefined && typeof given.tell_changed !== "boolean") return Response.json({ error: "tell_changed is true or false" }, { status: 400 });
+      at.listHolds.set(given.cursor, given.tell_changed === true);
+      return Response.json({});
+    }
+    if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "release") {
+      const held = [...at.heldLists];
+      at.heldLists.clear();
+      at.listHolds.clear();
+      for (const release of held) release();
+      return Response.json({ released: held.length });
     }
     if (request.method === "POST" && route.length === 1 && route[0] === "refuse") {
       await refuse(at);
@@ -328,6 +370,8 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       for (const at of [listeners.github, listeners.slack]) {
         for (const entry of at.scripted) entry.release?.();
         for (const release of [...at.waiting.values()]) release();
+        for (const release of [...at.heldLists]) release();
+        at.heldLists.clear();
         await refuse(at);
       }
     },
@@ -335,7 +379,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
 }
 
 function listener(name: McpServerName): Listener {
-  return { name, port: 0, server: undefined, tools: [], title: undefined, sessions: 0, streams: new Set(), scripted: [], records: [], waiting: new Map(), released: new Set() };
+  return { name, port: 0, server: undefined, tools: [], pageSize: undefined, title: undefined, sessions: 0, listHolds: new Map(), heldLists: new Set(), streams: new Set(), scripted: [], records: [], waiting: new Map(), released: new Set() };
 }
 
 function addressOf(at: Listener): string {

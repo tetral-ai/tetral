@@ -503,7 +503,15 @@ replaced by `_`, and `_` before a leading digit. A namespace that is a
 built-in tool's name, `custom` or the namespace of another server gets `_`
 and the first six lower hex digits of the SHA-256 of the server's name; of
 two servers that meet, the one whose name is its own namespace keeps it. A
-toolset that leaves no tool enabled is no source.
+suffixed namespace that is still a built-in tool's name, `custom` or another
+server's namespace takes one more digit of its digest, and again, until no
+other server holds it, which the digests of distinct names reach long before
+their 64 digits (`namespaces`). Every server of the agent's toolsets takes
+part, so a namespace depends on the declared servers and not on which of
+them leave a tool enabled. A toolset that leaves no tool enabled is offered
+nowhere, neither in the list of `execute` nor by `search` (`offered`), and a
+call of its namespace is still a call of its server, refused as a disabled
+tool.
 
 The description of `execute` ends with the tools by source
 (`tools/script_catalog.rs`, `tool_list`): the MCP servers in the order of the
@@ -542,7 +550,8 @@ A call of a script is named before it is declared (`named`):
 | a tool of a remote server, found in the server's list or in the list read again | `agent.mcp_tool_use` with the server's name | below |
 | a tool of a local server that a computer reports | `agent.mcp_tool_use` with the server's name and the input as given, `computer_id` included | below |
 | a tool of a local server with a `computer_id` of its own | `agent.mcp_tool_use`, denied | thrown: `<path> cannot be called: its own parameter computer_id conflicts with the computer_id that names the call's computer.` |
-| a tool that neither list holds, a tool its toolset disables, a tool of a server whose list cannot be read | `agent.mcp_tool_use`, denied | thrown: `tool not available`, or the text of the failed read |
+| a tool of a local server that no computer reports, or that the computer the call names does not report | `agent.mcp_tool_use` with the server's name, denied | thrown: the target error of the call's `computer_id`, or `tool not available on <computer_id>` |
+| a tool of a remote server that neither list holds, a tool its toolset disables (a toolset that leaves no tool enabled included), a tool of a server whose list cannot be read | `agent.mcp_tool_use` with the server's name, denied | thrown: `tool not available`, or the text of the failed read |
 | a namespace of no source, `custom` with no such tool | `agent.tool_use` named `<namespace>.<name>`, denied | thrown: `tool not available` |
 
 A call of a remote server is judged by its toolset's policy for the tool
@@ -612,7 +621,7 @@ call throws (`thrown`):
 | the result is too large | `ran; result could not be returned: <message>` |
 | a failure before the call was sent | `The tool call was not executed: <message>` |
 | a failure after the call was sent | `<message without its final period>: the call may have run; check effects before retrying.` |
-| the server refused the input | the Connector's message |
+| the server refused the input, or the Connector refused it before the send (`tool not available`), which did not run | the Connector's message |
 | no authorization | `MCP authorization is unavailable. Reconnect the integration and try again.` |
 | the result was not stored | `The MCP tool may have completed, but its result could not be confirmed. Check the external service before retrying.` |
 | another run of the call is in flight | `The MCP tool execution is still in progress. Check the external service before retrying.` |

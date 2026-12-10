@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { DiscoverySDKClient, McpDiscoveryError, MCP_DISCOVERY_TIMEOUT_MS } from "./discovery.js";
 import type { DiscoveryFailureReason } from "./discovery.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -50,6 +51,7 @@ export interface SDKClientLike {
     options?: { readonly timeout?: number; readonly signal?: AbortSignal },
   ): Promise<CallToolResult | CompatibilityCallToolResult>;
   getServerVersion?(): { readonly title?: string | undefined } | undefined;
+  requiresTask?(name: string): boolean;
   close(): Promise<void>;
 }
 
@@ -130,6 +132,7 @@ export class McpSDKClient implements McpClient {
   readonly #rawOperations = new Set<Promise<unknown>>();
   readonly #openingClients = new Set<SDKClientLike>();
   readonly #clientClosures = new WeakMap<SDKClientLike, Promise<void>>();
+  readonly #listChanges = new WeakMap<SDKClientLike, number>();
   #closed: Promise<void> | undefined;
   readonly #connectionOpenings = new Map<string, ConnectionOpening>();
   readonly #idleTimeoutMs: number;
@@ -152,8 +155,7 @@ export class McpSDKClient implements McpClient {
 
   async listTools(input: McpIdentity & { readonly refresh?: boolean | undefined }, options?: OperationOptions): Promise<McpToolList> {
     return await this.perform(input, options, true, async (ready, signal, timeout) => {
-      if (ready.opened) return ready.entry.listing.list;
-      if (input.refresh === true) return (await this.relist(ready.entry, signal, timeout)).list;
+      if (input.refresh === true && !ready.opened) return (await this.relisted(ready.entry, signal, timeout)).list;
       return (await this.currentListing(ready.entry, signal, timeout)).list;
     }) as McpToolList;
   }
@@ -161,8 +163,8 @@ export class McpSDKClient implements McpClient {
   async callTool(input: McpIdentity & { readonly sessionThreadId: string; readonly toolName: string; readonly input: Record<string, unknown> }, options?: OperationOptions): Promise<McpCallToolResult> {
     return await this.perform(input, options, false, async (ready, signal, timeout) => {
       let listing = await this.currentListing(ready.entry, signal, timeout);
-      if (!listing.names.has(input.toolName)) listing = await this.relist(ready.entry, signal, timeout);
-      if (!listing.names.has(input.toolName)) throw new McpConnectorError("mcp_invalid_input", MCP_TOOL_NOT_AVAILABLE_MESSAGE);
+      if (!listing.names.has(input.toolName)) listing = await this.relisted(ready.entry, signal, timeout);
+      if (!listing.names.has(input.toolName) || ready.entry.client.requiresTask?.(input.toolName) === true) throw new McpConnectorError("mcp_invalid_input", MCP_TOOL_NOT_AVAILABLE_MESSAGE);
       signal.throwIfAborted();
       if (options?.progress !== undefined) options.progress.sent = true;
       const result = await this.runConnectionOperation(ready.entry, () => ready.entry.client.callTool({name: input.toolName, arguments: input.input}, undefined, {signal, timeout}), signal, true);
@@ -281,21 +283,35 @@ export class McpSDKClient implements McpClient {
 
   pendingWaiterCount(): number { return [...new Set(this.#connectionOpenings.values())].reduce((count, opening) => count + opening.waiters.size, 0); }
 
+  lifetimeListenerCount(): number { return getEventListeners(this.#lifetime.signal, "abort").length; }
+
+  private changesOf(client: SDKClientLike): number { return this.#listChanges.get(client) ?? 0; }
+
   private async currentListing(entry: ConnectionEntry, signal: AbortSignal, timeout: number): Promise<CachedListing> {
-    const relisting = entry.relisting;
-    if (relisting !== undefined) {
-      try { return await relisting; } catch { signal.throwIfAborted(); }
+    for (;;) {
+      signal.throwIfAborted();
+      const relisting = entry.relisting;
+      if (relisting !== undefined) {
+        try { await relisting; } catch { signal.throwIfAborted(); }
+        continue;
+      }
+      if (!entry.stale) return entry.listing;
+      await this.relist(entry, signal, timeout);
     }
-    if (entry.stale) return await this.relist(entry, signal, timeout);
-    return entry.listing;
+  }
+
+  private async relisted(entry: ConnectionEntry, signal: AbortSignal, timeout: number): Promise<CachedListing> {
+    await this.relist(entry, signal, timeout);
+    return await this.currentListing(entry, signal, timeout);
   }
 
   private relist(entry: ConnectionEntry, signal: AbortSignal | undefined, timeout: number): Promise<CachedListing> {
+    const seen = this.changesOf(entry.client);
     const relisting = this.runConnectionOperation(entry, () => entry.client.listTools(undefined, {timeout, ...(signal === undefined ? {} : {signal})}), signal).then((listed) => {
       const listing = cachedListing(projectTools(listed), entry.listing.list.serverTitle);
       if (entry.relisting === relisting) {
         entry.listing = listing;
-        entry.stale = false;
+        entry.stale = this.changesOf(entry.client) !== seen;
       }
       return listing;
     });
@@ -308,16 +324,20 @@ export class McpSDKClient implements McpClient {
   }
 
   private toolsListChanged(client: SDKClientLike): void {
+    this.#listChanges.set(client, this.changesOf(client) + 1);
     const entry = this.#clientEntries.get(client);
-    if (entry === undefined || entry.closed) return;
+    if (entry === undefined || entry.closed || this.#lifetime.signal.aborted) return;
     const timeout = this.options.discoveryTimeoutMs ?? MCP_DISCOVERY_TIMEOUT_MS;
     entry.stale = true;
-    void this.ownOperation(this.relist(entry, this.#lifetime.signal, timeout)).catch((error: unknown) => {
+    const refresh = new AbortController();
+    const stop = (): void => refresh.abort(this.#lifetime.signal.reason);
+    this.#lifetime.signal.addEventListener("abort", stop, {once: true});
+    void this.ownOperation(this.relist(entry, refresh.signal, timeout)).catch((error: unknown) => {
       try {
         this.options.logger?.error(mcpToolsListChangedFailureLogRecord(entry.identity, "refresh_failed", mcpFailureCause(error)));
       } catch {
       }
-    });
+    }).finally(() => this.#lifetime.signal.removeEventListener("abort", stop));
   }
 
   private async resolveCredential(identity: McpIdentity, server: ResolvedMcpServer, signal: AbortSignal, deadline: number, budget: RefreshBudget): Promise<CredentialMaterial> {
@@ -403,11 +423,12 @@ export class McpSDKClient implements McpClient {
         await this.phase(identity, "connect", () => withPhaseTimeout(signal => this.ownOperation(client.connect(transport, {timeout: connectTimeout, signal})), connectTimeout, "MCP initialization timed out.", signal));
         this.requireOpeningWaiters(opening);
         phase = "list";
+        const seen = this.changesOf(client);
         const readinessTimeout = Math.min(this.options.discoveryTimeoutMs ?? MCP_DISCOVERY_TIMEOUT_MS, this.remaining(deadline));
         const tools = await this.phase(identity, "readiness", () => withPhaseTimeout(signal => this.ownOperation(client.listTools(undefined, {timeout: readinessTimeout, signal})), readinessTimeout, "MCP readiness timed out.", signal));
         signal.throwIfAborted();
         const serverTitle = client.getServerVersion?.()?.title;
-        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), listing: cachedListing(projectTools(tools), typeof serverTitle === "string" ? serverTitle : ""), stale: false, closed: false};
+        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), listing: cachedListing(projectTools(tools), typeof serverTitle === "string" ? serverTitle : ""), stale: this.changesOf(client) !== seen, closed: false};
         this.#connections.set(key, entry);
         this.#clientEntries.set(client, entry);
         client.onerror = error => this.handleClientError(client, error);

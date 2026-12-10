@@ -136,7 +136,7 @@ the tools of a remote MCP server.
 | `settle_lost_script` | `SettleLostScript` with the cause, the turn's end or a loss | the results it wrote and whether a notice is owed; left to the thread's interrupt; or stale |
 | `settle_call` | `SettleMachineCallResult` | the call's outcome, the model session of a command that still runs, and `Run::DidNotRun` when the outcome says `not_run`; or stale |
 | `list_remote` | the Connector's `ListMcpTools` with the server, the thread's agent when it is a listed agent, and `refresh` for a list read again | the server's title and tools, or the kind of the failure |
-| `list_local` | `ListLocalMcpTools` with the names of the local servers | one report for each computer and server: the server's title, its tools and the instant of the report; a `stale` answer, a failed call and a report that cannot be read are an unreadable list |
+| `list_local` | `ListLocalMcpTools` with the names of the local servers, page after page, each asked `after` the position the page before named as `next`, under the 32 MiB attachment bound | one report for each computer and server: the server's title, its tools and the instant of the report; a `stale` answer, a failed call, a page that names a `next` and holds no list and a report that cannot be read are an unreadable list |
 | `run_remote` | `RefreshRuntimeBindingToken`, then the Connector's `RunMcpTool` with that token, bounded by `TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS` | completed, the failure with its message, refused, custody lost, unanswered, or unproven when the token was not refreshed |
 | `read_remote_result` | `ReadMcpToolResult` | the result held, none, or stale |
 
@@ -149,7 +149,9 @@ is read by its trailing metadata `tetral-mcp-failure-kind`:
 `UNAUTHENTICATED` and `FAILED_PRECONDITION` are a refusal, which writes
 `tool.mcp_fault`; every other status and a passed limit are no answer. A
 failure the Connector reports in its answer is read by its `error_kind` and,
-for a connection failure or a timeout, by `call_sent`.
+for a connection failure, a timeout or an invalid input, by `call_sent`: an
+invalid input refused before the send, such as `tool not available`, did not
+run.
 
 ## Gateway
 

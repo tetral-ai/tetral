@@ -127,7 +127,13 @@ fn run_of(answered: gateway::RunMcpToolResponse) -> RemoteRun {
                 RunFailure::BeforeTheCall
             }
         }
-        Some(gateway::McpErrorKind::InvalidInput) => RunFailure::InvalidInput,
+        Some(gateway::McpErrorKind::InvalidInput) => {
+            if answered.call_sent {
+                RunFailure::InvalidInput
+            } else {
+                RunFailure::InputRefusedBeforeTheCall
+            }
+        }
         Some(
             gateway::McpErrorKind::AuthenticationFailed | gateway::McpErrorKind::CredentialRequired,
         ) => RunFailure::Authorization,

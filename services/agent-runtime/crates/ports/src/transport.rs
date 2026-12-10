@@ -52,6 +52,7 @@ const SIZE_CLASSES: &[(&str, SizeClass)] = &[
     ("MarkChildThreadActive", SizeClass::Attachment),
     ("AdmitChildInterrupt", SizeClass::Attachment),
     ("AwaitChildInterrupt", SizeClass::Attachment),
+    ("ListLocalMcpTools", SizeClass::Attachment),
     ("LoadContext", SizeClass::DurableContext),
     ("ReadInputContent", SizeClass::DurableContext),
     ("RefreshRuntimeBindingToken", SizeClass::DurableContext),

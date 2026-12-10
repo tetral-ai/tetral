@@ -841,7 +841,14 @@ inputs of the open run).
   the current instance of each attached computer reported, ordered by
   computer and server; a computer without a current instance and a server its
   instance did not report give nothing. It reads in a read-only transaction
-  and asks no device. `AdmitToolCall` with the tool `mcp` takes a script's call
+  and asks no device. The answer is a page: lists are added while their
+  encoding stays within the 4 MiB command bound less a 4,096-byte reserve,
+  and a page holds at least one list, so the largest report, 4 MiB, travels
+  alone; when lists are left, `next` names the computer and server of the
+  page's last list, and the caller asks again with it as `after` for the
+  lists that follow it in that order. The Runtime reads this RPC with the
+  32 MiB attachment bound, so any page fits, however many computers a
+  Session holds. `AdmitToolCall` with the tool `mcp` takes a script's call
   of a local server's tool, declared with the route `machine_mcp`, its input
   exactly `{server, tool, arguments}`, with no policy and no limits; it reads
   no list. It answers `too_large` with the limit `arguments` (65,536 bytes of

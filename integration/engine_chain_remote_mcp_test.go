@@ -38,6 +38,7 @@ type mcpTool struct {
 	InputSchema  any                 `json:"inputSchema"`
 	OutputSchema any                 `json:"outputSchema,omitempty"`
 	Annotations  *mcpToolAnnotations `json:"annotations,omitempty"`
+	Execution    map[string]any      `json:"execution,omitempty"`
 }
 
 type mcpAnswer struct {
@@ -102,6 +103,38 @@ func (m *fakeMcp) setTools(server, title string, tools []mcpTool) {
 		body["server_title"] = title
 	}
 	m.ok("set the tools of the fake MCP server "+server, http.MethodPut, "/"+server+"/tools", body, nil)
+}
+
+func (m *fakeMcp) setToolPages(server string, pageSize int, tools []mcpTool) {
+	m.p.c.t.Helper()
+	m.ok("set the tools of the fake MCP server "+server+" in pages", http.MethodPut, "/"+server+"/tools", map[string]any{"tools": tools, "page_size": pageSize}, nil)
+}
+
+func (m *fakeMcp) holdList(server, cursor string, tellChanged bool) {
+	m.p.c.t.Helper()
+	m.ok("hold a page of the tool list of the fake MCP server "+server, http.MethodPost, "/"+server+"/lists/hold", map[string]any{"cursor": cursor, "tell_changed": tellChanged}, nil)
+}
+
+func (m *fakeMcp) releaseLists(server string) int {
+	m.p.c.t.Helper()
+	var answer struct {
+		Released int `json:"released"`
+	}
+	m.ok("release the held tool lists of the fake MCP server "+server, http.MethodPost, "/"+server+"/lists/release", nil, &answer)
+	return answer.Released
+}
+
+func (m *fakeMcp) lists(server string) []string {
+	m.p.c.t.Helper()
+	var lists []string
+	for _, made := range m.record(server) {
+		if made.Method != "tools/list" {
+			continue
+		}
+		cursor, _ := made.Params["cursor"].(string)
+		lists = append(lists, fmt.Sprintf("%q answered=%t", cursor, made.Answered))
+	}
+	return lists
 }
 
 func (m *fakeMcp) listChanged(server string) int {
