@@ -80,7 +80,7 @@ func CloseOutCallTx(
 	if err != nil {
 		return ClosedCall{}, err
 	}
-	if found && (machine.Kind == ToolKindMachineTool || machine.Kind == ToolKindMachineControl) {
+	if found && (machine.Kind == ToolKindMachineTool || machine.Kind == ToolKindMachineControl || machine.Kind == ToolKindMachineMCP) {
 		cancelled, err := CancelToolCallTx(ctx, tx, key, cause)
 		if err != nil {
 			return ClosedCall{}, err
@@ -124,7 +124,7 @@ func CloseOutCallTx(
 }
 
 func closeoutText(call UnfinishedCall, cause string, waiting bool) (string, string) {
-	machineRoute := call.RouteCapability == "machine_tool" || call.RouteCapability == "machine_control"
+	machineRoute := call.RouteCapability == "machine_tool" || call.RouteCapability == "machine_control" || call.RouteCapability == RouteMachineMCP
 	switch {
 	case call.Status == "resolving" && call.Decision.String == "deny":
 		if call.DenyMessage.String != "" {

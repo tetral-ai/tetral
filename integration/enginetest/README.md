@@ -110,6 +110,13 @@ the same way, and a test holds each closed or applied report and each
 command's terminal report it sends as what the real CLI sends, with the
 command's running report before it when there is one.
 
+A local MCP call (`mcp_call.go`) has no behaviour case yet. `McpCall` decodes
+the `mcp.call` payload of an event; `McpCallSucceeded`, `McpCallFailed`,
+`McpCallErrored`, `McpCallTimedOut` and `McpCallRejected` build its one
+`terminal` report (`report_seq` 1) or its `rejected` one, with `McpCallResult`,
+`McpTextContent` and `McpImageContent` for a `CallToolResult`; a `Machine`
+sends one with `ReportMcpCall` to `POST /v1/client/tool-status`.
+
 ## The developer client
 
 A `Developer` sends a request to a public route and holds the request, the

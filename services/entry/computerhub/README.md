@@ -56,6 +56,7 @@ one database account and holds the blob store open through
 | `tool_status.go` | Tool reports (`runtimecontrol.StoreToolReportTx`) and their Session errors, log record and spans |
 | `drive_sync.go` | Drive sync reports (`runtimecontrol.StoreDriveSyncReportTx`) |
 | `client_mcp_tools.go` | MCP tool lists (`instance.ReportMCPToolList`) |
+| `mcp_images.go` | Uploads the images of a successful `mcp` tool report before its transaction |
 | `drive_transfer.go` | A binding's drive transfer: file and change lists, content uploads and downloads, machine commits |
 | `drive_notices.go` | `drive.changed`: a commit's notice to the streams whose bindings hold the drive, and the resend at a stream start |
 | `client_disconnect.go` | `POST /v1/client/disconnect`: the CLI ends its connection |
@@ -439,10 +440,19 @@ the ready's record and the latest heartbeat's; other messages are rows of
   the live connection (`409 stale_connection`); the replay ledger; the
   instruction record the report answers (`409 unknown_instruction`); the
   complete limit of that record's tool, 14,680,064 bytes for `view_image` and
-  327,680 otherwise (`413`); the result's tool and a `view_image` image's
-  content against its MIME type (`400 invalid_message`). An image is uploaded
-  to the image store first and stored in the transaction, and the stored
-  report keeps its reference in place of `data_base64`. One transaction, under
+  `mcp` and 327,680 otherwise (`413`); the result's tool and a `view_image`
+  image's content against its MIME type (`400 invalid_message`). An image is
+  uploaded to the image store first and stored in the transaction, and the
+  stored report keeps its reference in place of `data_base64`. In a
+  successful `mcp` result (`mcp_images.go`), each `image` block's `data` and
+  each `resource` block's `blob` that is a PNG, JPEG, GIF or WebP image whose
+  bytes match its `mimeType` is uploaded the same way and replaced by
+  `attachment_ref` and `size_bytes`, the block's other members kept; any other
+  binary block (audio, another type, bytes that do not match) becomes the
+  text block `[Binary MCP content omitted: <mimeType>, <N> bytes]`, with
+  `application/octet-stream` for a missing type. A failed upload or store
+  answers `500 internal error` with no ACK, so the CLI sends the report again.
+  One transaction, under
   the Session's runtime mutation lock, stores the report and applies it
   (`runtimecontrol.StoreToolReportTx`), writes its `session.error` events (a
   `computer_sandbox_error` at the Session's first `sandbox_unavailable`

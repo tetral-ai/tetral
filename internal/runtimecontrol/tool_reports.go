@@ -64,12 +64,12 @@ type StoredReport struct {
 
 func ReportedDispatchTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, status protocol.ToolStatus) (Dispatch, bool, error) {
 	f := fieldsOf(status)
-	types := []string{DispatchExecute}
+	types := []string{DispatchExecute, DispatchMCPCall}
 	if f.kind == ReportControl {
 		types = []string{DispatchStdin, DispatchCancel}
 	}
 	dispatches, err := queryDispatches(ctx, tx, `WHERE message_id=$1 AND workspace_id=$2 AND connection_id=$3 AND session_id=$4 AND binding_id=$5
-		AND tool_use_event_id=$6 AND task_id=$7 AND state IN ('ready','reported') AND type=ANY($8)`,
+		AND tool_use_event_id=$6 AND task_id=$7 AND state IN ('ready','reported') AND type=ANY($8) AND (type<>'mcp.call' OR state='ready')`,
 		f.RequestMessageID, string(ws), f.ConnectionID, f.SessionID, f.BindingID, f.ToolUseEventID, f.TaskID, types)
 	if err != nil || len(dispatches) == 0 {
 		return Dispatch{}, false, err
@@ -83,6 +83,8 @@ func (d Dispatch) InstructionTool() (string, error) {
 		return protocol.ToolStdin, nil
 	case DispatchCancel:
 		return protocol.ToolCancel, nil
+	case DispatchMCPCall:
+		return protocol.ToolMCP, nil
 	}
 	var payload struct {
 		Tool string `json:"tool"`

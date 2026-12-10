@@ -84,13 +84,18 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 			upload = &uploaded
 		}
 	}
+	mcpImages, err := h.uploadMCPImages(ctx, id.Workspace, report)
+	if err != nil {
+		writeClientFailure(w, r, err)
+		return
+	}
 	var (
 		answer hubstore.ClientAnswer
 		stored runtimecontrol.StoredReport
 		stores bool
 	)
 	settleStart := time.Now()
-	answer, stored, stores, err = h.store().ReportToolStatus(ctx, id, address, fingerprint, report, imageErr, upload)
+	answer, stored, stores, err = h.store().ReportToolStatus(ctx, id, address, fingerprint, report, imageErr, upload, mcpImages)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return

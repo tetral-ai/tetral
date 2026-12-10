@@ -540,3 +540,47 @@ A stored report records its spans in the trace of the call's trace context
 end to end from its start in that order and of those lengths; a report that
 settled its call gives `tool.settle` over the settlement. No CLI clock is read:
 the CLI reports durations only.
+
+### A local MCP call (`local_mcp_call.go`)
+
+A script's call of a tool of a `local` MCP server is a machine-bound call of
+tool kind `machine_mcp` (row `tool_name` `mcp`) with one `mcp.call` record,
+whose payload is `{session_id, binding_id, tool_use_event_id, task_id, server,
+tool, arguments}`. `AdmitToolCallTx` takes it for the tool `mcp` with the input
+`{server, tool, arguments}` exactly, no sandbox policy and no limits; the
+arguments are kept as given, compacted. Before any row it answers `too_large`
+with the limit `arguments` (65,536) when the compact arguments are longer, then
+`instruction` (131,072) when the complete `mcp.call` with the longest
+connection ID, binding ID and trace context is longer, then `metadata`
+(65,536) when the instruction without its arguments is. The last two cannot
+both pass at exactly 131,072 bytes: an instruction of that size has 65,538
+bytes of metadata. The admission reads no tool list and routes the record as
+an execute record is routed: a persistent computer that is offline settles
+"computer offline", an offline ephemeral one is requested.
+
+Each release, at once or after a preparation (`ReleasePreparedTx`), reads the
+connection's accepted ready and the `instance_mcp_tool_lists` row of the
+connection's instance for `server`: unless the ready declared
+`capabilities.local_mcp` and the row lists `tool` by name, the record ends and
+the call settles not executed with the code `local_mcp_unavailable` and the
+message `tool not available on <computer_id>`. A released record takes one
+execution report: a `terminal` report or a `rejected` one finds it only while
+it is `ready`, so a second terminal report is `unknown_instruction`; a repeat
+of the first is answered from the replay ledger. The end of its connection
+settles it "computer offline, result unknown", as for an execute record, and
+nothing is sent again. `CancelToolCallTx` treats it as an execute record.
+
+`SettleMachineCallResultTx` renders the settlement (`renderLocalMCPResult`)
+into one `agent.mcp_tool_result` and the script's outcome:
+
+| Settlement | The script's call |
+| --- | --- |
+| a `success` report | returns the stored `CallToolResult`, rendered by `RenderMCPResult`; `is_error` is its `isError` |
+| not executed `local_mcp_unavailable`; rejected `mcp_server_unavailable` | throws `tool not available on <computer_id>` |
+| any other not executed or rejected settlement; `cancelled` with `sent: false` | throws `The tool call was not executed: <message>` |
+| `mcp_error` | throws `MCP error <detail.code>: <detail.message>` |
+| `mcp_timeout`; `mcp_server_exited`; `cancelled` with `sent: true`; unknown outcome | throws `<message without its final period>: the call may have run; check effects before retrying.` |
+| `mcp_result_too_large`; `mcp_invalid_result`; `resource_exhausted` | throws `ran; result could not be returned: <message>` |
+
+A thrown text is also the event's one text block, with `is_error: true`. No
+outcome writes a Session error.

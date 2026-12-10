@@ -56,7 +56,7 @@ func SettleMachineCallResultTx(ctx context.Context, tx *dbconnect.Tx, write Mach
 	if err != nil {
 		return MachineCallResult{}, err
 	}
-	if !found || (call.Kind != ToolKindMachineTool && call.Kind != ToolKindMachineControl) {
+	if !found || (call.Kind != ToolKindMachineTool && call.Kind != ToolKindMachineControl && call.Kind != ToolKindMachineMCP) {
 		return MachineCallResult{}, errNoMachineCall
 	}
 	if resultEventID.Valid {
@@ -116,7 +116,13 @@ func SettleMachineCallResultTx(ctx context.Context, tx *dbconnect.Tx, write Mach
 			return MachineCallResult{}, err
 		}
 	}
-	rendered, err := RenderMachineResult(source)
+	render := RenderMachineResult
+	if call.Kind == ToolKindMachineMCP {
+		render = func(source MachineResultSource) (RenderedMachineResult, error) {
+			return renderLocalMCPResult(source.Record, source.ComputerID)
+		}
+	}
+	rendered, err := render(source)
 	if err != nil {
 		return MachineCallResult{}, status.Error(codes.Internal, "machine tool settlement record is invalid")
 	}

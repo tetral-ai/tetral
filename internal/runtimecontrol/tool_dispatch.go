@@ -206,6 +206,9 @@ func validateToolCall(a ToolCallAdmission) (admittedCall, error) {
 }
 
 func AdmitToolCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission, routing ComputerRouting) (AdmissionOutcome, error) {
+	if a.Tool == protocol.ToolMCP {
+		return admitMCPCallTx(ctx, tx, a, routing)
+	}
 	ws := a.Key.WorkspaceID
 	call, invalid := validateToolCall(a)
 	existing, found, err := readMachineCallTx(ctx, tx, a.Key, true)
@@ -250,10 +253,15 @@ func AdmitToolCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission,
 		call.identity, a.Tool, string(call.input), a.ModelToolCallID, taskID); err != nil {
 		return AdmissionOutcome{}, err
 	}
-	admitted := AdmissionOutcome{Outcome: AdmissionAdmitted, TaskID: taskID}
 	record := Dispatch{WorkspaceID: ws, SessionID: a.Key.SessionID, MessageID: messageID, Type: DispatchExecute,
 		SessionThreadID: a.Key.SessionThreadID, ToolUseEventID: a.Key.ToolUseEventID, TaskID: taskID, ComputerID: a.ComputerID,
 		PayloadJSON: string(protocol.Encode(payload)), TraceContext: a.Traceparent}
+	return routeAdmittedCallTx(ctx, tx, a, record, computer, routing)
+}
+
+func routeAdmittedCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission, record Dispatch, computer lockedComputer, routing ComputerRouting) (AdmissionOutcome, error) {
+	ws := a.Key.WorkspaceID
+	admitted := AdmissionOutcome{Outcome: AdmissionAdmitted, TaskID: record.TaskID}
 	now, err := instance.Now(ctx, tx)
 	if err != nil {
 		return AdmissionOutcome{}, err
@@ -378,6 +386,9 @@ func setDispatchStateTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, state
 }
 
 func releaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindingID string, connection instance.Connection, sandboxed bool) error {
+	if d.Type == DispatchMCPCall {
+		return releaseMCPCallTx(ctx, tx, d, bindingID, connection)
+	}
 	payload, err := protocol.DecodeExecuteInstruction([]byte(d.PayloadJSON))
 	if err != nil {
 		return err
@@ -676,11 +687,11 @@ func CancelToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, ca
 	if call.Kind == ToolKindMachineControl {
 		return settleUnknownOutcomeIfPendingTx(ctx, tx, key, unknown)
 	}
-	if call.Kind != ToolKindMachineTool {
+	if call.Kind != ToolKindMachineTool && call.Kind != ToolKindMachineMCP {
 		return false, status.Error(codes.FailedPrecondition, "tool use is not a machine-bound call")
 	}
 	executes, err := queryDispatches(ctx, tx, `WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
-		AND type='tool.execute'`, string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID)
+		AND type IN ('tool.execute','mcp.call')`, string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID)
 	if err != nil {
 		return false, err
 	}

@@ -36,7 +36,11 @@ func (s *PostgreSQLStore) AdmitToolCall(ctx context.Context, request *agentcontr
 	var routing *computer.AdmissionRouting
 	err := s.withScopeTx(ctx, scope, "runtimeapi.admit_tool_call", func(tx *dbconnect.Tx) error {
 		routing = &computer.AdmissionRouting{}
-		tool, err := lockMachineToolRouteTx(ctx, tx, scope, request.GetToolUseEventId(), "machine_tool")
+		route := "machine_tool"
+		if request.GetTool() == protocol.ToolMCP {
+			route = runtimecontrol.RouteMachineMCP
+		}
+		tool, err := lockMachineToolRouteTx(ctx, tx, scope, request.GetToolUseEventId(), route)
 		if err != nil {
 			return err
 		}
@@ -163,7 +167,11 @@ func lockMachineToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 	if err := lockSandboxExecutionThreadTx(ctx, tx, scope); err != nil {
 		return runtimecontrol.DurableToolExecution{}, err
 	}
-	tool, err := runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, scope, toolUseEventID, "agent.tool_use", true)
+	eventType := "agent.tool_use"
+	if routeCapability == runtimecontrol.RouteMachineMCP {
+		eventType = "agent.mcp_tool_use"
+	}
+	tool, err := runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, scope, toolUseEventID, eventType, true)
 	if err != nil {
 		return runtimecontrol.DurableToolExecution{}, err
 	}
@@ -177,8 +185,11 @@ func lockMachineToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 }
 
 func toolKindOfRoute(routeCapability string) string {
-	if routeCapability == "machine_control" {
+	switch routeCapability {
+	case "machine_control":
 		return runtimeAPIToolKindMachineControl
+	case runtimecontrol.RouteMachineMCP:
+		return runtimecontrol.ToolKindMachineMCP
 	}
 	return runtimeAPIToolKindMachineTool
 }
@@ -242,7 +253,7 @@ func (s *PostgreSQLStore) AwaitToolCall(ctx context.Context, request *agentcontr
 			answer = &agentcontrollerv1.AwaitToolCallResponse{Outcome: &agentcontrollerv1.AwaitToolCallResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}
 		case err != nil:
 			readErr = err
-		case !found || (call.ToolKind != runtimeAPIToolKindMachineTool && call.ToolKind != runtimeAPIToolKindMachineControl):
+		case !found || (call.ToolKind != runtimeAPIToolKindMachineTool && call.ToolKind != runtimeAPIToolKindMachineControl && call.ToolKind != runtimecontrol.ToolKindMachineMCP):
 			readErr = status.Error(codes.FailedPrecondition, "no machine-bound tool call is admitted for this tool use")
 		case call.ExecutionState.String == "terminal_unconsumed":
 			answer = &agentcontrollerv1.AwaitToolCallResponse{Outcome: &agentcontrollerv1.AwaitToolCallResponse_Settled{

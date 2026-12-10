@@ -63,7 +63,7 @@ func SettleToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, re
 		`UPDATE session_runtime_tool_results
 		    SET execution_state='terminal_unconsumed', result_json=$5, updated_at=clock_timestamp()
 		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
-		    AND tool_kind IN ('machine_tool','machine_control') AND execution_state='pending'`,
+		    AND tool_kind IN ('machine_tool','machine_control','machine_mcp') AND execution_state='pending'`,
 		string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID, record)
 	if err != nil || !RowsAffected(result) {
 		return false, err
@@ -86,7 +86,7 @@ func consumeMachineCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey
 	err := tx.QueryRow(ctx,
 		`SELECT execution_state FROM session_runtime_tool_results
 		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
-		    AND tool_kind IN ('machine_tool','machine_control')
+		    AND tool_kind IN ('machine_tool','machine_control','machine_mcp')
 		  FOR UPDATE`,
 		string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID).Scan(&state)
 	if dbconnect.IsNoRows(err) {

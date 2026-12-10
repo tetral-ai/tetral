@@ -452,7 +452,7 @@ func (s *Store) CheckTransfer(ctx context.Context, id ClientIdentity, request Tr
 	return
 }
 
-func (s *Store) ReportToolStatus(ctx context.Context, id ClientIdentity, address protocol.ReportAddress, fingerprint [32]byte, report protocol.ReceivedToolStatus, imageErr error, upload *imagestore.Uploaded) (answer ClientAnswer, stored runtimecontrol.StoredReport, stores bool, err error) {
+func (s *Store) ReportToolStatus(ctx context.Context, id ClientIdentity, address protocol.ReportAddress, fingerprint [32]byte, report protocol.ReceivedToolStatus, imageErr error, upload *imagestore.Uploaded, mcpImages []*imagestore.Uploaded) (answer ClientAnswer, stored runtimecontrol.StoredReport, stores bool, err error) {
 	err = s.clientTx(ctx, id.Workspace, "computer_hub.client_tool_status", func(tx *dbconnect.Tx) error {
 		stored, stores = runtimecontrol.StoredReport{}, false
 		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(id.Workspace), address.SessionID); err != nil {
@@ -484,7 +484,7 @@ func (s *Store) ReportToolStatus(ctx context.Context, id ClientIdentity, address
 			return err
 		}
 		limit := protocol.OrdinaryToolStatusJSONBytes
-		if tool == protocol.ToolViewImage {
+		if tool == protocol.ToolViewImage || tool == protocol.ToolMCP {
 			limit = protocol.MediaToolStatusJSONBytes
 		}
 		if report.Size > limit {
@@ -507,6 +507,11 @@ func (s *Store) ReportToolStatus(ctx context.Context, id ClientIdentity, address
 				return err
 			}
 			if saved, err = report.WithAttachment(encoded); err != nil {
+				return err
+			}
+		}
+		if tool == protocol.ToolMCP {
+			if saved, err = storeMCPImages(ctx, tx, id.Workspace, report, mcpImages, record); err != nil {
 				return err
 			}
 		}
