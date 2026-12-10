@@ -1417,6 +1417,8 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 			named: onALaptop, calls: laptopCalls(
 				`tools.exec_command({ cmd: "sudo make {mark}", computer_id: "{computer}", sandbox_permissions: "require_escalated", justification: "needed by {mark}" })`,
 				`tools.exec_command({ cmd: "sudo rm {mark}", computer_id: "{computer}", sandbox_permissions: "require_escalated", justification: "asked by {mark}" })`,
+				`tools.exec_command({ cmd: "sudo chmod 600 {mark}", computer_id: "{computer}", sandbox_permissions: "require_escalated", justification: "kept by {mark}" })`,
+				`tools.exec_command({ cmd: "sudo mkdir {mark}", computer_id: "{computer}", sandbox_permissions: "require_escalated", justification: "made for {mark}" })`,
 				`tools.custom.lookup({ order: "{mark}" })`, finds)},
 		{kind: "summarized", agent: vaulted(map[string]any{"tools": []any{toolset("always_allow", nil), lookup, mcpToolset(remoteMcpGitHub, "always_allow")}}, remote),
 			named: onALaptop, calls: laptopCalls(finds, fails, spares, `tools.custom.lookup({ order: "{mark}" })`,
