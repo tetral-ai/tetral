@@ -1,0 +1,141 @@
+package integration
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func (c *engineChain) scriptsStored(session string) string {
+	c.t.Helper()
+	var stored string
+	if err := c.admin.QueryRow(`SELECT COALESCE(string_agg(status || ' cell ' || COALESCE(cell_id, 'none') || ' notice ' || COALESCE(notice, 'none'), '; ' ORDER BY created_at), '')
+		FROM session_scripts WHERE session_id = $1`, session).Scan(&stored); err != nil {
+		c.t.Fatal(err)
+	}
+	return stored
+}
+
+func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheModelOnceOfAScriptItHadLeftRunning(t *testing.T) {
+	t.Parallel()
+	lostText := "The script stopped before it finished. Values saved with store() were cleared." + scriptStoppedAdvice
+	failed, running := "Script failed\nWall time N seconds\nOutput:\n", "Script running with cell ID 1\nWall time N seconds\nOutput:\n"
+	notice := "Script with cell ID 1 is no longer running.\n" + lostText
+	opening := []string{
+		"session.thread_created",
+		"user.message start it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+	}
+	closing := []string{
+		"span.model_request_start",
+		"agent.message Lost then.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}
+	for _, lostWhile := range []string{"its first call is open", "a wait for it is open", "the model is asked after it yielded"} {
+		t.Run(lostWhile, func(t *testing.T) {
+			besideOtherTests(t)
+			v := newRelayedConversation(t)
+			c := v.c
+			laptop := c.connectMachine(v.key, "laptop")
+			agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+			session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+			listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
+			listed := "agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n"
+			completed := scriptCallsHeading + "1. exec_command " + listing + ": completed\n" + `{"exit_code":0,"stderr":"","stdout":"a.txt\n",wall_time_seconds:N}`
+			var events, history []string
+			cancels := 0
+			switch lostWhile {
+			case "its first call is open":
+				starts := map[string]any{"code": fmt.Sprintf(`text("first"); await tools.exec_command(%s); text("never");`, listing)}
+				v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
+				v.provider.expect(providerExpectation{ID: "after", Contains: "Script failed", Answer: textReply("Lost then.")})
+				c.sendMessage(v.key, session, "start it")
+				laptop.nextTool(30 * time.Second)
+				unknown := "Tool execution outcome is unknown because its script ended: the call may have run; check effects before retrying."
+				told, made := "Script error:\n"+lostText, scriptCallsHeading+"1. exec_command "+listing+": failed\n"+unknown
+				events = slices.Concat(opening, []string{
+					"agent.tool_use exec_command allow",
+					"agent.tool_result error " + unknown,
+					"agent.tool_result error " + failed + "|" + told + "|" + made,
+				}, closing)
+				history = []string{"user: start it", callLine("execute", starts), resultLine("execute", failed, told, made)}
+				cancels = 1
+			case "a wait for it is open":
+				starts := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); await new Promise((done) => setTimeout(done, 600000));`, listing)}
+				resumes := map[string]any{"cell_id": "1", "yield_time_ms": 600000}
+				v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
+				v.provider.expect(providerExpectation{ID: "resumes", Contains: "Script running with cell ID 1", Answer: calls(callOf("wait", resumes))})
+				v.provider.expect(providerExpectation{ID: "after", Contains: "no longer running", Answer: textReply("Lost then.")})
+				c.sendMessage(v.key, session, "start it")
+				laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+				c.eventually("the wait for the script is declared", 30*time.Second, func() (bool, string) {
+					lines := transcript(c.sessionEvents(v.key, session))
+					return slices.Contains(lines, "agent.tool_use wait allow"), fmt.Sprintf("%q", lines)
+				})
+				gone := "Script error:\nNo script with cell ID 1 is running."
+				events = slices.Concat(opening, []string{
+					"agent.tool_use exec_command allow",
+					listed,
+					"agent.tool_result ok " + running + "|first",
+					"span.model_request_start",
+					"agent.tool_use wait allow",
+					"span.model_request_end is_error=false",
+					"agent.tool_result error " + failed + "|" + gone,
+				}, closing)
+				history = []string{
+					"user: start it", callLine("execute", starts), resultLine("execute", running, "first"),
+					callLine("wait", resumes), resultLine("wait", failed, gone),
+					"user: " + notice + "\n" + completed,
+				}
+			case "the model is asked after it yielded":
+				starts := map[string]any{"yield_time_ms": 300, "code": `text("first"); await new Promise((done) => setTimeout(done, 600000));`}
+				v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
+				v.provider.expect(providerExpectation{ID: "leaves", Contains: "Script running with cell ID 1", Held: true, Answer: textReply("Never said.")})
+				v.provider.expect(providerExpectation{ID: "after", Contains: "no longer running", Answer: textReply("Lost then.")})
+				v.provider.expect(providerExpectation{ID: "then", Contains: "and then", Answer: textReply("Then.")})
+				c.sendMessage(v.key, session, "start it")
+				v.provider.reached("leaves", "arrived", 30*time.Second)
+				c.sendMessage(v.key, session, "and then")
+				events = slices.Concat(opening, []string{
+					"agent.tool_result ok " + running + "|first",
+					"span.model_request_start",
+					"user.message and then",
+					"span.model_request_end is_error=true",
+					"session.status_rescheduled",
+				}, closing, []string{
+					"session.status_running",
+					"span.model_request_start",
+					"agent.message Then.",
+					"span.model_request_end is_error=false",
+					"session.status_idle end_turn",
+				})
+				history = []string{"user: start it", callLine("execute", starts), resultLine("execute", running, "first"), "user: " + notice}
+			}
+			v.killRuntime()
+			v.startRuntime()
+			v.awaitTheScriptTurn(t, session, "after", events, history)
+			if lostWhile == "the model is asked after it yielded" {
+				then := v.provider.reached("then", "finished", 30*time.Second).asked(t)
+				if got, want := withoutScriptTimes(then.history), append(slices.Clone(history), "assistant: Lost then.", "user: and then"); !reflect.DeepEqual(got, want) {
+					t.Fatalf("the message that waited was asked with the history %q; want the script's end told once, before it: %q", got, want)
+				}
+			}
+			if got := c.scriptsStored(session); !strings.HasPrefix(got, "lost cell ") || !strings.HasSuffix(got, " notice none") || strings.Contains(got, ";") {
+				t.Fatalf("the Session's scripts are stored as %q; want one lost script whose end no later request is told again", got)
+			}
+			for range cancels {
+				if cancel := laptop.nextTool(30 * time.Second); cancel.kind != "tool.cancel" {
+					t.Fatalf("the machine was sent %s; want the cancel of the lost script's command", cancel.kind)
+				}
+			}
+			laptop.wasSentNoOtherTool()
+		})
+	}
+}
