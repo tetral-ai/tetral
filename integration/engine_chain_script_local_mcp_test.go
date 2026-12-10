@@ -19,9 +19,13 @@ const localMcpServer = "cua"
 func (c *engineChain) connectMachineWithLocalMcp(key, name string, local protocol.Optional[protocol.LocalMcpCapability]) *connectedMachine {
 	c.t.Helper()
 	instance, id, connectionKey := c.registerInstance(key, name, "sandboxed")
-	return c.connectDeclaring(name, instance, id, connectionKey, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true}, LocalMcp: local,
+	return c.connectDeclaring(name, instance, id, connectionKey, capabilitiesWithLocalMcp(local))
+}
+
+func capabilitiesWithLocalMcp(local protocol.Optional[protocol.LocalMcpCapability]) protocol.Capabilities {
+	return protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true}, LocalMcp: local,
 		ToolExecution: protocol.Some(protocol.ToolExecutionCapability{Tools: []string{"exec_command", "edit", "view_image"}, Controls: []string{"stdin", "cancel"},
-			SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"disabled", "direct"}})})
+			SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"disabled", "direct"}})}
 }
 
 func (m *connectedMachine) reportsMcpTools(server, title string, tools ...mcpTool) {
@@ -372,4 +376,141 @@ text(said.join("\n"));`, computers[0], atBound, atBound+1)
 		resultLine("execute", heading, said),
 	})
 	laptop.wasSentNoOtherTool()
+}
+
+func TestALocalMCPCallOnAnEphemeralComputerAsksForItsMachineOnlyOnceAllowedAndIsSentWhenTheMachineIsPreparedAndStillListsTheToolAndAnOfflineMachineIsNotAskedFor(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t, upkeepRunsEverySecond)
+	c := v.c
+	local := protocol.Some(protocol.LocalMcpCapability{})
+	desktop := c.connectMachineWithLocalMcp(v.key, "desktop", local)
+	agent := c.createAgentAs(v.key, map[string]any{"name": "with a local server that asks", "model": anthropicModel,
+		"mcp_servers": []any{map[string]any{"type": "local", "name": localMcpServer}},
+		"tools": []any{
+			map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}},
+			mcpToolset(localMcpServer, "always_ask"),
+		}})
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{}, map[string]any{"instance_id": desktop.instance, "working_directory": "/home/dev/project"})
+	inSandbox, onDesktop := computers[0], computers[1]
+	text := map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}}
+	typed := mcpTool{Name: "type", Description: "Types a text.", InputSchema: text}
+	pressed := mcpTool{Name: "press", Description: "Presses a key.", InputSchema: text}
+	desktop.reportsMcpTools(localMcpServer, "", typed, pressed)
+
+	start := map[string]any{"cmd": "true", "computer_id": inSandbox}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("exec_command", start))})
+	v.provider.expect(providerExpectation{ID: "started", Contains: "Process exited", Answer: textReply("Started.")})
+	c.sendMessage(v.key, session, "start it")
+	first := c.claim(v.key, c.awaitInstanceRequest(v.key).id, "worker-1")
+	sandbox := c.connectDeclaring("sandbox", first.instance, first.credential, first.connectionKey, capabilitiesWithLocalMcp(local))
+	sandbox.reportsMcpTools(localMcpServer, "", typed, pressed)
+	sandbox.ends(sandbox.nextTool(30*time.Second), 0, "", "")
+	c.awaitIdle(v.key, session, 1)
+	sandbox.losesItsLease()
+	desktop.losesItsLease()
+	started := slices.Clone(timeless(transcript(c.sessionEvents(v.key, session))))
+
+	code := scriptAttempts + fmt.Sprintf(`const sandbox = %q, desktop = %q;
+await Promise.all([
+  attempt("pressed in the sandbox", () => tools.cua.press({text: "enter", computer_id: sandbox})),
+  attempt("typed in the sandbox", () => tools.cua.type({text: "hi", computer_id: sandbox})),
+]);
+await attempt("typed on the desktop", () => tools.cua.type({text: "you", computer_id: desktop}));
+text(said.join("\n"));`, inSandbox, onDesktop)
+	runs := map[string]any{"code": code, "yield_time_ms": 60000}
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "type it", Answer: calls(callOf("execute", runs))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "Script completed", Answer: textReply("Typed once.")})
+	c.sendMessage(v.key, session, "type it")
+	asked := append(started,
+		"user.message type it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.mcp_tool_use cua.press ask",
+		"session.status_idle requires_action",
+		"agent.mcp_tool_use cua.type ask",
+		"session.status_idle requires_action",
+	)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, asked...)
+	uses := c.mcpToolUses(v.key, session)
+	if waiting, requests := c.callsThatWait(v.key, session), c.instanceRequests(v.key); !reflect.DeepEqual(waiting, uses) || len(requests) != 0 {
+		t.Fatalf("while the developer is asked the Session waits for the calls %q and asks for the machines %v; want the calls %q and no machine", waiting, requests, uses)
+	}
+	for _, use := range uses {
+		if answer := c.answerCall(v.key, session, use, "allow", nil); answer.status != http.StatusOK {
+			t.Fatalf("the allow of %s = %d %s", use, answer.status, answer.body)
+		}
+	}
+	wake := c.awaitInstanceRequest(v.key)
+	if want := (instanceRequest{id: wake.id, kind: "wake", state: "pending", session: session, computer: inSandbox, instance: first.instance}); wake != want {
+		t.Fatalf("the allowed call asks for %+v; want %+v", wake, want)
+	}
+	stands := func(as string) {
+		t.Helper()
+		want := "call resolving allow, machine pending, instruction mcp.call " + as + ", command none"
+		c.eventually("the first allowed call stands "+as, 20*time.Second, func() (bool, string) {
+			state := c.callState(session, uses[0])
+			return state == want, state
+		})
+	}
+	stands("waiting_instance")
+	woken := c.claim(v.key, wake.id, "worker-1")
+	back := c.connectWithholdingPreparation("sandbox again", woken.instance, woken.credential, woken.connectionKey, capabilitiesWithLocalMcp(local))
+	stands("waiting_preparation")
+	back.isAskedToPrepare(20 * time.Second)
+	back.wasSentNoOtherTool()
+	back.reportsMcpTools(localMcpServer, "", typed)
+	back.prepares()
+	typing, sent := back.nextMcpCall(30 * time.Second)
+	if want := `cua.type {"text":"hi"}`; sent != want {
+		t.Fatalf("the machine that came back was sent %s; want %s", sent, want)
+	}
+	back.reportsMcpCall(enginetest.McpCallSucceeded(back.machine.ConnectionID, typing.event, enginetest.McpCallResult(enginetest.McpTextContent("Typed hi."))))
+	gone := "tool not available on " + inSandbox
+	sentOnce := append(slices.Clone(asked),
+		"user.tool_confirmation allow",
+		"user.tool_confirmation allow",
+		"session.status_running",
+		"agent.mcp_tool_result error "+gone,
+		"agent.mcp_tool_result ok Typed hi.",
+		"agent.mcp_tool_use cua.type ask",
+		"session.status_idle requires_action",
+	)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, sentOnce...)
+	if answer := c.answerCall(v.key, session, c.mcpToolUses(v.key, session)[2], "allow", nil); answer.status != http.StatusOK {
+		t.Fatalf("the allow of the call on the desktop = %d %s", answer.status, answer.body)
+	}
+
+	heading := "Script completed\nWall time N seconds\nOutput:\n"
+	offline := "The tool call was not executed: computer offline"
+	said := strings.Join([]string{
+		"pressed in the sandbox threw " + gone,
+		`typed in the sandbox returned {"content":[{"text":"Typed hi.","type":"text"}]}`,
+		"typed on the desktop threw " + offline,
+	}, "\n")
+	v.awaitTheScriptTurn(t, session, "answers", append(slices.Clone(sentOnce),
+		"user.tool_confirmation allow",
+		"session.status_running",
+		"agent.mcp_tool_result error "+offline,
+		"agent.tool_result ok "+heading+"|"+said,
+		"span.model_request_start",
+		"agent.message Typed once.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	), []string{
+		"user: start it",
+		callLine("exec_command", start),
+		"user: result of exec_command \"Wall time: N seconds\\nProcess exited with code 0\\nStdout:\\n\"",
+		"assistant: Started.",
+		"user: type it",
+		callLine("execute", runs),
+		resultLine("execute", heading, said),
+	}, timeless)
+	if requests := c.instanceRequests(v.key); len(requests) != 0 {
+		t.Fatalf("after the turn the machines %v are asked for; want none, the desktop being a machine of its developer", requests)
+	}
+	sandbox.wasSentNoOtherTool()
+	back.wasSentNoOtherTool()
+	desktop.wasSentNoOtherTool()
 }

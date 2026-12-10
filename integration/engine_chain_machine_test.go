@@ -92,6 +92,16 @@ func (c *engineChain) connectWith(name, instance, credential, connectionKey stri
 
 func (c *engineChain) connectDeclaring(name, instance, credential, connectionKey string, capabilities protocol.Capabilities) *connectedMachine {
 	c.t.Helper()
+	return c.connects(name, instance, credential, connectionKey, capabilities, func(*connectedMachine) {})
+}
+
+func (c *engineChain) connectWithholdingPreparation(name, instance, credential, connectionKey string, capabilities protocol.Capabilities) *connectedMachine {
+	c.t.Helper()
+	return c.connects(name, instance, credential, connectionKey, capabilities, func(m *connectedMachine) { m.withholds = true })
+}
+
+func (c *engineChain) connects(name, instance, credential, connectionKey string, capabilities protocol.Capabilities, first func(*connectedMachine)) *connectedMachine {
+	c.t.Helper()
 	cli := enginetest.NewCLI(c.t)
 	cli.BaseURL = c.entry
 	cli.InstanceID = instance
@@ -100,6 +110,7 @@ func (c *engineChain) connectDeclaring(name, instance, credential, connectionKey
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256), noticed: map[string][]int64{},
 		machine: enginetest.NewMachine(cli, capabilities)}
+	first(m)
 	if err := m.machine.Connect(ctx); err != nil {
 		cancel()
 		c.t.Fatalf("connect the machine %s: %v", name, err)
@@ -222,6 +233,15 @@ func (m *connectedMachine) withholdsPreparation() {
 	m.mu.Lock()
 	m.withholds = true
 	m.mu.Unlock()
+}
+
+func (m *connectedMachine) isAskedToPrepare(limit time.Duration) {
+	m.c.t.Helper()
+	m.c.eventually("the machine that withholds its reports is asked to prepare a Session", limit, func() (bool, string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.withheld) > 0, ""
+	})
 }
 
 func (m *connectedMachine) prepares() {
