@@ -1,13 +1,3 @@
-//! The operation table both mount adapters serve, answered by the Session's
-//! Drive sync owner from the present rows of `files`. Inode numbers are
-//! `file_id`s, the top folder's 1. Names are converted to NFC before use.
-//!
-//! An operation that changes an entry commits its rows and pending changes
-//! in one transaction before it replies, and writes its bytes into the
-//! content file `sessions/<session_id>/content/<drive_id>/<file_id>` before
-//! that. A read is answered with where its bytes are; waiting for a blob's
-//! download happens outside the owner, so it blocks no other operation.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek};
 use std::os::unix::fs::FileExt;
@@ -27,10 +17,8 @@ use crate::paths;
 use crate::state::{FileRow, Key, Write};
 use crate::sync::{DriveSync, Message, Owner, Reply, now_ns};
 
-/// The inode number of a drive's top folder.
 pub const TOP_INODE: u64 = 1;
 
-/// The kind of a special file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Special {
     Fifo,
@@ -40,7 +28,6 @@ pub enum Special {
 }
 
 impl Special {
-    /// The form kept in the row's `link_target`.
     fn stored(self) -> String {
         match self {
             Special::Fifo => "fifo".to_owned(),
@@ -69,15 +56,12 @@ pub enum Kind {
     Special(Special),
 }
 
-/// An entry's attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attr {
     pub ino: u64,
     pub nlink: u32,
     pub kind: Kind,
     pub size: u64,
-    /// The permission bits: `0644` or `0755` for a file, `0755` for a
-    /// folder, `0777` for a symbolic link.
     pub mode: u32,
     pub mtime_ns: i64,
     pub ctime_ns: i64,
@@ -85,14 +69,12 @@ pub struct Attr {
     pub gid: u32,
 }
 
-/// An entry of a folder listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirEntry {
     pub name: String,
     pub attr: Attr,
 }
 
-/// The attribute changes of one request.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SetAttr {
     pub size: Option<u64>,
@@ -100,23 +82,16 @@ pub struct SetAttr {
     pub mtime_ns: Option<i64>,
 }
 
-/// A file of the Session whose read waits for its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Downloading {
-    /// `R/sessions/<session_id>/drives/<drive_id>/<drive path>`.
     pub path: PathBuf,
     pub downloaded_bytes: u64,
     pub size_bytes: u64,
 }
 
-/// A local-only entry for its task's next sync point, or the next Session
-/// sync point when the operation had no task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
-    /// The machine path of the link, the special file, or the folder
-    /// holding `.git`.
     pub path: PathBuf,
-    /// `symlink`, `special_file` or `git_repository`.
     pub reason: &'static str,
 }
 
@@ -203,21 +178,14 @@ pub(crate) enum Done {
     Source(Source),
     Link(Vec<u8>),
     Written(u32),
-    /// The entry's blob is needed first: its hash and the download.
     NeedBlob(String, Needed),
     Retry,
     Unit,
 }
 
-/// Where a read's bytes are.
 pub(crate) enum Source {
     File(Arc<File>),
-    /// The blob of `needed`; `token` ends the read's place among the
-    /// downloads in progress.
-    Cache {
-        needed: Needed,
-        token: u64,
-    },
+    Cache { needed: Needed, token: u64 },
 }
 
 fn hash_of(text: &str) -> Result<Sha256, Errno> {
@@ -263,8 +231,6 @@ impl DriveSync {
         result
     }
 
-    /// The task that the process `pid` belongs to; none without a process
-    /// ID, as on macOS.
     async fn task(&self, pid: Option<u32>) -> Option<String> {
         let pid = pid?;
         let (reply, answer) = oneshot::channel();
@@ -281,8 +247,6 @@ impl DriveSync {
             .map(|task| task.as_str().to_owned())
     }
 
-    /// Gets the entry's blob and repeats `op` with it while the owner asks
-    /// for one.
     async fn with_blob(
         &self,
         drive_id: &Id,
@@ -312,7 +276,6 @@ impl DriveSync {
         attr(self.op(drive_id, Op::GetAttr(ino)).await?)
     }
 
-    /// The folder's entries in UTF-8 byte order of name.
     pub async fn readdir(&self, drive_id: &Id, ino: u64) -> Result<Vec<DirEntry>, Errno> {
         match self.op(drive_id, Op::ReadDir(ino)).await? {
             Done::Entries(entries) => Ok(entries),
@@ -320,18 +283,14 @@ impl DriveSync {
         }
     }
 
-    /// Opens an inode independently of its namespace lifetime.
     pub async fn open_file(&self, drive_id: &Id, ino: u64) -> Result<(), Errno> {
         self.op(drive_id, Op::Open(ino)).await.map(|_| ())
     }
 
-    /// Releases one open reference; the last release drops its descriptor.
     pub async fn release_file(&self, drive_id: &Id, ino: u64) -> Result<(), Errno> {
         self.op(drive_id, Op::Release(ino)).await.map(|_| ())
     }
 
-    /// Reads the inode's current content. Missing content waits outside the
-    /// owner; binding loss and permanent download failures return EIO.
     pub async fn read(
         &self,
         drive_id: &Id,
@@ -389,8 +348,6 @@ impl DriveSync {
         }
     }
 
-    /// Creates an empty file, executable when `mode` has an execute bit;
-    /// `pid` is the requesting process.
     pub async fn create(
         &self,
         drive_id: &Id,
@@ -410,8 +367,6 @@ impl DriveSync {
         attr(self.op(drive_id, op).await?)
     }
 
-    /// Creates and opens a file in one owner operation, before another
-    /// namespace operation can unlink or replace it.
     pub async fn create_open(
         &self,
         drive_id: &Id,
@@ -436,8 +391,6 @@ impl DriveSync {
         )
     }
 
-    /// Writes `data` at `offset` into the file's content file; the change
-    /// is stored when this returns.
     pub async fn write(
         &self,
         drive_id: &Id,
@@ -463,7 +416,6 @@ impl DriveSync {
         }
     }
 
-    /// Changes the size, the executable bit or the modification time.
     pub async fn setattr(
         &self,
         drive_id: &Id,
@@ -569,7 +521,6 @@ impl DriveSync {
         attr(self.op(drive_id, op).await?)
     }
 
-    /// Makes a FIFO, a socket or a device node.
     pub async fn mknod(
         &self,
         drive_id: &Id,
@@ -588,7 +539,6 @@ impl DriveSync {
         attr(self.op(drive_id, op).await?)
     }
 
-    /// Hard links are never made: nothing is stored or recorded.
     pub async fn link(&self, _drive_id: &Id, _ino: u64, _new_parent: u64) -> Result<Attr, Errno> {
         Err(Errno::PERM)
     }
@@ -597,7 +547,6 @@ impl DriveSync {
         Err(Errno::NOTSUP)
     }
 
-    /// Entries hold no extended attributes.
     pub fn getxattr(&self) -> Result<Vec<u8>, Errno> {
         Err(Errno::NODATA)
     }
@@ -606,13 +555,10 @@ impl DriveSync {
         Vec::new()
     }
 
-    /// A flush or an `fsync`: the content file reaches the disk.
     pub async fn fsync(&self, drive_id: &Id, ino: u64) -> Result<(), Errno> {
         self.op(drive_id, Op::Sync(ino)).await.map(|_| ())
     }
 
-    /// The Session's files whose reads wait for a download, with the bytes
-    /// received so far.
     pub async fn downloading(&self) -> Vec<Downloading> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Reads(reply));
@@ -639,7 +585,6 @@ impl DriveSync {
         each
     }
 
-    /// Takes the local-only notices kept for `task_id`.
     pub async fn notices(&self, task_id: &Id) -> Vec<Notice> {
         let (reply, answer) = oneshot::channel();
         self.send(Message::Notices {
@@ -694,8 +639,6 @@ fn attr_of(row: &FileRow) -> Attr {
     }
 }
 
-/// A new present row of `kind` at `path`, which keeps the drive-version
-/// columns of any row already there.
 fn new_row(edit: &mut Edit<'_>, path: &str, kind: &str) -> FileRow {
     let earlier = edit.row(path).cloned();
     let now = edit.now_ns;
@@ -721,15 +664,10 @@ fn new_row(edit: &mut Edit<'_>, path: &str, kind: &str) -> FileRow {
     }
 }
 
-/// Whether the row at `path` is macOS metadata the Mac made here, which no
-/// listing shows, as a Mac's own disks show none: the Mac finds it by name.
-/// One the drive holds a version of is listed.
 fn local_metadata(path: &str, row: &FileRow) -> bool {
     row.version_id.is_none() && paths::is_macos_metadata(path)
 }
 
-/// The folder below a Session's directory that holds the bytes of the
-/// `session` rows at `path`: macOS metadata is no drive content.
 pub(crate) fn session_folder(path: &str) -> &'static str {
     if paths::is_macos_metadata(path) {
         "metadata"
@@ -738,8 +676,6 @@ pub(crate) fn session_folder(path: &str) -> &'static str {
     }
 }
 
-/// The file in `folder` below `session_dir` that holds the bytes of the
-/// `session` row `file_id` of `drive`.
 pub(crate) fn session_file(
     session_dir: &std::path::Path,
     folder: &str,
@@ -752,9 +688,6 @@ pub(crate) fn session_file(
         .join(file_id.to_string())
 }
 
-/// The row a path keeps once its entry is gone: `present` 0 with its
-/// drive-version columns and a new `file_id` while the drive holds a file
-/// there, otherwise none.
 fn vacate(edit: &mut Edit<'_>, path: &str) {
     let row = edit.row(path).expect("a vacated path has a row").clone();
     if row.version_id.is_none() {
@@ -779,13 +712,9 @@ fn vacate(edit: &mut Edit<'_>, path: &str) {
     });
 }
 
-/// What an operation changes besides its rows, done once they commit.
 #[derive(Default)]
 struct After {
-    /// The `session` content files to remove, by drive and file ID.
     remove_contents: Vec<(String, i64)>,
-    /// The `session` files a rename moves between drive content and macOS
-    /// metadata: drive, file ID, and their folders before and after.
     move_contents: Vec<(String, i64, &'static str, &'static str)>,
     notices: Vec<(Option<String>, Notice)>,
 }
@@ -796,7 +725,6 @@ impl Owner {
         if path.is_empty() { top } else { top.join(path) }
     }
 
-    /// The file that holds the bytes of the `session` row `row` of `drive`.
     pub(crate) fn content_path(&self, drive: &str, row: &FileRow) -> PathBuf {
         session_file(
             &self.session_dir,
@@ -806,7 +734,6 @@ impl Owner {
         )
     }
 
-    /// Removes a `session` content file and forgets its write generations.
     pub(crate) fn remove_content(&mut self, drive: &str, file_id: i64) {
         for folder in ["content", "metadata"] {
             let _ = fs::remove_file(session_file(&self.session_dir, folder, drive, file_id));
@@ -814,7 +741,6 @@ impl Owner {
         self.content_syncs.forget(drive, file_id);
     }
 
-    /// The path of the present entry `ino` of `drive`.
     fn path_of(&self, drive: &str, ino: u64) -> Result<String, Errno> {
         let file_id = i64::try_from(ino).map_err(|_| Errno::NOENT)?;
         let path = self
@@ -833,8 +759,6 @@ impl Owner {
         Ok(path.clone())
     }
 
-    /// The top folder's attributes; before the first listing writes its
-    /// row, those of an empty folder with no times.
     #[cfg(target_os = "macos")]
     pub(crate) fn top_attr(&self, drive: &str) -> Attr {
         self.row(drive, "").map_or_else(
@@ -861,7 +785,6 @@ impl Owner {
             .filter(|row| row.present)
     }
 
-    /// The path of `name` in the folder `parent`, in NFC.
     fn child(&self, drive: &str, parent: u64, name: &[u8]) -> Result<String, Errno> {
         let folder = self.path_of(drive, parent)?;
         if self
@@ -879,8 +802,6 @@ impl Owner {
             .map_or(&[], |mount| mount.exclude.as_slice())
     }
 
-    /// The path checks, then the exclusion checks, on a path a process
-    /// creates or renames to.
     fn target(&self, drive: &str, parent: u64, name: &[u8]) -> Result<String, Errno> {
         let path = self.child(drive, parent, name)?;
         paths::check(&path)?;
@@ -1011,14 +932,10 @@ impl Owner {
             }
             Op::Sync(ino) => {
                 let row = self.file_row(drive, ino)?;
-                // Cache blobs are immutable and synced before publication.
-                // FLUSH on every close must not fsync their last-read mtime.
                 if row.content.as_deref() != Some("session") {
                     return Ok(Done::Unit);
                 }
                 let file_id = row.file_id;
-                // A file reached only through an unlinked descriptor is
-                // synced every time; its syncs are not recorded.
                 let unlinked = self.unlinked(drive, ino);
                 let generation = self.content_syncs.unsynced(drive, file_id);
                 if generation.is_none() && !unlinked {
@@ -1176,7 +1093,6 @@ impl Owner {
         })
     }
 
-    /// Commits the edit's rows, then carries out what follows them.
     async fn commit(&mut self, edit: Write, after: After) -> Result<(), Errno> {
         let changed: Vec<Key> = edit
             .pending
@@ -1185,8 +1101,6 @@ impl Owner {
             .chain(edit.pending_removed.iter().cloned())
             .collect();
         self.write(edit).await.map_err(|_| Errno::IO)?;
-        // Keep notices before progress can complete a covered result. A
-        // failed transaction publishes none.
         for (task, notice) in after.notices {
             let kept = match task {
                 Some(task) => self.notices.entry(task).or_default(),
@@ -1200,8 +1114,6 @@ impl Owner {
             self.local_change(key);
         }
         if !changed.is_empty() {
-            // A covered write the operation settled leaves nothing to wait
-            // for.
             self.sync_points_progress().await;
             self.changes_ready().await;
         }
@@ -1239,7 +1151,6 @@ impl Owner {
         }
     }
 
-    /// Makes a folder, a symbolic link or a special file at `path`.
     async fn make(
         &mut self,
         drive: &str,
@@ -1264,8 +1175,6 @@ impl Owner {
         edit.set_row(row);
         let folder = paths::parent(path).unwrap_or("");
         edit.touch(folder);
-        // A link or special file is listed only where a regular file would
-        // sync, so nothing inside an ignored folder or a Git repository.
         if matches!(kind, "symlink" | "special") && edit.local_only(path, "file").is_none() {
             after.notices.push((
                 task.clone(),
@@ -1329,8 +1238,6 @@ impl Owner {
         Ok(Done::Attr(attr))
     }
 
-    /// Turns a `cache` file into a `session` one: the content file is a
-    /// copy of `blob`, or empty when `empty`. `None` asks for the blob.
     fn materialize_session(
         &mut self,
         drive: &str,
@@ -1432,8 +1339,6 @@ impl Owner {
         Ok(Done::Written(data.len() as u32))
     }
 
-    /// Commits the changed file `row` and records its write unless the
-    /// path is local-only.
     async fn changed(
         &mut self,
         drive: &str,
@@ -1588,9 +1493,6 @@ impl Owner {
         }
         let tables = self.state.tables();
         let mut edit = Edit::new(tables, drive, now_ns()).ok_or(Errno::IO)?;
-        // A Mac removes the macOS metadata a folder still holds, such as that
-        // of a file another writer deleted, once its listing shows nothing
-        // else; no listing shows it here, so its removal goes with the folder.
         let below: Vec<(String, FileRow)> = edit
             .paths_at_or_below(&path)
             .into_iter()
@@ -1640,9 +1542,6 @@ impl Owner {
         let mut after = After::default();
         let tables = self.state.tables();
         let mut edit = Edit::new(tables, drive, now_ns()).ok_or(Errno::IO)?;
-        // Freeze classification in the original namespace: moving a .git
-        // marker must not change whether a later source file was synced.
-        // Validate every descendant before applying any namespace changes.
         let mut moved = Vec::new();
         for from in edit.paths_at_or_below(&source) {
             let Some(row) = edit.entry(&from).cloned() else {
@@ -1721,7 +1620,6 @@ impl Owner {
     }
 }
 
-/// Creates the content file at `path`, empty or holding a copy of `blob`.
 fn create_content(path: &std::path::Path, blob: Option<&mut File>) -> Result<(), Errno> {
     let folder = path.parent().expect("a content file has a folder");
     state::files::create_private_dirs(folder).map_err(|error| errno(&error.source))?;
