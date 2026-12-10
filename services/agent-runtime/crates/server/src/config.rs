@@ -6,6 +6,7 @@ use std::time::Duration;
 use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
 use tetral_runtime_core::compaction::BackgroundSummaries;
 use tetral_runtime_core::ids::{ByteCount, Milliseconds, TokenCount};
+use tetral_runtime_core::review::list::ListBounds;
 use tetral_runtime_core::review::settings::{DenialCount, EntryCount, ReviewSettings};
 use tetral_runtime_core::thread::scripts::CodeMode;
 use tetral_runtime_core::tools::catalog::ScriptDefaults;
@@ -459,6 +460,7 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
             ConfigProblem::NotShorterThan(CODE_MODE_MAX_YIELD_TIME),
         ));
     }
+    let approval_review = environment.approval_review()?;
     let code_mode = CodeMode {
         defaults: ScriptDefaults {
             yield_time,
@@ -468,8 +470,11 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         },
         heap: ByteCount(environment.positive(CODE_MODE_MAX_HEAP_BYTES)?),
         longest_yield,
+        review_list: ListBounds {
+            result: approval_review.script_result,
+            list: approval_review.review_list,
+        },
     };
-    let approval_review = environment.approval_review()?;
     let approval_reviewer_policy_file = environment
         .unset_or_bounded(REVIEWER_POLICY_FILE, PATH_LIMIT)?
         .map(PathBuf::from);

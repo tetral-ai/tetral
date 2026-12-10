@@ -3,13 +3,13 @@ use std::pin::pin;
 use std::sync::Arc;
 
 use serde_json::Value;
-use tetral_runtime_kernel::{Either, Mark, Stopped, bounded_queue, either, now, within};
+use tetral_runtime_kernel::{Either, Mark, either, now, within};
 
 use crate::context::{ContextEntry, ContextPart, EntryKind};
-use crate::ids::{ContextSequence, ModelRequestId, RunId, WriteId};
+use crate::ids::{ContextSequence, ModelRequestId, WriteId};
 use crate::ports::model_port::{ModelFailure, ModelRequest, SupplyLimits};
 use crate::ports::review_port::ReviewRecord;
-use crate::ports::reviewer_port::{Recorded, Review, ReviewInput, ReviewSubject, Staged};
+use crate::ports::reviewer_port::{Recorded, Review, ReviewSubject, Staged};
 use crate::ports::turn_port::{
     BlockWrite, ChildRoute, CompletedBlock, Permission, ReasoningBlock, Route, ToolDeclaration,
     Usage,
@@ -18,13 +18,11 @@ use crate::ports::{
     ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
 };
 use crate::review::conversation::Place;
-use crate::review::material::OpenTurn;
-use crate::review::messages::Listing;
 use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::reply_reader::{Heard, Listening, Said, Spoken, StreamEnd};
-use crate::thread::reviews::Reviews;
+use crate::thread::reviews::{Reviews, Subject, developer_messages};
 use crate::thread::task::{Cut, Resident, ThreadExit, Yielding, through, until_cut};
 use crate::thread::tool_calls::{Woke, Work, attend, tend};
 use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
@@ -270,29 +268,7 @@ where
                 Woke::Yielded => panic!("a wait for the calls before a review ends for no yield"),
             }
         }
-        let messages = loop {
-            let mark = match desk.developer_messages.read(&desk.signal).await {
-                Ok(Listing::Current(messages)) => break messages,
-                Ok(Listing::OwesARead(mark)) => mark,
-                Err(Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
-            };
-            let read = through(
-                thread,
-                commands,
-                &desk.signal,
-                desk.calls
-                    .read_developer_messages(&desk.signal, &desk.scope),
-            )
-            .await;
-            match read {
-                Ok(loaded) => {
-                    desk.developer_messages
-                        .loaded(loaded, mark, &desk.signal)
-                        .await;
-                }
-                Err(failure) => return Err(failed_call(&failure, Refusal::OfATurnWrite)),
-            }
-        };
+        let messages = developer_messages(desk, thread, commands).await?;
         let Some(machine) = thread
             .machine_table
             .iter()
@@ -301,43 +277,17 @@ where
         else {
             return Ok(Reviewed::ComputerLeft);
         };
-        let cleaned = thread.cleanups.begin();
-        let (handing, handed) = bounded_queue(1);
-        let taken = thread.review_seat.take(&messages, &cleaned, handed);
-        let place = taken.place;
-        let history: Arc<[Arc<ContextEntry>]> = thread
-            .stored
-            .inherited
-            .iter()
-            .chain(thread.stored.history.view())
-            .cloned()
-            .collect();
-        let review_token = thread.next_review_token();
-        let Some(run) = thread.stored.facts.run.as_ref() else {
-            panic!("a call is reviewed in a run");
-        };
-        let input = ReviewInput {
-            scope: desk.scope.clone(),
+        let asked = Subject {
             request: hearing.request.clone(),
             call: said.call.clone(),
-            review_token,
-            agent: thread.stored.facts.agent.clone(),
             system: hearing.judged_under.system.as_deref().map(Arc::from),
             instructions: hearing.judged_under.reviewer_instructions.clone(),
-            open_turn: open_turn(&history, &run.id),
-            history,
             tool: Arc::clone(&subject.tool),
             input: Arc::clone(&subject.input),
-            machine,
-            messages,
-            results: Arc::clone(&thread.review_list),
-            place,
-            from: taken.from,
-            auto_denials: run.auto_denials,
+            annotations: None,
+            machine: Some(machine),
         };
-        hearing
-            .reviews
-            .begin(&desk.reviewer, input, cleaned, handing);
+        let place = hearing.reviews.begin_of(desk, thread, messages, asked);
         let decided = loop {
             let woken = {
                 let mut answered = pin!(either(
@@ -454,21 +404,6 @@ fn stopped<B, M, R>(
         return Some(Ok(Reviewed::EndsTheThread));
     }
     thread.interrupt.is_some().then_some(Ok(Reviewed::Cut))
-}
-
-fn open_turn(history: &[Arc<ContextEntry>], run: &RunId) -> OpenTurn {
-    let run = run.0.strip_prefix("evt_").unwrap_or(&run.0);
-    let of_the_run = format!("mreq_{run}_");
-    history
-        .iter()
-        .position(|entry| {
-            entry.kind == EntryKind::Assistant
-                && entry
-                    .request
-                    .as_ref()
-                    .is_some_and(|request| request.0.starts_with(&of_the_run))
-        })
-        .map_or(OpenTurn::None, OpenTurn::From)
 }
 
 async fn declare<B, M, R>(

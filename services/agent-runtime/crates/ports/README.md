@@ -129,6 +129,7 @@ the tools of a remote MCP server.
 | --- | --- | --- |
 | `declare_call` | `WriteEvent` of `agent.tool_use`, `agent.custom_tool_use` or, when the call names a server, `agent.mcp_tool_use` with `mcp_server_name`; the route of a remote MCP call is `mcp_execute` | the write's result with the event |
 | `write_call_result` | `SettleToolResult`; a denial and a result that Agent Controller holds are sent with no output, a thrown text as an error output | the write's result with the call's outcome |
+| `settle_call` | `SettleMachineCallResult` | the call's outcome, the model session of a command that still runs, and `Run::DidNotRun` when the outcome says `not_run`; or stale |
 | `list_remote` | the Connector's `ListMcpTools` with the server, the thread's agent when it is a listed agent, and `refresh` for a list read again | the server's title and tools, or the kind of the failure |
 | `list_local` | `ListLocalMcpTools` with the names of the local servers | one report for each computer and server: the server's title, its tools and the instant of the report; a `stale` answer, a failed call and a report that cannot be read are an unreadable list |
 | `run_remote` | `RefreshRuntimeBindingToken`, then the Connector's `RunMcpTool` with that token, bounded by `TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS` | completed, the failure with its message, refused, custody lost, unanswered, or unproven when the token was not refreshed |

@@ -567,6 +567,7 @@ where
             results: &input.results,
             tool: &input.tool,
             input: &input.input,
+            annotations: input.annotations,
         };
         let mut from = input.from.clone();
         let mut material = material_of(
@@ -704,7 +705,7 @@ where
                     held,
                     &reviewer,
                     &instructions,
-                    &command,
+                    input.machine.as_ref().map(|_| &command),
                     &history,
                     request,
                 )
@@ -748,7 +749,7 @@ where
         held: &mut Held,
         reviewer: &ThreadScope,
         instructions: &str,
-        command: &ToolDefinition,
+        command: Option<&ToolDefinition>,
         history: &[Arc<ContextEntry>],
         id: ModelRequestId,
     ) -> Result<Asked, End> {
@@ -784,7 +785,7 @@ where
                 text: instructions,
                 effort: &self.settings.effort,
                 answer_schema: answer_schema(),
-                command: Some(&command.spec),
+                command: command.map(|command| &command.spec),
             }),
             history,
             limits: ModelLimits {
@@ -843,7 +844,9 @@ where
                     }
                 }
                 ModelEvent::ToolUse { call, tool, input } => {
-                    let Some(object) = command_input(command, &tool, &input) else {
+                    let Some(object) =
+                        command.and_then(|command| command_input(command, &tool, &input))
+                    else {
                         return Err(held.fails(RequestErrorKind::GatewayProtocol));
                     };
                     let thoughts = std::mem::take(&mut reasoning);
@@ -935,12 +938,15 @@ where
         declared: Declared,
     ) -> Result<ContextPart, End> {
         watch.stands()?;
+        let Some(machine) = &input.machine else {
+            panic!("the reviewer of an action with no computer is given no command to call");
+        };
         let call = declared.event;
         let command = execution(
             call.clone(),
             Tool::ExecCommand,
             &declared.input,
-            &input.machine,
+            machine,
             &SandboxPolicy::ReviewerReadOnly,
             WaitExpiry::Kill,
         );

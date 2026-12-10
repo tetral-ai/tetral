@@ -136,10 +136,17 @@ pub struct CallOutcome {
     pub drive_sync: Option<DriveSync>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    MayHaveRun,
+    DidNotRun,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettledCall {
     pub outcome: CallOutcome,
     pub session: Option<ModelSessionId>,
+    pub run: Run,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

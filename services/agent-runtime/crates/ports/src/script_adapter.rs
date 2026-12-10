@@ -12,7 +12,7 @@ use tetral_runtime_core::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellWait, Completed,
     Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, Hints, HostEvent, ListFailure,
     ListRead, ListedTool, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
-    RemoteRun, ReportedAt, ResultItem, Returned, ScriptResult, ScriptState, ServerList,
+    RemoteRun, ReportedAt, ResultItem, Returned, Run, ScriptResult, ScriptState, ServerList,
     SessionEnded, SessionLimits, SettledCall, StoredResult, Waited,
 };
 use tetral_runtime_core::ports::turn_port::{ChildRoute, Permission, WriteAnswer, WriteResult};
@@ -382,9 +382,14 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
             .await?;
         match answered.outcome {
             Some(settle_machine_call_result_response::Outcome::Settled(settled)) => {
+                let run = match &settled.script_outcome {
+                    Some(outcome) if outcome.not_run => Run::DidNotRun,
+                    _ => Run::MayHaveRun,
+                };
                 Ok(CallSettlement::Settled(SettledCall {
                     outcome: call_outcome(settled.script_outcome).ok_or(MALFORMED)?,
                     session: settled.model_session_id.map(ModelSessionId),
+                    run,
                 }))
             }
             Some(settle_machine_call_result_response::Outcome::Stale(_)) => {

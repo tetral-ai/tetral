@@ -5,31 +5,38 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tetral_observability::{Cause, FieldValue, observe, write_failure};
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, Scope, Spawner, all, bounded_queue,
-    now, within,
+    DEFAULT_QUEUE_BOUND, Either, Instant, Mark, QueueReceiver, QueueSender, Scope, Spawner, all,
+    bounded_queue, either, now, within,
 };
 
 use crate::context::ContextPart;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    ByteCount, CellId, ComputerId, EventId, InvocationId, Milliseconds, NoticeKey,
-    ScriptExecutionId, ScriptSessionId, TokenCount, WaitId,
+    ByteCount, CellId, ComputerId, EventId, InvocationId, Milliseconds, ModelRequestId,
+    ModelToolCallId, NoticeKey, ScriptExecutionId, ScriptSessionId, TokenCount, WaitId,
 };
 use crate::ports::machine_tool_port::Execution;
+use crate::ports::review_port::ReviewRecord;
+use crate::ports::reviewer_port::{Recorded, Review, Staged};
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallRoute, CallSettlement, CellEnd, CellOutcome,
     CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, Hints, HostCall, HostEvent,
     ListFailure, ListRead, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
-    RemoteRun, Returned, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult, ScriptState,
-    ServerList, SessionEnded, SessionLimits, Waited,
+    RemoteRun, Returned, Run, RunFailure, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult,
+    ScriptState, ServerList, SessionEnded, SessionLimits, Waited,
 };
 use crate::ports::turn_port::{ChildRoute, Permission};
 use crate::ports::{
     ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
 };
+use crate::review::conversation::Place;
+use crate::review::entry::{Shape, entry_of};
+use crate::review::list::ListBounds;
+use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
 use crate::session_config::{McpServerKind, PermissionPolicy};
 use crate::thread::inputs::ClientAnswer;
+use crate::thread::reviews::{Reviews, Subject, Verdict, developer_messages};
 use crate::thread::snapshot::ThreadAgent;
 use crate::thread::task::{Resident, ThreadExit, through};
 use crate::thread::tool_calls::{
@@ -74,6 +81,7 @@ pub struct CodeMode {
     pub defaults: ScriptDefaults,
     pub heap: ByteCount,
     pub longest_yield: Milliseconds,
+    pub review_list: ListBounds,
 }
 
 impl CodeMode {
@@ -86,6 +94,10 @@ impl CodeMode {
             },
             heap: ByteCount(268_435_456),
             longest_yield: Milliseconds(300_000),
+            review_list: ListBounds {
+                result: TokenCount(6_000),
+                list: ByteCount(8_000_000),
+            },
         }
     }
 }
@@ -99,10 +111,23 @@ enum ScriptFault {
 }
 
 pub(super) enum News {
-    Host { epoch: u64, event: HostEvent },
+    Host {
+        epoch: u64,
+        event: HostEvent,
+    },
     Outcome(Reported),
-    CallEnded { call: EventId, end: CallEnd },
-    RemoteEnded { call: EventId, run: RemoteRun },
+    CallEnded {
+        call: EventId,
+        end: CallEnd,
+    },
+    RemoteEnded {
+        call: EventId,
+        run: RemoteRun,
+    },
+    Reviewed {
+        invocation: InvocationId,
+        verdict: Option<Verdict>,
+    },
 }
 
 pub(super) struct Reported {
@@ -127,6 +152,8 @@ enum Phase {
 
 struct Script {
     execution: ScriptExecutionId,
+    request: ModelRequestId,
+    call: ModelToolCallId,
     cell: Option<CellId>,
     phase: Phase,
     drive_sync: Vec<DriveSync>,
@@ -154,11 +181,34 @@ struct ScriptCall {
     event: EventId,
     execution: ScriptExecutionId,
     invocation: InvocationId,
+    path: Arc<str>,
     callee: Callee,
     input: Map<String, Value>,
     standing: Standing,
     queued: bool,
     abandoned: bool,
+}
+
+struct InReview {
+    place: Place,
+    left: Mark,
+}
+
+impl Drop for InReview {
+    fn drop(&mut self) {
+        self.left.set();
+    }
+}
+
+struct Parked {
+    execution: ScriptExecutionId,
+    invocation: InvocationId,
+    name: Arc<str>,
+    server: Option<Arc<str>>,
+    path: Arc<str>,
+    callee: Callee,
+    input: Map<String, Value>,
+    review: Option<InReview>,
 }
 
 struct Session {
@@ -188,6 +238,7 @@ pub(super) struct Scripts {
     declared: BTreeMap<EventId, ScriptExecutionId>,
     running: Vec<Script>,
     calls: Vec<ScriptCall>,
+    parked: VecDeque<Parked>,
     cancelled: VecDeque<InvocationId>,
     gate: Gate,
     held: Vec<Held>,
@@ -214,6 +265,7 @@ impl Scripts {
             declared: BTreeMap::new(),
             running: Vec::new(),
             calls: Vec::new(),
+            parked: VecDeque::new(),
             cancelled: VecDeque::new(),
             held: Vec::new(),
             unconfirmed: Vec::new(),
@@ -269,9 +321,11 @@ impl Scripts {
     }
 
     pub(super) fn have_a_call_running(&self) -> bool {
-        self.calls
-            .iter()
-            .any(|call| call.standing != Standing::AwaitsAnswer)
+        !self.parked.is_empty()
+            || self
+                .calls
+                .iter()
+                .any(|call| call.standing != Standing::AwaitsAnswer)
     }
 
     pub(super) fn hold(&self, call: &EventId) -> bool {
@@ -321,6 +375,7 @@ impl Scripts {
             self.gate.leave(&call.event);
         }
         self.calls.retain(|call| call.execution != *execution);
+        self.parked.retain(|call| call.execution != *execution);
         self.held.retain(|held| held.execution != *execution);
         self.unconfirmed.retain(|held| held.execution != *execution);
     }
@@ -328,6 +383,7 @@ impl Scripts {
     fn forget_all(&mut self) {
         self.running.clear();
         self.calls.clear();
+        self.parked.clear();
         self.held.clear();
         self.unconfirmed.clear();
         self.gate.clear();
@@ -477,7 +533,12 @@ where
 {
     let sent = now();
     let execution = thread.scripts.declared.remove(event);
-    let Some(input) = stored_input(thread, event) else {
+    let origin = thread
+        .stored
+        .calls
+        .find(event)
+        .map(|held| (held.request.clone(), held.call.clone()));
+    let (Some(input), Some((request, origin))) = (stored_input(thread, event), origin) else {
         let result = ScriptResult {
             call: event.clone(),
             script: execution.and_then(ended_mark),
@@ -581,6 +642,8 @@ where
     };
     thread.scripts.running.push(Script {
         execution: execution.clone(),
+        request,
+        call: origin,
         cell: None,
         phase: Phase::First {
             call: event.clone(),
@@ -704,12 +767,15 @@ where
                     scripts
                         .unconfirmed
                         .retain(|held| held.invocation != invocation);
-                    match scripts
+                    let parked = scripts.parked.len();
+                    scripts.parked.retain(|call| call.invocation != invocation);
+                    let declared = scripts
                         .calls
                         .iter_mut()
-                        .find(|call| call.invocation == invocation)
-                    {
+                        .find(|call| call.invocation == invocation);
+                    match declared {
                         Some(call) => call.abandoned = true,
+                        None if scripts.parked.len() < parked => {}
                         None => scripts.remember_cancelled(invocation),
                     }
                 }
@@ -728,6 +794,14 @@ where
         News::CallEnded { call, end } => ended(desk, thread, commands, call, end).await?,
         News::RemoteEnded { call, run } => {
             remote_ended(desk, thread, commands, call, run).await?;
+        }
+        News::Reviewed {
+            invocation,
+            verdict,
+        } => {
+            if let Some(verdict) = verdict {
+                reviewed(desk, thread, commands, &invocation, verdict).await?;
+            }
         }
     }
     advance_calls(desk, thread, commands).await
@@ -938,6 +1012,19 @@ struct Named {
     callee: Callee,
     name: Arc<str>,
     server: Option<Arc<str>>,
+}
+
+enum Declared {
+    Held,
+    ScriptClosed,
+}
+
+enum Judged {
+    Stands(Stand),
+    AsksAReview {
+        computer: Option<ComputerId>,
+        annotations: Option<Hints>,
+    },
 }
 
 fn agent_of(thread: &Resident) -> Option<Arc<str>> {
@@ -1260,30 +1347,52 @@ fn refused_with(text: &Arc<str>, route: CallRoute) -> Stand {
     }
 }
 
-fn stand_of_an_mcp_call(policy: PermissionPolicy, hints: Hints, route: CallRoute) -> Stand {
-    let judged = judge_an_mcp_call(policy, hints, None);
+struct McpCall {
+    policy: PermissionPolicy,
+    hints: Hints,
+    route: CallRoute,
+    computer: Option<ComputerId>,
+}
+
+fn stand_of_an_mcp_call(call: McpCall, review: Option<&Review>) -> Judged {
+    let judged = judge_an_mcp_call(call.policy, call.hints, review);
     let evaluation = judged.evaluation.map(|evaluation| evaluation.json().into());
     let (permission, standing, deny_message) = match judged.judgement {
         McpJudgement::Run => (Permission::Allow, Standing::Runnable, None),
         McpJudgement::Ask => (Permission::Ask, Standing::AwaitsAnswer, None),
         McpJudgement::Deny(denial) => (Permission::Deny, Standing::Denied, Some(denial.message)),
-        McpJudgement::Review => return refused_with(&Arc::from(NOT_AVAILABLE), route),
+        McpJudgement::Review => {
+            return Judged::AsksAReview {
+                computer: call.computer,
+                annotations: Some(call.hints),
+            };
+        }
     };
-    Stand {
+    Judged::Stands(Stand {
         permission,
         standing,
         evaluation,
         deny_message,
-        route,
-    }
+        route: call.route,
+    })
 }
 
-fn stand_of(thread: &Resident, callee: &Callee, input: &Map<String, Value>) -> Stand {
-    let refused = |route| refused_with(&Arc::from(NOT_AVAILABLE), route);
-    match callee {
+fn stand_of(
+    thread: &Resident,
+    callee: &Callee,
+    input: &Map<String, Value>,
+    review: Option<&Review>,
+) -> Judged {
+    Judged::Stands(match callee {
         Callee::Refused(text) => refused_with(text, CallRoute::Unrouted),
         Callee::Remote { policy, hints } => {
-            stand_of_an_mcp_call(*policy, *hints, CallRoute::RemoteMcp)
+            let call = McpCall {
+                policy: *policy,
+                hints: *hints,
+                route: CallRoute::RemoteMcp,
+                computer: None,
+            };
+            return stand_of_an_mcp_call(call, review);
         }
         Callee::Local {
             policy,
@@ -1293,13 +1402,21 @@ fn stand_of(thread: &Resident, callee: &Callee, input: &Map<String, Value>) -> S
         } => {
             let machine = match target(input, &thread.machine_table) {
                 Ok(machine) => machine,
-                Err(text) => return refused_with(&text.into(), CallRoute::LocalMcp),
+                Err(text) => {
+                    return Judged::Stands(refused_with(&text.into(), CallRoute::LocalMcp));
+                }
             };
             if !machines.contains(&machine.computer_id) {
                 let text = not_on(&machine.computer_id);
-                return refused_with(&text.into(), CallRoute::LocalMcp);
+                return Judged::Stands(refused_with(&text.into(), CallRoute::LocalMcp));
             }
-            stand_of_an_mcp_call(*policy, *hints, CallRoute::LocalMcp)
+            let call = McpCall {
+                policy: *policy,
+                hints: *hints,
+                route: CallRoute::LocalMcp,
+                computer: Some(machine.computer_id.clone()),
+            };
+            return stand_of_an_mcp_call(call, review);
         }
         Callee::Custom => Stand {
             permission: Permission::Ask,
@@ -1317,7 +1434,7 @@ fn stand_of(thread: &Resident, callee: &Callee, input: &Map<String, Value>) -> S
                 processes: thread.stored.calls.processes(),
                 tool: tool.name(),
                 input: &Value::Object(input.clone()),
-                review: None,
+                review,
             });
             let evaluation = judged.evaluation.map(|evaluation| evaluation.json().into());
             let route = route_of(*tool);
@@ -1329,7 +1446,12 @@ fn stand_of(thread: &Resident, callee: &Callee, input: &Map<String, Value>) -> S
                 Judgement::Deny(denial) => {
                     (Permission::Deny, Standing::Denied, Some(denial.message))
                 }
-                Judgement::Review(_) => return refused(route),
+                Judgement::Review(subject) => {
+                    return Judged::AsksAReview {
+                        computer: Some(subject.computer),
+                        annotations: None,
+                    };
+                }
             };
             Stand {
                 permission,
@@ -1339,7 +1461,7 @@ fn stand_of(thread: &Resident, callee: &Callee, input: &Map<String, Value>) -> S
                 route,
             }
         }
-    }
+    })
 }
 
 async fn called<B, M, R>(
@@ -1386,7 +1508,8 @@ where
         .calls
         .iter()
         .filter(|held| !held.abandoned)
-        .count();
+        .count()
+        + thread.scripts.parked.len();
     if unanswered >= MOST_UNANSWERED_CALLS {
         record(&desk.scope, CALLS_OVER_LIMIT, &ScriptFault::CallsOverLimit);
         let refusal = Completion::Failed(TOO_MANY_CALLS.into());
@@ -1397,21 +1520,51 @@ where
         let refusal = Completion::Failed(CELL_IS_CLOSED.into());
         return complete(desk, thread, commands, about, refusal).await;
     }
-    let input = match &parsed {
-        Value::Object(input) => input.clone(),
+    let input = match parsed {
+        Value::Object(input) => input,
         _ => Map::new(),
     };
-    let stand = stand_of(thread, &named.callee, &input);
+    let parked = Parked {
+        path: path_of(call.namespace.as_deref(), &call.name).into(),
+        execution: call.execution,
+        invocation: call.invocation,
+        name: named.name,
+        server: named.server,
+        callee: named.callee,
+        input,
+        review: None,
+    };
+    match stand_of(thread, &parked.callee, &parked.input, None) {
+        Judged::Stands(stand) => {
+            declare(desk, thread, commands, parked, stand).await?;
+        }
+        Judged::AsksAReview { .. } => thread.scripts.parked.push_back(parked),
+    }
+    Ok(())
+}
+
+async fn declare<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    call: Parked,
+    stand: Stand,
+) -> Result<Declared, Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
     let declaration = CallDeclaration {
         execution: call.execution.clone(),
         invocation: call.invocation.clone(),
-        tool: named.name,
-        input: Value::Object(input.clone()).to_string().into(),
+        tool: Arc::clone(&call.name),
+        input: Value::Object(call.input.clone()).to_string().into(),
         permission: stand.permission,
         evaluation: stand.evaluation,
         deny_message: stand.deny_message,
         route: stand.route,
-        server: named.server,
+        server: call.server.clone(),
     };
     let declared = through(
         thread,
@@ -1424,20 +1577,208 @@ where
     let event = match applied(declared, Refusal::OfATurnWrite)? {
         CallDeclared::Stored(event) => event,
         CallDeclared::ScriptClosed => {
+            let about = Completes {
+                invocation: call.invocation.clone(),
+                execution: call.execution.clone(),
+            };
             let refusal = Completion::Failed(CELL_IS_CLOSED.into());
-            return complete(desk, thread, commands, about, refusal).await;
+            complete(desk, thread, commands, about, refusal).await?;
+            return Ok(Declared::ScriptClosed);
         }
     };
     thread.scripts.calls.push(ScriptCall {
         event,
-        execution: call.execution,
-        invocation: call.invocation,
-        callee: named.callee,
-        input,
+        execution: call.execution.clone(),
+        invocation: call.invocation.clone(),
+        path: Arc::clone(&call.path),
+        callee: call.callee.clone(),
+        input: call.input.clone(),
         standing: stand.standing,
         queued: false,
         abandoned: false,
     });
+    Ok(Declared::Held)
+}
+
+async fn begin_reviews<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    loop {
+        let scripts = &mut thread.scripts;
+        if thread.interrupt.is_some()
+            || thread.stored.facts.run.is_none()
+            || scripts.session.is_none()
+            || scripts.parked.iter().any(|call| call.review.is_some())
+        {
+            return Ok(());
+        }
+        let Some(mut parked) = scripts.parked.pop_front() else {
+            return Ok(());
+        };
+        let (computer, annotations) = match stand_of(thread, &parked.callee, &parked.input, None) {
+            Judged::Stands(stand) => {
+                declare(desk, thread, commands, parked, stand).await?;
+                continue;
+            }
+            Judged::AsksAReview {
+                computer,
+                annotations,
+            } => (computer, annotations),
+        };
+        let messages = developer_messages(desk, thread, commands).await?;
+        let Some((request, call)) = thread
+            .scripts
+            .script(&parked.execution)
+            .map(|script| (script.request.clone(), script.call.clone()))
+        else {
+            continue;
+        };
+        if thread.interrupt.is_some() || thread.stored.facts.run.is_none() {
+            thread.scripts.parked.push_front(parked);
+            return Ok(());
+        }
+        let asked = Subject {
+            request,
+            call,
+            system: thread.config.system.as_deref().map(Arc::from),
+            instructions: thread.config.reviewer_instructions.clone(),
+            tool: Arc::clone(&parked.path),
+            input: Value::Object(parked.input.clone()).to_string().into(),
+            annotations,
+            machine: computer.and_then(|computer| {
+                thread
+                    .machine_table
+                    .iter()
+                    .find(|row| row.computer_id == computer)
+                    .cloned()
+            }),
+        };
+        let mut reviews = Reviews::of(&desk.owner);
+        let place = reviews.begin_of(desk, thread, messages, asked);
+        let left = Mark::default();
+        let leaves = left.clone();
+        let invocation = parked.invocation.clone();
+        let Some(signal) = thread
+            .scripts
+            .session
+            .as_ref()
+            .map(|session| session.tasks.signal())
+        else {
+            panic!("a call of a script is reviewed in the session of its script");
+        };
+        thread.scripts.spawn(async move {
+            let verdict = match either(leaves.wait(), reviews.next(&signal)).await {
+                Either::First(()) => None,
+                Either::Second(verdict) => verdict,
+            };
+            News::Reviewed {
+                invocation,
+                verdict,
+            }
+        });
+        parked.review = Some(InReview { place, left });
+        thread.scripts.parked.push_front(parked);
+        return Ok(());
+    }
+}
+
+async fn reviewed<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    invocation: &InvocationId,
+    verdict: Verdict,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let scripts = &mut thread.scripts;
+    let position = scripts
+        .parked
+        .iter()
+        .position(|call| call.invocation == *invocation && call.review.is_some());
+    let Some(mut parked) = position.and_then(|at| scripts.parked.remove(at)) else {
+        return Ok(());
+    };
+    let Some(place) = parked.review.take().map(|review| review.place) else {
+        panic!("a verdict is taken for a call whose review began");
+    };
+    let staged = match verdict.staged {
+        Staged::Decided(staged) => staged,
+        Staged::Cut => return Err(Halt::Leaves(ThreadExit::Stopped)),
+        Staged::CustodyLost => return Err(Halt::Leaves(ThreadExit::CustodyLost)),
+        Staged::Unwritable(failure) => return Err(failed_call(&failure, Refusal::OfATurnWrite)),
+    };
+    let leaves = staged.leaves;
+    let unseat = |thread: &mut Resident, completed| {
+        if place == Place::Trunk {
+            thread.review_seat.release(completed, leaves);
+        }
+    };
+    let origin = thread
+        .scripts
+        .script(&parked.execution)
+        .map(|script| (script.request.clone(), script.call.clone()));
+    let (Some((request, call)), None) = (origin, thread.interrupt.as_ref()) else {
+        unseat(thread, None);
+        return Ok(());
+    };
+    let reviewer = ThreadScope {
+        thread: staged.reviewer,
+        ..desk.scope.clone()
+    };
+    let record = ReviewRecord {
+        review: staged.review,
+        reviewed: desk.scope.thread.clone(),
+        request,
+        call,
+        tool: Arc::clone(&parked.name),
+        outcome: staged.verdict.clone(),
+    };
+    let written = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.reviewer.record(&desk.owner, &reviewer, record),
+    )
+    .await;
+    let event = match applied(written, Refusal::OfATurnWrite) {
+        Ok(event) => event,
+        Err(halt) => {
+            unseat(thread, None);
+            return Err(halt);
+        }
+    };
+    let recorded = match &staged.verdict {
+        Ok(_) => Recorded::Decision(event),
+        Err(_) => Recorded::Failure(event),
+    };
+    drop(verdict.recorded.send(recorded, &desk.signal, None).await);
+    if thread.interrupt.is_some() || thread.scripts.script(&parked.execution).is_none() {
+        unseat(thread, None);
+        return Ok(());
+    }
+    unseat(thread, staged.completes);
+    let review = Review::of(&staged.verdict, &parked.path);
+    let Judged::Stands(stand) = stand_of(thread, &parked.callee, &parked.input, Some(&review))
+    else {
+        panic!("a call that was reviewed is judged with its review");
+    };
+    let declared = declare(desk, thread, commands, parked, stand).await?;
+    if matches!((declared, &review), (Declared::Held, Review::Deny { .. }))
+        && let Some(run) = thread.stored.facts.run.as_mut()
+    {
+        run.auto_denials = DenialCount(run.auto_denials.0.saturating_add(1));
+    }
     Ok(())
 }
 
@@ -1492,6 +1833,7 @@ async fn returned<B, M, R>(
     commands: &mut Commands,
     event: &EventId,
     outcome: CallOutcome,
+    run: Run,
 ) -> Result<(), Halt>
 where
     B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
@@ -1504,6 +1846,20 @@ where
     };
     let call = scripts.calls.remove(position);
     scripts.gate.release(event);
+    if run == Run::MayHaveRun {
+        let shape = match &call.callee {
+            Callee::Remote { .. } | Callee::Local { .. } => Shape::McpResult,
+            Callee::Custom => Shape::CustomResult,
+            Callee::BuiltIn(_) | Callee::Refused(_) => Shape::Object,
+        };
+        let (text, images) = match &outcome.returned {
+            Returned::Data(data) => entry_of(shape, data),
+            Returned::Thrown(text) => (text.to_string(), Vec::new()),
+        };
+        let bounds = scripts.settings.review_list;
+        Arc::make_mut(&mut thread.review_list).add(&call.path, &text, images, bounds);
+    }
+    let scripts = &mut thread.scripts;
     if let (Some(drive_sync), Some(script)) = (outcome.drive_sync, scripts.script(&call.execution))
     {
         script.drive_sync.push(drive_sync);
@@ -1542,7 +1898,7 @@ where
         returned: Returned::Data(data.into()),
         drive_sync: None,
     };
-    returned(desk, thread, commands, call, outcome).await
+    returned(desk, thread, commands, call, outcome, Run::MayHaveRun).await
 }
 
 async fn own<B, M, R>(
@@ -1551,6 +1907,7 @@ async fn own<B, M, R>(
     commands: &mut Commands,
     event: &EventId,
     result: OwnCallResult,
+    run: Run,
 ) -> Result<(), Halt>
 where
     B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
@@ -1566,7 +1923,7 @@ where
     )
     .await;
     let outcome = applied(written, Refusal::OfATurnWrite)?;
-    returned(desk, thread, commands, event, outcome).await
+    returned(desk, thread, commands, event, outcome, run).await
 }
 
 async fn ended<B, M, R>(
@@ -1598,7 +1955,7 @@ where
                     if let (Some(session), Some(task)) = (settled.session, process) {
                         thread.stored.calls.announce(session, task);
                     }
-                    returned(desk, thread, commands, &call, settled.outcome).await
+                    returned(desk, thread, commands, &call, settled.outcome, settled.run).await
                 }
                 Ok(CallSettlement::Stale) | Err(RuntimeFailure::CustodyLost) => {
                     Err(Halt::Leaves(ThreadExit::CustodyLost))
@@ -1611,14 +1968,15 @@ where
         }
         CallEnd::Answered(text) => {
             let result = OwnCallResult::Data(json!({"text": &*text}).to_string().into());
-            own(desk, thread, commands, &call, result).await
+            own(desk, thread, commands, &call, result, Run::MayHaveRun).await
         }
         CallEnd::NotExecuted(text) => {
-            own(desk, thread, commands, &call, OwnCallResult::Thrown(text)).await
+            let result = OwnCallResult::Thrown(text);
+            own(desk, thread, commands, &call, result, Run::DidNotRun).await
         }
         CallEnd::ChildWrite(_) => {
             let result = OwnCallResult::Thrown(NOT_AVAILABLE.into());
-            own(desk, thread, commands, &call, result).await
+            own(desk, thread, commands, &call, result, Run::DidNotRun).await
         }
         CallEnd::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
         CallEnd::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
@@ -1640,19 +1998,32 @@ where
     if !thread.scripts.calls.iter().any(|held| held.event == call) {
         return Ok(());
     }
-    let result = match run {
-        RemoteRun::Completed => OwnCallResult::Stored,
-        RemoteRun::Failed { failure, message } => {
-            OwnCallResult::Thrown(thrown(failure, &message).into())
-        }
-        RemoteRun::Refused => OwnCallResult::Thrown(NOT_EXECUTED.into()),
+    let (result, ran) = match run {
+        RemoteRun::Completed => (OwnCallResult::Stored, Run::MayHaveRun),
+        RemoteRun::Failed { failure, message } => (
+            OwnCallResult::Thrown(thrown(failure, &message).into()),
+            match failure {
+                RunFailure::BeforeTheCall | RunFailure::Authorization => Run::DidNotRun,
+                RunFailure::ResultTooLarge
+                | RunFailure::AfterTheCall
+                | RunFailure::InvalidInput
+                | RunFailure::CommitFailed
+                | RunFailure::InFlight
+                | RunFailure::ClaimConflict
+                | RunFailure::Unconfirmed => Run::MayHaveRun,
+            },
+        ),
+        RemoteRun::Refused => (OwnCallResult::Thrown(NOT_EXECUTED.into()), Run::DidNotRun),
         RemoteRun::CustodyLost => return Err(Halt::Leaves(ThreadExit::CustodyLost)),
         RemoteRun::Unproven => return Err(Halt::Leaves(ThreadExit::Reload)),
         RemoteRun::Unanswered => {
             let reading = desk.calls.read_remote_result(&desk.scope, &call);
             match through(thread, commands, &desk.signal, reading).await {
-                Ok(RemoteResult::Held) => OwnCallResult::Stored,
-                Ok(RemoteResult::None) => OwnCallResult::Thrown(DID_NOT_ANSWER.into()),
+                Ok(RemoteResult::Held) => (OwnCallResult::Stored, Run::MayHaveRun),
+                Ok(RemoteResult::None) => (
+                    OwnCallResult::Thrown(DID_NOT_ANSWER.into()),
+                    Run::MayHaveRun,
+                ),
                 Ok(RemoteResult::Stale) | Err(RuntimeFailure::CustodyLost) => {
                     return Err(Halt::Leaves(ThreadExit::CustodyLost));
                 }
@@ -1663,7 +2034,7 @@ where
             }
         }
     };
-    own(desk, thread, commands, &call, result).await
+    own(desk, thread, commands, &call, result, ran).await
 }
 
 pub(super) async fn advance_calls<B, M, R>(
@@ -1676,6 +2047,7 @@ where
     M: ModelPort,
     R: ReviewerPort,
 {
+    begin_reviews(desk, thread, commands).await?;
     loop {
         let denied = thread
             .scripts
@@ -1684,7 +2056,8 @@ where
             .find(|call| call.standing == Standing::Denied)
             .map(|call| call.event.clone());
         if let Some(denied) = denied {
-            own(desk, thread, commands, &denied, OwnCallResult::OfItsDenial).await?;
+            let result = OwnCallResult::OfItsDenial;
+            own(desk, thread, commands, &denied, result, Run::DidNotRun).await?;
             continue;
         }
         let scripts = &mut thread.scripts;
@@ -1731,14 +2104,8 @@ where
         match machine_launch(thread, &started, tool, &input) {
             Ok(launch) => start(desk, thread, started, launch),
             Err(text) => {
-                own(
-                    desk,
-                    thread,
-                    commands,
-                    &started,
-                    OwnCallResult::Thrown(text),
-                )
-                .await?;
+                let result = OwnCallResult::Thrown(text);
+                own(desk, thread, commands, &started, result, Run::DidNotRun).await?;
             }
         }
     }

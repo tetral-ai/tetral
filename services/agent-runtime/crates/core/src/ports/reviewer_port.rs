@@ -10,6 +10,7 @@ use crate::ids::{
 };
 use crate::machine_table::MachineRow;
 use crate::ports::review_port::ReviewRecord;
+use crate::ports::script_port::Hints;
 use crate::ports::turn_port::WriteResult;
 use crate::review::answer::{Decision, Outcome, ReviewFailure, denial_text};
 use crate::review::conversation::{Conversation, Leaves, Place};
@@ -55,7 +56,8 @@ pub struct ReviewInput {
     pub open_turn: OpenTurn,
     pub tool: Arc<str>,
     pub input: Arc<str>,
-    pub machine: MachineRow,
+    pub annotations: Option<Hints>,
+    pub machine: Option<MachineRow>,
     pub messages: Arc<MessageView>,
     pub results: Arc<ReviewList>,
     pub place: Place,

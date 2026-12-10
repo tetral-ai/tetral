@@ -10,6 +10,7 @@ use crate::ids::{
     AttachmentId, ByteCount, ContextSequence, InputKey, InputOrder, MediaType, ModelRequestId,
     ModelToolCallId, RuntimeInputId, TokenCount,
 };
+use crate::ports::script_port::Hints;
 use crate::review::list::{ListBounds, ListSequence, ReviewImage, ReviewList};
 use crate::review::messages::{
     EarlierMessages, LoadCount, MessageRow, MessageView, UnknownInterrupts,
@@ -134,6 +135,7 @@ struct Bench {
     results: ReviewList,
     tool: String,
     input: String,
+    annotations: Option<Hints>,
     settings: ReviewSettings,
 }
 
@@ -147,6 +149,7 @@ fn bench(history: Vec<Arc<ContextEntry>>) -> Bench {
         results: ReviewList::default(),
         tool: "exec_command".to_owned(),
         input: r#"{"cmd":"rm -rf build"}"#.to_owned(),
+        annotations: None,
         settings: settings(),
     }
 }
@@ -163,6 +166,7 @@ impl Bench {
                 results: &self.results,
                 tool: &self.tool,
                 input: &self.input,
+                annotations: self.annotations,
             },
             cursors,
             &self.settings,
@@ -891,5 +895,24 @@ fn an_input_that_is_no_json_is_shown_as_the_text_the_model_gave() {
     assert_eq!(
         stored(&thread.first()),
         vec!["[Action under review]\n{\"tool\":\"edit\\\"\\n\",\"input\":\"not json\\n{\"}"]
+    );
+}
+
+#[test]
+fn the_action_of_an_mcp_tool_carries_its_hints_and_the_default_of_each_hint_it_lacks() {
+    let mut thread = bench(Vec::new());
+    thread.tool = "tools.github.write_note".to_owned();
+    thread.input = r#"{"text":"ship"}"#.to_owned();
+    thread.annotations = Some(Hints {
+        read_only: None,
+        destructive: Some(false),
+        idempotent: Some(true),
+        open_world: None,
+    });
+    assert_eq!(
+        stored(&thread.first()),
+        vec![
+            "[Action under review]\n{\"tool\":\"tools.github.write_note\",\"input\":{\"text\":\"ship\"},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":true}}"
+        ]
     );
 }

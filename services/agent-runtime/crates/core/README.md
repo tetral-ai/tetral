@@ -535,7 +535,36 @@ A call of a remote server is judged by its toolset's policy for the tool
 (`tools/permission.rs`, `judge_an_mcp_call`): `always_allow` runs it,
 `always_ask` waits for the developer, and `auto` runs it when the server
 says `readOnlyHint: true`, or `destructiveHint: false` with `openWorldHint:
-false`, and denies it otherwise. It runs alone at the script's gate.
+false`, and has it reviewed otherwise. It runs alone at the script's gate.
+
+A call that its judgement leaves to the reviewer, of a built-in tool or of
+an MCP tool, is held undeclared (`Scripts::parked`), and it counts among the
+script's unanswered calls and among the calls that keep the turn from
+resting. One call of a thread's scripts is reviewed at a time, in the order
+in which the calls arrived, and only in a run: a call that arrives while the
+thread rests for its client is reviewed once the next run begins. When its
+turn comes the call is judged again, since the machine table may have
+changed, and one that no longer asks a review is declared at once. The
+review begins as a direct call's does (`Reviews::begin_of`): under the
+request and the model's call of the script's `execute`, with the call's path
+as its tool, the call's whole input, the hints of an MCP tool, and the
+computer the call names, which a call of a remote server lacks. The verdict
+returns as news of the scripts. The thread then writes the review's record,
+names in it the tool as the call's declaration does, judges the call with
+the review and declares it, allowed or denied with the review's text, and a
+denial counts in the run. A verdict that finds an interrupt, or its script
+gone, is dropped and declares nothing. A call whose script ends, whose
+script cancels it, or whose thread is interrupted leaves the list, and its
+review is ended.
+
+Each call of a script that ran adds one result to the thread's review list
+when its result reaches the thread (`returned`), under the call's path: the
+text and the images of `entry_of` (`review/entry.rs`) for what the call
+returned, or the text it threw. A call that was denied or refused, a call
+that was not admitted, and a call that Agent Controller or the MCP Connector
+proves was not run add none: `Run::DidNotRun`, which a settled machine call
+takes from `not_run` of its outcome. The list lives in the thread's memory
+and starts empty when the thread is loaded.
 The MCP Connector runs it (`ScriptPort::run_remote`) and stores its result
 with Agent Controller, and the Runtime then settles the call with no result
 of its own, so the script receives what Agent Controller holds. What a failed
@@ -664,7 +693,7 @@ once the review completes.
 | the supplement | the line `[Earlier user messages are not listed.]` in a first review when the message list leaves earlier rows out; then, when there is one, the line `[User messages that the transcript does not hold]` and each listed message that the conversation does not hold and whose entry the transcript does not carry, oldest first |
 | the transcript | the history's entries after the entries the conversation was given, without reasoning; from the history's start it opens with the `system` line |
 | the results | the review list's results after the conversation's cursor (below) |
-| the action | the line `[Action under review]` and one compact JSON object with `tool` and `input`; an input that is no JSON stands as a JSON string |
+| the action | the line `[Action under review]` and one compact JSON object with `tool` and `input`, and for an MCP tool `annotations`: `readOnlyHint`, `destructiveHint` and `openWorldHint`, a hint the tool lacks standing as `false`, `true` and `true`; an input that is no JSON stands as a JSON string |
 
 A line of the supplement and of the transcript is `[<place>] <role>: <text>`,
 with the places counted from 1 in each part, and a line feed or a carriage
@@ -723,8 +752,16 @@ dropped ones included. A result is the line `[<number>] tool_result: <tool>
 (`Toolbox::accepts_media`, by the model's row of the shared media table) is
 sent as its attachment and stored as `[Image <attachment>, <size> bytes]`;
 any other image is the line `[Image <attachment>, <size> bytes: not shown
-because the reviewer model does not accept images.]`. Nothing fills the list
-yet.
+because the reviewer model does not accept images.]`.
+
+`entry_of` (`review/entry.rs`) reads a result as its text and its images. Of
+a built-in tool's object it is the compact JSON of the object, an image the
+object is being taken apart from it. Of an MCP result it is the `text`
+blocks in their order, one to a line, or the compact JSON of
+`structuredContent` when there is none, and the images of its `image` and
+`resource` blocks. Of a custom tool's result it is the same, with each
+`document` and `search_result` block as its compact JSON. An image is a
+block with `attachment_ref`, `mimeType` and `size_bytes`.
 
 ### Review instructions
 
@@ -813,7 +850,9 @@ program. One review, top to bottom:
    sequence the answer gives.
 5. Each request of the reviewer is started as `approval_reviewer`, sent with
    the review instructions, the answer schema and the reviewer's one command,
-   and ended like a thread's request. A tool use that is not `exec_command`,
+   and ended like a thread's request. A review of an action with no computer
+   is sent no command, and a tool use in it fails the review the same way. A
+   tool use that is not `exec_command`,
    holds a property outside `cmd`, `workdir`, `yield_time_ms` and
    `max_output_tokens`, or does not fit them ends the request as a protocol
    error and fails the review as `Unavailable`; nothing is declared.

@@ -1130,9 +1130,16 @@ impl<'r, 'c> Mix<'r, 'c> {
             (
                 input.tool.as_ref(),
                 serde_json::from_str::<Value>(&input.input).ok(),
-                input.machine.computer_id.0.as_str()
+                input
+                    .machine
+                    .as_ref()
+                    .map(|machine| machine.computer_id.0.as_str())
             ),
-            ("exec_command", Some(escalated(LAPTOP, "curl")), LAPTOP),
+            (
+                "exec_command",
+                Some(escalated(LAPTOP, "curl")),
+                Some(LAPTOP)
+            ),
             "the review of {call} holds what the call said"
         );
         let with_results: BTreeSet<String> = store

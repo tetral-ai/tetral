@@ -696,11 +696,16 @@ impl<'r, 'c> Mix<'r, 'c> {
             self.waiting = Some(model);
         }
         while let Some(review) = self.reviewer.try_next() {
-            assert!(
-                review.input.machine.kind.sandboxes_commands(),
-                "the call {} is reviewed on {}, a computer without a sandbox",
+            assert_eq!(
+                review
+                    .input
+                    .machine
+                    .as_ref()
+                    .map(|machine| machine.kind.sandboxes_commands()),
+                Some(true),
+                "the call {} is reviewed on {:?}, which is no computer with a sandbox",
                 review.input.call.0,
-                review.input.machine.computer_id.0
+                review.input.machine
             );
             self.reviews_asked += 1;
             self.last_reviews

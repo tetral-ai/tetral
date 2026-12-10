@@ -1,5 +1,6 @@
 pub mod answer;
 pub mod conversation;
+pub mod entry;
 pub mod instructions;
 pub mod list;
 pub mod material;

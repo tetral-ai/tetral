@@ -7,6 +7,7 @@ use crate::context::{
     ContextEntry, ContextPart, EntryKind, ToolOutput, ToolResultPart, UserSource,
 };
 use crate::ids::{InputKey, MediaType, TokenCount};
+use crate::ports::script_port::Hints;
 use crate::review::list::{ListSequence, ReviewList};
 use crate::review::messages::{EarlierMessages, MessageView};
 use crate::review::settings::ReviewSettings;
@@ -49,6 +50,7 @@ pub struct Reviewed<'a> {
     pub results: &'a ReviewList,
     pub tool: &'a str,
     pub input: &'a str,
+    pub annotations: Option<Hints>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,13 +250,22 @@ fn numbered(lines: impl IntoIterator<Item = (&'static str, String)>) -> Vec<Stri
         .collect()
 }
 
-fn action(tool: &str, input: &str) -> String {
+fn action(tool: &str, input: &str, annotations: Option<Hints>) -> String {
     let input =
         serde_json::from_str::<Value>(input).unwrap_or_else(|_| Value::String(input.into()));
-    format!(
-        "{ACTION_HEADING}\n{}",
-        json!({"tool": tool, "input": input})
-    )
+    let action = match annotations {
+        None => json!({"tool": tool, "input": input}),
+        Some(hints) => json!({
+            "tool": tool,
+            "input": input,
+            "annotations": {
+                "readOnlyHint": hints.read_only.unwrap_or(false),
+                "destructiveHint": hints.destructive.unwrap_or(true),
+                "openWorldHint": hints.open_world.unwrap_or(true),
+            },
+        }),
+    };
+    format!("{ACTION_HEADING}\n{action}")
 }
 
 fn results(
@@ -391,7 +402,11 @@ pub fn material_of(
         opening.push(OpeningPart::of_text(transcript.join("\n")));
     }
     opening.extend(results);
-    opening.push(OpeningPart::of_text(action(reviewed.tool, reviewed.input)));
+    opening.push(OpeningPart::of_text(action(
+        reviewed.tool,
+        reviewed.input,
+        reviewed.annotations,
+    )));
     let passed = match reviewed.open_turn {
         OpenTurn::None => history.len(),
         OpenTurn::From(first) => first.min(history.len()),
