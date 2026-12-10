@@ -113,6 +113,16 @@ describe("AgentControllerMcpToolResultIdempotencyStore", () => {
     await expect(store.claim(key, takeover)).resolves.toEqual({ status: "new", executor });
   });
 
+  test("forgets the local ownership of a claim it is told Agent Controller keeps", async () => {
+    const client = new ScriptedMcpClient([{ response: { acquired: executor } }, { response: { acquired: executor } }]);
+    const store = durableStore(client);
+    const context = mcpContext();
+
+    await expect(store.claim(key, context)).resolves.toEqual({ status: "new", executor });
+    store.kept(key, context);
+    await expect(store.claim(key, context)).resolves.toEqual({ status: "new", executor });
+  });
+
   test("durably relinquishes the exact active claim and replays a lost acknowledgement", async () => {
     const client = new ScriptedMcpClient(
       [{ response: { acquired: executor } }],

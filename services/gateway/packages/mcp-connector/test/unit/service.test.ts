@@ -421,6 +421,24 @@ expect(await observed).toBeInstanceOf(Error);
     });
     expect(store.commits).toEqual([]);
     expect(store.relinquished).toEqual([]);
+    expect(store.keptClaims).toEqual(["sevt_tool_1"]);
+  });
+
+  test("tells its store of the claim it keeps when a call failed after it was sent, and of none when the call failed before", async () => {
+    const client = new RecordingMcpClient();
+    client.sendBeforeAnswer = true;
+    client.callToolError = new McpConnectorError("mcp_connection_failed", "The MCP connection closed before the tool answered.", "terminal");
+    const store = new InMemoryMcpIdempotencyStore(durableExecutor());
+    const service = createService(client, new MemoryLogger(), undefined, store);
+
+    await expect(service.runMcpTool(validRunRequest(), new Metadata())).resolves.toEqual(runtimeError(McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED, "The MCP connection closed before the tool answered.", true));
+    expect([store.keptClaims, store.relinquished, store.commits]).toEqual([["sevt_tool_1"], [], []]);
+
+    const unsent = new RecordingMcpClient();
+    unsent.callToolError = new McpConnectorError("mcp_connection_failed", "The MCP server could not be reached.", "terminal");
+    const other = new InMemoryMcpIdempotencyStore(durableExecutor());
+    await expect(createService(unsent, new MemoryLogger(), undefined, other).runMcpTool(validRunRequest(), new Metadata())).resolves.toEqual(runtimeError(McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED, "The MCP server could not be reached."));
+    expect([other.keptClaims, other.relinquished, other.commits]).toEqual([[], ["sevt_tool_1"], []]);
   });
 
   test("drops the result of a commit Agent Controller answers as stale", async () => {
@@ -1089,6 +1107,10 @@ class ConflictIdempotencyStore implements McpIdempotencyStore {
   fail(): ReturnType<McpIdempotencyStore["fail"]> {
     return undefined;
   }
+
+  kept(): void {
+    throw new Error("unexpected kept claim");
+  }
 }
 
 class ThrowingClaimIdempotencyStore implements McpIdempotencyStore {
@@ -1106,6 +1128,10 @@ class ThrowingClaimIdempotencyStore implements McpIdempotencyStore {
   fail(): ReturnType<McpIdempotencyStore["fail"]> {
     return undefined;
   }
+
+  kept(): void {
+    throw new Error("unexpected kept claim");
+  }
 }
 
 class StaleCustodyIdempotencyStore implements McpIdempotencyStore {
@@ -1119,6 +1145,10 @@ class StaleCustodyIdempotencyStore implements McpIdempotencyStore {
 
   fail(): ReturnType<McpIdempotencyStore["fail"]> {
     return undefined;
+  }
+
+  kept(): void {
+    throw new Error("unexpected kept claim");
   }
 }
 
@@ -1145,6 +1175,10 @@ class RecordingExecutorRejectionStore implements McpIdempotencyStore {
     if (context !== undefined) {
       this.failures.push(context);
     }
+  }
+
+  kept(): void {
+    throw new Error("unexpected kept claim");
   }
 }
 

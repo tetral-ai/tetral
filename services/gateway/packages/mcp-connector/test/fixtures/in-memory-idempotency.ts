@@ -22,6 +22,7 @@ export class InMemoryMcpIdempotencyStore implements McpIdempotencyStore {
   readonly #rows = new Map<string, Row>();
   readonly media: StoredMedia[] = [];
   readonly relinquished: string[] = [];
+  readonly keptClaims: string[] = [];
   readonly commits: PendingMcpToolResult[] = [];
   staleOnStore = false;
   #nextRef = 1;
@@ -62,6 +63,10 @@ export class InMemoryMcpIdempotencyStore implements McpIdempotencyStore {
     const resultJson = JSON.stringify(parsed);
     this.#rows.set(mapKey, { status: "stored", resultJson });
     return resultJson;
+  }
+
+  kept(key: IdempotencyKey): void {
+    this.keptClaims.push(key.toolUseEventId);
   }
 
   fail(key: IdempotencyKey, context?: McpIdempotencyContext): void {

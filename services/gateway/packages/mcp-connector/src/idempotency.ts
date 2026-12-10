@@ -60,6 +60,7 @@ export interface McpIdempotencyStore {
   claim(key: IdempotencyKey, context?: McpIdempotencyContext): IdempotencyClaim | Promise<IdempotencyClaim>;
   store(key: IdempotencyKey, pending: PendingMcpToolResult, context?: McpIdempotencyContext): string | Promise<string>;
   fail(key: IdempotencyKey, context?: McpIdempotencyContext): void | Promise<void>;
+  kept(key: IdempotencyKey, context?: McpIdempotencyContext): void;
 }
 
 export function canonicalJson(value: unknown): string {

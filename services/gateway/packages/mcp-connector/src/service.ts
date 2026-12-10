@@ -450,7 +450,8 @@ export class McpConnectorServiceShell {
         { signal, timeoutMs: budget.timeoutMs(), progress, executionObservation: () => ({claimId, toolUseEventId: request.toolUseEventId, elapsedMs: budget.elapsedMs(), remainingMs: budget.remainingMs()}) },
       ));
     } catch (error) {
-      if (!progress.sent) await relinquish();
+      if (progress.sent) this.#idempotencyStore.kept(idempotencyKey, idempotencyContext);
+      else await relinquish();
       if (error instanceof McpAgentNotListedError) {
         throw new GrpcStatusError(status.INVALID_ARGUMENT, MCP_AGENT_NOT_LISTED_MESSAGE);
       }
@@ -463,6 +464,7 @@ export class McpConnectorServiceShell {
     }
     const prepared = prepareMcpToolResult(result);
     if (!prepared.ok) {
+      this.#idempotencyStore.kept(idempotencyKey, idempotencyContext);
       const execution = { contentItems: result.content?.length ?? 0, mediaItems: 0, refreshTriggered: result.refreshTriggered === true };
       return this.finishRunMcpTool(executionRequest, runtimeError("mcp_result_too_large", `MCP tool result is too large: ${prepared.message}.`), execution, started);
     }

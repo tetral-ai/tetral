@@ -355,6 +355,10 @@ export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempote
     }
   }
 
+  kept(key: IdempotencyKey, context?: McpIdempotencyContext): void {
+    if (context !== undefined) this.releaseLocalClaim(key, context);
+  }
+
   private releaseLocalClaim(key: IdempotencyKey, context: McpIdempotencyContext): void {
     this.#localClaims.delete(localMcpClaimKey(key, context));
   }

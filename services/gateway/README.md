@@ -871,7 +871,10 @@ token (`packages/protocol/src/role-token.ts`) with one `tetral-runtime-id`.
 | Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only when the call failed before `tools/call` was sent | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
 
 Local execution ownership is keyed by `(Tool target, claimId)`, never by the
-Tool target alone. Every post-acquisition validation and external execution is
+Tool target alone, and is forgotten when the claim is stored, relinquished or
+kept by Agent Controller: a call that failed after it was sent and a result
+over a bound keep their claim there and leave nothing behind in the
+connector. Every post-acquisition validation and external execution is
 inside exact-claim cleanup: deterministic rejection terminally settles or
 relinquishes that claim, and an expired-lease takeover cannot be suppressed by
 an older uncertain attempt.
