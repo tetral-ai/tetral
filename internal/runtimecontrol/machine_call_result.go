@@ -129,7 +129,7 @@ func SettleMachineCallResultTx(ctx context.Context, tx *dbconnect.Tx, write Mach
 	written, err := WriteToolResultTx(ctx, tx, ToolResultWrite{
 		Scope: scope, Thread: write.Thread, ToolUseEventID: write.ToolUseEventID, Result: rendered.Result,
 		CallStatus: write.CallStatus, RuntimeWriteID: write.RuntimeWriteID, Script: rendered.Script, DriveSync: rendered.DriveSync,
-		Now: write.Now,
+		NotRun: rendered.Outcome == MachineResultNotExecuted || rendered.Outcome == MachineResultRejected, Now: write.Now,
 	})
 	if err != nil {
 		return MachineCallResult{}, err

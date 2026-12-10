@@ -2368,6 +2368,7 @@ type ScriptCallOutcome struct {
 	//	*ScriptCallOutcome_Thrown
 	Outcome       isScriptCallOutcome_Outcome `protobuf_oneof:"outcome"`
 	DriveSync     *ScriptDriveSync            `protobuf:"bytes,3,opt,name=drive_sync,json=driveSync,proto3" json:"drive_sync,omitempty"`
+	NotRun        bool                        `protobuf:"varint,4,opt,name=not_run,json=notRun,proto3" json:"not_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2432,6 +2433,13 @@ func (x *ScriptCallOutcome) GetDriveSync() *ScriptDriveSync {
 		return x.DriveSync
 	}
 	return nil
+}
+
+func (x *ScriptCallOutcome) GetNotRun() bool {
+	if x != nil {
+		return x.NotRun
+	}
+	return false
 }
 
 type isScriptCallOutcome_Outcome interface {
@@ -18107,12 +18115,13 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x10not_synced_total\x18\b \x01(\x03H\x02R\x0enotSyncedTotal\x88\x01\x01B\x12\n" +
 	"\x10_unmounted_totalB\x11\n" +
 	"\x0f_rejected_totalB\x13\n" +
-	"\x11_not_synced_total\"\xa3\x01\n" +
+	"\x11_not_synced_total\"\xbc\x01\n" +
 	"\x11ScriptCallOutcome\x12\x1d\n" +
 	"\tdata_json\x18\x01 \x01(\tH\x00R\bdataJson\x12\x18\n" +
 	"\x06thrown\x18\x02 \x01(\tH\x00R\x06thrown\x12J\n" +
 	"\n" +
-	"drive_sync\x18\x03 \x01(\v2+.tetral.agent_controller.v1.ScriptDriveSyncR\tdriveSyncB\t\n" +
+	"drive_sync\x18\x03 \x01(\v2+.tetral.agent_controller.v1.ScriptDriveSyncR\tdriveSync\x12\x17\n" +
+	"\anot_run\x18\x04 \x01(\bR\x06notRunB\t\n" +
 	"\aoutcome\"(\n" +
 	"\rScriptRunning\x12\x17\n" +
 	"\acell_id\x18\x01 \x01(\tR\x06cellId\"\r\n" +

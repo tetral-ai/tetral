@@ -584,3 +584,9 @@ into one `agent.mcp_tool_result` and the script's outcome:
 
 A thrown text is also the event's one text block, with `is_error: true`. No
 outcome writes a Session error.
+
+The outcome a script's machine call is answered with, of a local MCP tool or
+of a built-in tool, carries `not_run` when its settlement is not executed or
+rejected, the settlements that prove the call did not run
+(`StoredScriptCallResult.NotRun`, stored with the call's result and answered
+again by a repeat).

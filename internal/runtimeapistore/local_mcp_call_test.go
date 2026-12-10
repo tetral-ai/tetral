@@ -35,8 +35,8 @@ func (b *localMCPBench) notAvailable(use string) {
 		b.t.Fatalf("the call %s has the rows %+v; want its row settled and its record ended", use, rows)
 	}
 	settled := b.settledLocal(use)
-	if !sameOutcome(settled.GetScriptOutcome(), thrownOutcome(text)) {
-		b.t.Fatalf("the call %s returned %v to its script; want it to throw %q", use, settled.GetScriptOutcome(), text)
+	if !sameOutcome(settled.GetScriptOutcome(), notRunOutcome(text)) {
+		b.t.Fatalf("the call %s returned %v to its script; want it to throw %q as a call that was not run", use, settled.GetScriptOutcome(), text)
 	}
 	if events, want := b.mcpResultEvents(use), []string{localResultEvent(b, use, true, localText(text))}; !reflect.DeepEqual(events, want) {
 		b.t.Fatalf("the call %s has the events %q; want %q", use, events, want)
@@ -173,8 +173,8 @@ func TestALocalMCPCallForAnOfflineComputerWaitsOnlyForAnEphemeralOne(t *testing.
 		t.Fatalf("the call for the offline persistent computer has the rows %+v and the Session %d instance requests; want it settled with no record and no new request", rows, requests)
 	}
 	text := "The tool call was not executed: computer offline"
-	if settled := b.settledLocal(offline); !sameOutcome(settled.GetScriptOutcome(), thrownOutcome(text)) {
-		t.Fatalf("the call for the offline persistent computer returned %v; want it to throw %q", settled.GetScriptOutcome(), text)
+	if settled := b.settledLocal(offline); !sameOutcome(settled.GetScriptOutcome(), notRunOutcome(text)) {
+		t.Fatalf("the call for the offline persistent computer returned %v; want it to throw %q as a call that was not run", settled.GetScriptOutcome(), text)
 	}
 	if events, want := b.mcpResultEvents(offline), []string{localResultEvent(b, offline, true, localText(text))}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("the call for the offline persistent computer has the events %q; want %q", events, want)
@@ -260,6 +260,7 @@ type settlementRow struct {
 	name   string
 	report func(connection string, instruction enginetest.Event) ([]byte, error)
 	thrown string
+	run    func(string) *agentcontrollerv1.ScriptCallOutcome
 }
 
 func TestEachOutcomeOfALocalMCPCallSettlesAsItsRowStatesWithOneResultEvent(t *testing.T) {
@@ -276,36 +277,36 @@ func TestEachOutcomeOfALocalMCPCallSettlesAsItsRowStatesWithOneResultEvent(t *te
 	rows := []settlementRow{
 		{"rejected for an unavailable server", func(connection string, instruction enginetest.Event) ([]byte, error) {
 			return enginetest.McpCallRejected(connection, instruction, protocol.RejectionMcpServerUnavailable, "the server is not running")
-		}, computerText},
+		}, computerText, notRunOutcome},
 		{"rejected with another code", func(connection string, instruction enginetest.Event) ([]byte, error) {
 			return enginetest.McpCallRejected(connection, instruction, protocol.RejectionBindingUnavailable, "the binding is not prepared")
-		}, "The tool call was not executed: the binding is not prepared"},
-		{"cancelled before it was sent", failed("cancelled", "cancelled by Engine", map[string]any{"sent": false}), "The tool call was not executed: cancelled by Engine"},
+		}, "The tool call was not executed: the binding is not prepared", notRunOutcome},
+		{"cancelled before it was sent", failed("cancelled", "cancelled by Engine", map[string]any{"sent": false}), "The tool call was not executed: cancelled by Engine", notRunOutcome},
 		{"an MCP error", func(connection string, instruction enginetest.Event) ([]byte, error) {
 			return enginetest.McpCallErrored(connection, instruction, -32602, "Invalid params")
-		}, "MCP error -32602: Invalid params"},
+		}, "MCP error -32602: Invalid params", thrownOutcome},
 		{"a timeout", func(connection string, instruction enginetest.Event) ([]byte, error) {
 			return enginetest.McpCallTimedOut(connection, instruction)
-		}, "No answer 300 seconds after tools/call was written" + unknown},
-		{"a server that exited", failed("mcp_server_exited", "The MCP connection ended while the call was in flight.", nil), "The MCP connection ended while the call was in flight" + unknown},
-		{"cancelled after it was sent", failed("cancelled", "cancelled by Engine", map[string]any{"sent": true}), "cancelled by Engine" + unknown},
+		}, "No answer 300 seconds after tools/call was written" + unknown, thrownOutcome},
+		{"a server that exited", failed("mcp_server_exited", "The MCP connection ended while the call was in flight.", nil), "The MCP connection ended while the call was in flight" + unknown, thrownOutcome},
+		{"cancelled after it was sent", failed("cancelled", "cancelled by Engine", map[string]any{"sent": true}), "cancelled by Engine" + unknown, thrownOutcome},
 		{"a result over its bounds", failed("mcp_result_too_large", "the result's media decode to 10485761 bytes", map[string]any{"media_bytes": 10485761, "envelope_bytes": 120, "report_bytes": 13981100}),
-			"ran; result could not be returned: the result's media decode to 10485761 bytes"},
-		{"an invalid result", failed("mcp_invalid_result", "the answer is not a CallToolResult", nil), "ran; result could not be returned: the answer is not a CallToolResult"},
-		{"an exhausted report budget", failed("resource_exhausted", "the report body budget is spent", nil), "ran; result could not be returned: the report body budget is spent"},
+			"ran; result could not be returned: the result's media decode to 10485761 bytes", thrownOutcome},
+		{"an invalid result", failed("mcp_invalid_result", "the answer is not a CallToolResult", nil), "ran; result could not be returned: the answer is not a CallToolResult", thrownOutcome},
+		{"an exhausted report budget", failed("resource_exhausted", "the report body budget is spent", nil), "ran; result could not be returned: the report body budget is spent", thrownOutcome},
 	}
 	for _, row := range rows {
 		use := b.callsLocal("cua", "click")
 		b.admittedLocal(use, localMCPInput("cua", "click", `{}`))
 		b.acknowledged(row.report(b.laptop.ConnectionID, b.issued(use)))
 		settled := b.settledLocal(use)
-		if !sameOutcome(settled.GetScriptOutcome(), thrownOutcome(row.thrown)) {
-			t.Fatalf("%s: the script got %v; want it to throw %q", row.name, settled.GetScriptOutcome(), row.thrown)
+		if !sameOutcome(settled.GetScriptOutcome(), row.run(row.thrown)) {
+			t.Fatalf("%s: the script got %v; want %v", row.name, settled.GetScriptOutcome(), row.run(row.thrown))
 		}
 		if events, want := b.mcpResultEvents(use), []string{localResultEvent(b, use, true, localText(row.thrown))}; !reflect.DeepEqual(events, want) {
 			t.Fatalf("%s: the events are %q; want %q", row.name, events, want)
 		}
-		if again, err := b.settles(use); err != nil || !sameOutcome(again.GetSettled().GetScriptOutcome(), thrownOutcome(row.thrown)) || len(b.mcpResultEvents(use)) != 1 {
+		if again, err := b.settles(use); err != nil || !sameOutcome(again.GetSettled().GetScriptOutcome(), row.run(row.thrown)) || len(b.mcpResultEvents(use)) != 1 {
 			t.Fatalf("%s: a second settlement got %v, %v; want the stored outcome and still one event", row.name, again, err)
 		}
 	}

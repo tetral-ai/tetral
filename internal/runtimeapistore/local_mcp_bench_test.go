@@ -214,6 +214,10 @@ func thrownOutcome(text string) *agentcontrollerv1.ScriptCallOutcome {
 	return &agentcontrollerv1.ScriptCallOutcome{Outcome: &agentcontrollerv1.ScriptCallOutcome_Thrown{Thrown: text}}
 }
 
+func notRunOutcome(text string) *agentcontrollerv1.ScriptCallOutcome {
+	return &agentcontrollerv1.ScriptCallOutcome{Outcome: &agentcontrollerv1.ScriptCallOutcome_Thrown{Thrown: text}, NotRun: true}
+}
+
 func dataOutcome(data string) *agentcontrollerv1.ScriptCallOutcome {
 	return &agentcontrollerv1.ScriptCallOutcome{Outcome: &agentcontrollerv1.ScriptCallOutcome_DataJson{DataJson: data}}
 }

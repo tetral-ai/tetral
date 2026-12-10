@@ -306,6 +306,8 @@ pub struct ScriptDriveSync {
 pub struct ScriptCallOutcome {
     #[prost(message, optional, tag="3")]
     pub drive_sync: ::core::option::Option<ScriptDriveSync>,
+    #[prost(bool, tag="4")]
+    pub not_run: bool,
     #[prost(oneof="script_call_outcome::Outcome", tags="1, 2")]
     pub outcome: ::core::option::Option<script_call_outcome::Outcome>,
 }

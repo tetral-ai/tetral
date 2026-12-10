@@ -224,6 +224,7 @@ type ToolResultWrite struct {
 	RuntimeWriteID string
 	Script         *ScriptCallResult
 	DriveSync      *ScriptDriveSync
+	NotRun         bool
 	Now            time.Time
 }
 
@@ -237,10 +238,11 @@ type StoredScriptCallResult struct {
 	Output    json.RawMessage  `json:"output"`
 	IsError   bool             `json:"is_error"`
 	DriveSync *ScriptDriveSync `json:"drive_sync,omitempty"`
+	NotRun    bool             `json:"not_run,omitempty"`
 }
 
 func (r StoredScriptCallResult) Outcome() *agentcontrollerv1.ScriptCallOutcome {
-	outcome := &agentcontrollerv1.ScriptCallOutcome{DriveSync: r.DriveSync.Wire()}
+	outcome := &agentcontrollerv1.ScriptCallOutcome{DriveSync: r.DriveSync.Wire(), NotRun: r.NotRun}
 	var thrown string
 	if json.Unmarshal(r.Output, &thrown) == nil {
 		outcome.Outcome = &agentcontrollerv1.ScriptCallOutcome_Thrown{Thrown: thrown}
@@ -354,7 +356,7 @@ func WriteToolResultTx(ctx context.Context, tx *dbconnect.Tx, write ToolResultWr
 }
 
 func storedScriptCallResult(write ToolResultWrite) (StoredScriptCallResult, error) {
-	stored := StoredScriptCallResult{IsError: write.Result.IsError, DriveSync: write.DriveSync}
+	stored := StoredScriptCallResult{IsError: write.Result.IsError, DriveSync: write.DriveSync, NotRun: write.NotRun}
 	if write.Script != nil && len(write.Script.Data) > 0 {
 		stored.Output, stored.IsError = write.Script.Data, write.Script.IsError
 		return stored, nil

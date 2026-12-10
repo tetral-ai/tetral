@@ -283,6 +283,7 @@ message ScriptCallOutcome {
     string thrown = 2;
   }
   ScriptDriveSync drive_sync = 3;
+  bool not_run = 4;
 }
 
 message ScriptRunning {

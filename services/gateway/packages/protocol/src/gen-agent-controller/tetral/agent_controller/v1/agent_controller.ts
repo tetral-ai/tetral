@@ -702,6 +702,7 @@ export interface ScriptCallOutcome {
   dataJson?: string | undefined;
   thrown?: string | undefined;
   driveSync: ScriptDriveSync | undefined;
+  notRun: boolean;
 }
 
 export interface ScriptRunning {
@@ -5229,7 +5230,7 @@ export const ScriptDriveSync: MessageFns<ScriptDriveSync> = {
 };
 
 function createBaseScriptCallOutcome(): ScriptCallOutcome {
-  return { dataJson: undefined, thrown: undefined, driveSync: undefined };
+  return { dataJson: undefined, thrown: undefined, driveSync: undefined, notRun: false };
 }
 
 export const ScriptCallOutcome: MessageFns<ScriptCallOutcome> = {
@@ -5242,6 +5243,9 @@ export const ScriptCallOutcome: MessageFns<ScriptCallOutcome> = {
     }
     if (message.driveSync !== undefined) {
       ScriptDriveSync.encode(message.driveSync, writer.uint32(26).fork()).join();
+    }
+    if (message.notRun !== false) {
+      writer.uint32(32).bool(message.notRun);
     }
     return writer;
   },
@@ -5277,6 +5281,14 @@ export const ScriptCallOutcome: MessageFns<ScriptCallOutcome> = {
           message.driveSync = ScriptDriveSync.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.notRun = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5299,6 +5311,11 @@ export const ScriptCallOutcome: MessageFns<ScriptCallOutcome> = {
         : isSet(object.drive_sync)
         ? ScriptDriveSync.fromJSON(object.drive_sync)
         : undefined,
+      notRun: isSet(object.notRun)
+        ? globalThis.Boolean(object.notRun)
+        : isSet(object.not_run)
+        ? globalThis.Boolean(object.not_run)
+        : false,
     };
   },
 
@@ -5313,6 +5330,9 @@ export const ScriptCallOutcome: MessageFns<ScriptCallOutcome> = {
     if (message.driveSync !== undefined) {
       obj.driveSync = ScriptDriveSync.toJSON(message.driveSync);
     }
+    if (message.notRun !== false) {
+      obj.notRun = message.notRun;
+    }
     return obj;
   },
 
@@ -5326,6 +5346,7 @@ export const ScriptCallOutcome: MessageFns<ScriptCallOutcome> = {
     message.driveSync = (object.driveSync !== undefined && object.driveSync !== null)
       ? ScriptDriveSync.fromPartial(object.driveSync)
       : undefined;
+    message.notRun = object.notRun ?? false;
     return message;
   },
 };
