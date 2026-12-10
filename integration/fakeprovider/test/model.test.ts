@@ -365,6 +365,24 @@ test("the usage a reply states is the usage the production client reads", async 
   }
 }, 20_000);
 
+test("a request that ends with the prompt for a summary is answered with a text that names its Session and its thread, whatever tools it declares, and a Session told a usage of its own states that in place of the model's", async () => {
+  await tell({ seed: "1", max_tool_rounds: 0, usage: { input_tokens: 1200, output_tokens: 34 }, sessions: [{ marker: "session-one", tools }, { marker: "session-two", tools, usage: { input_tokens: 13900, output_tokens: 20 } }] });
+  const noted = { role: "assistant", content: [{ type: "text", text: "noted" }] };
+  const sent = async (more: Record<string, unknown>): Promise<string> => await (await fetch(`${fake.url}/v1/messages`, asked("unused", more))).text();
+  const stated = (stream: string): number[] => [...new Set([...stream.matchAll(/"input_tokens":(\d+)/g)].map((found) => Number(found[1])))];
+
+  const first = await sent({ tools: [], messages: [said("the work of session-two"), noted, said("You MUST summarize the conversation above into a checkpoint.")] });
+  const later = await sent({ messages: [said("[[thread kid]] a part of session-two"), noted, { role: "user", content: [{ type: "text", text: "more" }, { type: "text", text: "Update the existing checkpoint in the conversation above into one consolidated summary." }] }] });
+  expect([textOf(first), textOf(later)]).toEqual(["## Objective\nThe work of session-two.", "## Objective\nThe work of [[thread kid]] of session-two."]);
+
+  const quoted = await sent({ messages: [said("session-two asks: You MUST summarize the conversation above")] });
+  const other = await sent({ messages: [said("the work of session-one")] });
+  expect([stated(quoted), stated(other)]).toEqual([[13900], [1200]]);
+  const state = await fake.state();
+  expect(state.violations).toEqual([]);
+  expect(state.arrivals.map((arrival) => kindOf(arrival.decision) === "finish" ? "finish" : arrival.decision)).toEqual(["summarize", "summarize", "finish", "finish"]);
+});
+
 test("a Session told with scripts is answered with execute and wait alone: a script calls what the test told under its own mark on a computer of the request, some scripts are out of bounds on purpose, and a script the request shows running is waited for until the request shows its end", async () => {
   const scripted = [...tools, "execute", "wait"];
   const model: Model = { seed: "11", sessions: [{ marker: "session-one", tools: scripted, scripts: ["tools.exec_command({ cmd: \"ls {mark}\", computer_id: \"{computer}\" })"] }], max_tool_rounds: 9 };

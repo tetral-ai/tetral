@@ -281,7 +281,16 @@ by the model. The model reads the request itself:
   ended are read from the results the request holds;
 - a turn that has had `max_tool_rounds` replies with calls since its last
   message is finished with a text, or with an object made from the schema
-  where the request asks for one.
+  where the request asks for one;
+- a request whose last message ends with a text that begins with one of the
+  engine's two prompts for a summary (`You MUST summarize the conversation
+  above` and `Update the existing checkpoint in the conversation above`) is
+  answered with the text `## Objective` and `The work of <marker>.`, with the
+  thread's mark before `of <marker>` on a child, whatever tools it declares.
+
+A Session told a `usage` of its own states that usage in its replies in place
+of the model's, so a test brings one Session to its summaries and leaves the
+others below their ceilings.
 
 The seed is a whole number written as a string of decimal digits, so a seed
 of any size reaches the model whole; a model whose seed is anything else is

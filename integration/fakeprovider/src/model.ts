@@ -22,6 +22,7 @@ export interface ModelSession {
   readonly edits_first?: boolean;
   readonly scripts?: readonly string[];
   readonly patient?: boolean;
+  readonly usage?: { readonly input_tokens: number; readonly output_tokens: number };
 }
 
 export interface Remembered {
@@ -107,6 +108,7 @@ const attempt = async (name, call) => {
 };
 `;
 const Nobody = "nobody";
+const SummaryPrompts = ["You MUST summarize the conversation above", "Update the existing checkpoint in the conversation above"];
 const Commands = ["ls", "make", "serve", "serve", "check"];
 
 export function decide(model: Model, body: string, credential: string, remembered: Remembered): Decided {
@@ -125,6 +127,10 @@ export function decide(model: Model, body: string, credential: string, remembere
   const who = thread === MainThread ? session.marker : `the thread ${thread} of ${session.marker}`;
   if (session.credential !== undefined && session.credential !== credential) {
     return { session: session.marker, violation: `a request of ${who} came with a key that is not the one the test told of` };
+  }
+  if (asksForASummary(asked.messages ?? [])) {
+    const of = thread === MainThread ? session.marker : `${threadMark(thread)} of ${session.marker}`;
+    return { session: session.marker, decision: "summarize", answer: { kind: "reply", events: [{ type: "text", text: `## Objective\nThe work of ${of}.` }] } };
   }
   const leads = thread === MainThread && session.sub_agents === true;
   const declared = (asked.tools ?? []).map((tool) => tool.name ?? "").sort();
@@ -151,7 +157,8 @@ export function decide(model: Model, body: string, credential: string, remembere
     return decided;
   };
   const random = generator(`${model.seed} ${request} ${attempt}`);
-  const usage = model.usage === undefined ? {} : { usage: model.usage };
+  const stated = session.usage ?? model.usage;
+  const usage = stated === undefined ? {} : { usage: stated };
   const again = session.reviewed === true && attempt > 0 ? `-again${attempt}` : "";
   const mark = `${session.marker}-${thread === MainThread ? "" : `${thread}-`}${messages.length}${again}`;
   const finish = (): Decided => {
@@ -187,6 +194,19 @@ export function decide(model: Model, body: string, credential: string, remembere
     return fails({ session: session.marker, decision: `cut after ${after} of ${decision}`, answer: { kind: "reply", events, cut: { kind: "disconnect", after_chunks: after } } });
   }
   return { session: session.marker, decision, answer: { kind: "reply", events, ...usage } };
+}
+
+function asksForASummary(messages: readonly Spoken[]): boolean {
+  const last = messages[messages.length - 1];
+  if (last?.role !== "user") return false;
+  const content = last.content;
+  const text = typeof content === "string" ? content : Array.isArray(content) ? textOfTheLastBlock(content) : "";
+  return SummaryPrompts.some((prompt) => text.startsWith(prompt));
+}
+
+function textOfTheLastBlock(content: readonly unknown[]): string {
+  const block = content[content.length - 1] as { type?: string; text?: unknown } | undefined;
+  return block?.type === "text" && typeof block.text === "string" ? block.text : "";
 }
 
 export function names(body: string, marker: string): boolean {

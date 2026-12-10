@@ -491,7 +491,12 @@ reply is an `execute` or a `wait`, and it judges what it sees against a model
 of its own: from the events of a thread it follows each script from its
 `execute` (its first call is open), through a result that says it still runs
 (it yielded) and a `wait` for its cell, to the result that ends it, and it
-finds the script of a call by the step mark the call was given. Before it
+finds the script of a call by the step mark the call was given. A reply
+without a call ends its turn, and with the turn every script of the thread,
+also where the Session goes on at once with a message that waited. When the
+storm lets its Sessions come to rest, it interrupts each thread that still
+waits for a script that never ends, a child by its `session_thread_id`: an
+interrupt that names no thread reaches the main thread alone. Before it
 kills the Runtime or the script host it notes each script that cannot end on
 its own in that moment (it holds a call at the machine, its client, its
 developer, the remote server or a reviewer, or the result of its call is held
@@ -509,8 +514,25 @@ kill, a script that did not parse and one that threw, a call the client
 answered, one the developer allowed and one it denied, a call at a local and
 at a remote MCP server, the remote server gone for a while, a review that
 allowed, one that denied, one with no verdict and one that got no answer, a
-child that ran scripts, a script the end of its turn stopped, and a lost
-request for the end of a call. It holds no summary and no ephemeral computer.
+child that ran scripts, a script the end of its turn stopped, a lost
+request for the end of a call, a machine given to an ephemeral computer and a
+call of a script sent to it, a summary the model was asked for, a history a
+summary replaced, a summary that kept what a request had shown, and a script
+lost in the Session whose history summaries replace.
+
+One of its Sessions has an ephemeral computer in place of the laptop, a
+window of 32,000 tokens and replies that report 15,000 input tokens, and
+every second message to it carries a long text: the storm claims the machine
+that is asked for and connects it, a summary is asked for beside most of that
+Session's requests, and one before the first request of a turn the long text
+began. The storm reads that Session's history through its summaries. A
+request either begins with the blocks of the request before it or with a
+checkpoint that names the Session; of a checkpoint it reads the kept part as
+the entries the Runtime rendered, one for each line that opens with `[User]: `,
+`[Platform notice]: `, `[Assistant]: `, `[Assistant tool call]: `,
+`[Tool result]: ` or `[Tool error]: `, and counts the ones a request had
+already shown once. A result the kept part holds belongs to the oldest call
+that has none.
 
 A request a test means to be refused goes through
 `c.callMeantToBeRefused(…)`: the developer client then accepts a body outside

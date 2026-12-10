@@ -33,6 +33,9 @@ const (
 	scriptStormStirs     = 24
 	scriptLingers        = "setTimeout(done, 600000)"
 	scriptStormRounds    = 5
+	scriptStormWindow    = 32_000
+	scriptStormReported  = 15_000
+	scriptStormLongText  = 6_000
 )
 
 var scriptStormSeeds = []uint64{20261210, 53, 977}
@@ -56,6 +59,8 @@ func scriptStormMustReach() []string {
 		"reviews that allowed a call of a script", "reviews that denied a call of a script", "reviews that gave no verdict", "reviews that ended with no answer",
 		"children a script opened", "requests of a child that runs scripts", "scripts the end of their turn stopped",
 		"requests for the end of a call that were lost",
+		"machines an ephemeral computer was given", "calls of a script sent to the machine of an ephemeral computer",
+		"summaries the model was asked for", "histories a summary replaced", "summaries that kept what a request had shown", "scripts lost in a Session whose history a summary replaces",
 	}
 }
 
@@ -142,6 +147,7 @@ func childrenOf(pid int) []int {
 
 type scriptStormSession struct {
 	kind, marker, id, computer string
+	ephemeral, summarized      bool
 	tools, calls               []string
 	sent                       int
 	refused                    map[string]bool
@@ -152,6 +158,7 @@ type scriptStormSession struct {
 type scriptStormCall struct {
 	instruction toolInstruction
 	session     *scriptStormSession
+	machine     *connectedMachine
 	tool, use   string
 	mcp         bool
 }
@@ -208,6 +215,7 @@ type scriptStorm struct {
 	seed     uint64
 	random   *rand.Rand
 	laptop   *connectedMachine
+	machines []*connectedMachine
 	mcp      *fakeMcp
 	released map[int]bool
 	doomed   map[string]bool
@@ -244,20 +252,53 @@ func (s *scriptStorm) sessionOf(id any) *scriptStormSession {
 	return nil
 }
 
-func (s *scriptStorm) takesWhatTheMachineWasSent() {
+func (s *scriptStorm) givesTheMachinesAskedFor() {
 	s.t.Helper()
-	for {
-		select {
-		case event := <-s.laptop.tools:
-			s.arrives(decodedTool(s.t, event))
+	for _, request := range s.c.instanceRequests(s.v.key) {
+		session := s.sessionOf(request.session)
+		if session == nil || !session.ephemeral || request.computer != session.computer {
+			s.breaks("a machine is asked for the computer %s of the Session %s, which is no ephemeral computer of the storm", request.computer, request.session)
 			continue
-		default:
 		}
-		return
+		answer := s.c.call(http.MethodPost, "/v1/instance_requests/"+request.id+"/claim", apiKey(s.v.key), map[string]any{"worker_id": "storm-worker"})
+		if answer.status != http.StatusOK {
+			if answer.status >= http.StatusInternalServerError {
+				s.breaks("the claim of a machine asked for %s was answered %d %s", session.marker, answer.status, answer.body)
+			}
+			s.note("ephemeral", "a machine asked for %s is claimed: %d", session.marker, answer.status)
+			continue
+		}
+		bootstrap, _ := answer.json(s.t)["bootstrap"].(map[string]any)
+		instance, _ := bootstrap["instance_id"].(string)
+		credential, _ := bootstrap["credential_id"].(string)
+		connectionKey, _ := bootstrap["connection_key"].(string)
+		if instance == "" || credential == "" || connectionKey == "" {
+			s.breaks("the claim of a machine asked for %s gave an instance: %v, a credential: %v, a connection key: %v; want all three", session.marker, instance != "", credential != "", connectionKey != "")
+			continue
+		}
+		s.machines = append(s.machines, s.c.connectMachineAs("ephemeral of "+session.marker, instance, credential, connectionKey))
+		s.reached["machines an ephemeral computer was given"]++
+		s.note("ephemeral", "a machine asked for %s (%s) connects", session.marker, request.kind)
 	}
 }
 
-func (s *scriptStorm) arrives(instruction toolInstruction) {
+func (s *scriptStorm) takesWhatTheMachineWasSent() {
+	s.t.Helper()
+	s.givesTheMachinesAskedFor()
+	for _, machine := range s.machines {
+		for {
+			select {
+			case event := <-machine.tools:
+				s.arrives(machine, decodedTool(s.t, event))
+				continue
+			default:
+			}
+			break
+		}
+	}
+}
+
+func (s *scriptStorm) arrives(machine *connectedMachine, instruction toolInstruction) {
 	s.t.Helper()
 	session := s.sessionOf(instruction.payload["session_id"])
 	if session == nil {
@@ -281,11 +322,17 @@ func (s *scriptStorm) arrives(instruction toolInstruction) {
 		}
 		s.sentOnce[use] = instruction.message
 		tool, _ := instruction.payload["tool"].(string)
-		s.open = append(s.open, &scriptStormCall{instruction: instruction, session: session, tool: tool, use: use, mcp: instruction.kind == "mcp.call"})
-		if instruction.kind == "mcp.call" {
+		s.open = append(s.open, &scriptStormCall{instruction: instruction, session: session, machine: machine, tool: tool, use: use, mcp: instruction.kind == "mcp.call"})
+		switch {
+		case instruction.kind == "mcp.call":
 			s.reached["calls of a script sent to a local MCP server"]++
-		} else {
+		case machine != s.laptop:
+			s.reached["calls of a script sent to the machine of an ephemeral computer"]++
+		default:
 			s.reached["calls of a script sent to the machine"]++
+		}
+		if session.ephemeral != (machine != s.laptop) {
+			s.breaks("the call %s of %s was sent to a machine that is not its computer's", use, session.marker)
 		}
 		s.note("arrives", "%s of %s", tool, session.marker)
 	default:
@@ -322,18 +369,19 @@ func (s *scriptStorm) cancelled(call *scriptStormCall) bool {
 
 func (s *scriptStorm) ends(call *scriptStormCall) {
 	s.t.Helper()
-	connection := s.laptop.machine.ConnectionID
+	machine := call.machine
+	connection := machine.machine.ConnectionID
 	switch {
 	case call.mcp && s.random.IntN(5) == 0:
-		s.laptop.reportsMcpCall(enginetest.McpCallErrored(connection, call.instruction.event, -32000, "the key is stuck"))
+		machine.reportsMcpCall(enginetest.McpCallErrored(connection, call.instruction.event, -32000, "the key is stuck"))
 	case call.mcp:
-		s.laptop.reportsMcpCall(enginetest.McpCallSucceeded(connection, call.instruction.event, enginetest.McpCallResult(enginetest.McpTextContent("pressed for "+call.use))))
+		machine.reportsMcpCall(enginetest.McpCallSucceeded(connection, call.instruction.event, enginetest.McpCallResult(enginetest.McpTextContent("pressed for "+call.use))))
 	case call.tool == "edit":
-		s.laptop.edits(call.instruction)
+		machine.edits(call.instruction)
 	case call.tool == "view_image":
-		s.laptop.views(call.instruction, picture(s.t, uint8(len(s.sentOnce))), nil)
+		machine.views(call.instruction, picture(s.t, uint8(len(s.sentOnce))), nil)
 	default:
-		s.laptop.ends(call.instruction, 0, "out of "+call.use+"\n", "")
+		machine.ends(call.instruction, 0, "out of "+call.use+"\n", "")
 	}
 }
 
@@ -413,6 +461,7 @@ func scriptStormResultText(event map[string]any) string {
 func (s *scriptStorm) scriptsIn(session *scriptStormSession, events []map[string]any) []*observedScript {
 	var scripts []*observedScript
 	byCall, byInner, asked := map[string]*observedScript{}, map[string]*observedScript{}, map[string]string{}
+	called := 0
 	for _, event := range events {
 		if _, ofAChild := event["session_thread_id"].(string); ofAChild {
 			continue
@@ -420,9 +469,20 @@ func (s *scriptStorm) scriptsIn(session *scriptStormSession, events []map[string
 		id, _ := event["id"].(string)
 		kind, _ := event["type"].(string)
 		switch kind {
+		case "span.model_request_start":
+			called = 0
+		case "span.model_request_end":
+			if called == 0 && event["is_error"] == false {
+				for _, script := range scripts {
+					script.state = "ended"
+				}
+			}
 		case "agent.tool_use", "agent.custom_tool_use", "agent.mcp_tool_use":
 			name, _ := event["name"].(string)
 			input, _ := event["input"].(map[string]any)
+			if kind == "agent.tool_use" && (name == "execute" || name == "wait") {
+				called++
+			}
 			if kind == "agent.tool_use" && name == "execute" {
 				code, _ := input["code"].(string)
 				_, brief := input["yield_time_ms"]
@@ -578,6 +638,9 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 				continue
 			}
 			lost := lostScript{script: script, state: script.state, fault: fault, nth: s.faults, words: scriptLostWords, sentBefore: session.sent}
+			if session.summarized {
+				s.reached["scripts lost in a Session whose history a summary replaces"]++
+			}
 			for _, wait := range script.waits {
 				lost.waits = append(lost.waits, wait.use)
 			}
@@ -653,7 +716,16 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 
 func (s *scriptStorm) interrupts(session *scriptStormSession) int {
 	s.t.Helper()
-	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{map[string]any{"type": "user.interrupt"}}})
+	return s.interruptsTheThread(session, "")
+}
+
+func (s *scriptStorm) interruptsTheThread(session *scriptStormSession, child string) int {
+	s.t.Helper()
+	interrupt := map[string]any{"type": "user.interrupt"}
+	if child != "" {
+		interrupt["session_thread_id"] = child
+	}
+	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{interrupt}})
 	if answer.status >= http.StatusInternalServerError {
 		s.breaks("the interrupt of %s was answered %d %s", session.marker, answer.status, answer.body)
 	}
@@ -666,9 +738,11 @@ func (s *scriptStorm) interrupts(session *scriptStormSession) int {
 func (s *scriptStorm) sends(session *scriptStormSession) bool {
 	s.t.Helper()
 	text := fmt.Sprintf("storm message %d of %s", session.sent+1, session.marker)
-	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{map[string]any{
-		"type": "user.message", "content": []any{map[string]any{"type": "text", "text": text}},
-	}}})
+	content := []any{map[string]any{"type": "text", "text": text}}
+	if session.summarized && session.sent%2 == 1 {
+		content = append(content, map[string]any{"type": "text", "text": strings.Repeat("and more of the same ", scriptStormLongText/21)})
+	}
+	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{map[string]any{"type": "user.message", "content": content}}})
 	if answer.status == http.StatusConflict && strings.Contains(string(answer.body), "session has a pending approval") {
 		s.reached["messages refused while a call waits for its developer"]++
 		s.note("message refused", "%s waits for its developer", session.marker)
@@ -803,6 +877,9 @@ func (s *scriptStorm) rests() (bool, string) {
 	if s.theMachineWorks(true)+s.theClientAnswers(true)+s.theServerAnswers(true) > 0 {
 		return false, "the machine, the client and the server had work"
 	}
+	if asked := s.c.instanceRequests(s.v.key); len(asked) != 0 {
+		return false, fmt.Sprintf("%d machines are asked for", len(asked))
+	}
 	rest := ""
 	for _, session := range s.sessions {
 		left := s.leftOf(session)
@@ -813,10 +890,39 @@ func (s *scriptStorm) rests() (bool, string) {
 			continue
 		}
 		rest = session.marker + ": " + left
-		if time.Since(session.leftSince) > time.Second && s.c.count(`SELECT count(*) FROM session_tool_calls
-			WHERE session_id = $1 AND tool_name = 'wait' AND result_event_id IS NULL AND status <> 'cancelled'`, session.id) > 0 {
+		if time.Since(session.leftSince) <= time.Second {
+			continue
+		}
+		waiting, err := s.c.admin.Query(`SELECT thread.id, thread.role = 'main' FROM session_threads thread WHERE thread.session_id = $1 AND EXISTS (
+			SELECT 1 FROM session_tool_calls call WHERE call.session_id = thread.session_id AND call.session_thread_id = thread.id
+			   AND call.tool_name = 'wait' AND call.result_event_id IS NULL AND call.status <> 'cancelled') ORDER BY thread.id`, session.id)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		var children []string
+		main := false
+		for waiting.Next() {
+			var thread string
+			var isMain bool
+			if err := waiting.Scan(&thread, &isMain); err != nil {
+				s.t.Fatal(err)
+			}
+			if isMain {
+				main = true
+			} else {
+				children = append(children, thread)
+			}
+		}
+		if err := waiting.Close(); err != nil {
+			s.t.Fatal(err)
+		}
+		if main {
 			session.leftSince = time.Now()
-			s.note("quiet", "a thread of %s waits for a script that never ends and the Session is interrupted: %d", session.marker, s.interrupts(session))
+			s.note("quiet", "the main thread of %s waits for a script that never ends and is interrupted: %d", session.marker, s.interrupts(session))
+		}
+		for _, child := range children {
+			session.leftSince = time.Now()
+			s.note("quiet", "a child of %s waits for a script that never ends and is interrupted: %d", session.marker, s.interruptsTheThread(session, child))
 		}
 	}
 	return rest == "", rest
@@ -848,6 +954,7 @@ func (s *scriptStorm) firesWhatItAwaited() {
 				continue
 			}
 			stand[script.state], stand["any"] = true, true
+			stand["summarized"] = stand["summarized"] || session.summarized
 			for use, where := range script.held {
 				stand[where] = true
 				at := slices.IndexFunc(s.open, func(call *scriptStormCall) bool { return call.use == use })
@@ -860,7 +967,7 @@ func (s *scriptStorm) firesWhatItAwaited() {
 	stand["written"] = written != nil
 	for at, action := range s.awaited {
 		needs := map[string]string{"interrupt and kill": "any", "kill under a wait": "waited", "host under a wait": "waited", "kill after a yield": "yielded", "host after a yield": "yielded",
-			"kill under a review": "reviewer", "kill with a call at the server": "server", "kill with a call at the client": "client", "kill with a call at the developer": "developer", "kill under a held write": "written"}[action]
+			"kill under a review": "reviewer", "kill with a call at the server": "server", "kill with a call at the client": "client", "kill with a call at the developer": "developer", "kill under a held write": "written", "kill under a summarized history": "summarized"}[action]
 		if !stand[needs] {
 			continue
 		}
@@ -891,6 +998,7 @@ func (s *scriptStorm) wanted() []string {
 			"kill with a call at the server":    {"servers", scriptStormHeldAt()["server"]},
 			"kill with a call at the client":    {"client", scriptStormHeldAt()["client"]},
 			"kill with a call at the developer": {"client", scriptStormHeldAt()["developer"]},
+			"kill under a summarized history":   {"summarized", "scripts lost in a Session whose history a summary replaces"},
 		}[action]
 		kinds[brings[0]] = kinds[brings[0]] || s.reached[brings[1]] == 0
 	}
@@ -914,7 +1022,7 @@ func (s *scriptStorm) wanted() []string {
 	}
 	kinds["judged"] = kinds["judged"] || !allowed || !denied || !undecided
 	var wanted []string
-	for _, kind := range []string{"", "client", "servers", "judged"} {
+	for _, kind := range []string{"", "client", "servers", "judged", "summarized"} {
 		if kinds[kind] {
 			wanted = append(wanted, kind)
 		}
@@ -959,7 +1067,8 @@ func (s *scriptStorm) acts(action string) {
 		s.reached["remote MCP servers that left"]++
 		s.note(action, "the remote MCP server refused every connection for a while, with %d calls open on it", open)
 	case "interrupt and kill", "kill under a wait", "host under a wait", "kill after a yield", "host after a yield",
-		"kill under a review", "kill with a call at the server", "kill with a call at the client", "kill with a call at the developer", "kill under a held write":
+		"kill under a review", "kill with a call at the server", "kill with a call at the client", "kill with a call at the developer", "kill under a held write",
+		"kill under a summarized history":
 		s.awaited = append(s.awaited, action)
 		s.note(action+" awaited", "until a script stands as the fault needs it")
 	case "resume":
@@ -1014,6 +1123,9 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 			named: onALaptop, calls: laptopCalls(
 				`tools.exec_command({ cmd: "sudo make {mark}", computer_id: "{computer}", sandbox_permissions: "require_escalated", justification: "needed by {mark}" })`,
 				`tools.exec_command({ cmd: "sudo rm {mark}", computer_id: "{computer}", sandbox_permissions: "require_escalated", justification: "asked by {mark}" })`)},
+		{kind: "summarized", agent: map[string]any{"tools": []any{toolset("always_allow", nil)}}, named: onALaptop, calls: laptopCalls(
+			`tools.exec_command({ cmd: "make {mark}", computer_id: "{computer}" })`,
+			`tools.view_image({ path: "{mark}.png", computer_id: "{computer}" })`)},
 		{kind: "lead", agent: map[string]any{"tools": []any{toolset("always_allow", nil)}, "multiagent": subAgents("enabled")}, named: onALaptop, calls: laptopCalls(
 			opens+`.then(() => tools.wait_agent({ task_name: "kid-{mark}" }))`,
 			opens+`.then(() => tools.send_message({ task_name: "kid-{mark}", message: "[[thread kid-{mark}]] one more part of {mark}" }))`,
@@ -1025,6 +1137,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	s := &scriptStorm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
 		laptop: c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{})), mcp: v.provider.withRemoteMcp(),
 		released: map[int]bool{}, doomed: map[string]bool{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
+	s.machines = []*connectedMachine{s.laptop}
 	outcome.reached = s.reached
 	t.Cleanup(func() {
 		t.Logf("the storm of scripts of seed %d, %d steps:\n%s", seed, len(s.lines), strings.Join(s.lines, "\n"))
@@ -1036,20 +1149,27 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	s.mcp.script(remoteMcpGitHub, mcpResult{ID: "failed", Tool: "fail", Every: true, Answer: mcpContentResult(true, mcpText("the server could not"))})
 	var told []any
 	for index, shape := range shapes {
-		session := &scriptStormSession{kind: shape.kind, marker: fmt.Sprintf("scripts-%d", index+1), tools: shape.named, calls: shape.calls, refused: map[string]bool{}}
+		session := &scriptStormSession{kind: shape.kind, marker: fmt.Sprintf("scripts-%d", index+1), tools: shape.named, calls: shape.calls, refused: map[string]bool{},
+			ephemeral: shape.kind == "summarized", summarized: shape.kind == "summarized"}
 		shape.agent["name"], shape.agent["model"] = session.marker, anthropicModel
+		on := map[string]any{"instance_id": s.laptop.instance, "working_directory": "/home/dev/" + session.marker}
+		entry := map[string]any{"marker": session.marker, "tools": session.tools, "scripts": session.calls, "reviewed": shape.kind == "judged", "sub_agents": shape.kind == "lead",
+			"patient": shape.kind == "judged" || shape.kind == "servers"}
+		if session.summarized {
+			shape.agent["model"] = modelOf(anthropicModel, scriptStormWindow)
+			on = map[string]any{}
+			entry["usage"] = map[string]any{"input_tokens": scriptStormReported, "output_tokens": 20}
+		}
 		vaults := []any{}
 		if shape.kind == "servers" {
 			vault, _ := c.remoteMcpVault(v.key, remoteMcpGitHubURL, "token-of-"+session.marker)
 			vaults = append(vaults, vault)
 		}
 		var computers []string
-		session.id, computers = c.createSessionWith(v.key, map[string]any{"agent": c.createAgentAs(v.key, shape.agent), "vault_ids": vaults,
-			"computers": []any{map[string]any{"instance_id": s.laptop.instance, "working_directory": "/home/dev/" + session.marker}}})
+		session.id, computers = c.createSessionWith(v.key, map[string]any{"agent": c.createAgentAs(v.key, shape.agent), "vault_ids": vaults, "computers": []any{on}})
 		session.computer = computers[0]
 		s.sessions = append(s.sessions, session)
-		told = append(told, map[string]any{"marker": session.marker, "tools": session.tools, "scripts": session.calls, "reviewed": shape.kind == "judged", "sub_agents": shape.kind == "lead",
-			"patient": shape.kind == "judged" || shape.kind == "servers"})
+		told = append(told, entry)
 	}
 	if status, body := v.provider.control(http.MethodPost, "/model", map[string]any{"seed": strconv.FormatUint(seed, 10), "max_tool_rounds": scriptStormRounds, "sessions": told,
 		"reviewer": map[string]any{"credential": openaiPlatformKey, "held_percent": 60}}, nil); status != http.StatusOK {
@@ -1059,7 +1179,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	var plan []string
 	for action, count := range map[string]int{"message": 16, "machine": 22, "client": 8, "server": 6, "server away": 1, "cut": 3, "interrupt": 3, "interrupt and kill": 1, "kill": 1, "host": 1, "resume": 2,
 		"kill under a wait": 1, "host under a wait": 1, "kill after a yield": 1, "host after a yield": 1,
-		"kill under a review": 1, "kill with a call at the server": 1, "kill with a call at the client": 1, "kill with a call at the developer": 1, "kill under a held write": 1} {
+		"kill under a review": 1, "kill with a call at the server": 1, "kill with a call at the client": 1, "kill with a call at the developer": 1, "kill under a held write": 1, "kill under a summarized history": 1} {
 		for range count {
 			plan = append(plan, action)
 		}
@@ -1200,7 +1320,6 @@ func (s *scriptStorm) verifies() {
 			if thread != "main" {
 				s.theHistoryOf(session, thread, state.Arrivals)
 			}
-			s.readsTheSameAgain(session, thread, state.Arrivals)
 		}
 		for _, event := range events {
 			if event["type"] == "agent.tool_use" && event["name"] == "wait" {
@@ -1300,7 +1419,75 @@ func (s *scriptStorm) verifies() {
 
 type spokenBlock struct {
 	role, kind, id, name, text, code, cell string
-	whole                                  string
+	whole, same                            string
+}
+
+const (
+	checkpointOpens  = "<conversation-checkpoint>\n"
+	checkpointRecent = "\n</summary>\n\n<recent-context>\n"
+	checkpointCloses = "\n</recent-context>\n</conversation-checkpoint>"
+)
+
+func renderedParts() []spokenBlock {
+	return []spokenBlock{
+		{text: "[User]: ", role: "user", kind: "text"}, {text: "[Platform notice]: ", role: "user", kind: "text"}, {text: "[Assistant]: ", role: "assistant", kind: "text"},
+		{text: "[Assistant tool call]: ", role: "assistant", kind: "tool_use"}, {text: "[Tool result]: ", role: "user", kind: "tool_result"}, {text: "[Tool error]: ", role: "user", kind: "tool_result"},
+		{text: "[Earlier summary]: ", role: "user", kind: "checkpoint"},
+	}
+}
+
+func sameAs(kind, role, name, text string, input any) string {
+	switch kind {
+	case "text":
+		return role + " says " + strings.TrimSpace(text)
+	case "tool_use":
+		whole, _ := json.Marshal(input)
+		return "call of " + name + " with " + string(whole)
+	case "tool_result":
+		return "result " + strings.TrimSpace(text)
+	}
+	return ""
+}
+
+func keptIn(checkpoint string) []spokenBlock {
+	from := strings.Index(checkpoint, checkpointRecent)
+	if from == -1 || !strings.HasSuffix(checkpoint, checkpointCloses) {
+		return nil
+	}
+	var kept []spokenBlock
+	for _, line := range strings.Split(checkpoint[from+len(checkpointRecent):len(checkpoint)-len(checkpointCloses)], "\n") {
+		opens := slices.IndexFunc(renderedParts(), func(part spokenBlock) bool { return strings.HasPrefix(line, part.text) })
+		if opens == -1 {
+			if len(kept) > 0 {
+				kept[len(kept)-1].text += "\n" + line
+			}
+			continue
+		}
+		part := renderedParts()[opens]
+		kept = append(kept, spokenBlock{role: part.role, kind: part.kind, text: strings.TrimPrefix(line, part.text)})
+	}
+	kept = slices.DeleteFunc(kept, func(part spokenBlock) bool { return part.kind == "checkpoint" })
+	for at := range kept {
+		part := &kept[at]
+		part.text = strings.TrimRight(part.text, "\n")
+		var input any
+		if part.kind == "tool_use" {
+			opens, closes := strings.Index(part.text, "("), strings.LastIndex(part.text, ")")
+			if opens == -1 || closes < opens {
+				continue
+			}
+			var named struct {
+				Code string `json:"code"`
+				Cell string `json:"cell_id"`
+			}
+			written := part.text[opens+1 : closes]
+			_ = json.Unmarshal([]byte(written), &named)
+			_ = json.Unmarshal([]byte(written), &input)
+			part.name, part.code, part.cell = part.text[:opens], named.Code, named.Cell
+		}
+		part.same = sameAs(part.kind, part.role, part.name, part.text, input)
+	}
+	return kept
 }
 
 func spokenIn(t *testing.T, body string) []spokenBlock {
@@ -1337,22 +1524,36 @@ func spokenIn(t *testing.T, body string) []spokenBlock {
 			delete(generic, "cache_control")
 			whole, _ := json.Marshal(generic)
 			each := spokenBlock{role: message.Role, kind: block.Type, id: block.ID, name: block.Name, text: block.Text, code: block.Input.Code, cell: block.Input.Cell, whole: string(whole)}
+			shown := block.Text
 			if block.Type == "tool_result" {
 				each.id = block.ToolUseID
 				var texts []struct {
-					Text string `json:"text"`
+					Type   string `json:"type"`
+					Text   string `json:"text"`
+					Source struct {
+						MediaType string `json:"media_type"`
+					} `json:"source"`
 				}
 				if json.Unmarshal(block.Content, &texts) == nil && len(texts) > 0 {
+					var lines []string
 					for at, item := range texts {
 						if at > 0 {
 							each.text += "|"
 						}
 						each.text += item.Text
+						if item.Type == "text" {
+							lines = append(lines, item.Text)
+						} else {
+							lines = append(lines, "["+item.Source.MediaType+" omitted]")
+						}
 					}
+					shown = strings.Join(lines, "\n")
 				} else {
 					_ = json.Unmarshal(block.Content, &each.text)
+					shown = each.text
 				}
 			}
+			each.same = sameAs(each.kind, each.role, each.name, shown, generic["input"])
 			spoken = append(spoken, each)
 		}
 	}
@@ -1362,18 +1563,9 @@ func spokenIn(t *testing.T, body string) []spokenBlock {
 func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, arrivals []providerArrival) (notices map[string][]string, order map[string]int) {
 	s.t.Helper()
 	notices, order = map[string][]string{}, map[string]int{}
-	last := ""
-	for _, arrival := range arrivals {
-		if arrival.Session == session.marker && arrival.Thread == thread && arrival.Role != "reviewer" {
-			last = arrival.Body
-		}
-	}
-	if last == "" {
-		return notices, order
-	}
 	calls, running, since := map[string]spokenBlock{}, map[string]string{}, map[string]int{}
 	lastMessage := 0
-	spoken := spokenIn(s.t, last)
+	spoken := s.theSpokenTo(session, thread, arrivals)
 	for at, block := range spoken {
 		switch {
 		case block.kind == "tool_use":
@@ -1419,29 +1611,86 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 	return notices, order
 }
 
-func (s *scriptStorm) readsTheSameAgain(session *scriptStormSession, thread string, arrivals []providerArrival) {
+func asksForASummary(block spokenBlock) bool {
+	return block.role == "user" && block.kind == "text" && (strings.HasPrefix(block.text, firstSummaryPrompt) || strings.HasPrefix(block.text, laterSummaryPrompt))
+}
+
+func beginsWith(now, before []spokenBlock) (bool, int) {
+	for at, block := range before {
+		if at >= len(now) || now[at].whole != block.whole {
+			return false, at
+		}
+	}
+	return true, len(before)
+}
+
+func seenOf(kept, all []spokenBlock) int {
+	for seen := min(len(kept), len(all)); seen > 0; seen-- {
+		if slices.EqualFunc(kept[:seen], all[len(all)-seen:], func(part, block spokenBlock) bool { return part.same == block.same }) {
+			return seen
+		}
+	}
+	return 0
+}
+
+func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, arrivals []providerArrival) []spokenBlock {
 	s.t.Helper()
-	var before []spokenBlock
+	var all, before []spokenBlock
 	asked := 0
 	for _, arrival := range arrivals {
 		if arrival.Session != session.marker || arrival.Thread != thread || arrival.Role == "reviewer" {
 			continue
 		}
 		now := spokenIn(s.t, arrival.Body)
-		for at, block := range before {
-			if at >= len(now) || now[at].whole != block.whole {
+		if len(now) > 0 && asksForASummary(now[len(now)-1]) {
+			now = now[:len(now)-1]
+			s.reached["summaries the model was asked for"]++
+		}
+		goesOn, differs := beginsWith(now, before)
+		fresh := now[min(len(before), len(now)):]
+		if !goesOn {
+			if !session.summarized || len(now) == 0 || !strings.HasPrefix(now[0].text, checkpointOpens) || !strings.Contains(now[0].text, "The work of "+session.marker+".") {
 				shown := "nothing"
-				if at < len(now) {
-					shown = now[at].whole
+				if differs < len(now) {
+					shown = now[differs].whole
 				}
-				s.t.Errorf("request %d of the thread %s of %s holds at place %d of its history %s; the request before it held %s there", arrival.Sequence, thread, session.marker, at+1, shown, block.whole)
-				return
+				s.t.Errorf("request %d of the thread %s of %s holds at place %d of its history %s; the request before it held %s there", arrival.Sequence, thread, session.marker, differs+1, shown, before[differs].whole)
+				return all
+			}
+			kept := keptIn(now[0].text)
+			seen := seenOf(kept, all)
+			fresh = append(kept[seen:], now[1:]...)
+			s.reached["histories a summary replaced"]++
+			if seen > 0 {
+				s.reached["summaries that kept what a request had shown"]++
+			}
+			s.note("summary", "request %d of %s holds a summary that keeps %d parts, %d of them of requests before it, and %d blocks after it", arrival.Sequence, session.marker, len(kept), seen, len(now)-1)
+		}
+		for _, block := range fresh {
+			if block.same != "" {
+				all = append(all, block)
 			}
 		}
 		before = now
 		asked++
 	}
 	s.reached["requests whose history holds the one before it"] += asked
+	var open []string
+	for at := range all {
+		block := &all[at]
+		switch {
+		case block.kind == "tool_use" && block.id == "":
+			block.id = fmt.Sprintf("kept call %d", at)
+			open = append(open, block.id)
+		case block.kind == "tool_use":
+			open = append(open, block.id)
+		case block.kind == "tool_result" && block.id == "" && len(open) > 0:
+			block.id, open = open[0], open[1:]
+		case block.kind == "tool_result":
+			open = slices.DeleteFunc(open, func(id string) bool { return id == block.id })
+		}
+	}
+	return all
 }
 
 func TestAStormOfScriptsLosesItsRuntimeItsScriptHostAndItsTurnsAndEveryScriptEndsOnceAsItsStateAtTheLossDemands(t *testing.T) {
