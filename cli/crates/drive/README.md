@@ -58,7 +58,10 @@ Drives on this machine belong here, with two owners:
   commits, restores their paths and clears `covers`; a mark left with
   neither duty is deleted. While a mark with `covers` names a drive, no
   upload or commit of that drive starts and no stored commit of it is sent
-  again, also once the drive is mounted again. A drive sync that opens
+  again, also once the drive is mounted again, and every operation through
+  a mount of it fails with an I/O error: the dropping takes every pending
+  change of the drive, so none may enter it that the entries do not count.
+  A drive sync that opens
   drops everything such marks name before it resumes any upload or commit,
   and a dropping, or a clearing of `report`, that the database refused is
   tried again every `ABANDONED_RETRY`. So neither a process that ends

@@ -556,7 +556,7 @@ fn marks(tables: &drive::state::Tables) -> Vec<(bool, bool)> {
 }
 
 #[tokio::test]
-async fn a_database_that_refuses_the_dropping_keeps_the_abandoned_changes_unsent_and_stores_their_acknowledgement()
+async fn a_database_that_refuses_the_dropping_keeps_the_mark_takes_the_acknowledgement_and_no_operation_on_the_drive_until_it_drops_the_changes()
  {
     use sqlx::Connection;
     let mut env = Env::new();
@@ -613,6 +613,16 @@ async fn a_database_that_refuses_the_dropping_keeps_the_abandoned_changes_unsent
     let tables = session.tables().await;
     assert_eq!(marks(&tables), [(true, false)]);
     assert!(tables.pending_changes.contains_key(&key("g")));
+    assert_eq!(session.read("f").await, Err(rustix::io::Errno::IO));
+    assert_eq!(
+        session
+            .sync
+            .unlink(&session.drive, drive::ops::TOP_INODE, b"f", Some(1))
+            .await,
+        Err(rustix::io::Errno::IO),
+        "a change entered a drive whose abandoned changes are not dropped yet"
+    );
+    assert_eq!(session.tables().await.pending_changes.len(), 1);
 
     sqlx::raw_sql("DROP TRIGGER refuse_the_dropping")
         .execute(&mut db)
@@ -625,6 +635,7 @@ async fn a_database_that_refuses_the_dropping_keeps_the_abandoned_changes_unsent
     let tables = session.tables().await;
     assert!(tables.inflight_commits.is_empty());
     assert!(!tables.files.contains_key(&key("g")));
+    assert_eq!(session.read("f").await.unwrap(), "old");
     env.no_call(Duration::from_millis(200)).await;
     drop(held);
 }

@@ -821,7 +821,7 @@ impl Owner {
     }
 
     pub(crate) async fn op(&mut self, drive: String, op: Op, reply: Reply) {
-        if !op.admitted() {
+        if !op.admitted() || self.is_abandoned(&drive) {
             let _ = reply.send(Err(Errno::IO));
             return;
         }
