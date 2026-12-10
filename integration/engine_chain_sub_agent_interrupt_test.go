@@ -2,6 +2,7 @@ package integration
 
 import (
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,7 +34,43 @@ func (c *engineChain) rowsOfTheThread(session, thread string) string {
 	return strings.Join(lines, "\n")
 }
 
-func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedAndLeavesTheChildItsRowsAndItsOpenRequest(t *testing.T) {
+func withoutUpdateTimes(rows string) string {
+	lines := strings.Split(rows, "\n")
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		lines[i] = strings.Join(fields[:len(fields)-2], " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (c *engineChain) interruptAnswered(key, session string, event map[string]any) string {
+	c.t.Helper()
+	sent := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{event}})
+	if sent.status != http.StatusOK {
+		c.t.Fatalf("send the interrupt %v: %d %s", event, sent.status, sent.body)
+	}
+	data, _ := sent.json(c.t)["data"].([]any)
+	answered, _ := data[0].(map[string]any)
+	id, _ := answered["id"].(string)
+	if len(data) != 1 || answered["type"] != "user.interrupt" || id == "" {
+		c.t.Fatalf("the interrupt %v was answered with %s; want the one event sent", event, sent.body)
+	}
+	return id
+}
+
+func (c *engineChain) interruptsOfTheThread(key, session, thread string) []string {
+	c.t.Helper()
+	var ids []string
+	for _, event := range c.threadEvents(key, session, thread) {
+		if event["type"] == "user.interrupt" {
+			id, _ := event["id"].(string)
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func TestAnInterruptOfTheSessionStopsTheMainThreadAndEveryOpenChildAndAnInterruptOfAChildStopsThatChildAlone(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
@@ -54,6 +91,30 @@ func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedA
 			return rested == turns && strings.HasPrefix(lines[len(lines)-1], "session.status_idle"), strings.Join(lines, "\n")
 		})
 	}
+	cut := func(id string) {
+		t.Helper()
+		var arrived providerArrival
+		c.eventually("the request "+id+" ended", 30*time.Second, func() (bool, string) {
+			for _, arrival := range v.provider.arrivals() {
+				if arrival.Expectation == id {
+					arrived = arrival
+				}
+			}
+			return arrived.Finished || arrived.Disconnected, ""
+		})
+		if !arrived.Disconnected {
+			t.Fatalf("the request %s of the child was answered in full; want it cut by the interrupt", id)
+		}
+	}
+	results := func() int {
+		count := 0
+		for _, line := range transcript(c.sessionEvents(v.key, session)) {
+			if strings.HasPrefix(line, "agent.tool_result ") {
+				count++
+			}
+		}
+		return count
+	}
 	main("opens", "start it", calls(spawn("worker", map[string]any{"fork_turns": "none"})))
 	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of worker", Held: true, Answer: calls(about("wait_agent", "worker"))})
 	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: textReply("Worked.")})
@@ -67,40 +128,37 @@ func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedA
 	})
 	worker := c.childrenByName(v.key, session, "worker")["worker"]
 	mainThread, _ := c.threads(v.key, session)[0]["id"].(string)
-	before := c.rowsOfTheThread(session, worker)
-	c.interrupt(v.key, session)
-	c.eventually("the interrupted main thread is stored idle", 30*time.Second, func() (bool, string) {
-		rows := c.rowsOfTheThread(session, mainThread)
-		return strings.HasPrefix(rows, "idle no run "), rows
+	ofTheSession := c.interruptAnswered(v.key, session, map[string]any{"type": "user.interrupt"})
+	cut("works")
+	rests(1)
+	stopped := withoutUpdateTimes(c.rowsOfTheThread(session, mainThread) + "\n" + c.rowsOfTheThread(session, worker))
+	toMain, toWorker := c.interruptsOfTheThread(v.key, session, mainThread), c.interruptsOfTheThread(v.key, session, worker)
+	if len(toMain) != 1 || toMain[0] != ofTheSession || len(toWorker) != 1 || toWorker[0] == ofTheSession {
+		t.Fatalf("the interrupt of the Session %s stands in the main thread as %v and in the child as %v; want it in each, the main thread's under the sent ID", ofTheSession, toMain, toWorker)
+	}
+
+	main("asks", "ask it again", calls(callOf("send_message", map[string]any{"task_name": "worker", "message": named("worker", "one more thing")}), about("wait_agent", "worker")))
+	v.provider.expect(providerExpectation{ID: "works again", Thread: "worker", Contains: "one more thing", Held: true, Answer: textReply("Worked again.")})
+	c.sendMessage(v.key, session, "ask it again")
+	v.provider.reached("works again", "arrived", 60*time.Second)
+	c.eventually("the second wait is called and has no result", 30*time.Second, func() (bool, string) {
+		return len(c.toolUses(v.key, session)) == 4 && results() == 3, strings.Join(transcript(c.sessionEvents(v.key, session)), "\n")
 	})
-	if after := c.rowsOfTheThread(session, worker); after != before || !strings.HasPrefix(before, "running ") {
-		t.Fatalf("the interrupt of the main thread left the child's row and inputs as\n%s\nwant them as they were, the child running\n%s", after, before)
-	}
-	if lines := transcript(c.sessionEvents(v.key, session)); lines[len(lines)-1] != "agent.tool_result error Tool execution was cancelled; the call took no effect." {
-		t.Fatalf("with the main thread idle and its child running the Session shows last %q; want the result of the wait and no rest of the Session", lines[len(lines)-1])
-	}
-	main("hears", "Worked.", textReply("Heard."))
-	v.provider.release("works")
-	var worked providerArrival
-	c.eventually("the request of the child ended", 30*time.Second, func() (bool, string) {
-		for _, arrival := range v.provider.arrivals() {
-			if arrival.Expectation == "works" {
-				worked = arrival
-			}
-		}
-		return worked.Finished || worked.Disconnected, ""
-	})
-	if worked.Disconnected {
-		t.Fatal("the request of the child that was open at the interrupt of the main thread was cut; want it answered in full")
-	}
+	main("hears", "timed_out", textReply("Heard."))
+	ofTheChild := c.interruptAnswered(v.key, session, map[string]any{"type": "user.interrupt", "session_thread_id": worker})
+	cut("works again")
 	heard := v.provider.reached("hears", "finished", 60*time.Second).asked(t)
 	rests(2)
+	toMain, toWorker = c.interruptsOfTheThread(v.key, session, mainThread), c.interruptsOfTheThread(v.key, session, worker)
+	if len(toMain) != 1 || len(toWorker) != 2 || toWorker[1] != ofTheChild {
+		t.Fatalf("after the interrupt %s of the child the main thread holds the interrupts %v and the child %v; want the child's alone to hold it", ofTheChild, toMain, toWorker)
+	}
 
 	closing := v.controller.holdEvery("CommitInputs", ofTheThread(worker, commitsAnInterrupt))
 	main("closes", "close it", calls(about("close_agent", "worker")))
 	c.sendMessage(v.key, session, "close it")
 	closing.await(30 * time.Second)
-	c.interrupt(v.key, session)
+	duringTheClose := c.interruptAnswered(v.key, session, map[string]any{"type": "user.interrupt"})
 	rests(3)
 	main("writes", "write to it", calls(callOf("send_message", map[string]any{"task_name": "worker", "message": named("worker", "one more thing")}), about("resume_agent", "worker")))
 	main("written", "one more thing", textReply("Written."))
@@ -114,7 +172,14 @@ func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedA
 	c.sendMessage(v.key, session, "sum up")
 	summed := v.provider.reached("sums up", "finished", 60*time.Second).asked(t)
 	rests(5)
+	toMain, toWorker = c.interruptsOfTheThread(v.key, session, mainThread), c.interruptsOfTheThread(v.key, session, worker)
+	if len(toMain) != 2 || toMain[1] != duringTheClose || len(toWorker) != 2 {
+		t.Fatalf("the interrupt %s of the Session during the close of the child stands in the main thread as %v and in the child as %v; want it in the main thread alone", duringTheClose, toMain, toWorker)
+	}
 
+	if want := "idle no run interrupted=false\nmessages committed\ninterrupt_control committed\nidle no run interrupted=false\nagent_mail committed\ninterrupt_control committed"; stopped != want {
+		t.Errorf("after the interrupt of the Session the main thread and the child are stored\n%s\nwant both idle with no run and their inputs committed\n%s", stopped, want)
+	}
 	opened := "task_name: worker\nsession_thread_id: " + worker
 	history := []string{
 		"user: start it",
@@ -122,10 +187,14 @@ func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedA
 		fmt.Sprintf("user: result of spawn_agent %q", opened+"\nstatus: delivered"),
 		`assistant: calls wait_agent {"task_name":"worker"}`,
 		`user: result of wait_agent failed "Tool execution was cancelled; the call took no effect."`,
-		"user: " + finalAnswer("worker", "Worked."),
+		"user: ask it again",
+		`assistant: calls send_message {"message":"[[thread worker]] one more thing","task_name":"worker"}`,
+		`assistant: calls wait_agent {"task_name":"worker"}`,
+		fmt.Sprintf("user: result of send_message %q", opened+"\nstatus: delivered"),
+		fmt.Sprintf("user: result of wait_agent %q", opened+"\nstatus: idle\ntimed_out: false"),
 	}
 	if !reflect.DeepEqual(heard.history, history) {
-		t.Errorf("after the interrupt of its wait the main thread was asked with\n%s\nwant\n%s", strings.Join(heard.history, "\n"), strings.Join(history, "\n"))
+		t.Errorf("after the interrupt of the child its waiting parent was asked with\n%s\nwant its first wait cancelled, its second ended by the child's stop, and no mail of a run an interrupt ended\n%s", strings.Join(heard.history, "\n"), strings.Join(history, "\n"))
 	}
 	history = append(history,
 		"assistant: Heard.",
@@ -145,5 +214,10 @@ func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedA
 	}
 	if underWay != "worker idle" {
 		t.Errorf("while the close was under way the child was stored %s; want worker idle", underWay)
+	}
+	stoppedRun := []string{"session.thread_status_running", "span.model_request_start", "user.interrupt", "span.model_request_end is_error=true", "session.thread_status_idle"}
+	want := append(append([]string{"session.thread_created", "agent.thread_message_received"}, stoppedRun...), append([]string{"agent.thread_message_received"}, stoppedRun...)...)
+	if got := transcript(c.threadEvents(v.key, session, worker)); !reflect.DeepEqual(got, want) {
+		t.Errorf("the child shows\n%s\nwant each of its two runs stopped by an interrupt and no interrupt of its close\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

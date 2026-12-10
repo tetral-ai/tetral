@@ -18205,7 +18205,7 @@
           "session_thread_id": {
             "type": "string",
             "pattern": "\\S",
-            "description": "A public thread to interrupt; absent: the Session."
+            "description": "A public thread to interrupt, and that thread alone. Absent: the main thread and every sub-agent thread of the Session that has not ended and is not being closed, in one admission; the answer holds the one event sent, the main thread's."
           }
         },
         "required": [

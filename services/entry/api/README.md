@@ -469,7 +469,7 @@ Target resolution:
 | --- | --- |
 | `user.message` | `sessions.main_thread_id`. An archived primary thread is rejected at the session fence (Thread lifecycle above). |
 | `user.interrupt` with `session_thread_id` | that one thread, validated `visibility = 'public'` (`resolveInterruptTargetThreadID`). |
-| `user.interrupt` without `session_thread_id` | `sessions.main_thread_id`; one Stop creates one main-Thread interrupt custody and fences only that Thread's delivery and mutation. |
+| `user.interrupt` without `session_thread_id` | `sessions.main_thread_id` and every public sub-agent thread of the Session, at any depth, that is not archived, not ended (`closed_for_runtime`, `terminated`, `failed`) and neither closing nor under a closing or closed ancestor (`sessionInterruptTargetThreadIDs`), resolved in the admission transaction. One Stop writes one `user.interrupt` event and one interrupt custody per Thread, each fencing that Thread's delivery and mutation. The main thread's event takes the sent ID and is the one the answer and the idempotency receipt hold; a child's event has its own ID and stands in that Thread's events alone. A child whose run the interrupt ends sends its parent no mail, so the Session comes to rest. |
 | `user.tool_confirmation` | `session_thread_id` resolved from the referenced pending approval row — never client-chosen. |
 | `user.custom_tool_result` | `session_thread_id` resolved from the referenced pending custom tool call row — never client-chosen. |
 
@@ -496,8 +496,8 @@ it first, `upkeep` skips it (`services/agent-controller/upkeep/README.md`).
 `session_event_idempotency_keys` stores the key's SHA-256 digest, never the
 raw key; a separate `canonical_request_hash` over the decoded batch (order,
 per-event thread selector, tool-use references, types, payloads); and the
-complete admitted response events — ID, Thread, sequence, type, payload and
-creation time — that a replay returns. The selector
+admitted response events, one per sent event — ID, Thread, sequence, type,
+payload and creation time — that a replay returns. The selector
 in that hash is the interrupt *intent* (`session`, `thread:<id>`,
 `tool_use:<id>`, `custom_tool_use:<id>`, or `primary`), never a resolved database identifier —
 idempotency lookup precedes main-thread resolution, so a bare interrupt replays identically

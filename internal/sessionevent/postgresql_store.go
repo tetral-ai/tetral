@@ -202,6 +202,7 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 			return err
 		}
 		appended := make([]*Event, 0, len(events))
+		sent := make([]*Event, 0, len(events))
 		admitted := map[string]eventwire.ResolvedAttachment{}
 		nextSequences := make(map[string]int64)
 		for eventIndex, event := range events {
@@ -246,7 +247,7 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 				}); err != nil {
 					return err
 				}
-				appended = append(appended, &Event{
+				stored := &Event{
 					ID:          eventID,
 					WorkspaceID: workspaceID,
 					SessionID:   sessionID,
@@ -255,11 +256,15 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 					Type:        event.eventType,
 					Payload:     cloneRawMessage(payload),
 					CreatedAt:   settings.now,
-				})
+				}
+				appended = append(appended, stored)
+				if targetIndex == 0 {
+					sent = append(sent, stored)
+				}
 			}
 		}
 		if idempotency.supplied {
-			responseEventsJSON, err := encodeSessionEventIdempotencyResponse(appended)
+			responseEventsJSON, err := encodeSessionEventIdempotencyResponse(sent)
 			if err != nil {
 				return err
 			}
@@ -288,7 +293,7 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 		if err := restartIdleClock(ctx, tx, workspaceID, sessionID, settings.now); err != nil {
 			return err
 		}
-		outcome = &appendOutcome{events: appended, admitted: admitted}
+		outcome = &appendOutcome{events: sent, admitted: admitted}
 		return nil
 	})
 	if err != nil {
@@ -360,7 +365,7 @@ func resolveEventTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, workspac
 			}
 			return []string{threadID}, nil
 		}
-		return []string{admission.mainThreadID}, nil
+		return sessionInterruptTargetThreadIDs(ctx, tx, workspaceID, sessionID, admission.mainThreadID)
 	case EventTypeUserToolConfirmation:
 		threadID, err := resolvePendingToolConfirmation(ctx, tx, workspaceID, sessionID, event.toolUseEventID, event.toolResult, event.denyMessage, now)
 		if err != nil {
@@ -464,6 +469,49 @@ func resolveInterruptTargetThreadID(ctx context.Context, tx *dbconnect.Tx, works
 		return "", err
 	}
 	return threadID, nil
+}
+
+func sessionInterruptTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, mainThreadID string) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id
+		   FROM session_threads
+		  WHERE workspace_id = $1
+		    AND session_id = $2
+		    AND role = 'subagent'
+		    AND visibility = 'public'
+		    AND archived_at IS NULL
+		    AND status NOT IN ('closed_for_runtime', 'terminated', 'failed')
+		  ORDER BY created_at ASC, id ASC`,
+		string(workspaceID),
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var children []string
+	for rows.Next() {
+		var threadID string
+		if err := rows.Scan(&threadID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		children = append(children, threadID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	targets := []string{mainThreadID}
+	for _, threadID := range children {
+		ending, err := childcontrol.ThreadOrAncestorClosingOrClosedTx(ctx, tx, string(workspaceID), sessionID, threadID)
+		if err != nil {
+			return nil, err
+		}
+		if !ending {
+			targets = append(targets, threadID)
+		}
+	}
+	return targets, nil
 }
 
 type answerableCall struct {

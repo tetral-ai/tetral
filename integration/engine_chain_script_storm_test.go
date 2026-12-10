@@ -949,7 +949,8 @@ func (s *scriptStorm) rests() (bool, string) {
 		}
 		if main {
 			session.leftSince = time.Now()
-			s.note("quiet", "the main thread of %s waits for a script that never ends and is interrupted: %d", session.marker, s.interrupts(session))
+			s.note("quiet", "the main thread of %s waits for a script that never ends and the Session is interrupted, its %d waiting children with it: %d", session.marker, len(children), s.interrupts(session))
+			continue
 		}
 		for _, child := range children {
 			session.leftSince = time.Now()
