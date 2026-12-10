@@ -23,6 +23,7 @@ export interface Usage {
   readonly input_tokens: number;
   readonly output_tokens: number;
   readonly cached_input_tokens?: number;
+  readonly cache_creation_input_tokens?: number;
 }
 
 export interface Expectation {
@@ -308,6 +309,9 @@ export async function startFakeProvider(options: { readonly port: number; readon
       if (expectation.answer.kind === "reply" && expectation.answer.usage !== undefined && expectation.route !== "anthropic-messages" && expectation.route !== "openai-responses") {
         return Response.json({ error: "a reply states its usage only on a route whose stream reports it: anthropic-messages or openai-responses" }, { status: 400 });
       }
+      if (expectation.answer.kind === "reply" && expectation.answer.usage?.cache_creation_input_tokens !== undefined && expectation.route !== "anthropic-messages") {
+        return Response.json({ error: "a reply states the tokens of a cache creation only on the route whose stream reports them: anthropic-messages" }, { status: 400 });
+      }
       if (expectation.answer.kind === "reply" && expectation.answer.pause_after_tool_calls !== undefined && expectation.route !== "anthropic-messages" && expectation.route !== "openai-responses") {
         return Response.json({ error: "a reply pauses after a tool call only on a route whose stream marks the call's end: anthropic-messages or openai-responses" }, { status: 400 });
       }
@@ -430,6 +434,7 @@ function withUsage(frame: Uint8Array, usage: Usage, route: Route | ""): Uint8Arr
     if (data.type === "message_start" && data.message?.usage !== undefined) {
       data.message.usage["input_tokens"] = usage.input_tokens;
       data.message.usage["cache_read_input_tokens"] = cached;
+      data.message.usage["cache_creation_input_tokens"] = usage.cache_creation_input_tokens ?? 0;
       return "data: " + JSON.stringify(data);
     }
     if (data.type === "message_delta" && data.usage !== undefined) {

@@ -107,8 +107,10 @@ An answer is one of:
   once `n` whole tool calls were sent, with nothing after them, until the
   test releases or cuts it. The pause needs a route whose stream marks a
   call's end, the Messages or the Responses route; with `usage`
-  (`input_tokens`, `output_tokens`) the stream states that usage, on the
-  Messages route only;
+  (`input_tokens`, `output_tokens` and, when given, `cached_input_tokens`)
+  the stream states that usage, on the Messages or the Responses route, and
+  with `cache_creation_input_tokens` also the tokens of a cache creation, on
+  the Messages route only;
 - `error`: a status, a message and headers, in the route's own error envelope;
 - `redirect`: a status and a `Location`;
 - `json`: a status and a `body`, sent as JSON; the answer of the token route.

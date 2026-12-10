@@ -33,8 +33,8 @@ func (c *engineChain) currentContextOf(key, session string) string {
 	return fmt.Sprint(listed)
 }
 
-func usedReply(answer providerAnswer, input, cached, output int) providerAnswer {
-	answer.Usage = &providerUsage{InputTokens: input, CachedInputTokens: cached, OutputTokens: output}
+func usedReply(answer providerAnswer, input, cached, written, output int) providerAnswer {
+	answer.Usage = &providerUsage{InputTokens: input, CachedInputTokens: cached, CacheCreationTokens: written, OutputTokens: output}
 	return answer
 }
 
@@ -54,14 +54,14 @@ func TestAThreadsCurrentContextIsTheTokensOfItsLastCompletedRequestSinceItsLates
 	}
 	expect("before its first turn", "null")
 
-	v.provider.expect(providerExpectation{ID: "first", Route: "anthropic-messages", Contains: "the first question", Answer: usedReply(textReply("The first answer."), 1200, 300, 20)})
+	v.provider.expect(providerExpectation{ID: "first", Route: "anthropic-messages", Contains: "the first question", Answer: usedReply(textReply("The first answer."), 1200, 300, 37, 20)})
 	c.sendMessage(v.key, session, "the first question")
 	c.awaitIdleStops(v.key, session, "end_turn")
-	expect("after the first turn", "1520")
+	expect("after the first turn", "1557")
 
 	v.provider.expect(providerExpectation{ID: "calls", Route: "anthropic-messages", Contains: "list the files", Answer: usedReply(calls(
-		callOf("exec_command", map[string]any{"cmd": "ls", "computer_id": computers[0]})), 2000, 0, 50)})
-	v.provider.expect(providerExpectation{ID: "answers", Route: "anthropic-messages", Contains: "a.txt", Held: true, Answer: usedReply(textReply("One file: a.txt."), 2500, 0, 40)})
+		callOf("exec_command", map[string]any{"cmd": "ls", "computer_id": computers[0]})), 2000, 0, 0, 50)})
+	v.provider.expect(providerExpectation{ID: "answers", Route: "anthropic-messages", Contains: "a.txt", Held: true, Answer: usedReply(textReply("One file: a.txt."), 2500, 0, 0, 40)})
 	c.sendMessage(v.key, session, "list the files")
 	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
 	v.provider.reached("answers", "arrived", 30*time.Second)
@@ -82,7 +82,7 @@ func TestAThreadsCurrentContextIsTheTokensOfItsLastCompletedRequestSinceItsLates
 
 	v.provider.expect(providerExpectation{ID: "stalls", Route: "anthropic-messages", Contains: "the interrupted message", Answer: usedReply(providerAnswer{Kind: "reply",
 		Events: []providerReplyEvent{{Type: "text", Text: "the first part"}, {Type: "text", Text: "the second part"}},
-		Cut:    &providerCut{Kind: "stall", AfterChunks: 3}}, 9000, 0, 60)})
+		Cut:    &providerCut{Kind: "stall", AfterChunks: 3}}, 9000, 0, 0, 60)})
 	c.sendMessage(v.key, session, "the interrupted message")
 	v.provider.reached("stalls", "arrived", 30*time.Second)
 	c.eventually("the stalled request is open", 30*time.Second, func() (bool, string) {
@@ -95,7 +95,7 @@ func TestAThreadsCurrentContextIsTheTokensOfItsLastCompletedRequestSinceItsLates
 	expect("after an interrupted request", "2540")
 
 	v.provider.expect(providerExpectation{ID: "summary", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nKeep the parts.")})
-	v.provider.expect(providerExpectation{ID: "after", Route: "anthropic-messages", Contains: "Keep the parts.", Held: true, Answer: usedReply(textReply("Done."), 3000, 400, 25)})
+	v.provider.expect(providerExpectation{ID: "after", Route: "anthropic-messages", Contains: "Keep the parts.", Held: true, Answer: usedReply(textReply("Done."), 3000, 400, 53, 25)})
 	c.sendMessage(v.key, session, "the long part "+strings.Repeat("w", 60_000))
 	v.provider.reached("summary", "finished", 30*time.Second)
 	v.provider.reached("after", "arrived", 30*time.Second)
@@ -105,5 +105,5 @@ func TestAThreadsCurrentContextIsTheTokensOfItsLastCompletedRequestSinceItsLates
 	expect("after a compaction, while the request after it is open,", "null")
 	v.provider.release("after")
 	c.awaitIdleStops(v.key, session, "end_turn", "end_turn", "retries_exhausted", "end_turn", "end_turn")
-	expect("after the request that followed the compaction", "3425")
+	expect("after the request that followed the compaction", "3478")
 }
