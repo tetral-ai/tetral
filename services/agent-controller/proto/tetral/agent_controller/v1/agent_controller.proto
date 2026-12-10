@@ -974,10 +974,12 @@ message CreateSubagentThreadResponse {
 message CreateSubagentThreadCommitted {
   string child_thread_id = 1;
   RuntimeContextToolResult result = 2;
+  ScriptCallOutcome script_outcome = 3;
 }
 message CreateSubagentThreadDuplicate {
   string child_thread_id = 1;
   RuntimeContextToolResult result = 2;
+  ScriptCallOutcome script_outcome = 3;
 }
 message SubAgentLimitReached {
   int32 limit = 1;
@@ -1102,9 +1104,11 @@ message DeliverInterAgentMailResponse {
 }
 message DeliverInterAgentMailCommitted {
   RuntimeContextToolResult result = 1;
+  ScriptCallOutcome script_outcome = 2;
 }
 message DeliverInterAgentMailDuplicate {
   RuntimeContextToolResult result = 1;
+  ScriptCallOutcome script_outcome = 2;
 }
 
 message ReadAgentMailRequest {

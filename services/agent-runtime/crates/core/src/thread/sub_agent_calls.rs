@@ -3,14 +3,13 @@ use std::time::Duration;
 
 use tetral_runtime_kernel::{Either, Spawner, Stopped, either, now, race, sleep_until};
 
-use crate::context::ContextPart;
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{ContextSequence, EventId, Milliseconds, TaskName};
 use crate::ports::SubAgentPort;
 use crate::ports::sub_agent_port::{
     CallSettlement, Child, ChildCommand, CommandAdmission, Created, Creation, Mail, Mailed,
-    Resumed, TargetOutcome,
+    Resumed, TargetOutcome, Written,
 };
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
@@ -18,9 +17,9 @@ use crate::thread::completion::tells_a_failed_run;
 use crate::thread::tool_calls::{NOT_EXECUTED, record_fault, record_unless_retried_out};
 use crate::tools::catalog::Tool;
 use crate::tools::sub_agents::{
-    SubAgentCall, WaitEnd, being_closed, closed, failed_run, has_failed, interrupted, is_at_work,
-    limit_reached, listed, name_taken, no_such_child, not_receivable, resumed, text_for_the_model,
-    waited, was_terminated,
+    SubAgentCall, WaitEnd, being_closed, closed, data_for_a_script, failed_run, has_failed,
+    interrupted, is_at_work, limit_reached, listed, name_taken, no_such_child, not_receivable,
+    resumed, text_for_the_model, waited, was_terminated,
 };
 
 pub(super) enum ChildCall {
@@ -37,16 +36,21 @@ pub(super) enum ChildWrite {
     Settle,
 }
 
+pub(super) struct Answer {
+    pub(super) text: Arc<str>,
+    pub(super) data: Arc<str>,
+}
+
 pub(super) enum ChildCallEnd {
     Writes(ChildWrite),
-    Answered(Arc<str>),
+    Answered(Answer),
     Refused(Arc<str>),
     CustodyLost,
     Unproven,
 }
 
 pub(super) enum ChildWritten {
-    Stored(ContextPart),
+    Stored(Written),
     Refused(Arc<str>),
     CustodyLost,
     Unproven,
@@ -60,7 +64,10 @@ pub(super) struct ChildDesk<B> {
 }
 
 fn answered(tool: Tool, result: serde_json::Value) -> ChildCallEnd {
-    ChildCallEnd::Answered(text_for_the_model(tool, result).into())
+    ChildCallEnd::Answered(Answer {
+        data: data_for_a_script(result.clone()).into(),
+        text: text_for_the_model(tool, result).into(),
+    })
 }
 
 fn refused(text: String) -> ChildCallEnd {
@@ -289,10 +296,13 @@ async fn wait<B: SubAgentPort>(
             let run_failed = mail
                 .as_deref()
                 .is_some_and(|mail| tells_a_failed_run(mail, task_name));
-            if has_failed(&child.status) || run_failed {
-                return Ok(ChildCallEnd::Answered(failed_run(task_name).into()));
-            }
             let result = waited(child, WaitEnd::Settled, mail.as_deref());
+            if has_failed(&child.status) || run_failed {
+                return Ok(ChildCallEnd::Answered(Answer {
+                    text: failed_run(task_name).into(),
+                    data: data_for_a_script(result).into(),
+                }));
+            }
             return Ok(answered(Tool::WaitAgent, result));
         }
         let Some(deadline) = deadline else {

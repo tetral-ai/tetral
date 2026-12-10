@@ -2,13 +2,12 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use ring::digest::{SHA256, digest};
-use tetral_runtime_core::context::ContextPart;
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{EventId, SessionThreadId, TaskName};
 use tetral_runtime_core::ports::SubAgentPort;
 use tetral_runtime_core::ports::sub_agent_port::{
     CallSettlement, Child, ChildAgent, ChildCommand, CommandAdmission, CommandId, Created,
-    Creation, Mail, Mailed, OpenChildLimit, Resumed, Resumption, TargetOutcome,
+    Creation, Mail, Mailed, OpenChildLimit, Resumed, Resumption, TargetOutcome, Written,
 };
 use tetral_runtime_core::retry_policies::machine_call_retry_policy;
 use tetral_runtime_core::scope::ThreadScope;
@@ -29,14 +28,20 @@ use crate::agent_controller_methods::{
     ListChildThreads, MarkChildThreadActive, ReadAgentMail, SettleSubAgentCall,
 };
 use crate::scope_wire::wire_scope;
+use crate::script_adapter::call_outcome;
 use crate::tool_results::stored_tool_result;
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
 
-fn stored(
+fn written(
     result: Option<&agent_controller::RuntimeContextToolResult>,
-) -> Result<ContextPart, RuntimeFailure> {
-    result.and_then(stored_tool_result).ok_or(MALFORMED)
+    script: Option<agent_controller::ScriptCallOutcome>,
+) -> Result<Written, RuntimeFailure> {
+    match (result.and_then(stored_tool_result), call_outcome(script)) {
+        (Some(part), None) => Ok(Written::Part(part)),
+        (None, Some(outcome)) => Ok(Written::OfAScript(outcome)),
+        (Some(_), Some(_)) | (None, None) => Err(MALFORMED),
+    }
 }
 
 fn limit(
@@ -147,12 +152,12 @@ impl<B: AgentControllerCalls> SubAgentPort for AgentControllerAdapter<B> {
             .sent_once_begun::<CreateSubagentThread>(owner, request)
             .await?;
         match answered.outcome {
-            Some(create_subagent_thread_response::Outcome::Committed(created)) => {
-                Ok(Created::Stored(stored(created.result.as_ref())?))
-            }
-            Some(create_subagent_thread_response::Outcome::Duplicate(created)) => {
-                Ok(Created::Stored(stored(created.result.as_ref())?))
-            }
+            Some(create_subagent_thread_response::Outcome::Committed(created)) => Ok(
+                Created::Stored(written(created.result.as_ref(), created.script_outcome)?),
+            ),
+            Some(create_subagent_thread_response::Outcome::Duplicate(created)) => Ok(
+                Created::Stored(written(created.result.as_ref(), created.script_outcome)?),
+            ),
             Some(create_subagent_thread_response::Outcome::LimitReached(reached)) => {
                 Ok(Created::LimitReached(limit(&reached)?))
             }
@@ -178,10 +183,16 @@ impl<B: AgentControllerCalls> SubAgentPort for AgentControllerAdapter<B> {
             .await?;
         match answered.outcome {
             Some(deliver_inter_agent_mail_response::Outcome::Committed(delivered)) => {
-                Ok(Mailed::Stored(stored(delivered.result.as_ref())?))
+                Ok(Mailed::Stored(written(
+                    delivered.result.as_ref(),
+                    delivered.script_outcome,
+                )?))
             }
             Some(deliver_inter_agent_mail_response::Outcome::Duplicate(delivered)) => {
-                Ok(Mailed::Stored(stored(delivered.result.as_ref())?))
+                Ok(Mailed::Stored(written(
+                    delivered.result.as_ref(),
+                    delivered.script_outcome,
+                )?))
             }
             Some(deliver_inter_agent_mail_response::Outcome::Closing(_)) => Ok(Mailed::Closing),
             Some(deliver_inter_agent_mail_response::Outcome::NotReceivable(refused)) => {
@@ -338,7 +349,8 @@ impl<B: AgentControllerCalls> SubAgentPort for AgentControllerAdapter<B> {
             .await?;
         match answered.outcome {
             Some(settle_sub_agent_call_response::Outcome::Settled(settled)) => {
-                Ok(CallSettlement::Settled(stored(settled.result.as_ref())?))
+                let written = written(settled.result.as_ref(), settled.script_outcome)?;
+                Ok(CallSettlement::Settled(written))
             }
             Some(settle_sub_agent_call_response::Outcome::Stale(_)) => Ok(CallSettlement::Stale),
             None => Err(MALFORMED),

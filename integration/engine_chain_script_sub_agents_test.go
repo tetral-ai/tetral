@@ -1,0 +1,175 @@
+package integration
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAScriptCallsEachToolAboutASubAgentAndReadsEachResultAsItsData(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	prompt, message := named("worker", "do the part of worker"), named("worker", "one more thing")
+	opens := scriptAttempts + `await attempt("opened", () => tools.spawn_agent({task_name: "worker", prompt: "` + prompt + `", fork_turns: "none"}));
+text(said.join("\n"));`
+	writes := scriptAttempts + `await attempt("waited", () => tools.wait_agent({task_name: "worker"}));
+await attempt("wrote", () => tools.send_message({task_name: "worker", message: "` + message + `"}));
+text(said.join("\n"));`
+	closes := scriptAttempts + `await attempt("listed", () => tools.list_agents({}));
+await attempt("opened twice", () => tools.spawn_agent({task_name: "worker", prompt: "` + prompt + `"}));
+await attempt("wrote to nobody", () => tools.send_message({task_name: "nobody", message: "hello"}));
+await attempt("waited again", () => tools.wait_agent({task_name: "worker"}));
+await attempt("closed", () => tools.close_agent({task_name: "worker"}));
+await attempt("resumed", () => tools.resume_agent({task_name: "worker"}));
+await attempt("interrupted", () => tools.interrupt_agent({task_name: "worker"}));
+text(said.join("\n"));`
+	v.provider.expect(providerExpectation{ID: "opens", Thread: "main", Contains: "start it", Answer: calls(scriptOf(opens))})
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Answer: textReply("Worked.")})
+	v.provider.expect(providerExpectation{ID: "writes", Thread: "main", Contains: "opened returned", Held: true, Answer: calls(scriptOf(writes))})
+	v.provider.expect(providerExpectation{ID: "works again", Thread: "worker", Contains: "one more thing", Held: true, Answer: textReply("Worked again.")})
+	v.provider.expect(providerExpectation{ID: "closes", Thread: "main", Contains: "wrote returned", Held: true, Answer: calls(scriptOf(closes))})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "closed returned", Answer: textReply("Done.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Done.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "start it")
+	v.provider.reached("writes", "arrived", 60*time.Second)
+	c.awaitMailsTakenByTheMainThread(session, 1)
+	v.provider.release("writes")
+	v.provider.reached("closes", "arrived", 60*time.Second)
+	v.provider.reached("works again", "arrived", 60*time.Second)
+	v.provider.release("closes")
+	c.eventually("the third script waits for the child that is at work", 30*time.Second, func() (bool, string) {
+		waits := 0
+		for _, line := range transcript(c.sessionEvents(v.key, session)) {
+			if line == "agent.tool_use wait_agent allow" {
+				waits++
+			}
+		}
+		return waits == 2, fmt.Sprintf("%d waits are declared", waits)
+	})
+	v.provider.release("works again")
+	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
+	c.awaitRest(v.key, session)
+
+	worker := c.childrenByName(v.key, session, "worker")["worker"]
+	about := func(status string) string {
+		return `"session_thread_id":"` + worker + `","status":"` + status + `","task_name":"worker"`
+	}
+	mail := func(payload string) string {
+		return "Message Type: FINAL_ANSWER\nTask name: main\nSender: worker\nPayload:\n" + payload
+	}
+	waited := func(payload string) string {
+		return `{"final_message":` + quoted(mail(payload)) + `,` + about("idle") + `,"timed_out":false}`
+	}
+	heading := "Script completed\nWall time N seconds\nOutput:\n"
+	saidOpening := "opened returned {" + about("delivered") + "}"
+	saidWriting := "waited returned " + waited("Worked.") + "\nwrote returned {" + about("delivered") + "}"
+	saidClosing := strings.Join([]string{
+		`listed returned {"agents":[{"agent":"worker",` + about("running") + `}]}`,
+		"opened twice threw Sub-agent task_name worker already exists under this parent thread.",
+		"wrote to nobody threw No sub-agent named nobody.",
+		"waited again returned " + waited("Worked again."),
+		"closed returned {" + about("closed_for_runtime") + "}",
+		"resumed returned {" + about("idle") + "}",
+		`interrupted returned {"interrupted":true,"session_thread_id":"` + worker + `","task_name":"worker"}`,
+	}, "\n")
+	if got, want := withoutScriptTimes(noted.history), []string{
+		"user: start it",
+		callLine("execute", map[string]any{"code": opens}),
+		resultLine("execute", heading, saidOpening),
+		callLine("execute", map[string]any{"code": writes}),
+		resultLine("execute", heading, saidWriting),
+		callLine("execute", map[string]any{"code": closes}),
+		resultLine("execute", heading, saidClosing),
+		"assistant: Done.",
+		"user: " + mail("Worked."),
+		"user: " + mail("Worked again."),
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model reads\n%s\nwant what each script wrote and nothing a call returned\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	told := func(status string, more ...string) string {
+		return "agent.tool_result ok " + strings.Join(append([]string{"task_name: worker", "session_thread_id: " + worker, "status: " + status}, more...), "\n")
+	}
+	var made []string
+	for _, line := range withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session)))) {
+		if strings.HasPrefix(line, "agent.tool_") {
+			made = append(made, line)
+		}
+	}
+	if want := []string{
+		"agent.tool_use execute allow",
+		"agent.tool_use spawn_agent allow",
+		told("delivered"),
+		"agent.tool_result ok " + heading + "|" + saidOpening,
+		"agent.tool_use execute allow",
+		"agent.tool_use wait_agent allow",
+		told("idle", "timed_out: false", "final_message:", mail("Worked.")),
+		"agent.tool_use send_message allow",
+		told("delivered"),
+		"agent.tool_result ok " + heading + "|" + saidWriting,
+		"agent.tool_use execute allow",
+		"agent.tool_use list_agents allow",
+		"agent.tool_result ok {\n  \"agents\": [\n    {\n      \"task_name\": \"worker\",\n      \"session_thread_id\": \"" + worker + "\",\n      \"status\": \"running\",\n      \"agent\": \"worker\"\n    }\n  ]\n}",
+		"agent.tool_use spawn_agent allow",
+		"agent.tool_result error Sub-agent task_name worker already exists under this parent thread.",
+		"agent.tool_use send_message allow",
+		"agent.tool_result error No sub-agent named nobody.",
+		"agent.tool_use wait_agent allow",
+		told("idle", "timed_out: false", "final_message:", mail("Worked again.")),
+		"agent.tool_use close_agent allow",
+		told("closed_for_runtime"),
+		"agent.tool_use resume_agent allow",
+		told("idle"),
+		"agent.tool_use interrupt_agent allow",
+		"agent.tool_result ok task_name: worker\nsession_thread_id: " + worker + "\ninterrupted: true",
+		"agent.tool_result ok " + heading + "|" + saidClosing,
+	}; !reflect.DeepEqual(made, want) {
+		t.Fatalf("the Session shows the calls\n%s\nwant each call of the scripts with the result a direct call shows\n%s", strings.Join(made, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestAChildAScriptOpensStartsWithTheTurnsBeforeTheScriptsCallAndAScriptOfAChildCanOpenNone(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	prompt := named("copy", "do the part of copy")
+	opens := scriptAttempts + `await attempt("opened", () => tools.spawn_agent({task_name: "copy", prompt: "` + prompt + `", fork_turns: "all"}));
+text(said.join("\n"));`
+	deeper := scriptAttempts + `await attempt("opened", () => tools.spawn_agent({task_name: "deeper", prompt: "go on"}));
+await attempt("listed", () => tools.list_agents({}));
+text(said.join("\n"));`
+	v.provider.expect(providerExpectation{ID: "runs", Thread: "main", Contains: "copy yourself", Answer: calls(scriptOf(opens))})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "opened returned", Answer: textReply("Opened.")})
+	v.provider.expect(providerExpectation{ID: "tries", Thread: "copy", Held: true, Answer: calls(scriptOf(deeper))})
+	v.provider.expect(providerExpectation{ID: "copies", Thread: "copy", Contains: "opened threw", Answer: textReply("Copied.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Copied.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "copy yourself")
+	v.provider.reached("ends", "finished", 60*time.Second)
+	first := v.provider.reached("tries", "arrived", 60*time.Second).asked(t)
+	v.provider.release("tries")
+	copied := v.provider.reached("copies", "finished", 60*time.Second).asked(t)
+	v.provider.reached("notes", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+
+	begins := []string{"user: copy yourself", "user: " + prompt}
+	if !reflect.DeepEqual(first.history, begins) {
+		t.Fatalf("the child that the script opened is first asked with\n%s\nwant the turns before the reply that ran the script, then its prompt\n%s", strings.Join(first.history, "\n"), strings.Join(begins, "\n"))
+	}
+	if !reflect.DeepEqual(first.tools, machineTools) {
+		t.Fatalf("the child is offered the tools %q; want %q, none about children", first.tools, machineTools)
+	}
+	depth := "Agent depth limit reached. Solve the task yourself."
+	if got, want := withoutScriptTimes(copied.history), append(begins,
+		callLine("execute", map[string]any{"code": deeper}),
+		resultLine("execute", "Script completed\nWall time N seconds\nOutput:\n", "opened threw "+depth+"\nlisted threw "+depth),
+	); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the child reads\n%s\nwant each call about children that its script made thrown at the depth limit\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if children := c.childrenByName(v.key, session, "copy"); children["copy"] == "" {
+		t.Fatalf("the Session has the children %v; want the copy alone", children)
+	}
+}

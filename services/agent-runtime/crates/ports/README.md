@@ -71,6 +71,9 @@ tool-use event, sent up to three times, and a `duplicate` answer reads as the
 first one. A mail's delivery ID is the call's event and the target thread. An
 inline child is created under its task name. A child row without a thread ID
 or a task name, and an answer without its outcome, make the answer malformed.
+`CreateSubagentThread`, `DeliverInterAgentMail` and `SettleSubAgentCall`
+answer the stored part of a reply's call or the outcome of a script's call
+(`Written`), and an answer with both or with neither is malformed.
 A thread's idle write carries the completion mail of a child.
 
 A loaded sub-agent thread names its task, and one without a name makes the
@@ -128,7 +131,7 @@ the tools of a remote MCP server.
 | Operation | Method | Answer |
 | --- | --- | --- |
 | `declare_call` | `WriteEvent` of `agent.tool_use`, `agent.custom_tool_use` or, when the call names a server, `agent.mcp_tool_use` with `mcp_server_name`; the route of a remote MCP call is `mcp_execute` | the write's result with the event |
-| `write_call_result` | `SettleToolResult`; a denial and a result that Agent Controller holds are sent with no output, a thrown text as an error output | the write's result with the call's outcome |
+| `write_call_result` | `SettleToolResult`; a denial and a result that Agent Controller holds are sent with no output, a thrown text as an error output, and data with the text that its event shows | the write's result with the call's outcome |
 | `settle_call` | `SettleMachineCallResult` | the call's outcome, the model session of a command that still runs, and `Run::DidNotRun` when the outcome says `not_run`; or stale |
 | `list_remote` | the Connector's `ListMcpTools` with the server, the thread's agent when it is a listed agent, and `refresh` for a list read again | the server's title and tools, or the kind of the failure |
 | `list_local` | `ListLocalMcpTools` with the names of the local servers | one report for each computer and server: the server's title, its tools and the instant of the report; a `stale` answer, a failed call and a report that cannot be read are an unreadable list |

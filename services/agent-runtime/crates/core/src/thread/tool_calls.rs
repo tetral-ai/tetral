@@ -13,11 +13,12 @@ use tetral_runtime_kernel::{
 use crate::context::{ContextEntry, ContextPart};
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
-use crate::ids::{ComputerId, EventId, ModelRequestId, TaskId};
+use crate::ids::{ComputerId, ContextSequence, EventId, ModelRequestId, TaskId};
 use crate::ports::context_port::{InputCommit, NotificationCommit};
 use crate::ports::machine_tool_port::{
     Admission, Awaited, Control, Execution, OversizedPart, Settlement,
 };
+use crate::ports::sub_agent_port::Written;
 use crate::ports::turn_port::{OwnResult, ToolResultWrite};
 use crate::ports::{
     ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
@@ -26,7 +27,7 @@ use crate::scope::ThreadScope;
 use crate::thread::inputs::{AcceptedInput, InputContent};
 use crate::thread::snapshot::ThreadRole;
 use crate::thread::sub_agent_calls::{
-    ChildCall, ChildCallEnd, ChildDesk, ChildWrite, ChildWritten, run_child_call,
+    Answer, ChildCall, ChildCallEnd, ChildDesk, ChildWrite, ChildWritten, run_child_call,
     write_about_a_child,
 };
 use crate::thread::task::{Cut, Pause, Resident, ThreadExit, Yielding, through, until_stirred};
@@ -62,7 +63,7 @@ struct Report {
 pub(super) enum CallEnd {
     Settled { process: Option<TaskId> },
     ChildWrite(ChildWrite),
-    Answered(Arc<str>),
+    Answered(Answer),
     NotExecuted(Arc<str>),
     CustodyLost,
     Unproven,
@@ -142,13 +143,7 @@ impl Work {
         let signal = self.tasks.signal();
         drop(self.tasks.spawn(async move {
             let end = match launch {
-                Launch::SubAgent(launch) => match run_child_call(&desk, &call, launch).await {
-                    ChildCallEnd::Writes(write) => CallEnd::ChildWrite(write),
-                    ChildCallEnd::Answered(text) => CallEnd::Answered(text),
-                    ChildCallEnd::Refused(text) => CallEnd::NotExecuted(text),
-                    ChildCallEnd::CustodyLost => CallEnd::CustodyLost,
-                    ChildCallEnd::Unproven => CallEnd::Unproven,
-                },
+                Launch::SubAgent(launch) => child_call_end(&desk, &call, launch).await,
                 Launch::Execute(_) | Launch::Control(_) | Launch::Await(_) => {
                     run_call(&desk.calls, &desk.owner, &desk.scope, &call, launch).await
                 }
@@ -323,22 +318,49 @@ fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<
         return Err(NOT_EXECUTED.into());
     };
     if about_a_sub_agent {
-        let Some(call) = call_of(tool, &input, &thread.config) else {
-            record_fault(scope, &Undispatchable::StoredCallUnreadable);
-            return Err(NOT_EXECUTED.into());
-        };
-        let parent_entries = match &call {
-            SubAgentCall::Spawn { fork, .. } => {
-                entries_a_child_starts_with(thread.stored.history.view(), reply.sequence, *fork)
-            }
-            _ => Vec::new(),
-        };
-        return Ok(Launch::SubAgent(ChildCall::Fresh {
-            call,
-            parent_entries,
-        }));
+        return child_call(thread, scope, tool, &input, Some(reply.sequence)).map(Launch::SubAgent);
     }
     machine_launch(thread, event, tool, &input)
+}
+
+pub(super) fn child_call(
+    thread: &Resident,
+    scope: &ThreadScope,
+    tool: Tool,
+    input: &Map<String, Value>,
+    reply: Option<ContextSequence>,
+) -> Result<ChildCall, Arc<str>> {
+    if thread.stored.facts.role != ThreadRole::Main {
+        return Err(DEPTH_LIMIT.into());
+    }
+    let Some(call) = call_of(tool, input, &thread.config) else {
+        record_fault(scope, &Undispatchable::StoredCallUnreadable);
+        return Err(NOT_EXECUTED.into());
+    };
+    let parent_entries = match (&call, reply) {
+        (SubAgentCall::Spawn { fork, .. }, Some(reply)) => {
+            entries_a_child_starts_with(thread.stored.history.view(), reply, *fork)
+        }
+        _ => Vec::new(),
+    };
+    Ok(ChildCall::Fresh {
+        call,
+        parent_entries,
+    })
+}
+
+pub(super) async fn child_call_end<B: SubAgentPort>(
+    desk: &ChildDesk<B>,
+    call: &EventId,
+    launch: ChildCall,
+) -> CallEnd {
+    match run_child_call(desk, call, launch).await {
+        ChildCallEnd::Writes(write) => CallEnd::ChildWrite(write),
+        ChildCallEnd::Answered(answer) => CallEnd::Answered(answer),
+        ChildCallEnd::Refused(text) => CallEnd::NotExecuted(text),
+        ChildCallEnd::CustodyLost => CallEnd::CustodyLost,
+        ChildCallEnd::Unproven => CallEnd::Unproven,
+    }
 }
 
 pub(super) fn machine_launch(
@@ -510,7 +532,14 @@ where
             )
             .await;
             match written {
-                ChildWritten::Stored(part) => closed(desk, thread, work, &report.call, part),
+                ChildWritten::Stored(Written::Part(part)) => {
+                    closed(desk, thread, work, &report.call, part)
+                }
+                ChildWritten::Stored(Written::OfAScript(_)) => {
+                    let failure = RuntimeFailure::MalformedAgentControllerAnswer;
+                    record_unless_retried_out(&desk.scope, &failure);
+                    Err(Halt::Leaves(ThreadExit::Reload))
+                }
                 ChildWritten::Refused(text) => {
                     let result = OwnResult::Error(text);
                     write_own(desk, thread, commands, work, &report.call, result).await
@@ -519,8 +548,8 @@ where
                 ChildWritten::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
             }
         }
-        CallEnd::Answered(text) => {
-            let result = OwnResult::Text(text);
+        CallEnd::Answered(answer) => {
+            let result = OwnResult::Text(answer.text);
             write_own(desk, thread, commands, work, &report.call, result).await
         }
         CallEnd::NotExecuted(text) => {

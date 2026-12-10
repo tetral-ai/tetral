@@ -337,6 +337,10 @@ fn without_internal_fields(value: Value) -> Value {
     }
 }
 
+pub fn data_for_a_script(result: Value) -> String {
+    without_internal_fields(result).to_string()
+}
+
 pub fn text_for_the_model(tool: Tool, result: Value) -> String {
     let result = without_internal_fields(result);
     if tool == Tool::ListAgents {

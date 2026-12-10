@@ -537,6 +537,21 @@ A call of a remote server is judged by its toolset's policy for the tool
 says `readOnlyHint: true`, or `destructiveHint: false` with `openWorldHint:
 false`, and has it reviewed otherwise. It runs alone at the script's gate.
 
+A call about a sub-agent runs as a reply's does (`child_call`,
+`run_child_call`), in the main thread only: in a sub-agent thread it throws
+`Agent depth limit reached. Solve the task yourself.` A child that
+`spawn_agent` opens starts with the turns before the reply that called the
+script's `execute`, and with none of them once a summary has taken that
+reply's place in the thread's history. The script reads the result as an object with the fields
+of a direct call's result (`data_for_a_script`), and the call's event shows
+the text of a direct call. What a direct call reads as an error result, a
+task name that is taken, no such child, the limit of open children and a
+child being closed, is thrown. Agent Controller stores the result of
+`spawn_agent` and of `send_message` and answers the object `{task_name,
+session_thread_id, status: "delivered"}`; an answer that holds a reply's part
+for a script's call, or a script's outcome for a reply's call, reloads the
+thread.
+
 A call that its judgement leaves to the reviewer, of a built-in tool or of
 an MCP tool, is held undeclared (`Scripts::parked`), and it counts among the
 script's unanswered calls and among the calls that keep the turn from
@@ -755,8 +770,8 @@ any other image is the line `[Image <attachment>, <size> bytes: not shown
 because the reviewer model does not accept images.]`.
 
 `entry_of` (`review/entry.rs`) reads a result as its text and its images. Of
-a built-in tool's object it is the compact JSON of the object, an image the
-object is being taken apart from it. Of an MCP result it is the `text`
+a built-in tool's object it is the compact JSON of the object; an object
+that is an image is taken as the image, and the rest of it is the text. Of an MCP result it is the `text`
 blocks in their order, one to a line, or the compact JSON of
 `structuredContent` when there is none, and the images of its `image` and
 `resource` blocks. Of a custom tool's result it is the same, with each

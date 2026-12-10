@@ -66,7 +66,8 @@ func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *age
 			if err != nil {
 				return err
 			}
-			response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Duplicate{Duplicate: &agentcontrollerv1.CreateSubagentThreadDuplicate{ChildThreadId: result.ChildThreadID, Result: stored}}}
+			response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Duplicate{Duplicate: &agentcontrollerv1.CreateSubagentThreadDuplicate{
+				ChildThreadId: result.ChildThreadID, Result: stored.result, ScriptOutcome: stored.script}}}
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
@@ -118,7 +119,8 @@ func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *age
 		if err != nil {
 			return err
 		}
-		response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Committed{Committed: &agentcontrollerv1.CreateSubagentThreadCommitted{ChildThreadId: childThreadID, Result: stored}}}
+		response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Committed{Committed: &agentcontrollerv1.CreateSubagentThreadCommitted{
+			ChildThreadId: childThreadID, Result: stored.result, ScriptOutcome: stored.script}}}
 		return nil
 	})
 	return response, err
@@ -454,7 +456,8 @@ func (s *PostgreSQLStore) DeliverInterAgentMail(ctx context.Context, request *ag
 			if err != nil {
 				return err
 			}
-			response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Duplicate{Duplicate: &agentcontrollerv1.DeliverInterAgentMailDuplicate{Result: stored}}}
+			response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Duplicate{Duplicate: &agentcontrollerv1.DeliverInterAgentMailDuplicate{
+				Result: stored.result, ScriptOutcome: stored.script}}}
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
@@ -527,7 +530,8 @@ func (s *PostgreSQLStore) DeliverInterAgentMail(ctx context.Context, request *ag
 		if err != nil {
 			return err
 		}
-		response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Committed{Committed: &agentcontrollerv1.DeliverInterAgentMailCommitted{Result: stored}}}
+		response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Committed{Committed: &agentcontrollerv1.DeliverInterAgentMailCommitted{
+			Result: stored.result, ScriptOutcome: stored.script}}}
 		return nil
 	}); err != nil {
 		return nil, err
@@ -1337,11 +1341,18 @@ func requireOpenChildParentTx(ctx context.Context, tx *dbconnect.Tx, scope *agen
 
 func loadDeclaredSubagentPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, sourceToolUseEventID string, messageSequences []int64) (*threadContextPrefixEnvelope, error) {
 	var modelRequestID string
-	if err := tx.QueryRow(ctx, `SELECT model_request_id
-		FROM session_tool_calls
-		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
-		 AND model_request_id IS NOT NULL
-		FOR SHARE`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sourceToolUseEventID).Scan(&modelRequestID); dbconnect.IsNoRows(err) {
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(source.model_request_id, launching.model_request_id)
+		FROM session_tool_calls source
+		LEFT JOIN session_scripts script
+		  ON script.workspace_id=source.workspace_id AND script.session_id=source.session_id
+		 AND script.session_thread_id=source.session_thread_id AND source.model_request_id IS NULL
+		 AND source.tool_use_event_id = ANY(script.call_event_ids)
+		LEFT JOIN session_tool_calls launching
+		  ON launching.workspace_id=script.workspace_id AND launching.session_id=script.session_id
+		 AND launching.session_thread_id=script.session_thread_id AND launching.tool_use_event_id=script.execute_tool_use_event_id
+		WHERE source.workspace_id=$1 AND source.session_id=$2 AND source.session_thread_id=$3 AND source.tool_use_event_id=$4
+		 AND COALESCE(source.model_request_id, launching.model_request_id) IS NOT NULL
+		FOR SHARE OF source`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), sourceToolUseEventID).Scan(&modelRequestID); dbconnect.IsNoRows(err) {
 		return nil, status.Error(codes.FailedPrecondition, "sub-agent source Tool boundary is missing")
 	} else if err != nil {
 		return nil, err
@@ -1851,29 +1862,57 @@ func (s *PostgreSQLStore) openSubagentLimitReachedTx(ctx context.Context, tx *db
 	return &agentcontrollerv1.SubAgentLimitReached{Limit: int32(s.MaxOpenSubagents)}, true, nil
 }
 
-func writeSubAgentDeliveredResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, taskName, childThreadID string, now time.Time) (*agentcontrollerv1.RuntimeContextToolResult, error) {
+type subAgentCallResult struct {
+	result *agentcontrollerv1.RuntimeContextToolResult
+	script *agentcontrollerv1.ScriptCallOutcome
+}
+
+func writeSubAgentDeliveredResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, taskName, childThreadID string, now time.Time) (subAgentCallResult, error) {
 	threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
 	if err != nil {
-		return nil, err
+		return subAgentCallResult{}, err
+	}
+	data, err := runtimecontrol.MarshalDataJSON(runtimecontrol.SubAgentDelivered{TaskName: taskName, SessionThreadID: childThreadID, Status: "delivered"})
+	if err != nil {
+		return subAgentCallResult{}, err
 	}
 	written, err := runtimecontrol.WriteToolResultTx(ctx, tx, runtimecontrol.ToolResultWrite{
 		Scope: scope, Thread: threadScope, ToolUseEventID: toolUseEventID,
 		Result:     runtimecontrol.TextToolResult(runtimecontrol.SubAgentDeliveredText(taskName, childThreadID)),
+		Script:     &runtimecontrol.ScriptCallResult{Data: json.RawMessage(data)},
 		CallStatus: runtimecontrol.ToolCallResolved, Now: now,
 	})
 	if err != nil {
-		return nil, err
+		return subAgentCallResult{}, err
 	}
-	return written.Result, nil
+	if written.Script != nil {
+		return subAgentCallResult{script: written.Script.Outcome()}, nil
+	}
+	return subAgentCallResult{result: written.Result}, nil
 }
 
-func storedSubAgentCallResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (*agentcontrollerv1.RuntimeContextToolResult, error) {
+func storedSubAgentCallResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (subAgentCallResult, error) {
+	missing := status.Error(codes.FailedPrecondition, "the stored result of a sub-agent call is missing")
+	script, err := runtimecontrol.ScriptCallTx(ctx, tx, scope, toolUseEventID)
+	if err != nil {
+		return subAgentCallResult{}, err
+	}
+	if script {
+		stored, found, err := runtimecontrol.StoredScriptCallResultTx(ctx, tx, scope, toolUseEventID)
+		if err != nil {
+			return subAgentCallResult{}, err
+		}
+		if !found {
+			return subAgentCallResult{}, missing
+		}
+		return subAgentCallResult{script: stored.Outcome()}, nil
+	}
 	stored, found, err := runtimecontrol.StoredToolResultTx(ctx, tx, scope, toolUseEventID)
 	if err != nil {
-		return nil, err
+		return subAgentCallResult{}, err
 	}
 	if !found {
-		return nil, status.Error(codes.FailedPrecondition, "the stored result of a sub-agent call is missing")
+		return subAgentCallResult{}, missing
 	}
-	return stored, nil
+	return subAgentCallResult{result: stored}, nil
 }

@@ -59,6 +59,12 @@ func SubAgentRouteChangesAChild(capability string) bool {
 	return IsSubAgentRoute(capability) && capability != RouteChildWait && capability != RouteChildList
 }
 
+type SubAgentDelivered struct {
+	TaskName        string `json:"task_name"`
+	SessionThreadID string `json:"session_thread_id"`
+	Status          string `json:"status"`
+}
+
 func SubAgentDeliveredText(taskName, childThreadID string) string {
 	return "task_name: " + taskName + "\nsession_thread_id: " + childThreadID + "\nstatus: delivered"
 }

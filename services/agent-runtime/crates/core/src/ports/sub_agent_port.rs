@@ -6,7 +6,14 @@ use tetral_runtime_kernel::Spawner;
 use crate::context::ContextPart;
 use crate::failures::RuntimeFailure;
 use crate::ids::{ContextSequence, EventId, SessionThreadId, TaskName};
+use crate::ports::script_port::CallOutcome;
 use crate::scope::ThreadScope;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Written {
+    Part(ContextPart),
+    OfAScript(CallOutcome),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Child {
@@ -42,7 +49,7 @@ pub struct OpenChildLimit(pub u32);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Created {
-    Stored(ContextPart),
+    Stored(Written),
     LimitReached(OpenChildLimit),
 }
 
@@ -55,7 +62,7 @@ pub struct Mail {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mailed {
-    Stored(ContextPart),
+    Stored(Written),
     Closing,
     NotReceivable { status: Arc<str> },
 }
@@ -102,7 +109,7 @@ pub enum Resumed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallSettlement {
-    Settled(ContextPart),
+    Settled(Written),
     Stale,
 }
 

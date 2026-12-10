@@ -25,6 +25,7 @@ use crate::ports::script_port::{
     RemoteRun, Returned, Run, RunFailure, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult,
     ScriptState, ServerList, SessionEnded, SessionLimits, Waited,
 };
+use crate::ports::sub_agent_port::Written;
 use crate::ports::turn_port::{ChildRoute, Permission};
 use crate::ports::{
     ContextPort, MachineToolPort, ModelPort, ReviewerPort, ScriptPort, SubAgentPort, TurnPort,
@@ -38,10 +39,11 @@ use crate::session_config::{McpServerKind, PermissionPolicy};
 use crate::thread::inputs::ClientAnswer;
 use crate::thread::reviews::{Reviews, Subject, Verdict, developer_messages};
 use crate::thread::snapshot::ThreadAgent;
+use crate::thread::sub_agent_calls::{ChildCall, ChildDesk, ChildWritten, write_about_a_child};
 use crate::thread::task::{Resident, ThreadExit, through};
 use crate::thread::tool_calls::{
-    CallEnd, Launch, NOT_EXECUTED, Work, give_result, machine_launch, record_unless_retried_out,
-    run_call,
+    CallEnd, Launch, NOT_EXECUTED, Work, child_call, child_call_end, give_result, machine_launch,
+    record_unless_retried_out, run_call,
 };
 use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
 use crate::tools::calls::{Decision, Standing};
@@ -1966,17 +1968,41 @@ where
                 }
             }
         }
-        CallEnd::Answered(text) => {
-            let result = OwnCallResult::Data(json!({"text": &*text}).to_string().into());
+        CallEnd::Answered(answer) => {
+            let result = OwnCallResult::Data {
+                shown: answer.text,
+                data: answer.data,
+            };
             own(desk, thread, commands, &call, result, Run::MayHaveRun).await
         }
         CallEnd::NotExecuted(text) => {
             let result = OwnCallResult::Thrown(text);
             own(desk, thread, commands, &call, result, Run::DidNotRun).await
         }
-        CallEnd::ChildWrite(_) => {
-            let result = OwnCallResult::Thrown(NOT_AVAILABLE.into());
-            own(desk, thread, commands, &call, result, Run::DidNotRun).await
+        CallEnd::ChildWrite(write) => {
+            let written = through(
+                thread,
+                commands,
+                &desk.signal,
+                write_about_a_child(&desk.calls, &desk.owner, &desk.scope, &call, write),
+            )
+            .await;
+            match written {
+                ChildWritten::Stored(Written::OfAScript(outcome)) => {
+                    returned(desk, thread, commands, &call, outcome, Run::MayHaveRun).await
+                }
+                ChildWritten::Stored(Written::Part(_)) => {
+                    let failure = RuntimeFailure::MalformedAgentControllerAnswer;
+                    record_unless_retried_out(&desk.scope, &failure);
+                    Err(Halt::Leaves(ThreadExit::Reload))
+                }
+                ChildWritten::Refused(text) => {
+                    let result = OwnCallResult::Thrown(text);
+                    own(desk, thread, commands, &call, result, Run::DidNotRun).await
+                }
+                ChildWritten::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
+                ChildWritten::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
+            }
         }
         CallEnd::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
         CallEnd::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
@@ -2101,6 +2127,17 @@ where
             }
         };
         let input = call.input.clone();
+        if tool.family() == ToolFamily::SubAgent {
+            let execution = call.execution.clone();
+            match child_launch(thread, &desk.scope, &execution, tool, &input) {
+                Ok(launch) => start_child(desk, thread, started, launch),
+                Err(text) => {
+                    let result = OwnCallResult::Thrown(text);
+                    own(desk, thread, commands, &started, result, Run::DidNotRun).await?;
+                }
+            }
+            continue;
+        }
         match machine_launch(thread, &started, tool, &input) {
             Ok(launch) => start(desk, thread, started, launch),
             Err(text) => {
@@ -2127,6 +2164,49 @@ fn local_launch(call: EventId, server: &str, tool: &str, input: &Map<String, Val
             .into(),
         sandbox_policy_json: "".into(),
     })
+}
+
+fn child_launch(
+    thread: &Resident,
+    scope: &ThreadScope,
+    execution: &ScriptExecutionId,
+    tool: Tool,
+    input: &Map<String, Value>,
+) -> Result<ChildCall, Arc<str>> {
+    let Some(script) = thread
+        .scripts
+        .running
+        .iter()
+        .find(|script| script.execution == *execution)
+    else {
+        panic!("a call that the script gate starts belongs to a running script");
+    };
+    let reply = thread.stored.history.reply_of(&script.request);
+    child_call(
+        thread,
+        scope,
+        tool,
+        input,
+        reply.map(|reply| reply.sequence),
+    )
+}
+
+fn start_child<B, M, R>(desk: &Desk<B, M, R>, thread: &Resident, call: EventId, launch: ChildCall)
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let desk = ChildDesk {
+        calls: desk.calls.clone(),
+        owner: desk.owner.clone(),
+        scope: desk.scope.clone(),
+        statuses: desk.child_statuses.clone(),
+    };
+    thread.scripts.spawn(async move {
+        let end = child_call_end(&desk, &call, launch).await;
+        News::CallEnded { call, end }
+    });
 }
 
 fn start<B, M, R>(desk: &Desk<B, M, R>, thread: &Resident, call: EventId, launch: Launch)

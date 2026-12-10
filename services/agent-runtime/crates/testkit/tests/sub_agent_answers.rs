@@ -8,8 +8,9 @@ use tetral_runtime_core::ids::{
     TargetRuntimeId, TaskName, WorkspaceId,
 };
 use tetral_runtime_core::ports::SubAgentPort;
+use tetral_runtime_core::ports::script_port::{CallOutcome, Returned};
 use tetral_runtime_core::ports::sub_agent_port::{
-    Child, ChildAgent, ChildCommand, CommandId, Creation, Mail,
+    Child, ChildAgent, ChildCommand, CommandId, Created, Creation, Mail, Mailed, Written,
 };
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_kernel::{Scope, Spawner, sleep};
@@ -17,8 +18,9 @@ use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     admit_child_interrupt_response, await_child_interrupt_response,
-    create_subagent_thread_response, list_child_threads_response,
-    mark_child_thread_active_response, settle_sub_agent_call_response,
+    create_subagent_thread_response, deliver_inter_agent_mail_response,
+    list_child_threads_response, mark_child_thread_active_response, script_call_outcome,
+    settle_sub_agent_call_response,
 };
 use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_testkit::fake_agent_controller::{
@@ -233,6 +235,7 @@ fn an_answer_about_a_child_that_lacks_its_outcome_or_a_part_of_it_is_malformed_a
                         agent_controller::CreateSubagentThreadCommitted {
                             child_thread_id: CHILD.to_owned(),
                             result: None,
+                            script_outcome: None,
                         },
                     )),
                 },
@@ -335,6 +338,76 @@ fn an_answer_about_a_child_that_lacks_its_outcome_or_a_part_of_it_is_malformed_a
                     None
                 ),
                 vec![(Some(RuntimeFailure::MalformedAgentControllerAnswer), None); 17],
+            )
+        );
+    });
+}
+
+fn of_a_script() -> agent_controller::ScriptCallOutcome {
+    agent_controller::ScriptCallOutcome {
+        outcome: Some(script_call_outcome::Outcome::DataJson(
+            r#"{"status":"delivered"}"#.to_owned(),
+        )),
+        drive_sync: None,
+        not_run: false,
+    }
+}
+
+#[test]
+fn an_answer_about_a_scripts_call_is_read_as_its_outcome_and_one_that_holds_a_part_beside_it_is_malformed()
+ {
+    run(TestClock::Paused, async {
+        let made = answered(
+            created,
+            agent_controller::CreateSubagentThreadResponse {
+                outcome: Some(create_subagent_thread_response::Outcome::Committed(
+                    agent_controller::CreateSubagentThreadCommitted {
+                        child_thread_id: CHILD.to_owned(),
+                        result: None,
+                        script_outcome: Some(of_a_script()),
+                    },
+                )),
+            },
+        )
+        .await;
+        let sent = answered(
+            mailed,
+            agent_controller::DeliverInterAgentMailResponse {
+                outcome: Some(deliver_inter_agent_mail_response::Outcome::Duplicate(
+                    agent_controller::DeliverInterAgentMailDuplicate {
+                        result: None,
+                        script_outcome: Some(of_a_script()),
+                    },
+                )),
+            },
+        )
+        .await;
+        let both = refused(
+            mailed,
+            agent_controller::DeliverInterAgentMailResponse {
+                outcome: Some(deliver_inter_agent_mail_response::Outcome::Committed(
+                    agent_controller::DeliverInterAgentMailCommitted {
+                        result: Some(agent_controller::RuntimeContextToolResult {
+                            model_tool_call_id: "toolu_send".to_owned(),
+                            output_json: r#""sent""#.to_owned(),
+                            is_error: false,
+                        }),
+                        script_outcome: Some(of_a_script()),
+                    },
+                )),
+            },
+        )
+        .await;
+        let outcome = Written::OfAScript(CallOutcome {
+            returned: Returned::Data(r#"{"status":"delivered"}"#.into()),
+            drive_sync: None,
+        });
+        assert_eq!(
+            (made, sent, both),
+            (
+                (Ok(format!("{:?}", Created::Stored(outcome.clone()))), None),
+                (Ok(format!("{:?}", Mailed::Stored(outcome))), None),
+                (Some(RuntimeFailure::MalformedAgentControllerAnswer), None),
             )
         );
     });

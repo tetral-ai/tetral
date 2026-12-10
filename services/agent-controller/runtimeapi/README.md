@@ -570,6 +570,12 @@ changes provider-context eligibility while retaining the original audit events.
   committed lineage without requiring the route to remain executable or
   rereading later parent Message growth; a new Tool Use identity still crosses
   task-name uniqueness rather than aliasing the earlier receipt.
+  The Tool Use may be a call of a script. Its boundary is then the Assistant
+  Message of the request that made the script's `execute` call, and
+  `CreateSubagentThread` and `DeliverInterAgentMail` answer `script_outcome`
+  in place of `result`: the object `{task_name, session_thread_id, status:
+  "delivered"}`, stored with the call and answered again by a replay. The
+  call's `agent.tool_result` holds the text a reply's call is given.
 - **Child-control authority.** Runtime resolves `task_name` and declares the
   exact direct public subagent plus interrupt/close action (or resume target).
   the service checks the route capability and parent-child ownership mechanically;

@@ -138,7 +138,9 @@ fn wire_drive_sync(sync: DriveSync) -> agent_controller::ScriptDriveSync {
     }
 }
 
-fn call_outcome(wire: Option<agent_controller::ScriptCallOutcome>) -> Option<CallOutcome> {
+pub(crate) fn call_outcome(
+    wire: Option<agent_controller::ScriptCallOutcome>,
+) -> Option<CallOutcome> {
     let wire = wire?;
     let returned = match wire.outcome? {
         script_call_outcome::Outcome::DataJson(data) => Returned::Data(data.into()),
@@ -333,8 +335,8 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
     ) -> WriteResult<CallOutcome> {
         let (output_json, script_data_json, is_error) = match result {
             OwnCallResult::OfItsDenial | OwnCallResult::Stored => (None, None, false),
-            OwnCallResult::Data(data) => (
-                Some(json!(&*data).to_string()),
+            OwnCallResult::Data { shown, data } => (
+                Some(json!(&*shown).to_string()),
                 Some(data.to_string()),
                 false,
             ),

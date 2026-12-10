@@ -429,6 +429,7 @@ impl StoredThread {
                     agent_controller::CreateSubagentThreadDuplicate {
                         child_thread_id,
                         result: Some(result),
+                        script_outcome: None,
                     },
                 ),
             ));
@@ -463,6 +464,7 @@ impl StoredThread {
                 agent_controller::CreateSubagentThreadCommitted {
                     child_thread_id: thread,
                     result: Some(result),
+                    script_outcome: None,
                 },
             ),
         ));
@@ -491,6 +493,7 @@ impl StoredThread {
                 deliver_inter_agent_mail_response::Outcome::Duplicate(
                     agent_controller::DeliverInterAgentMailDuplicate {
                         result: Some(result),
+                        script_outcome: None,
                     },
                 ),
             ));
@@ -528,6 +531,7 @@ impl StoredThread {
             deliver_inter_agent_mail_response::Outcome::Committed(
                 agent_controller::DeliverInterAgentMailCommitted {
                     result: Some(result),
+                    script_outcome: None,
                 },
             ),
         ));

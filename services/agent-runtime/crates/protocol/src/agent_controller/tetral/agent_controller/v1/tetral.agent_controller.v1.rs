@@ -1357,14 +1357,14 @@ pub mod create_subagent_thread_request {
         Inline(super::InlineAgent),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateSubagentThreadResponse {
     #[prost(oneof="create_subagent_thread_response::Outcome", tags="1, 2, 3")]
     pub outcome: ::core::option::Option<create_subagent_thread_response::Outcome>,
 }
 /// Nested message and enum types in `CreateSubagentThreadResponse`.
 pub mod create_subagent_thread_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Committed(super::CreateSubagentThreadCommitted),
@@ -1374,19 +1374,23 @@ pub mod create_subagent_thread_response {
         LimitReached(super::SubAgentLimitReached),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateSubagentThreadCommitted {
     #[prost(string, tag="1")]
     pub child_thread_id: ::prost::alloc::string::String,
     #[prost(message, optional, tag="2")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(message, optional, tag="3")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateSubagentThreadDuplicate {
     #[prost(string, tag="1")]
     pub child_thread_id: ::prost::alloc::string::String,
     #[prost(message, optional, tag="2")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(message, optional, tag="3")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SubAgentLimitReached {
@@ -1594,14 +1598,14 @@ pub struct DeliverInterAgentMailRequest {
     #[prost(string, tag="5")]
     pub content: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct DeliverInterAgentMailResponse {
     #[prost(oneof="deliver_inter_agent_mail_response::Outcome", tags="1, 2, 3, 4")]
     pub outcome: ::core::option::Option<deliver_inter_agent_mail_response::Outcome>,
 }
 /// Nested message and enum types in `DeliverInterAgentMailResponse`.
 pub mod deliver_inter_agent_mail_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Committed(super::DeliverInterAgentMailCommitted),
@@ -1613,15 +1617,19 @@ pub mod deliver_inter_agent_mail_response {
         NotReceivable(super::SubAgentNotReceivable),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct DeliverInterAgentMailCommitted {
     #[prost(message, optional, tag="1")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(message, optional, tag="2")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct DeliverInterAgentMailDuplicate {
     #[prost(message, optional, tag="1")]
     pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(message, optional, tag="2")]
+    pub script_outcome: ::core::option::Option<ScriptCallOutcome>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReadAgentMailRequest {

@@ -1313,11 +1313,13 @@ export interface CreateSubagentThreadResponse {
 export interface CreateSubagentThreadCommitted {
   childThreadId: string;
   result: RuntimeContextToolResult | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface CreateSubagentThreadDuplicate {
   childThreadId: string;
   result: RuntimeContextToolResult | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface SubAgentLimitReached {
@@ -1451,10 +1453,12 @@ export interface DeliverInterAgentMailResponse {
 
 export interface DeliverInterAgentMailCommitted {
   result: RuntimeContextToolResult | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface DeliverInterAgentMailDuplicate {
   result: RuntimeContextToolResult | undefined;
+  scriptOutcome: ScriptCallOutcome | undefined;
 }
 
 export interface ReadAgentMailRequest {
@@ -15768,7 +15772,7 @@ export const CreateSubagentThreadResponse: MessageFns<CreateSubagentThreadRespon
 };
 
 function createBaseCreateSubagentThreadCommitted(): CreateSubagentThreadCommitted {
-  return { childThreadId: "", result: undefined };
+  return { childThreadId: "", result: undefined, scriptOutcome: undefined };
 }
 
 export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommitted> = {
@@ -15778,6 +15782,9 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
     }
     if (message.result !== undefined) {
       RuntimeContextToolResult.encode(message.result, writer.uint32(18).fork()).join();
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -15805,6 +15812,14 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
           message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -15822,6 +15837,11 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
         ? globalThis.String(object.child_thread_id)
         : "",
       result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
     };
   },
 
@@ -15832,6 +15852,9 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
     }
     if (message.result !== undefined) {
       obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -15847,12 +15870,15 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
     message.result = (object.result !== undefined && object.result !== null)
       ? RuntimeContextToolResult.fromPartial(object.result)
       : undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
+      : undefined;
     return message;
   },
 };
 
 function createBaseCreateSubagentThreadDuplicate(): CreateSubagentThreadDuplicate {
-  return { childThreadId: "", result: undefined };
+  return { childThreadId: "", result: undefined, scriptOutcome: undefined };
 }
 
 export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDuplicate> = {
@@ -15862,6 +15888,9 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
     }
     if (message.result !== undefined) {
       RuntimeContextToolResult.encode(message.result, writer.uint32(18).fork()).join();
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -15889,6 +15918,14 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
           message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -15906,6 +15943,11 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
         ? globalThis.String(object.child_thread_id)
         : "",
       result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
     };
   },
 
@@ -15916,6 +15958,9 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
     }
     if (message.result !== undefined) {
       obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -15930,6 +15975,9 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
     message.childThreadId = object.childThreadId ?? "";
     message.result = (object.result !== undefined && object.result !== null)
       ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
       : undefined;
     return message;
   },
@@ -18064,13 +18112,16 @@ export const DeliverInterAgentMailResponse: MessageFns<DeliverInterAgentMailResp
 };
 
 function createBaseDeliverInterAgentMailCommitted(): DeliverInterAgentMailCommitted {
-  return { result: undefined };
+  return { result: undefined, scriptOutcome: undefined };
 }
 
 export const DeliverInterAgentMailCommitted: MessageFns<DeliverInterAgentMailCommitted> = {
   encode(message: DeliverInterAgentMailCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.result !== undefined) {
       RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -18090,6 +18141,14 @@ export const DeliverInterAgentMailCommitted: MessageFns<DeliverInterAgentMailCom
           message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -18100,13 +18159,23 @@ export const DeliverInterAgentMailCommitted: MessageFns<DeliverInterAgentMailCom
   },
 
   fromJSON(object: any): DeliverInterAgentMailCommitted {
-    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
+    return {
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
+    };
   },
 
   toJSON(message: DeliverInterAgentMailCommitted): unknown {
     const obj: any = {};
     if (message.result !== undefined) {
       obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -18121,18 +18190,24 @@ export const DeliverInterAgentMailCommitted: MessageFns<DeliverInterAgentMailCom
     message.result = (object.result !== undefined && object.result !== null)
       ? RuntimeContextToolResult.fromPartial(object.result)
       : undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
+      : undefined;
     return message;
   },
 };
 
 function createBaseDeliverInterAgentMailDuplicate(): DeliverInterAgentMailDuplicate {
-  return { result: undefined };
+  return { result: undefined, scriptOutcome: undefined };
 }
 
 export const DeliverInterAgentMailDuplicate: MessageFns<DeliverInterAgentMailDuplicate> = {
   encode(message: DeliverInterAgentMailDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.result !== undefined) {
       RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    if (message.scriptOutcome !== undefined) {
+      ScriptCallOutcome.encode(message.scriptOutcome, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -18152,6 +18227,14 @@ export const DeliverInterAgentMailDuplicate: MessageFns<DeliverInterAgentMailDup
           message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.scriptOutcome = ScriptCallOutcome.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -18162,13 +18245,23 @@ export const DeliverInterAgentMailDuplicate: MessageFns<DeliverInterAgentMailDup
   },
 
   fromJSON(object: any): DeliverInterAgentMailDuplicate {
-    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
+    return {
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      scriptOutcome: isSet(object.scriptOutcome)
+        ? ScriptCallOutcome.fromJSON(object.scriptOutcome)
+        : isSet(object.script_outcome)
+        ? ScriptCallOutcome.fromJSON(object.script_outcome)
+        : undefined,
+    };
   },
 
   toJSON(message: DeliverInterAgentMailDuplicate): unknown {
     const obj: any = {};
     if (message.result !== undefined) {
       obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.scriptOutcome !== undefined) {
+      obj.scriptOutcome = ScriptCallOutcome.toJSON(message.scriptOutcome);
     }
     return obj;
   },
@@ -18182,6 +18275,9 @@ export const DeliverInterAgentMailDuplicate: MessageFns<DeliverInterAgentMailDup
     const message = createBaseDeliverInterAgentMailDuplicate();
     message.result = (object.result !== undefined && object.result !== null)
       ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    message.scriptOutcome = (object.scriptOutcome !== undefined && object.scriptOutcome !== null)
+      ? ScriptCallOutcome.fromPartial(object.scriptOutcome)
       : undefined;
     return message;
   },

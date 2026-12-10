@@ -189,7 +189,7 @@ pub enum CallDeclared {
 pub enum OwnCallResult {
     OfItsDenial,
     Stored,
-    Data(Arc<str>),
+    Data { shown: Arc<str>, data: Arc<str> },
     Thrown(Arc<str>),
 }
 
