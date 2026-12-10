@@ -43,11 +43,15 @@ func TestAnImageAToolViewedIsListedAndStreamedAsItsBytesWhileItLivesAndAsExpired
 	v.provider.expect(providerExpectation{ID: "views a", Contains: "look at a", Answer: view("/home/dev/project/a.png")})
 	v.provider.expect(providerExpectation{ID: "saw a", Contains: "look at a", Answer: textReply("A line.")})
 	c.sendMessage(v.key, session, "look at a")
-	laptop.views(laptop.nextTool(30*time.Second), first, nil)
+	viewed := laptop.views(laptop.nextTool(30*time.Second), first, nil)
 	v.provider.reached("saw a", "finished", 30*time.Second)
 	c.awaitIdle(v.key, session, 1)
 	if listed, sent := results(), streamed(1); !reflect.DeepEqual(listed, []any{bytesOf(first)}) || !reflect.DeepEqual(sent, listed) {
 		t.Fatalf("while the image lives its result is listed as %.600v and streamed as %.600v; want the image's bytes in both", listed, sent)
+	}
+	laptop.sendsAgain(viewed)
+	if got, want := c.imagesOfTheSession(session), "0 staged, 1 stored"; got != want {
+		t.Fatalf("after the laptop sent its report of the image again the Session holds %s images; want %s", got, want)
 	}
 
 	stored := v.controller.hold("SettleMachineCallResult", beforeTheCall, func([]byte) bool { return true })

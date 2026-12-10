@@ -23,7 +23,7 @@ func (h *clientHandler) uploadMCPImages(ctx context.Context, ws workspace.ID, re
 		}
 		uploaded, err := imagestore.Upload(ctx, h.Database, h.Blobs, ws, binary.MimeType, binary.Data, nil)
 		if err != nil {
-			return nil, err
+			return uploads, err
 		}
 		uploads[i] = &uploaded
 	}

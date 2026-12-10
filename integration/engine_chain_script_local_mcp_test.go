@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -48,7 +50,7 @@ func (m *connectedMachine) reportsMcpTools(server, title string, tools ...mcpToo
 	}
 }
 
-func (m *connectedMachine) reportsMcpCall(report []byte, err error) {
+func (m *connectedMachine) reportsMcpCall(report []byte, err error) sentReport {
 	m.c.t.Helper()
 	if err != nil {
 		m.c.t.Fatalf("the machine's report of an MCP call: %v", err)
@@ -60,6 +62,7 @@ func (m *connectedMachine) reportsMcpCall(report []byte, err error) {
 	if _, err := answer.Acknowledgement(); err != nil {
 		m.c.t.Fatalf("the machine's report of an MCP call = %d %s: %v", answer.Status, answer.Body, err)
 	}
+	return sentReport{body: report, answer: answer}
 }
 
 func (m *connectedMachine) nextMcpCall(limit time.Duration) (toolInstruction, string) {
@@ -93,8 +96,10 @@ func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHold
 	c := v.c
 	laptop := c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{}))
 	desktop := c.connectMachineWithLocalMcp(v.key, "desktop", protocol.Some(protocol.LocalMcpCapability{}))
-	session, computers := v.localMcpSession("with a local server", "always_allow", laptop, desktop)
-	onLaptop, onDesktop := computers[0], computers[1]
+	tablet := c.connectMachine(v.key, "tablet")
+	session, computers := v.localMcpSession("with a local server", "always_allow", laptop, desktop, tablet)
+	onLaptop, onDesktop, onTablet := computers[0], computers[1], computers[2]
+	drawn, redrawn := picture(t, 30), picture(t, 160)
 	point := func(required ...any) map[string]any {
 		return map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "integer"}}, "required": required}
 	}
@@ -107,18 +112,22 @@ func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHold
 	desktop.reportsMcpTools(localMcpServer, "Computer Use", typed,
 		mcpTool{Name: "click", Description: "Clicks a point.", InputSchema: point("x")})
 
-	code := scriptAttempts + fmt.Sprintf(`const laptop = %q, desktop = %q;
+	code := scriptAttempts + fmt.Sprintf(`const laptop = %q, desktop = %q, tablet = %q;
 const found = await search({namespace: "cua"});
 text(JSON.stringify(found.items.map((item) => item.signature)));
 text(JSON.stringify(await search({})));
-await attempt("typed", () => tools.cua.type({text: "hi", computer_id: laptop}));
+let typed;
+await attempt("typed", async () => { typed = await tools.cua.type({text: "hi", computer_id: laptop}); return typed; });
 await attempt("clicked", () => tools.cua.click({x: 4, computer_id: desktop}));
 await attempt("older", () => tools.cua.click({x: 4, computer_id: laptop}));
 await attempt("own", () => tools.cua.own({computer_id: laptop}));
 await attempt("unnamed", () => tools.cua.type({text: "hi"}));
 await attempt("elsewhere", () => tools.cua.type({text: "hi", computer_id: "cmp_elsewhere"}));
+await attempt("untooled", () => tools.cua.type({text: "hi", computer_id: tablet}));
 await attempt("missing", () => tools.cua.press({computer_id: laptop}));
-text(said.join("\n"));`, onLaptop, onDesktop)
+text(said.join("\n"));
+image(typed.content[1]);
+image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 	v.provider.expect(providerExpectation{ID: "runs", Contains: "use the computers", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}})
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "missing threw", Answer: textReply("Typed and clicked.")})
 	c.sendMessage(v.key, session, "use the computers")
@@ -131,7 +140,36 @@ text(said.join("\n"));`, onLaptop, onDesktop)
 	if want := `cua.type {"text":"hi"}`; sent != want {
 		t.Fatalf("the laptop was sent %s; want %s, without the computer the call named", sent, want)
 	}
-	laptop.reportsMcpCall(enginetest.McpCallSucceeded(laptop.machine.ConnectionID, typing.event, enginetest.McpCallResult(enginetest.McpTextContent("Typed hi."))))
+	pictured, err := enginetest.McpCallSucceeded(laptop.machine.ConnectionID, typing.event, enginetest.McpCallResult(
+		enginetest.McpTextContent("Typed hi."), enginetest.McpImageContent("image/png", drawn), enginetest.McpImageContent("image/png", redrawn)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported := func() <-chan enginetest.Response {
+		answered := make(chan enginetest.Response, 1)
+		go func() {
+			answer, err := laptop.machine.ReportMcpCall(pictured)
+			if err != nil {
+				answer = enginetest.Response{Body: []byte(err.Error())}
+			}
+			answered <- answer
+		}()
+		return answered
+	}
+	heldSession := c.holdTheSessionsMutations(session)
+	once, twice := reported(), reported()
+	c.eventually("both copies of the laptop's report have staged their pictures while the Session is held", 30*time.Second, func() (bool, string) {
+		got := c.imagesOfTheSession(session)
+		return got == "4 staged, 0 stored", got
+	})
+	heldSession()
+	typedWithPictures := sentReport{body: pictured, answer: <-once}
+	if again := <-twice; again.Status != typedWithPictures.answer.Status || !bytes.Equal(again.Body, typedWithPictures.answer.Body) {
+		t.Fatalf("the two copies of the laptop's report were answered %d %s and %d %s; want one answer", typedWithPictures.answer.Status, typedWithPictures.answer.Body, again.Status, again.Body)
+	}
+	if _, err := typedWithPictures.answer.Acknowledgement(); err != nil {
+		t.Fatalf("the laptop's report of pictures = %d %s: %v", typedWithPictures.answer.Status, typedWithPictures.answer.Body, err)
+	}
 	clicking, sent := desktop.nextMcpCall(30 * time.Second)
 	if want := `cua.click {"x":4}`; sent != want {
 		t.Fatalf("the desktop was sent %s; want %s", sent, want)
@@ -151,15 +189,31 @@ text(said.join("\n"));`, onLaptop, onDesktop)
 	spaces := `{"items":[{"description":"Computer Use","path":"tools.cua","tools":2,"type":"namespace"}],"remaining":0}`
 	olderOn, conflict := "tool not available on "+onLaptop, "tools.cua.own cannot be called: its own parameter computer_id conflicts with the computer_id that names the call's computer."
 	unnamed, elsewhere := "computer_id is required: name one of this session's computers.", "Unknown computer_id cmp_elsewhere: it is not one of this session's computers."
+	untooled := "tool not available on " + onTablet
+	storedPicture := func(data []byte) string {
+		return fmt.Sprintf(`{"attachment_ref":"att_N","mimeType":"image/png","size_bytes":%d,"type":"image"}`, len(data))
+	}
 	said := strings.Join([]string{
-		`typed returned {"content":[{"text":"Typed hi.","type":"text"}]}`,
+		`typed returned {"content":[{"text":"Typed hi.","type":"text"},` + storedPicture(drawn) + "," + storedPicture(redrawn) + `]}`,
 		"clicked threw MCP error -32602: x is off the screen",
 		"older threw " + olderOn,
 		"own threw " + conflict,
 		"unnamed threw " + unnamed,
 		"elsewhere threw " + elsewhere,
+		"untooled threw " + untooled,
 		"missing threw tool not available",
 	}, "\n")
+	var pictures []string
+	withoutPictures := func(lines []string) []string {
+		out := make([]string, len(lines))
+		for i, line := range lines {
+			if found := shownPicture.FindAllString(line, -1); len(found) > 0 {
+				pictures = found
+			}
+			out[i] = shownPicture.ReplaceAllString(attachmentID.ReplaceAllString(line, "att_N"), "a picture")
+		}
+		return out
+	}
 	v.awaitTheScriptTurn(t, session, "answers", []string{
 		"session.thread_created",
 		"user.message use the computers",
@@ -168,7 +222,7 @@ text(said.join("\n"));`, onLaptop, onDesktop)
 		"agent.tool_use execute allow",
 		"span.model_request_end is_error=false",
 		"agent.mcp_tool_use cua.type allow",
-		"agent.mcp_tool_result ok Typed hi.",
+		"agent.mcp_tool_result ok Typed hi.|<image>|<image>",
 		"agent.mcp_tool_use cua.click allow",
 		"agent.mcp_tool_result error MCP error -32602: x is off the screen",
 		"agent.mcp_tool_use cua.click deny",
@@ -179,9 +233,11 @@ text(said.join("\n"));`, onLaptop, onDesktop)
 		"agent.mcp_tool_result error " + unnamed,
 		"agent.mcp_tool_use cua.type deny",
 		"agent.mcp_tool_result error " + elsewhere,
+		"agent.mcp_tool_use cua.type deny",
+		"agent.mcp_tool_result error " + untooled,
 		"agent.mcp_tool_use cua.press deny",
 		"agent.mcp_tool_result error tool not available",
-		"agent.tool_result ok " + heading + "|" + signatures + "|" + spaces + "|" + said,
+		"agent.tool_result ok " + heading + "|" + signatures + "|" + spaces + "|" + said + "|<image>|<image>",
 		"span.model_request_start",
 		"agent.message Typed and clicked.",
 		"span.model_request_end is_error=false",
@@ -189,10 +245,23 @@ text(said.join("\n"));`, onLaptop, onDesktop)
 	}, []string{
 		"user: use the computers",
 		callLine("execute", map[string]any{"code": code}),
-		resultLine("execute", heading, signatures, spaces, said),
-	})
+		resultLine("execute", heading, signatures, spaces, said) + " + a picture + a picture",
+	}, withoutPictures)
+	if want := []string{fmt.Sprintf("image image/png sha256:%x", sha256.Sum256(drawn)), fmt.Sprintf("image image/png sha256:%x", sha256.Sum256(redrawn))}; !reflect.DeepEqual(pictures, want) {
+		t.Fatalf("the model was shown the pictures %q; want the laptop's two, byte for byte", pictures)
+	}
 	laptop.wasSentNoOtherTool()
 	desktop.wasSentNoOtherTool()
+	tablet.wasSentNoOtherTool()
+	if got, want := c.imagesOfTheSession(session), "0 staged, 2 stored"; got != want {
+		t.Fatalf("after the laptop's pictures the Session holds %s images; want %s", got, want)
+	}
+	heldSession = c.holdTheSessionsMutations(session)
+	laptop.sendsAgain(typedWithPictures)
+	if got, want := c.imagesOfTheSession(session), "0 staged, 2 stored"; got != want {
+		t.Fatalf("after the laptop sent its report of pictures again the Session holds %s images; want %s, as before", got, want)
+	}
+	heldSession()
 	var inputs []any
 	for _, event := range c.sessionEvents(v.key, session) {
 		if event["type"] == "agent.mcp_tool_use" && event["evaluated_permission"] == "allow" {

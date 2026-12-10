@@ -444,6 +444,23 @@ func (s *Store) CheckTransfer(ctx context.Context, id ClientIdentity, request Tr
 	return
 }
 
+func (s *Store) ReplayedToolStatus(ctx context.Context, id ClientIdentity, address protocol.ReportAddress, fingerprint [32]byte) (answer ClientAnswer, replayed bool, err error) {
+	err = s.clientTx(ctx, id.Workspace, "computer_hub.client_tool_status_replay", func(tx *dbconnect.Tx) error {
+		granted, err := Authorize(ctx, tx, id, false, false, "")
+		if err != nil {
+			return err
+		}
+		connection, err := instance.LockLiveConnection(ctx, tx, id.Workspace, id.InstanceID, address.ConnectionID, granted.Now, false)
+		if err != nil {
+			return err
+		}
+		entry, found, err := ReplayOf(ctx, tx, connection, instance.RouteToolStatus, address.MessageID, fingerprint)
+		answer, replayed = ClientAnswer{Status: entry.Status, Body: entry.Body}, found
+		return err
+	})
+	return
+}
+
 func (s *Store) ReportToolStatus(ctx context.Context, id ClientIdentity, address protocol.ReportAddress, fingerprint [32]byte, report protocol.ReceivedToolStatus, imageErr error, upload *imagestore.Uploaded, mcpImages []*imagestore.Uploaded) (answer ClientAnswer, stored runtimecontrol.StoredReport, stores bool, err error) {
 	err = s.clientTx(ctx, id.Workspace, "computer_hub.client_tool_status", func(tx *dbconnect.Tx) error {
 		stored, stores = runtimecontrol.StoredReport{}, false

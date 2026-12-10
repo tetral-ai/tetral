@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
+	"github.com/tetral-ai/tetral/internal/storage"
 )
 
 func picture(t *testing.T, shade uint8) []byte {
@@ -34,7 +35,52 @@ func picture(t *testing.T, shade uint8) []byte {
 	return encoded.Bytes()
 }
 
-func (m *connectedMachine) views(instruction toolInstruction, image []byte, driveSync map[string]any) {
+type sentReport struct {
+	body   []byte
+	answer enginetest.Response
+}
+
+func (m *connectedMachine) sendsAgain(sent sentReport) {
+	m.c.t.Helper()
+	again, err := m.machine.CLI.Post(m.ctx, enginetest.RouteToolStatus, sent.body)
+	if err != nil {
+		m.c.t.Fatalf("the machine's report sent again: %v", err)
+	}
+	if again.Status != sent.answer.Status || !bytes.Equal(again.Body, sent.answer.Body) {
+		m.c.t.Fatalf("the machine's report sent again was answered %d %s; want its first answer %d %s", again.Status, again.Body, sent.answer.Status, sent.answer.Body)
+	}
+}
+
+func (c *engineChain) imagesOfTheSession(session string) string {
+	c.t.Helper()
+	var staged, stored int
+	if err := c.admin.QueryRow(`SELECT (SELECT count(*) FROM session_attachment_uploads WHERE workspace_id = (SELECT workspace_id FROM sessions WHERE id = $1)),
+		(SELECT count(*) FROM session_attachments WHERE session_id = $1)`, session).Scan(&staged, &stored); err != nil {
+		c.t.Fatal(err)
+	}
+	return fmt.Sprintf("%d staged, %d stored", staged, stored)
+}
+
+func (c *engineChain) holdTheSessionsMutations(session string) (release func()) {
+	c.t.Helper()
+	var ws string
+	if err := c.admin.QueryRow(`SELECT workspace_id FROM sessions WHERE id = $1`, session).Scan(&ws); err != nil {
+		c.t.Fatal(err)
+	}
+	holder, err := c.admin.Begin()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var once sync.Once
+	release = func() { once.Do(func() { _ = holder.Rollback() }) }
+	c.t.Cleanup(release)
+	if err := storage.AcquireSessionRuntimeMutationLock(context.Background(), holder, ws, session); err != nil {
+		c.t.Fatal(err)
+	}
+	return release
+}
+
+func (m *connectedMachine) views(instruction toolInstruction, image []byte, driveSync map[string]any) sentReport {
 	m.c.t.Helper()
 	result := map[string]any{"schema_version": 1, "tool": "view_image", "status": "success", "truncated": false, "error": nil,
 		"result":  map[string]any{"mime": "image/png", "size_bytes": len(image), "data_base64": base64.StdEncoding.EncodeToString(image)},
@@ -42,13 +88,15 @@ func (m *connectedMachine) views(instruction toolInstruction, image []byte, driv
 	if driveSync != nil {
 		result["drive_sync"] = driveSync
 	}
-	answers, err := m.machine.React(enginetest.CaseViewed, instruction.event, instruction.report(m.machine.ConnectionID, "terminal", 1, result))
+	report := instruction.report(m.machine.ConnectionID, "terminal", 1, result)
+	answers, err := m.machine.React(enginetest.CaseViewed, instruction.event, report)
 	if err != nil {
 		m.c.t.Fatalf("the machine's report of an image it viewed: %v", err)
 	}
 	if _, err := answers[0].Acknowledgement(); err != nil {
 		m.c.t.Fatalf("the machine's report of an image it viewed = %d %s: %v", answers[0].Status, answers[0].Body, err)
 	}
+	return sentReport{body: report, answer: answers[0]}
 }
 
 type followedEvents struct {

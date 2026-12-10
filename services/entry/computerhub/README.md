@@ -446,9 +446,13 @@ the ready's record and the latest heartbeat's; other messages are rows of
   instruction record the report answers (`409 unknown_instruction`); the
   complete limit of that record's tool, 14,680,064 bytes for `view_image` and
   `mcp` and 327,680 otherwise (`413`); the result's tool and a `view_image`
-  image's content against its MIME type (`400 invalid_message`). An image is
-  uploaded to the image store first and stored in the transaction, and the
-  stored report keeps its reference in place of `data_base64`. In a
+  image's content against its MIME type (`400 invalid_message`). The
+  credential, the live connection and the replay ledger are read once before
+  any upload, so an exact replay answers its stored ACK and stages nothing. An
+  image is uploaded to the image store first and stored in the transaction, and
+  the stored report keeps its reference in place of `data_base64`; an upload
+  the transaction does not consume, because a replay of the same report won
+  the race, the report was refused or the transaction failed, is released. In a
   successful `mcp` result (`mcp_images.go`), each `image` block's `data` and
   each `resource` block's `blob` that is a PNG, JPEG, GIF or WebP image whose
   bytes match its `mimeType` is uploaded the same way and replaced by

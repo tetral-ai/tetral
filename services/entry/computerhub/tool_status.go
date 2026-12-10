@@ -39,10 +39,25 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	fingerprint := fingerprintOf(body)
 	address := report.Status.Address()
+	answer, replayed, err := h.store().ReplayedToolStatus(ctx, id, address, fingerprint)
+	if err != nil {
+		writeClientFailure(w, r, err)
+		return
+	}
+	if replayed {
+		writeClientAnswer(w, answer)
+		return
+	}
 	var (
 		upload   *imagestore.Uploaded
 		imageErr error
+		staged   []imagestore.Uploaded
 	)
+	release := func() {
+		for _, unused := range staged {
+			_ = imagestore.Release(context.WithoutCancel(ctx), h.Database, h.Blobs, id.Workspace, unused)
+		}
+	}
 	if media, ok := report.Image(); ok {
 		data, _ := base64.StdEncoding.DecodeString(media.DataBase64)
 		if detected := http.DetectContentType(data); detected != media.Mime {
@@ -53,21 +68,29 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 				writeClientFailure(w, r, err)
 				return
 			}
-			upload = &uploaded
+			upload, staged = &uploaded, append(staged, uploaded)
 		}
 	}
 	mcpImages, err := h.uploadMCPImages(ctx, id.Workspace, report)
+	for _, image := range mcpImages {
+		if image != nil {
+			staged = append(staged, *image)
+		}
+	}
 	if err != nil {
+		release()
 		writeClientFailure(w, r, err)
 		return
 	}
 	var (
-		answer hubstore.ClientAnswer
 		stored runtimecontrol.StoredReport
 		stores bool
 	)
 	settleStart := time.Now()
 	answer, stored, stores, err = h.store().ReportToolStatus(ctx, id, address, fingerprint, report, imageErr, upload, mcpImages)
+	if err != nil || !stores {
+		release()
+	}
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return
