@@ -274,7 +274,10 @@ in time are dropped. SIGINT and SIGTERM stop the App Server as
 `POST /v1/shutdown` does; at its exit it writes the `GET /v1/status` object
 as of that moment and exits 0. Errors besides those of every command:
 `server_running`, an App Server that already owns the root, which Acme uses
-through the local API.
+through the local API, and `io_failed` naming the CA certificates when the
+`server_url` is `https` and the system holds no CA certificate to verify
+Engine with: Alice installs the system's CA certificates. An `http`
+`server_url` needs none.
 
 Acme then reads `GET /v1/status` (section 9) until `connection_state` is
 `online`. The App Server retries network failures, timeouts and `5xx`

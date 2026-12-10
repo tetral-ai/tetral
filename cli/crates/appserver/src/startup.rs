@@ -98,6 +98,10 @@ pub enum StartError {
     Io(#[from] IoFailure),
     #[error("cannot resolve the running executable: {0}")]
     Executable(std::io::Error),
+    #[error(
+        "the https server_url needs the system's CA certificates, and the system gave none: {0}"
+    )]
+    Certificates(String),
     #[cfg(feature = "test-seams")]
     #[error("{0}")]
     TestToolExecution(String),
@@ -165,6 +169,8 @@ pub fn serve(
         None => configuration::read(root)?,
     };
     let memory_credentials = memory.is_some();
+    connection::http::server_trust(configuration.credentials.server_url.as_str())
+        .map_err(StartError::Certificates)?;
     let tetral = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(StartError::Executable)?;

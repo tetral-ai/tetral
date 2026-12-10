@@ -40,7 +40,6 @@ TRANSPORT_LIMITS = {
 CONTAINER_IMAGE = "ubuntu:24.04"
 CONTAINER_PREFIX = "tetral-smoke-"
 CONTAINER_BINARY = "/opt/tetral/tetral"
-CERTIFICATES = "/etc/ssl/certs:/etc/ssl/certs:ro"
 MCP_SERVER_NAME = "smoke"
 NOT_EXECUTED = "The tool call was not executed"
 
@@ -742,7 +741,7 @@ class Smoke:
             name = self.container_name()
             argv = ["docker", "run", "--rm", "-i", "--name", name, "--network", "host", "--security-opt", "apparmor=unconfined",
                     "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp", "--env", "TETRAL_HOME=/tmp/tetral-state",
-                    "--volume", CERTIFICATES, "--volume", f"{self.args.tetral}:{CONTAINER_BINARY}:ro", "--volume", f"{shared}:/work", CONTAINER_IMAGE, CONTAINER_BINARY, "run", "--from-stdin"]
+                    "--volume", f"{self.args.tetral}:{CONTAINER_BINARY}:ro", "--volume", f"{shared}:/work", CONTAINER_IMAGE, CONTAINER_BINARY, "run", "--from-stdin"]
             process, _ = self.start_process("tetral-no-bwrap", argv, self.docker_environment(), stdin=self.bootstrap(self.entry_url, instance, credential, key, expires))
             online = self.await_cli_online(instance, process, "tetral-no-bwrap")
             execution = (online["connection"].get("capabilities") or {}).get("tool_execution") or {}
@@ -780,7 +779,7 @@ class Smoke:
                               {"working_directory": "/srv/smoke", "networking": {"type": "unrestricted"}, "connection key": True})
             name = self.container_name()
             argv = ["docker", "run", "--rm", "-i", "--name", name, "--network", "host", "--security-opt", "apparmor=unconfined", "--env", "HOME=/root",
-                    "--volume", CERTIFICATES, "--volume", f"{self.args.tetral}:{CONTAINER_BINARY}:ro", CONTAINER_IMAGE,
+                    "--volume", f"{self.args.tetral}:{CONTAINER_BINARY}:ro", CONTAINER_IMAGE,
                     "/bin/sh", "-c", f"mkdir -p {shlex.quote(directory)} && exec {CONTAINER_BINARY} run --container --credentials-from-stdin"]
             stdin = self.bootstrap(bootstrap["server_url"], bootstrap["instance_id"], bootstrap["credential_id"], bootstrap["connection_key"], bootstrap["expires_at"])
             process, _ = self.start_process("tetral-container", argv, self.docker_environment(), stdin=stdin)
@@ -808,6 +807,33 @@ class Smoke:
                                    "credentials directory entries": [entry for entry in credentials[1].split("\n") if entry], "credentials.json found": []})
             check.summary = (f"claimed {directory} with {claimed['networking']['type']} networking; ready container_permissive {execution['network_modes']}, "
                              f"local_mcp {json.dumps(capabilities.get('local_mcp'))}; {results[0]!r}; no credentials.json")
+
+    def https_without_certificates(self):
+        with self.check("an https Engine address without CA certificates") as check:
+            instance, credential, key, expires = self.register("no-certificates", "sandboxed")
+            name = self.container_name()
+            common = ["docker", "run", "--rm", "-i", "--network", "host", "--security-opt", "apparmor=unconfined",
+                      "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp", "--env", "TETRAL_HOME=/tmp/tetral-state"]
+            listed = subprocess.run([*common, CONTAINER_IMAGE, "/bin/sh", "-c", "ls -A /etc/ssl/certs 2>/dev/null | wc -l"],
+                                    env=self.docker_environment(), capture_output=True, text=True, timeout=120)
+            url = "https://" + self.entry_url.split("://", 1)[1]
+            try:
+                done = subprocess.run([*common, "--name", name, "--volume", f"{self.args.tetral}:{CONTAINER_BINARY}:ro", CONTAINER_IMAGE, CONTAINER_BINARY, "run", "--from-stdin"],
+                                      env=self.docker_environment(), input=self.bootstrap(url, instance, credential, key, expires), capture_output=True, timeout=30)
+            except subprocess.TimeoutExpired:
+                raise Failure("start tetral with an https address and no CA certificates", "no exit within 30 s", "an exit with an error") from None
+            stdout, stderr = (self.hidden.mask(text.decode(errors="replace")) for text in (done.stdout, done.stderr))
+            try:
+                error = json.loads(stdout)["error"]
+            except (ValueError, KeyError, TypeError):
+                error = {}
+            if (listed.stdout.strip() != "0" or done.returncode != 1 or "panicked" in stderr or error.get("code") != "io_failed"
+                    or "CA certificates" not in error.get("message", "")):
+                raise Failure("start tetral with an https address and no CA certificates",
+                              {"certificates in the image": listed.stdout.strip(), "exit": done.returncode, "stdout": stdout[-2000:], "stderr": stderr[-2000:]},
+                              "an image with no certificate, exit 1 and one io_failed error naming the CA certificates, with no panic")
+            check.observed.update({"container": name, "certificates in the image": 0, "server_url": url, "exit": done.returncode, "error": error, "stderr": stderr})
+            check.summary = f"exit {done.returncode}, {error['code']}: {error['message']!r}"
 
     def local_mcp_sync(self):
         with self.check("local MCP sync") as check:
@@ -901,6 +927,7 @@ def run(smoke):
     smoke.strict_mode()
     smoke.without_bubblewrap()
     smoke.container_mode()
+    smoke.https_without_certificates()
     smoke.local_mcp_sync()
     smoke.scripted_requests_only()
 

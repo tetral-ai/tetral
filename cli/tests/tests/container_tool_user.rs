@@ -43,8 +43,6 @@ impl Container {
             "--env",
             "HOME=/state",
             "--volume",
-            "/etc/ssl/certs:/etc/ssl/certs:ro",
-            "--volume",
         ]);
         command.arg(format!("{}:/opt/tetral:ro", tetral.display()));
         if fuse {

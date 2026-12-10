@@ -316,7 +316,12 @@ It checks, in this order, and stops at the first check that fails:
    in memory. Its accepted ready declares `container_permissive` and only
    the `direct` network mode, the model's command runs and its output comes
    back, and no `credentials.json` exists under the container's state root.
-4. **Local MCP sync** on the instance of check 1, reading
+4. **An `https` Engine address without CA certificates.** The same binary
+   in an `ubuntu:24.04` container, whose image holds no CA certificate,
+   given a credential whose `server_url` is `https`, starts nothing: it
+   exits 1 with one `io_failed` error whose message names the CA
+   certificates, and does not panic.
+5. **Local MCP sync** on the instance of check 1, reading
    `instance_mcp_tool_lists` after each step: a server added with
    `tetral mcp add` leaves exactly its row; a connection of an older client,
    whose ready declares `local_mcp` without `servers`, keeps the row; after
@@ -360,10 +365,9 @@ that reaches 7700 to 7799 is refused, the whole-system tests draw theirs
 from 10000 to 31999, and every port of the block must be free. The smoke
 records the MCP server with one argument, the path of a scenario it writes
 for `mcp-test-server` that lists one tool, `echo`. Each container gets the
-binary and the host's `/etc/ssl/certs` read-only, the host's network and
-no AppArmor profile, as the CLI's own container tests do: `tetral` does not
-start without the system's CA certificates, also for an `http` Engine
-address.
+binary read-only, the host's network and no AppArmor profile, as the CLI's
+own container tests do, and no CA certificate: the image holds none, and
+checks 2 and 3 reach Engine at its `http` address without one.
 
 The smoke prints one line for each check it passes and, at a failure, what
 it saw and what it wanted, and exits 1. It writes

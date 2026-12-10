@@ -98,8 +98,11 @@ runs as child processes of itself.
     only by the App Server's user, so the ready offers no mount and no task
     gets `TETRAL_DRIVES`.
 
-  The container's image holds the system's CA certificates: without them
-  `tetral` does not start, also for an `http` Engine address.
+  With an `http` `server_url` `tetral run` needs no CA certificate, in a
+  container or outside one. With an `https` one it verifies Engine with the
+  system's CA certificates, which in a container are the image's; where the
+  system gives none, `tetral run` starts nothing and fails with `io_failed`,
+  whose message names the CA certificates.
 
   `--credentials-from-stdin`, `--no-local-api` and `--tool-user` without
   `--container`, `--from-stdin` beside `--credentials-from-stdin`, since the

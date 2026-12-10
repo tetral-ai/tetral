@@ -162,7 +162,10 @@ ones it uses belong here too.
   in memory from the bootstrap (`in_memory`).
 - `startup.rs`: the start steps (`lock`, `serve`, `StartError`), the raise
   of the descriptor limit before them (`raise_descriptor_limit`) and the
-  socket's hourly modification time (`keep_socket_fresh`).
+  socket's hourly modification time (`keep_socket_fresh`). A start with an
+  `https` `server_url` on a system that gives no CA certificate fails
+  before anything is started (`StartError::Certificates`); with an `http`
+  one no certificate is asked for.
 - `capabilities.rs`: the capabilities of ready (`assemble`) and the startup
   checks of tool execution.
 - `lifecycle.rs`: the lifecycle task (`spawn`, `Lifecycle`) and `run`, which

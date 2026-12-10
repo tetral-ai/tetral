@@ -77,14 +77,17 @@ pub(crate) struct AttemptSeen {
 
 impl Transport {
     pub fn new(server_url: &str) -> Transport {
+        let tls = tls_config();
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .tls_backend_preconfigured(tls.clone())
             .build()
-            .expect("an HTTP client with no proxy or certificate option builds");
+            .expect("an HTTP client with a built TLS configuration and no proxy option builds");
+        let tls = Arc::new(tls);
         Transport {
             client,
-            uploads: Uploads::new(Matcher::from_system()),
-            drive: Uploads::new(Matcher::from_system()),
+            uploads: Uploads::configured(Matcher::from_system(), tls.clone()),
+            drive: Uploads::configured(Matcher::from_system(), tls),
             server_url: server_url.to_owned(),
             #[cfg(test)]
             attempts: Mutex::default(),
@@ -414,10 +417,6 @@ where
     B::Data: Send,
     B::Error: Into<BoxError>,
 {
-    fn new(proxies: Matcher) -> Uploads<B> {
-        Self::configured(proxies, Arc::new(tls_config()))
-    }
-
     fn configured(proxies: Matcher, tls: Arc<rustls::ClientConfig>) -> Uploads<B> {
         let mut http = HttpConnector::new();
         http.enforce_http(false);
@@ -447,18 +446,35 @@ where
     }
 }
 
-fn tls_config() -> rustls::ClientConfig {
-    let provider = rustls::crypto::CryptoProvider::get_default()
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::CryptoProvider::get_default()
         .cloned()
-        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
-    let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
-        .expect("the platform's certificate verifier builds");
-    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+}
+
+pub fn server_trust(server_url: &str) -> Result<(), String> {
+    if Url::parse(server_url).is_ok_and(|url| url.scheme() != "https") {
+        return Ok(());
+    }
+    rustls_platform_verifier::Verifier::new(crypto_provider())
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+fn tls_config() -> rustls::ClientConfig {
+    let provider = crypto_provider();
+    let versions = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
-        .expect("the crypto provider supports TLS 1.2 and 1.3")
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+        .expect("the crypto provider supports TLS 1.2 and 1.3");
+    let mut config = match rustls_platform_verifier::Verifier::new(provider) {
+        Ok(verifier) => versions
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth(),
+        Err(_) => versions
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
+    };
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     config
 }
@@ -1146,7 +1162,10 @@ mod tests {
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let proxy = format!("http://user:secret@{}", listener.local_addr().unwrap());
-            let uploads = Uploads::new(Matcher::builder().http(proxy.clone()).https(proxy).build());
+            let uploads = Uploads::configured(
+                Matcher::builder().http(proxy.clone()).https(proxy).build(),
+                Arc::new(tls_config()),
+            );
             let request = Request::post(destination).body(body(b"{}")).unwrap();
             let upload = tokio::spawn(async move { uploads.send(request).await.is_ok() });
             let head = tokio::time::timeout(Duration::from_secs(10), first_head(listener))
