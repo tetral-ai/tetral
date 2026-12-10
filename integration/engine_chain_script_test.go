@@ -651,7 +651,7 @@ func TestAnInterruptEndsAScriptThatWaitsForItsClientAndTheClientsLateAnswerIsRef
 	})
 }
 
-func TestAScriptTheModelLeavesRunningIsStoppedWhenItsTurnEndsAndTheModelIsToldBeforeTheNextMessage(t *testing.T) {
+func TestScriptsTheModelLeavesRunningAreStoppedWhenTheirTurnEndsAndTheModelIsToldOfEachBeforeTheNextMessage(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -660,13 +660,18 @@ func TestAScriptTheModelLeavesRunningIsStoppedWhenItsTurnEndsAndTheModelIsToldBe
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 
 	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
+	printing := fmt.Sprintf(`{"cmd":"pwd","computer_id":%q}`, computers[0])
 	starts := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); await new Promise((done) => setTimeout(done, 600000));`, listing)}
+	startsAnother := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("second"); await new Promise((done) => setTimeout(done, 600000));`, printing)}
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}}})
-	v.provider.expect(providerExpectation{ID: "leaves", Contains: "Script running with cell ID 1", Answer: textReply("Leaving it.")})
+	v.provider.expect(providerExpectation{ID: "starts another", Contains: "Script running with cell ID 1", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", startsAnother)}}})
+	v.provider.expect(providerExpectation{ID: "leaves", Contains: "Script running with cell ID 2", Answer: textReply("Leaving them.")})
 	c.sendMessage(v.key, session, "start it")
 	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "/home/dev/project\n", "")
 
 	running := "Script running with cell ID 1\nWall time N seconds\nOutput:\n"
+	runningToo := "Script running with cell ID 2\nWall time N seconds\nOutput:\n"
 	left := []string{
 		"session.thread_created",
 		"user.message start it",
@@ -678,19 +683,27 @@ func TestAScriptTheModelLeavesRunningIsStoppedWhenItsTurnEndsAndTheModelIsToldBe
 		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
 		"agent.tool_result ok " + running + "|first",
 		"span.model_request_start",
-		"agent.message Leaving it.",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\n/home/dev/project\n",
+		"agent.tool_result ok " + runningToo + "|second",
+		"span.model_request_start",
+		"agent.message Leaving them.",
 		"span.model_request_end is_error=false",
 		"session.status_idle end_turn",
 	}
-	c.eventually("the turn ends with its script left running", 30*time.Second, func() (bool, string) {
+	c.eventually("the turn ends with its two scripts left running", 30*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
 		return reflect.DeepEqual(lines, left), fmt.Sprintf("%q", lines)
 	})
 
 	v.provider.expect(providerExpectation{ID: "after", Contains: "and now", Answer: textReply("Seen.")})
 	c.sendMessage(v.key, session, "and now")
-	notice := "Script with cell ID 1 is no longer running.\nThe script was stopped because the turn ended." + scriptStoppedAdvice + "\n" +
-		scriptCallsHeading + "1. exec_command " + listing + ": completed\n" + `{"exit_code":0,"stderr":"","stdout":"a.txt\n",wall_time_seconds:N}`
+	stoppedAtTheTurnsEnd := func(cell, command, stdout string) string {
+		return "Script with cell ID " + cell + " is no longer running.\nThe script was stopped because the turn ended." + scriptStoppedAdvice + "\n" +
+			scriptCallsHeading + "1. exec_command " + command + ": completed\n" + `{"exit_code":0,"stderr":"","stdout":"` + stdout + `\n",wall_time_seconds:N}`
+	}
 	v.awaitTheScriptTurn(t, session, "after", append(slices.Clone(left),
 		"user.message and now",
 		"session.status_running",
@@ -702,11 +715,38 @@ func TestAScriptTheModelLeavesRunningIsStoppedWhenItsTurnEndsAndTheModelIsToldBe
 		"user: start it",
 		callLine("execute", starts),
 		resultLine("execute", running, "first"),
-		"assistant: Leaving it.",
-		"user: " + notice,
+		callLine("execute", startsAnother),
+		resultLine("execute", runningToo, "second"),
+		"assistant: Leaving them.",
+		"user: " + stoppedAtTheTurnsEnd("1", listing, "a.txt"),
+		"user: " + stoppedAtTheTurnsEnd("2", printing, "/home/dev/project"),
 		"user: and now",
 	})
 	laptop.wasSentNoOtherTool()
+	if got, want := c.scriptsOfTheSession(session), []string{"1 ended", "2 ended"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Session's scripts are stored as %q; want %q, each ended by the turn's end", got, want)
+	}
+}
+
+func (c *engineChain) scriptsOfTheSession(session string) []string {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT concat_ws(' ', COALESCE(cell_id, 'none'), status) FROM session_scripts WHERE session_id = $1 ORDER BY created_at, execution_id`, session)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var scripts []string
+	for rows.Next() {
+		var script string
+		if err := rows.Scan(&script); err != nil {
+			c.t.Fatal(err)
+		}
+		scripts = append(scripts, script)
+	}
+	if err := rows.Err(); err != nil {
+		c.t.Fatal(err)
+	}
+	return scripts
 }
 
 func TestAScriptWhoseHostDiesEndsItsCallAsAnErrorAndItsOpenCallAsAnUnknownOutcome(t *testing.T) {

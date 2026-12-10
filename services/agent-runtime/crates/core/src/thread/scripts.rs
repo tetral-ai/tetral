@@ -982,6 +982,7 @@ where
     M: ModelPort,
     R: ReviewerPort,
 {
+    let mut settled_calls = 0;
     while let Some(script) = thread.scripts.running.first() {
         let execution = script.execution.clone();
         let cell = script.cell.clone();
@@ -994,10 +995,12 @@ where
             }));
         }
         thread.scripts.forget(&execution);
-        let closed = closed_out(desk, thread, commands, &execution, LossCause::TurnEnd).await?;
-        if !closed.is_empty() {
-            return Err(Halt::Leaves(ThreadExit::Reload));
-        }
+        settled_calls += closed_out(desk, thread, commands, &execution, LossCause::TurnEnd)
+            .await?
+            .len();
+    }
+    if settled_calls > 0 {
+        return Err(Halt::Leaves(ThreadExit::Reload));
     }
     Ok(())
 }
