@@ -109,7 +109,7 @@ func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroll
 		var takeable, voided int
 		if err := tx.QueryRow(ctx,
 			`SELECT count(*) FILTER (WHERE status IN ('queued', 'delivering', 'accepted') AND run_id IS NULL),
-			        count(*) FILTER (WHERE status = 'cancelled')
+			        count(*) FILTER (WHERE status IN ('cancelled', 'parked'))
 			   FROM session_runtime_inbox
 			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
 			    AND runtime_input_id = ANY($4::text[])`,

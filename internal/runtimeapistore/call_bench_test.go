@@ -89,6 +89,7 @@ type heldThread struct {
 	endsRun  func()
 	binding  runtimecontrol.Binding
 	keeps    bool
+	taking   func()
 }
 
 func (b *engineBench) reportsItsProcess() {
@@ -123,7 +124,11 @@ func (r playedRuntime) AcceptAgentMail(_ context.Context, _ runtimecontrol.Runti
 	return &agentruntimev1.AcceptAgentMailResponse{Outcome: &agentruntimev1.AcceptAgentMailResponse_Accepted{Accepted: &agentruntimev1.AcceptAgentMailAccepted{}}}, nil
 }
 
-func (playedRuntime) AcceptTaskNotification(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+func (r playedRuntime) AcceptTaskNotification(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+	if taking := r.thread.taking; taking != nil {
+		r.thread.taking = nil
+		taking()
+	}
 	return &agentruntimev1.AcceptTaskNotificationResponse{Outcome: &agentruntimev1.AcceptTaskNotificationResponse_Accepted{Accepted: &agentruntimev1.AcceptTaskNotificationAccepted{}}}, nil
 }
 

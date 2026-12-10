@@ -7,9 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/runtimefixture"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
@@ -401,5 +405,78 @@ func TestACloseOfAChildAtRestInASessionThatNoRuntimeHoldsIsCommittedByItsDeliver
 	}
 	if owed := h.owed(); len(owed) != 0 || h.open() != 0 {
 		t.Fatalf("the Session is owed %+v and has %d open children; want nothing owed and none open", owed, h.open())
+	}
+}
+
+func TestARunOpenedForANoticeParkedForACloseAcceptedBesideItsDeliveryIsAnsweredAsSupersededAndTheChildStaysOpenForTheClosesInterrupt(t *testing.T) {
+	t.Parallel()
+	bench := newEngineBench(t)
+	h := bench.threadOf("close_parks_a_taken_notice")
+	child := h.parentOf("worker")[0]
+	command := child.runsInTheBackground("toolu_keeps_running")
+	child.rest("end_turn")
+	child.processEnds(command)
+	notice := runtimeinput.TaskNotificationID(command.task)
+	var taken []string
+	child.taking = func() {
+		taken = child.mailbox()
+		h.closes(child)
+	}
+	child.takes(command)
+	if want := []string{"agent_mail committed", "task_notification delivering"}; !reflect.DeepEqual(taken, want) {
+		t.Fatalf("when the Runtime takes the notice the child's rows are %q; want %q", taken, want)
+	}
+	if rows, want := child.mailbox(), []string{"agent_mail committed", "task_notification parked", "interrupt_control queued close pending_control"}; !reflect.DeepEqual(rows, want) {
+		t.Fatalf("once the close is accepted beside the delivery the child's rows are %q; want %q", rows, want)
+	}
+	resting := threadRow{Status: "idle", Interrupted: "false by a row: false", Stop: "end_turn"}
+	if row := child.row(); row != resting {
+		t.Fatalf("once the close is accepted the child is %+v; want %+v", row, resting)
+	}
+	opens := func(write string, inputs ...string) error {
+		_, err := child.store.WriteEvent(child.caller, &agentcontrollerv1.WriteEventRequest{Scope: child.scope, RuntimeWriteId: write,
+			EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`, RunInputIds: inputs})
+		return err
+	}
+	if err := opens("run:"+notice, notice); !runtimecontrol.IsScopeSupersededError(err) {
+		t.Fatalf("the run opened for the parked notice is answered %v; want the superseded error that the Runtime is told as stale", err)
+	}
+	if err := opens("run:unknown", runtimeinput.TaskNotificationID("task_unknown")); status.Code(err) != codes.FailedPrecondition || runtimecontrol.IsScopeSupersededError(err) {
+		t.Fatalf("a run opened for an input the thread never had is answered %v; want a failed precondition that is not superseded", err)
+	}
+	if row := child.row(); row != resting {
+		t.Fatalf("after the refused runs the child is %+v; want %+v", row, resting)
+	}
+	if errors := child.eventsOf("session.error"); errors != 0 {
+		t.Fatalf("the child shows %d errors; want none", errors)
+	}
+	child.holdsItsInterrupt()
+	if committed, err := child.commitsTheHeldInterrupt(); err != nil || !committed.GetInterrupt().GetThreadClosed() {
+		t.Fatalf("the commit of the close's interrupt: %v, %v", committed, err)
+	}
+	if row, want := child.row(), (threadRow{Status: "closed_for_runtime", Interrupted: "false by a row: false", Stop: "end_turn", Closed: true}); row != want {
+		t.Fatalf("the child is %+v; want %+v", row, want)
+	}
+}
+
+func TestARunOpenedForANoticeThatAnotherRunHoldsIsRefusedAndNotAnsweredAsSuperseded(t *testing.T) {
+	t.Parallel()
+	bench := newEngineBench(t)
+	h := bench.threadOf("notice_held_by_a_run")
+	child := h.parentOf("worker")[0]
+	command := child.runsInTheBackground("toolu_keeps_running")
+	child.rest("end_turn")
+	child.processEnds(command)
+	child.takes(command)
+	notice := runtimeinput.TaskNotificationID(command.task)
+	opens := func(write string) (*agentcontrollerv1.WriteEventResponse, error) {
+		return child.store.WriteEvent(child.caller, &agentcontrollerv1.WriteEventRequest{Scope: child.scope, RuntimeWriteId: write,
+			EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`, RunInputIds: []string{notice}})
+	}
+	if running, err := opens("run:" + notice); err != nil || running.GetCommitted() == nil {
+		t.Fatalf("the run of the notice: %v, %v", running, err)
+	}
+	if _, err := opens("run:again"); status.Code(err) != codes.FailedPrecondition || runtimecontrol.IsScopeSupersededError(err) {
+		t.Fatalf("a second run opened for the notice that a run holds is answered %v; want a failed precondition that is not superseded", err)
 	}
 }
