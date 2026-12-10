@@ -1,11 +1,3 @@
-//! Commits of a Session's drive mounts: which changes are due, how a commit
-//! is built and split, its answers, `409 content_missing`, faults, and the
-//! drive winning over a rejected change. Each mount has at most one commit
-//! in flight; its changes are recorded in `inflight_commits` before the
-//! first sending, and an App Server start, or the binding becoming current
-//! on a new connection after a final upload cancelled it, sends a stored
-//! commit again, unchanged, before any other commit of its mount.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,37 +14,26 @@ use crate::state::{self, InflightChange, Key, PendingChange, Tables};
 use crate::sync::{Message, Owner, now_ns};
 use crate::transfer::{Commit, Ended, Request};
 
-/// The most changes of one commit.
 pub const MAX_CHANGES: usize = limits::COMMIT_MAX_CHANGES;
 
-/// The most bytes of one commit's compact JSON body.
 pub const MAX_BYTES: usize = limits::COMMIT_REQUEST_MAX_JSON_BYTES;
 
-/// A drive mount's commit in flight.
 pub(crate) struct Flight {
     pub id: u64,
     pub changes: Vec<CommitChange>,
-    /// The sync point whose commit step sent it.
     pub sync_point: Option<u64>,
-    /// When the request's deadline passes, for a sync point waiting for its
-    /// answer.
     pub deadline: Duration,
-    /// Its `200`, once arrived, while the copies of its accepted files are
-    /// verified.
     pub answer: Option<CommitResponse>,
     pub task: AbortHandle,
     pub span: tracing::Span,
 }
 
-/// A rejected change for a result or a drive sync report.
 pub(crate) struct Rejected {
     pub key: Key,
-    /// The task recorded on the rejected change.
     pub task: Option<String>,
     pub entry: DriveRejection,
 }
 
-/// The commit change of a pending change, when it can be sent.
 pub(crate) fn change_of(change: &PendingChange) -> Option<CommitChange> {
     match change.change.as_str() {
         "write" => Some(CommitChange::Write {
@@ -86,7 +67,6 @@ fn change_of_inflight(row: &InflightChange) -> Option<CommitChange> {
     })
 }
 
-/// Deletions first, then writes, each in UTF-8 byte order of path.
 pub fn ordered(mut changes: Vec<CommitChange>) -> Vec<CommitChange> {
     changes.sort_by(|a, b| {
         let rank = |change: &CommitChange| matches!(change, CommitChange::Write { .. });
@@ -95,8 +75,6 @@ pub fn ordered(mut changes: Vec<CommitChange>) -> Vec<CommitChange> {
     changes
 }
 
-/// The compact JSON bytes of a commit body with no changes, for the binding
-/// `connection_id`, `binding_id`.
 pub fn body_base_bytes(connection_id: &str, binding_id: &str) -> usize {
     serde_json::json!({
         "protocol_version": 1,
@@ -108,8 +86,6 @@ pub fn body_base_bytes(connection_id: &str, binding_id: &str) -> usize {
     .len()
 }
 
-/// The first commit of `changes`, in order: the next changes while it holds
-/// at most [`MAX_CHANGES`] and its body at most [`MAX_BYTES`].
 pub fn first_commit(changes: &[CommitChange], base_bytes: usize) -> usize {
     let mut bytes = base_bytes;
     let mut count = 0;
@@ -126,8 +102,6 @@ pub fn first_commit(changes: &[CommitChange], base_bytes: usize) -> usize {
 }
 
 impl Owner {
-    /// Whether the pending change `change` goes into the next commit of its
-    /// mount; `covered` holds the changes a sync point commits.
     pub(crate) fn due(&self, change: &PendingChange, covered: &HashSet<Key>) -> bool {
         let key = Owner::key(&change.drive_id, &change.path);
         let ready = match change.change.as_str() {
@@ -146,8 +120,6 @@ impl Owner {
             || covered.contains(&key)
     }
 
-    /// Starts the next commit of every mount with none in flight and a due
-    /// change.
     pub(crate) async fn changes_ready(&mut self) {
         let drives: BTreeSet<String> = self
             .state
@@ -157,7 +129,6 @@ impl Owner {
             .map(|(drive, _)| drive.clone())
             .collect();
         for drive in drives {
-            // A sync point in its wait commits the mount's changes after it.
             let held = self
                 .sync_points
                 .values()
@@ -168,8 +139,6 @@ impl Owner {
         }
     }
 
-    /// Sends the next commit of `drive` from its due changes; whether one
-    /// was sent.
     pub(crate) async fn send_due(
         &mut self,
         drive: &str,
@@ -201,7 +170,6 @@ impl Owner {
             return false;
         }
         let due = ordered(due);
-        // The body's size depends on the binding it carries.
         let Some(binding) = self.binding.borrow().clone() else {
             return false;
         };
@@ -247,7 +215,6 @@ impl Owner {
         true
     }
 
-    /// Sends `changes` as the commit of `drive`, which has none in flight.
     pub(crate) fn send_commit(
         &mut self,
         drive: &str,
@@ -323,8 +290,6 @@ impl Owner {
                 .into_iter()
                 .flat_map(|response| accepted_sources(&sources, &response.results, &sent_changes))
                 .collect();
-            // One sequential blocking worker per completed commit bounds its
-            // copy buffer; Drive sync remains free to process other messages.
             let verified = tokio::task::spawn_blocking(move || {
                 ::state::seams::barrier_blocking("drive.commit_verification");
                 let mut verified = HashMap::new();
@@ -364,9 +329,6 @@ impl Owner {
         );
     }
 
-    /// At start, and when the binding becomes current on a new connection:
-    /// each mount's stored commit with none in flight is sent again,
-    /// unchanged, before any other.
     pub(crate) fn resend_stored(&mut self) {
         let drives: BTreeSet<String> = self
             .state
@@ -393,8 +355,6 @@ impl Owner {
         }
     }
 
-    /// The `200` of `drive`'s commit `id` arrived, before the verification
-    /// of its copies.
     pub(crate) fn commit_answer_arrived(&mut self, drive: &str, id: u64, answer: CommitResponse) {
         if let Some(flight) = self.flights.get_mut(drive).filter(|flight| flight.id == id) {
             flight.answer = Some(answer);
@@ -402,7 +362,6 @@ impl Owner {
         self.sync_points_answer_arrived(drive, id);
     }
 
-    /// The answer of `drive`'s commit `id`.
     pub(crate) async fn commit_answered(
         &mut self,
         drive: String,
@@ -472,9 +431,6 @@ impl Owner {
         self.send_reports();
     }
 
-    /// `409 content_missing`: the writes naming a missing hash upload
-    /// again with a request, a `cache` file's from its blob; the other
-    /// changes are the commit to send again.
     async fn content_missing(
         &mut self,
         drive: &str,
@@ -529,9 +485,6 @@ impl Owner {
         Some(remaining)
     }
 
-    /// Applies a commit's results in one transaction. The cache adopts the
-    /// `verified` copies of its accepted files; none when a final upload's
-    /// end cut their verification short, so a later read downloads them.
     pub(crate) async fn apply_results(
         &mut self,
         drive: &str,
@@ -551,9 +504,6 @@ impl Owner {
             match result {
                 CommitResult::Accepted { version_id } => {
                     accepted.push((key.clone(), change.clone()));
-                    // A path observed at or after this commit already carries
-                    // authoritative current state, including a later deletion.
-                    // An older record of this path cannot hide this acceptance.
                     let preserve_remote =
                         self.recorded_during_flight.get(&key).is_some_and(|seq| {
                             response
@@ -592,9 +542,6 @@ impl Owner {
                         set_current(row, current.as_ref());
                     }
                     after.pending_changes.remove(&key);
-                    // A new local file can be unlinked while its first write
-                    // is undecided, leaving no file row. A conflicting remote
-                    // file still has to become visible after rejection.
                     if !recorded
                         && !after.files.contains_key(&key)
                         && let Some(cursor) = after.drive_cursor.get(drive)
@@ -675,8 +622,6 @@ impl Owner {
                 };
                 match checked {
                     Ok(file) => {
-                        // Keep current open readers on the verified inode even if
-                        // publication is followed immediately by cache eviction.
                         if let Some(row) = self.state.tables().files.get(&Owner::key(drive, &path))
                             && self
                                 .open_files
@@ -725,10 +670,6 @@ impl Owner {
         );
     }
 
-    /// An accepted change: the drive-version columns take the committed
-    /// version; the pending row goes unless the path changed during the
-    /// flight, and then takes the base [`crate::local::accepted_in_flight`]
-    /// gives it from `before`.
     fn accepted(
         &self,
         before: &Tables,
@@ -812,8 +753,6 @@ impl Owner {
         }
     }
 
-    /// `413 file_too_large` for an upload: a `limit` rejection; the
-    /// drive-version columns stay and the local entry takes them.
     pub(crate) async fn reject_limit(
         &mut self,
         key: &Key,
@@ -852,8 +791,6 @@ impl Owner {
     }
 }
 
-/// The drive-version columns of a rejected change's path: `current`, or
-/// none when it is absent or a deletion.
 fn set_current(row: &mut crate::state::FileRow, current: Option<&CurrentVersion>) {
     let held = current.filter(|current| current.content_sha256.0.is_some());
     row.version_id = held.map(|current| current.version_id.as_str().to_owned());
@@ -868,8 +805,6 @@ fn set_current(row: &mut crate::state::FileRow, current: Option<&CurrentVersion>
     row.synced_executable = held.map(|current| current.executable);
 }
 
-/// The `file_id`s of the content files of `drive` that `after` no longer
-/// names.
 pub(crate) fn removed_content(drive: &str, before: &Tables, after: &Tables) -> Vec<i64> {
     before
         .files
@@ -884,7 +819,6 @@ pub(crate) fn removed_content(drive: &str, before: &Tables, after: &Tables) -> V
         .collect()
 }
 
-/// Sources of accepted writes only. Rejected changes never enter the cache.
 fn accepted_sources(
     sources: &HashMap<String, (PathBuf, Sha256, u64)>,
     results: &[CommitResult],
@@ -908,10 +842,6 @@ fn accepted_sources(
         .collect()
 }
 
-/// A delete made while a new write had no decided base must still address
-/// that attempted write if its answer is lost or content is rejected. The
-/// next commit applies normal absence/conflict rules; it never guesses that
-/// the write could not have reached the server.
 fn unresolved_deletions(tables: &Tables, drive: &str) -> state::Write {
     state::Write {
         pending: tables

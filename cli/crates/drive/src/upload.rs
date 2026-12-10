@@ -1,10 +1,3 @@
-//! Content uploads of pending writes: their triggers (2 seconds without a
-//! write while an `exec_command` task of the Session runs, the exit of the
-//! writing task, a sync point, the binding becoming current after a start or
-//! on a new connection, a final upload), the machine's upload slots, hashing
-//! and the PUT's answers. A write to a file cancels its upload, waiting for a
-//! slot or running; the next trigger uploads the new content.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::PathBuf;
@@ -20,12 +13,8 @@ use crate::state::{Key, PendingChange, Write};
 use crate::sync::{Message, Owner};
 use crate::transfer::{Content, Ended, Request, Upload};
 
-/// The time without a write after which a written file uploads while a
-/// command of the Session runs.
 pub const QUIET: Duration = Duration::from_secs(2);
 
-/// The clock time of each path's last write in this run, also kept in time
-/// order: the owner reads the earliest before each message.
 #[derive(Default)]
 pub(crate) struct LastWrites {
     at: HashMap<Key, Duration>,
@@ -55,62 +44,44 @@ impl LastWrites {
         self.at.iter()
     }
 
-    /// The earliest last write.
     pub fn earliest(&self) -> Option<Duration> {
         self.order.first().map(|(at, _)| *at)
     }
 }
 
-/// An upload in progress: waiting for its slot, hashing or sending.
 pub(crate) struct Uploading {
     pub id: u64,
-    /// The write generation of the file it uploads.
     pub generation: u64,
     pub task: AbortHandle,
     pub span: tracing::Span,
 }
 
-/// How an upload ended.
 #[derive(Debug)]
 pub(crate) enum Uploaded {
     Rebind(Option<crate::transfer::Binding>),
-    /// The drive holds the content of this hash and size.
     Done {
         sha256: String,
         size: i64,
     },
-    /// `400 content_hash_mismatch`: the file is read again.
     ReRead,
-    /// `413 file_too_large`, with the error's message.
     TooLarge(String),
-    /// A permanent answer: a fault, with the case of an `invalid_response`.
     Fault {
         status: u16,
         code: String,
         cause: Option<observe::Cause>,
     },
-    /// The content file could not be read, with the cause.
     Unreadable(observe::Cause),
 }
 
-/// The upload state of one Session.
 #[derive(Default)]
 pub(crate) struct Uploads {
     pub running: HashMap<Key, Uploading>,
     pub ids: u64,
-    /// Bumped by every write of a path, so that an older upload's end is
-    /// dropped.
     pub generations: HashMap<Key, u64>,
     pub last_write: LastWrites,
-    /// The hashes a PUT to each drive answered `200` during this run.
     pub put: HashSet<(String, String)>,
-    /// The size of each content an upload of a drive hashed, by drive and
-    /// hash.
     pub sizes: HashMap<(String, String), i64>,
-    /// The `exec_command` tasks of the Session that run.
     pub running_tasks: HashSet<String>,
-    /// The writes whose content a commit answered `409 content_missing`:
-    /// their next upload sends it, a `cache` file's from its blob.
     pub missing: HashMap<Key, String>,
 }
 
@@ -146,8 +117,6 @@ impl Owner {
         (drive.to_owned(), path.to_owned())
     }
 
-    /// A process changed `key` through a mount: its upload is cancelled
-    /// and sync points cover it again.
     pub(crate) fn local_change(&mut self, key: &Key) {
         *self.uploads.generations.entry(key.clone()).or_default() += 1;
         self.uploads
@@ -165,8 +134,6 @@ impl Owner {
         }
     }
 
-    /// Withdraws the entire queue before workers can return their slots,
-    /// so a cancelled upload cannot start a queued sibling.
     pub(crate) fn cancel_uploads(&mut self) {
         self.cache.upload_slots_withdraw(self.session_id.clone());
         for (_, upload) in self.uploads.running.drain() {
@@ -174,8 +141,6 @@ impl Owner {
         }
     }
 
-    /// The pending write at `key` that has no upload, is not uploaded and
-    /// has no fault.
     pub(crate) fn uploadable(&self, key: &Key) -> bool {
         self.state
             .tables()
@@ -189,8 +154,6 @@ impl Owner {
             && !self.closed.contains(&key.0)
     }
 
-    /// Starts the upload of `key` when it is uploadable; `traceparent` is
-    /// the sync point's.
     pub(crate) fn start_upload(&mut self, key: &Key, traceparent: Option<String>) {
         if !self.uploadable(key) {
             return;
@@ -218,8 +181,6 @@ impl Owner {
             if grant.await.is_err() {
                 return;
             }
-            // Queued uploads retain only their key. Build the content and
-            // known-hash snapshot after receiving one of the eight grants.
             let (reply, snapshot) = tokio::sync::oneshot::channel();
             if mailbox
                 .send(Message::UploadGranted {
@@ -267,7 +228,6 @@ impl Owner {
         );
     }
 
-    /// Captures only the generation that still owns this granted upload.
     pub(crate) fn upload_input(&self, key: &Key, id: u64, generation: u64) -> Option<UploadInput> {
         if !self
             .uploads
@@ -295,7 +255,6 @@ impl Owner {
         );
         let missing = self.uploads.missing.get(key);
         if let Some(hash) = missing {
-            // A sibling's stale version is not proof that this blob still exists.
             held.remove(hash);
         }
         let source = match row.content.as_deref() {
@@ -320,7 +279,6 @@ impl Owner {
         Some(UploadInput { source, held })
     }
 
-    /// An upload ended; an end of an older write is dropped.
     pub(crate) async fn upload_ended(
         &mut self,
         key: Key,
@@ -397,15 +355,11 @@ impl Owner {
                 .await;
             }
         }
-        // A sync point whose wait this ends commits its covered changes.
         self.sync_points_progress().await;
         self.changes_ready().await;
         self.send_reports();
     }
 
-    /// A fault keeps the change pending with its code; it is tried again
-    /// only at a retry point. `cause` is that of a fault of this CLI's own,
-    /// an `invalid_response` included; an error code Engine answered has none.
     pub(crate) async fn fault_changes(
         &mut self,
         keys: &[Key],
@@ -471,7 +425,6 @@ impl Owner {
         observe::correlation_span(&identities, trace.as_ref())
     }
 
-    /// A retry point: every faulted change is tried again.
     pub(crate) async fn retry_faults(&mut self, keys: Option<&HashSet<Key>>) {
         let cleared: Vec<PendingChange> = self
             .state
@@ -496,7 +449,6 @@ impl Owner {
         }
     }
 
-    /// Starts the uploads due by the quiet period.
     pub(crate) fn quiet_uploads(&mut self) {
         if self.uploads.running_tasks.is_empty() {
             return;
@@ -518,8 +470,6 @@ impl Owner {
         }
     }
 
-    /// The next time the quiet period of a written file ends; whether the
-    /// file uploads is decided then.
     pub(crate) fn quiet_wake(&self) -> Option<Duration> {
         if self.uploads.running_tasks.is_empty() {
             return None;
@@ -527,12 +477,10 @@ impl Owner {
         self.uploads.last_write.earliest().map(|at| at + QUIET)
     }
 
-    /// The `exec_command` task `task_id` started.
     pub(crate) fn task_started(&mut self, task_id: String) {
         self.uploads.running_tasks.insert(task_id);
     }
 
-    /// The task `task_id` exited: the uploads of its changes start at once.
     pub(crate) fn task_exited(&mut self, task_id: &str) {
         self.uploads.running_tasks.remove(task_id);
         let keys: Vec<Key> = self
@@ -549,8 +497,6 @@ impl Owner {
     }
 }
 
-/// Drops after the upload future (and its HTTP attempt) is cancelled or ends.
-/// Withdrawing a queued request is separate from returning an actual grant.
 struct UploadSlot {
     cache: crate::cache::ContentCache,
     session_id: protocol::id::SafeId,
@@ -564,25 +510,22 @@ impl Drop for UploadSlot {
     }
 }
 
-/// The bounded snapshot retained by a granted upload, never a queued one.
 pub(crate) struct UploadInput {
     source: Source,
     held: HashSet<String>,
 }
 
-/// Where an upload's bytes are.
 enum Source {
-    /// `syncer` is set when the file holds a write no sync made durable.
     File {
         path: PathBuf,
         syncer: Option<crate::content_syncs::Syncer>,
     },
-    /// A renamed file whose content is the cache blob of this hash.
-    Cache { sha256: String, size: i64 },
+    Cache {
+        sha256: String,
+        size: i64,
+    },
 }
 
-/// Syncs the content if it needs it, hashes it, then sends the PUT unless
-/// the drive holds it.
 async fn upload(
     source: Source,
     held: HashSet<String>,
@@ -660,8 +603,6 @@ fn invalid(status: u16, case: &str) -> Uploaded {
     }
 }
 
-/// The codes `drive.upload_fault` declares; another code is recorded as
-/// `invalid_response`.
 const DECLARED: [&str; 13] = [
     "content_unreadable",
     "invalid_message",
@@ -678,8 +619,6 @@ const DECLARED: [&str; 13] = [
     "rate_limited",
 ];
 
-/// The cause of a code recorded as `invalid_response` because it is not
-/// declared.
 pub(crate) fn undeclared() -> observe::Cause {
     observe::Cause::system("the answer's error code is not one this record lists")
 }
