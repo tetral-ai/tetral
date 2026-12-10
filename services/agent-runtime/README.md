@@ -471,6 +471,12 @@ the globals the script host gives a script (`text`, `image`, `search`,
 `store`, `load`, `setTimeout`, `clearTimeout`, `yield_control` and `exit`);
 the host runs all of them but `search`, which the Runtime answers
 ([the script host](../script-host/README.md#what-the-patch-changes-in-the-host)).
+A tool `search` returns comes with its signature, the types read from the
+tool's schemas (`tools/script_catalog.rs`): a `$ref` into the same schema is
+followed, anything below twelve levels is `unknown`, and the names and types
+of one schema are rendered within 16,384 bytes. A schema that needs more, as
+one whose properties each refer back to it, and a signature longer than 16,384
+bytes are shown as `(input: unknown): Promise<unknown>`.
 
 The life of a script (`crates/core/src/thread/scripts.rs`):
 

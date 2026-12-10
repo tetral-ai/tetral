@@ -278,115 +278,144 @@ fn property_name(name: &str) -> String {
     }
 }
 
-pub fn type_of(root: &Value, schema: &Value, depth: usize) -> String {
-    let Some(schema) = schema.as_object() else {
-        return UNKNOWN.to_owned();
-    };
-    if depth >= DEEPEST_TYPE {
-        return UNKNOWN.to_owned();
-    }
-    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-        return match referenced(root, reference) {
-            Some(target) => type_of(root, target, depth + 1),
-            None => UNKNOWN.to_owned(),
-        };
-    }
-    if let Some(value) = schema.get("const") {
-        return literal(value);
-    }
-    if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-        return union(values.iter().map(literal).collect());
-    }
-    for alternatives in ["anyOf", "oneOf"] {
-        if let Some(schemas) = schema.get(alternatives).and_then(Value::as_array) {
-            return union(
-                schemas
-                    .iter()
-                    .map(|schema| type_of(root, schema, depth + 1))
-                    .collect(),
-            );
-        }
-    }
-    match schema.get("type") {
-        Some(Value::String(named)) => named_type(root, schema, named, depth),
-        Some(Value::Array(named)) => union(
-            named
-                .iter()
-                .map(|named| match named.as_str() {
-                    Some(named) => named_type(root, schema, named, depth),
-                    None => UNKNOWN.to_owned(),
-                })
-                .collect(),
-        ),
-        _ => UNKNOWN.to_owned(),
+struct Room(usize);
+
+impl Room {
+    fn holds(&mut self, text: String) -> Option<String> {
+        self.0 = self.0.checked_sub(text.len().max(1))?;
+        Some(text)
     }
 }
 
-fn named_type(root: &Value, schema: &Map<String, Value>, named: &str, depth: usize) -> String {
+fn type_of(schema: &Value) -> Option<String> {
+    typed(schema, schema, 0, &mut Room(LONGEST_SIGNATURE))
+}
+
+fn typed(root: &Value, schema: &Value, depth: usize, room: &mut Room) -> Option<String> {
+    let Some(schema) = schema.as_object() else {
+        return room.holds(UNKNOWN.to_owned());
+    };
+    if depth >= DEEPEST_TYPE {
+        return room.holds(UNKNOWN.to_owned());
+    }
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        return match referenced(root, reference) {
+            Some(target) => typed(root, target, depth + 1, room),
+            None => room.holds(UNKNOWN.to_owned()),
+        };
+    }
+    if let Some(value) = schema.get("const") {
+        return room.holds(literal(value));
+    }
+    if let Some(values) = schema.get("enum").and_then(Value::as_array) {
+        let mut literals = Vec::with_capacity(values.len());
+        for value in values {
+            literals.push(room.holds(literal(value))?);
+        }
+        return Some(union(literals));
+    }
+    for alternatives in ["anyOf", "oneOf"] {
+        if let Some(schemas) = schema.get(alternatives).and_then(Value::as_array) {
+            let mut types = Vec::with_capacity(schemas.len());
+            for schema in schemas {
+                types.push(typed(root, schema, depth + 1, room)?);
+            }
+            return if types.is_empty() {
+                room.holds(UNKNOWN.to_owned())
+            } else {
+                Some(union(types))
+            };
+        }
+    }
+    match schema.get("type") {
+        Some(Value::String(named)) => named_type(root, schema, named, depth, room),
+        Some(Value::Array(named)) => {
+            let mut types = Vec::with_capacity(named.len());
+            for named in named {
+                types.push(match named.as_str() {
+                    Some(named) => named_type(root, schema, named, depth, room)?,
+                    None => room.holds(UNKNOWN.to_owned())?,
+                });
+            }
+            if types.is_empty() {
+                room.holds(UNKNOWN.to_owned())
+            } else {
+                Some(union(types))
+            }
+        }
+        _ => room.holds(UNKNOWN.to_owned()),
+    }
+}
+
+fn named_type(
+    root: &Value,
+    schema: &Map<String, Value>,
+    named: &str,
+    depth: usize,
+    room: &mut Room,
+) -> Option<String> {
     match named {
-        "string" => "string".to_owned(),
-        "number" | "integer" => "number".to_owned(),
-        "boolean" => "boolean".to_owned(),
-        "null" => "null".to_owned(),
+        "string" => room.holds("string".to_owned()),
+        "number" | "integer" => room.holds("number".to_owned()),
+        "boolean" => room.holds("boolean".to_owned()),
+        "null" => room.holds("null".to_owned()),
         "array" => {
             let items = match schema.get("items") {
-                Some(items) => type_of(root, items, depth + 1),
-                None => UNKNOWN.to_owned(),
+                Some(items) => typed(root, items, depth + 1, room)?,
+                None => room.holds(UNKNOWN.to_owned())?,
             };
-            if items.contains(' ') {
+            Some(if items.contains(' ') {
                 format!("({items})[]")
             } else {
                 format!("{items}[]")
-            }
+            })
         }
         "object" => {
             let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
-                return "{}".to_owned();
+                return room.holds("{}".to_owned());
             };
             if properties.is_empty() {
-                return "{}".to_owned();
+                return room.holds("{}".to_owned());
             }
             let required: Vec<&str> = schema
                 .get("required")
                 .and_then(Value::as_array)
                 .map(|required| required.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
-            let fields: Vec<String> = properties
-                .iter()
-                .map(|(name, property)| {
-                    let mark = if required.contains(&name.as_str()) {
-                        ""
-                    } else {
-                        "?"
-                    };
-                    format!(
-                        "{}{mark}: {}",
-                        property_name(name),
-                        type_of(root, property, depth + 1)
-                    )
-                })
-                .collect();
-            format!("{{ {} }}", fields.join("; "))
+            let mut fields = Vec::with_capacity(properties.len());
+            for (name, property) in properties {
+                let mark = if required.contains(&name.as_str()) {
+                    ""
+                } else {
+                    "?"
+                };
+                let name = room.holds(property_name(name))?;
+                let rendered = typed(root, property, depth + 1, room)?;
+                fields.push(format!("{name}{mark}: {rendered}"));
+            }
+            Some(format!("{{ {} }}", fields.join("; ")))
         }
-        _ => UNKNOWN.to_owned(),
+        _ => room.holds(UNKNOWN.to_owned()),
     }
 }
 
 pub fn returns_of_mcp(output_schema: Option<&Value>) -> String {
     let structured = match output_schema {
-        Some(schema) => type_of(schema, schema, 0),
-        None => OPEN_OBJECT.to_owned(),
+        Some(schema) => type_of(schema),
+        None => Some(OPEN_OBJECT.to_owned()),
     };
-    format!("CallToolResult<{structured}>")
+    match structured {
+        Some(structured) => format!("CallToolResult<{structured}>"),
+        None => UNKNOWN.to_owned(),
+    }
 }
 
 pub fn signature(entry: &Entry) -> String {
-    let input = type_of(&entry.input_schema, &entry.input_schema, 0);
-    let whole = format!("{}(input: {input}): Promise<{}>", entry.path, entry.returns);
-    if whole.len() <= LONGEST_SIGNATURE {
-        return whole;
-    }
-    format!("{}(input: {UNKNOWN}): Promise<{UNKNOWN}>", entry.path)
+    type_of(&entry.input_schema)
+        .filter(|_| entry.returns != UNKNOWN)
+        .map(|input| format!("{}(input: {input}): Promise<{}>", entry.path, entry.returns))
+        .filter(|whole| whole.len() <= LONGEST_SIGNATURE)
+        .unwrap_or_else(|| format!("{}(input: {UNKNOWN}): Promise<{UNKNOWN}>", entry.path))
 }
 
 fn terms(text: &str) -> Vec<String> {

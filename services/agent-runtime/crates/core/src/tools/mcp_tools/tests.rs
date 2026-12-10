@@ -456,6 +456,32 @@ fn a_cyclic_reference_in_a_tools_schemas_is_followed_six_objects_deep_and_then_s
 }
 
 #[test]
+fn a_schema_whose_hundred_properties_each_refer_back_to_it_is_shown_with_unknown_types() {
+    let wide = || {
+        let properties: serde_json::Map<String, serde_json::Value> = (0..100)
+            .map(|number| (format!("p{number}"), json!({"$ref": "#/$defs/wide"})))
+            .collect();
+        json!({"$defs": {"wide": {"type": "object", "properties": properties}}, "$ref": "#/$defs/wide"})
+    };
+    let choices: Vec<serde_json::Value> = (0..100).map(|_| json!({"$ref": "#"})).collect();
+    assert_eq!(
+        signatures_of(
+            "wide",
+            vec![
+                listed("takes", wide(), None),
+                listed("gives", json!({"type": "object"}), Some(wide())),
+                listed("chooses", json!({"anyOf": choices}), None),
+            ]
+        ),
+        [
+            "tools.wide.takes(input: unknown): Promise<unknown>",
+            "tools.wide.gives(input: unknown): Promise<unknown>",
+            "tools.wide.chooses(input: unknown): Promise<unknown>",
+        ]
+    );
+}
+
+#[test]
 fn a_signature_of_sixteen_kibibytes_is_shown_whole_and_one_byte_longer_is_shown_with_unknown_types()
 {
     let named = |length: usize| {
