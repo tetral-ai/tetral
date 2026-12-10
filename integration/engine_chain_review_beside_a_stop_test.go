@@ -60,14 +60,13 @@ func (f *firstReviewOfAChild) noThreadEndedOnAFailure() {
 
 type stopOfAChild struct {
 	name, call, asks, answered, leaves string
-	reportsToTheMainThread             bool
 }
 
 func TestTheFirstReviewOfAChildThatBeginsWhileItsInterruptOrItsCloseIsNotYetGivenToTheRuntimeIsCutByItAndNoThreadEndsOnAFailure(t *testing.T) {
 	t.Parallel()
 	for _, stop := range []stopOfAChild{
-		{"its interrupt", "interrupt_agent", "interrupt", "interrupted: true", "fresh idle", true},
-		{"its close", "close_agent", "close", "status: closed_for_runtime", "fresh closed_for_runtime", false},
+		{"its interrupt", "interrupt_agent", "interrupt", "interrupted: true", "fresh idle"},
+		{"its close", "close_agent", "close", "status: closed_for_runtime", "fresh closed_for_runtime"},
 	} {
 		t.Run(stop.name, func(t *testing.T) {
 			besideOtherTests(t)
@@ -81,11 +80,6 @@ func TestTheFirstReviewOfAChildThatBeginsWhileItsInterruptOrItsCloseIsNotYetGive
 			t.Cleanup(given.release)
 			r.asThread("main", "stops", "stop it", calls(about(stop.call, "fresh")))
 			r.asThread("main", "stopped", stop.answered, textReply("Stopped."))
-			last := "stopped"
-			if stop.reportsToTheMainThread {
-				last = "hears of the stopped child"
-				r.asThread("main", last, "Stopped.", textReply("Noted."))
-			}
 			c.sendMessage(v.key, r.session, "stop it")
 			given.await(60 * time.Second)
 			if waiting := f.stopsNotYetGivenToTheRuntime(stop.asks); waiting != 1 {
@@ -101,7 +95,7 @@ func TestTheFirstReviewOfAChildThatBeginsWhileItsInterruptOrItsCloseIsNotYetGive
 			if ended := v.provider.reached(review.id, "disconnected", 30*time.Second); ended.Finished {
 				t.Fatal("the reviewer's request was answered; want it ended by the stop with no answer sent")
 			}
-			v.provider.reached(last, "finished", 60*time.Second)
+			v.provider.reached("stopped", "finished", 60*time.Second)
 			c.awaitRest(v.key, r.session)
 			if children := c.storedChildren(r.session); children != stop.leaves {
 				t.Fatalf("the children are stored as %q; want %q", children, stop.leaves)
