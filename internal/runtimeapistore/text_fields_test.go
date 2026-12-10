@@ -338,6 +338,8 @@ var runtimeAPITextFields = map[string]string{
 	"LocalMcpToolList.tools_json":                                  "content:record",
 	"LocalMcpToolList.error_json":                                  "content:record",
 	"LocalMcpToolList.reported_at":                                 "identifier",
+	"LocalMcpToolListPosition.computer_id":                         "identifier",
+	"LocalMcpToolListPosition.server":                              "identifier",
 	"ReadMcpToolResultRequest.tool_use_event_id":                   "identifier",
 	"McpToolResultStored.result_json":                              "content:record",
 	"SettleLostScriptRequest.execution_id":                         "identifier",

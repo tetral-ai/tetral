@@ -24,6 +24,7 @@ export interface ModelSession {
   readonly scripts?: readonly string[];
   readonly patient?: boolean;
   readonly pairs_every?: number;
+  readonly twice?: readonly string[];
   readonly usage?: { readonly input_tokens: number; readonly output_tokens: number };
 }
 
@@ -362,7 +363,7 @@ function callsOfAScripter(speaker: Speaker, mark: string, calls: readonly string
     const step = `${mark}-${index}`;
     const kind = random();
     if (kind < 0.1 && calls.length > 0) {
-      const call = pick(calls);
+      const call = pick(speaker.session.twice ?? calls);
       const both = [step, `${step}-and`].map((label) => `attempt("${label}", () => ${call.replaceAll("{mark}", label).replaceAll("{computer}", computer)})`);
       lines.push(`await Promise.all([${both.join(", ")}]);`);
     } else if (kind < 0.64 && calls.length > 0) lines.push(`await attempt("${step}", () => ${pick(calls).replaceAll("{mark}", step).replaceAll("{computer}", computer)});`);

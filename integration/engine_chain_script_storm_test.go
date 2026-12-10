@@ -1393,11 +1393,13 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		"input_schema": map[string]any{"type": "object", "properties": map[string]any{"order": map[string]any{"type": "string"}}, "required": []any{"order"}}}
 	finds, fails, presses := `tools.github.find({ query: "{mark}" })`, `tools.github.fail({ query: "{mark}" })`, `tools.cua.press({ key: "{mark}", computer_id: "{computer}" })`
 	spares := `tools.github.spare({ query: "{mark}" })`
+	edits := `tools.edit({ path: "{mark}.md", old_string: "before", new_string: "after", computer_id: "{computer}" })`
 	shapes := []struct {
 		kind  string
 		agent map[string]any
 		named []string
 		calls []string
+		twice []string
 	}{
 		{kind: "plain", agent: map[string]any{"tools": []any{toolset("always_allow", nil)}}, named: onALaptop, calls: laptopCalls(
 			`tools.exec_command({ cmd: "make {mark}", computer_id: "{computer}" })`,
@@ -1405,12 +1407,11 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		{kind: "client", agent: vaulted(map[string]any{"tools": []any{
 			toolset("always_allow", map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}),
 			lookup, mcpToolset(localMcpServer, "always_allow"),
-		}}, local), named: onALaptop, calls: laptopCalls(`tools.custom.lookup({ order: "{mark}" })`, `tools.custom.lookup({ order: "{mark}" })`,
-			`tools.edit({ path: "{mark}.md", old_string: "before", new_string: "after", computer_id: "{computer}" })`, presses)},
+		}}, local), named: onALaptop, calls: laptopCalls(`tools.custom.lookup({ order: "{mark}" })`, `tools.custom.lookup({ order: "{mark}" })`, edits, presses), twice: []string{edits}},
 		{kind: "servers", agent: vaulted(map[string]any{
 			"tools": []any{toolset("always_allow", nil), mcpToolset(remoteMcpGitHub, "always_allow", map[string]any{"name": "fail", "permission_policy": map[string]any{"type": "always_ask"}}),
 				mcpToolset(localMcpServer, "always_allow")},
-		}, remote, local), named: onALaptop, calls: []string{finds, finds, fails, spares, presses, presses, `tools.exec_command({ cmd: "ls {mark}", computer_id: "{computer}" })`}},
+		}, remote, local), named: onALaptop, calls: []string{finds, finds, fails, spares, presses, presses, `tools.exec_command({ cmd: "ls {mark}", computer_id: "{computer}" })`}, twice: []string{fails}},
 		{kind: "judged", agent: vaulted(map[string]any{"tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "auto"}}},
 			lookup, mcpToolset(remoteMcpGitHub, "always_allow")}}, remote),
 			named: onALaptop, calls: laptopCalls(
@@ -1466,6 +1467,9 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		}
 		if shape.kind == "client" || shape.kind == "servers" || shape.kind == "summarized" {
 			entry["pairs_every"] = 2 + s.random.IntN(3)
+		}
+		if len(shape.twice) > 0 {
+			entry["twice"] = shape.twice
 		}
 		if session.summarized {
 			shape.agent["model"] = modelOf(anthropicModel, scriptStormWindow)
@@ -1971,13 +1975,20 @@ func beginsWith(now, before []spokenBlock) (bool, int) {
 	return true, len(before)
 }
 
-func seenOf(kept, all []spokenBlock) int {
+func seenOf(kept, all []spokenBlock) (seen, after int) {
+	same := func(part, block spokenBlock) bool { return part.same == block.same }
 	for seen := min(len(kept), len(all)); seen > 0; seen-- {
-		if slices.EqualFunc(kept[:seen], all[len(all)-seen:], func(part, block spokenBlock) bool { return part.same == block.same }) {
-			return seen
+		if slices.EqualFunc(kept[:seen], all[len(all)-seen:], same) {
+			return seen, 0
 		}
 	}
-	return 0
+	for after := 1; after < len(all) && all[len(all)-after].role == "user" && all[len(all)-after].kind == "text"; after++ {
+		end := len(all) - after
+		if len(kept) > 0 && len(kept) <= end && slices.EqualFunc(kept, all[end-len(kept):end], same) {
+			return len(kept), after
+		}
+	}
+	return 0, 0
 }
 
 func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, arrivals []providerArrival) []spokenBlock {
@@ -2005,8 +2016,12 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 				return all
 			}
 			kept := keptIn(now[0].text)
-			seen := seenOf(kept, all)
-			fresh = append(kept[seen:], now[1:]...)
+			seen, after := seenOf(kept, all)
+			rest := now[1:]
+			if after > 0 && len(rest) >= after && slices.EqualFunc(rest[:after], all[len(all)-after:], func(block, earlier spokenBlock) bool { return block.same == earlier.same }) {
+				rest = rest[after:]
+			}
+			fresh = append(kept[seen:], rest...)
 			s.reached["histories a summary replaced"]++
 			if seen > 0 {
 				s.reached["summaries that kept what a request had shown"]++
