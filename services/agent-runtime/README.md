@@ -7,7 +7,8 @@ state only after the matching Agent Controller ACK (one named exception: the int
 closeout is hot-first by design and commits its snapshot last). Its wires are
 Agent Controller RPCs for persistence, the Provider Gateway service's provider rail (the streaming
 provider request) and its tool rail (`RunMcpTool` on the MCP Connector
-service), and its own gRPC command server for Agent Controller commands. It holds no
+service), the script host's `codex.code_mode.v1.CodeModeHost` service for
+scripts, and its own gRPC command server for Agent Controller commands. It holds no
 SQL connection and no provider API key; its only credential is its role token,
 which `tetral-server start` signs and passes in its environment. Because
 nothing here is the source of truth, anything lost with the process is either
@@ -437,6 +438,163 @@ Invariants a replacement must preserve:
 - A child tells its parent the end of each run: the write that makes it
   idle carries one mail with its last answer, or with the fixed sentence of a
   failed run. An idle that waits for a developer's answer carries none.
+
+### Scripts
+
+A thread is offered two more tools, `execute` and `wait`, when the config of
+its agent enables a tool of a computer, offers sub-agents, lists a custom tool
+or has an MCP source (`Toolbox::offers_scripts`). `execute` runs JavaScript in
+the script host, and the script calls the thread's other tools; `wait` waits
+on a script that still runs. A call of either is allowed whenever its input
+fits its schema, refused `Invalid input for <tool>: <reason>` when it does
+not, and refused `tool not available` when the config offers no scripts. How
+a script's calls are named, judged, reviewed and run is written in
+[the core's README](crates/core/README.md#tools-of-a-script); the calls to
+the script host, Agent Controller and the MCP Connector are in
+[the ports' README](crates/ports/README.md#scripts).
+
+| Tool | Input | Default and bound |
+| --- | --- | --- |
+| `execute` | `code`, required: the JavaScript source | none |
+| `execute` | `yield_time_ms`: how long the script runs before the call is answered | `TETRAL_RUNTIME_CODE_MODE_YIELD_TIME_MS` (10,000); at least 0, and a longer time is cut to `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS` (300,000) |
+| `execute` | `max_output_tokens`: the budget of the result's text | `TETRAL_RUNTIME_CODE_MODE_MAX_OUTPUT_TOKENS` (10,000); at least 1 |
+| `wait` | `cell_id`, required: the cell a result named | none |
+| `wait` | `yield_time_ms` | as for `execute` |
+| `wait` | `max_tokens` | as `max_output_tokens` |
+| `wait` | `terminate`: `true` ends the script | false |
+
+The defaults are written into the two descriptions
+(`assets/tool-definitions.json`), with `TETRAL_RUNTIME_CODE_MODE_SEARCH_LIMIT`
+(8) as the default `limit` of `search()`; a default yield time longer than
+the longest is a configuration error. The description of `execute` also names
+the globals the script host gives a script (`text`, `image`, `search`,
+`store`, `load`, `setTimeout`, `clearTimeout`, `yield_control` and `exit`);
+the host runs all of them but `search`, which the Runtime answers
+([the script host](../script-host/README.md#what-the-patch-changes-in-the-host)).
+
+The life of a script (`crates/core/src/thread/scripts.rs`):
+
+- **Start.** The Runtime gives each allowed `execute` a fresh execution ID in
+  its declaration, and Agent Controller stores the script as `running` with
+  that declaration. The first `execute` of a thread opens the thread's session
+  on the script host; every later script of the thread runs in that session
+  for as long as the session lasts, so a value saved with `store()` is there
+  for the next script.
+- **First part.** The script runs until it ends or until its yield time
+  passes, and the call's result is then written. Its first text is
+  `<status>\nWall time <seconds, one decimal> seconds\nOutput:\n`, the time
+  counted from the start of the call; the texts and images the script gave
+  follow in their order, empty texts left out, and a failed script's last
+  text is `Script error:\n<message>`. The texts after the first are cut to 4
+  bytes a token of the budget: the first and last halves of the budget stay,
+  the first kept text starts with `Warning: truncated output (original token
+  count: <n>)\n` and the cut is marked `…<n> tokens truncated…`; an image
+  counts nothing (`tools/script_result.rs`).
+- **Running.** A result that leaves the script running names its cell. While
+  a call of the thread waits for its client, such a result is held, and it is
+  written once nothing waits for the client. A turn waits for every first
+  part and every `wait` in flight before it rests, and a turn that rests
+  `requires_action` keeps its scripts running: their calls go on and their
+  news is taken while the thread rests.
+- **Wait.** A `wait` names a cell whose script the last result left running.
+  It waits up to its yield time and is answered as `execute` is, with what
+  the script gave since the last answer; with `terminate: true` it asks the
+  host to end the script instead. A `wait` for a cell that no script of the
+  thread holds in memory, or whose script is in another `execute` or `wait`
+  at that moment, is answered `Script failed` with `Script error:\nNo script
+  with cell ID <n> is running.`, an error result.
+
+| A result begins | When |
+| --- | --- |
+| `Script completed` | the script ended |
+| `Script failed` | the script threw, an error result; also the result of a call that could not run its script: `The script could not be started and did not run. You may retry with a fresh execute call.` when the thread's session cannot be opened, `The script is larger than a script can be.` when the `execute` request passes 64 MiB |
+| `Script running with cell ID <n>` | its yield time passed while it runs; `<n>` is the `cell_id` for `wait` |
+| `Script terminated` | a `wait` with `terminate: true` ended it |
+
+Agent Controller adds to a result that ends a script and begins `Script
+failed` or `Script terminated` the list of the script's calls, when it made
+any, and to any script result the drive sync that the Runtime merged from the
+script's calls
+([runtimecontrol](../../internal/runtimecontrol/README.md#scripts-scriptgo)).
+
+What ends a script, and what the model then reads:
+
+| End | What the Runtime does | What the model reads |
+| --- | --- | --- |
+| its own end: completed, failed, or ended by a `wait` with `terminate` | writes the call's result with the script's state `ended`; Agent Controller closes the script with the cause `ended` | that result; no notice |
+| the end of its turn (`end_turn`, `retries_exhausted`) while it runs | asks the host to terminate its cell, forgets it and calls `SettleLostScript` with the turn's end | the notice, in the thread's next model request |
+| an interrupt of the thread | closes the thread's host session, which ends all of the thread's scripts and drops what `store()` saved; Agent Controller's commit of the interrupt closes each running script with the cause `interrupt`, and its receipt carries the thread's notices | the notices, in the thread's next model request |
+| the loss of the host session | records `script.session_ended`, forgets every script of the thread and calls `SettleLostScript` with the cause `lost` for each; the next `execute` opens a new session | the notice, before the thread's next model request |
+| the thread leaves memory, or the Runtime process is lost | keeps nothing: a script lives in the Runtime's memory and in the host only | the load of the thread closes each script still `running` with the cause `lost` and returns the thread's notices, which the thread tells before its next model request; the loss repair of a lost Runtime closes them the same way; neither closes a script of a thread whose interrupt is held and not committed |
+
+The host session is lost when its streams end, when a call to the host fails
+or passes its bound (an `execute` or a `wait` its yield time and 10 seconds,
+any other call 10 seconds), when the host answers a `wait`, with or without
+`terminate`, with no such cell, and when the host answered `NOT_FOUND` to a
+call's result and an event of the host 10 seconds or more after that answer
+finds the call neither cancelled nor its cell closed. A `SettleLostScript`
+with the cause `lost` for a thread whose interrupt Agent Controller holds and has not committed is
+answered as left to that interrupt: the Runtime writes nothing, and the
+interrupt's commit closes the script.
+
+A script closed before its `execute` was answered gets that call's result
+from Agent Controller, `Script terminated` for a turn end or an interrupt and
+`Script failed` for a loss, and no notice. A script whose `execute` was
+answered running gets a notice: each open `wait` of its cell is answered
+`Script failed` with `No script with cell ID <n> is running.`, and the model
+reads one text that begins `Script with cell ID <n> is no longer running.`
+followed by why it stopped and the list of its calls. The Runtime appends the
+notice ahead of any other notice the thread owes, as a `runtime_notification`
+entry under the key `script:<execution ID>`, and Agent Controller writes the
+stored text into it and takes it once. The texts and the closeout of the
+script's open calls are Agent Controller's
+([runtimecontrol](../../internal/runtimecontrol/README.md#scripts-scriptgo)).
+
+The calls of the thread's scripts have their own bounds: at most 64 of them
+unanswered together, beyond which a call throws `Too many unanswered tool
+calls in this script.` and the Runtime records `script.calls_over_limit`; at
+most 64 run at once; a call of a script that has ended throws `cell is
+closed`; and a result whose answer to the host would pass 64 MiB reaches the
+script as the thrown `The tool result is larger than a script can receive.`
+
+The seam to the script host (`crates/ports/src/script_host.rs`): the Runtime
+reaches it at `TETRAL_RUNTIME_SCRIPT_HOST_ADDR`, which it requires, over
+`codex.code_mode.v1.CodeModeHost`. Every call carries the Runtime's role
+token, `tetral-session-id` (the Engine Session) and `traceparent`, and frames
+up to 64 MiB pass both ways. A thread holds at most one host session: it
+opens it with the limits `max_yield_time_ms`
+(`TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS`) and `max_heap_size_bytes`
+(`TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES`, 268,435,456) and subscribes to the
+session's tool calls, both within 10 seconds. While the session is open the
+Runtime sends `grpc.health.v1.Health/Check` with the Engine Session every
+`TETRAL_RUNTIME_SCRIPT_HOST_HEARTBEAT_MS` (30,000), each within 10 seconds and
+with its answer unread, so that the host's peer clock does not run out while
+a script waits
+([the script host](../script-host/README.md#one-process-per-engine-session)).
+A `wait` that fails is followed by a `CancelWait`. A host that cannot be
+reached fails the opening, so the `execute` is answered as a script that
+could not be started; a Runtime built with no host (`ScriptHost::absent`)
+answers every `execute` the same way.
+
+Invariants a replacement must preserve:
+
+- Every `execute` and `wait` ends with exactly one result: the Runtime's when
+  the script ends, yields or cannot run, or the one Agent Controller writes
+  when it closes the script first.
+- A script is closed once. The first of its own ending result, the commit of
+  an interrupt, a `SettleLostScript`, a load, a loss repair, a release and a
+  termination closes it; every later closeout finds it no longer running and
+  changes nothing, and a result the Runtime writes later for a call the
+  closeout answered is answered `duplicate` with the stored result.
+- A script that anything but its own result ended after its `execute` was
+  answered running is told to the model once, by its notice, before the
+  thread's next model request.
+- The Runtime settles no lost script of a thread whose interrupt is held and
+  not committed; the interrupt's commit closes it.
+- No result that leaves a script running is written while a call of the
+  thread waits for its client.
+- A loss of the host session ends every script of the thread together, and
+  the thread's next script runs in a new session.
 
 ### Command boundary
 

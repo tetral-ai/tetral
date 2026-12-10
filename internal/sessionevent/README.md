@@ -27,8 +27,14 @@ a client's denial: a `user.tool_confirmation` with `deny` is admitted only
 while the tool error that its closeout writes, `{"type": "tool_denied",
 "message": <deny_message>}`, fits the stored tool error bound
 (`runtimecontrol.StoredToolErrorWithinBound`); its text is otherwise the
-developer's and is stored unchanged. Invalid input is refused before any
-ledger, idempotency or mailbox row is written.
+developer's and is stored unchanged. A `user.custom_tool_result` answers a
+script's custom tool call: the admission moves the call from `pending` to
+`resolving` (`runtimecontrol.AcceptCustomToolResultTx`) and refuses an answer
+to a call that is no longer `pending`, and the mailbox row's `content_json`
+names each image and PDF in the form the script reads
+(`scriptContentOfCustomToolResult`); the API's rules for the event are in
+[the API's README](../../services/entry/api/README.md). Invalid input is
+refused before any ledger, idempotency or mailbox row is written.
 
 ## Runtime input custody
 

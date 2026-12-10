@@ -231,6 +231,9 @@ by `internal/sessioneventwrite`.
 | `session_model_requests` | a background request's failure marked as counted, once | `MarkModelRequestFailureCountedTx` | Agent Controller |
 | `session_tool_calls` | call inserted `pending` or `resolving` | `InsertToolCallTx` | Agent Controller |
 | `session_tool_calls` | `pending` → `resolving` by a confirmation | `ResolvePendingToolConfirmationTx` | API (`internal/sessionevent`) |
+| `session_tool_calls` | a custom tool call `pending` → `resolving` by the client's answer | `AcceptCustomToolResultTx` | API (`internal/sessionevent`) |
+| `session_tool_calls` | a custom tool call `resolving` → `resolved` with the client's answer, at the commit of the answer or at its script's closeout | `ResolveCustomToolCallTx` | runtimecontrol (`CommitInputTx`, `closeCustomToolCallTx`) |
+| `session_tool_calls` | a custom tool call `pending` → `cancelled`, with no result, at its script's closeout | `closeCustomToolCallTx` | runtimecontrol |
 | `session_tool_calls` | `resolving`/`cancelled` → `resolved` | `ResolveSettledToolRouteTx` | Agent Controller |
 | `session_tool_calls` | `pending`/`resolving` → `resolved`/`cancelled` with a result | `CloseOutCallTx` | Agent Controller |
 | `session_runtime_inbox` | client input inserted `queued` | `InsertAcceptedClientInputTx` | API (`internal/sessionevent`) |
@@ -267,6 +270,10 @@ by `internal/sessioneventwrite`.
 | `session_runtime_tool_results` | an MCP row → `consumed` by the call's result write, keeping a `stored` result and ending an `in_flight` claim with no result (`result_json` stays `{}`), so that a later commit or claim answers `stale`; `MCPToolResultHeld` tells a row with a result, which `ReadMCPToolResultTx` reads without a lock | `SealMCPToolResultTx`, in `SettleToolResult` and the script's closeout (`closeRemoteMCPCallTx`) | Agent Controller |
 | `session_thread_context_prefixes` | prefix inserted and consumed | `InsertThreadContextPrefixTx`, `ConsumeThreadContextPrefixTx` | Agent Controller |
 | `session_runtime_operations` | operation receipt inserted | `InsertOperationTx` | Agent Controller |
+| `session_scripts` | inserted `running` with the declaration of an allowed `execute` | `InsertScriptTx` | Agent Controller |
+| `session_scripts` | a call's Tool Use appended to `call_event_ids` with the call's declaration; `cell_id` set by the first result that leaves the script running | `AppendScriptCallTx`, `SetScriptCellTx` | Agent Controller |
+| `session_scripts` | `running` → `ended` or `lost`, with its notice | `CloseScriptTx`, `CloseThreadScriptsTx`, `CloseLostThreadScriptsTx` | Agent Controller, runtimecontrol (see Scripts below) |
+| `session_scripts` | notice taken | `TakeScriptNoticeTx` | Agent Controller |
 
 A `committed` row is terminal: no writer above moves it. No writer above
 parks or dead-letters a row that a run took (`run_id` set); such a row is its
@@ -590,3 +597,121 @@ of a built-in tool, carries `not_run` when its settlement is not executed or
 rejected, the settlements that prove the call did not run
 (`StoredScriptCallResult.NotRun`, stored with the call's result and answered
 again by a repeat).
+
+## Scripts (`script.go`)
+
+A script is the run of one `execute` call and the calls it makes. Its row in
+`session_scripts`, keyed by the execution ID the Runtime gave the `execute`,
+names its thread, its `execute`'s Tool Use, its cell once a result left it
+running, the Tool Uses of its calls in the order they were declared
+(`call_event_ids`) and its notice until it is taken.
+
+| Status | Meaning | Entered on |
+| --- | --- | --- |
+| `running` | the script may still run and declare calls | `InsertScriptTx`, in the `WriteEvent` that declares an allowed `execute` |
+| `ended` | closed for the cause `ended`, `interrupt` or `turn_end` | `CloseScriptTx` |
+| `lost` | closed for the cause `lost` | `CloseScriptTx` |
+
+While the script runs, `AppendScriptCallTx` adds each call it declares, and
+`WriteEvent` answers the declaration of a call of a script that is not
+running `refused_by_closed_script`, writing nothing. `SetScriptCellTx` sets the cell
+from the first result that leaves the script running, which must be its
+`execute`'s; a later one must name the same cell.
+
+### Closeout
+
+`CloseScriptTx` closes one `running` script for one cause and returns false,
+changing nothing, for a script that is not running. In one transaction it
+closes each call of `call_event_ids` that is still `pending` or `resolving`
+(`closeScriptCallTx`), then, for every cause but `ended`, tells the stop
+(`tellScriptStopTx`), and sets the status (`lost` for `lost`, `ended`
+otherwise) and the notice. `CloseThreadScriptsTx` closes every running script
+of a thread for one cause, oldest first. `CloseLostThreadScriptsTx` closes
+them for `lost`, unless the thread has an `interrupt_control` row `queued`,
+`delivering` or `accepted` (`ThreadInterruptAcceptedTx`): a lost script of a
+thread whose interrupt is not yet committed is left to that interrupt, whose
+commit closes it for `interrupt`. `SettleLostScript` leaves it the same way.
+
+A call of the script is closed by its state, in the first row that fits; only
+the cancel of a machine-bound call depends on the cause:
+
+| The call | Its end |
+| --- | --- |
+| a custom tool call, `pending` | `cancelled`, with no result |
+| a custom tool call, `resolving` (the client's answer accepted) | its `custom_tool_result` row is `cancelled` and its events marked processed when no run took it; the call is `resolved` with the client's answer (`ResolveCustomToolCallTx`) |
+| a remote MCP call (`mcp_execute`), `resolving` with `allow`, with no `tool_confirmation` row of it in the mailbox | its MCP row is sealed (`SealMCPToolResultTx`): a stored result is the call's result, `resolved`; with none, `The script ended before this call returned: the call may have run; check effects before retrying.`, `cancelled` |
+| a machine-bound call (`machine_tool`, `machine_control`, `machine_mcp`) with a record | cancelled by `CancelToolCallTx` with the cause `script_end` for `ended` and `lost`, whose unknown outcome is `Tool execution outcome is unknown because its script ended.`, and with the script's cause for `turn_end` and `interrupt`; then settled from its record (`SettleMachineCallResultTx`) |
+| a sub-agent call, `resolving` and not denied | settled by `SettleSubAgentCallTx` with the no-effect text `Tool execution was cancelled; the call took no effect.` |
+| `resolving` with the decision `deny` | the stored `deny_message`, or `The user denied this tool call.`, `resolved` |
+| any other call | `Tool execution was cancelled; the call took no effect.`, `cancelled` |
+
+Before that, a call `resolving` by an approval (`ask`) whose
+`tool_confirmation` row is still `queued`, `delivering`, `accepted` or
+`parked` has that row `cancelled`, with its events marked processed, when no
+run took it. A mailbox row that a run took is left to that run.
+
+`tellScriptStopTx` writes by whether the `execute` already has a result:
+
+- **No result.** The `execute`'s result is written, an error, with the write
+  ID `script:<execution_id>`: `Script terminated` (`interrupt`, `turn_end`) or
+  `Script failed` (`lost`) with the time since the `execute`'s declaration
+  (`ScriptStatusItem`), `Script error:\n<stop text>`, and the list of the
+  script's calls when it made any. No notice is stored.
+- **A result, and a cell.** Each `wait` of the cell from the thread's model
+  that has no result, in sequence order, is answered `Script failed` with the
+  time since its declaration and `Script error:\nNo script with cell ID <n> is
+  running.`, and the notice is stored:
+  `Script with cell ID <n> is no longer running.\n<stop text>`, followed by
+  `\n<list>` when the script made calls.
+
+| Cause | Stop text |
+| --- | --- |
+| `interrupt` | `The script was stopped because the turn was interrupted. ` + advice |
+| `turn_end` | `The script was stopped because the turn ended. ` + advice |
+| `lost` | `The script stopped before it finished. Values saved with store() were cleared. ` + advice |
+
+The advice is `Tool calls it already made may have completed; inspect their
+results before retrying. You may continue with a fresh execute call.`
+
+The list (`ScriptCallListTx`) is built after the calls are closed, so a call
+this closeout ended shows that end. It is `Tool calls made by this script:`,
+then `... and <k> earlier calls` when the script made more than 40, then each
+of its last 40 calls in declaration order as `<n>. <name> <input>:
+<state>\n<text>`. `<n>` is the call's place among all of them; `<name>` is
+`<server>.<tool>` for an MCP call, `custom.<tool>` for a custom tool call and
+the tool's name otherwise; `<input>` is the call's canonical input, cut to 400
+bytes at a character boundary and then `…`; `<state>` is `completed` for a
+stored result that is no error and `failed` otherwise; `<text>` is the stored
+output, a string as it is and any other value as JSON with each object that
+holds an `attachment_ref` replaced by `[<mimeType> omitted]`, or, for a call
+with no result, `The script ended before this call returned: the call may
+have run; check effects before retrying.`, cut to 1,000 bytes (250 tokens)
+that keep its head and tail around `…<n> tokens truncated…`. The same list is
+added to a result the Runtime writes that ends the script and begins `Script
+failed\n` or `Script terminated\n` (`ScriptCallListOfTx`).
+
+### The notice
+
+The notice is stored in `session_scripts.notice` by the closeout. A thread's
+notices not yet taken are read by `ScriptNoticesTx`, oldest change first, for
+`LoadContext` and for the receipt of the thread's interrupt, and the answer of
+`SettleLostScript` carries the script's own. The Runtime appends it as a
+notice under the key `script:<execution_id>` with no text;
+`TakeScriptNoticeTx` gives that `runtime_notification` entry the stored text
+and clears the column in the same transaction, so a notice is taken once, and
+the append of a notice for a script that owes none is refused
+`FailedPrecondition`.
+
+### Where scripts are closed
+
+| Caller | Cause | When |
+| --- | --- | --- |
+| `runtimeapistore` `SettleToolResult` (`CloseScriptTx`) | `ended` | the Runtime writes the result of the script's `execute` or `wait` that names it ended |
+| `runtimeapistore` `SettleLostScript` (`CloseScriptTx`) | `turn_end` or `lost` | the Runtime ends a turn while the script runs, or lost its host session; a `lost` script of a thread whose interrupt is not committed is answered as left to the interrupt |
+| `runtimeapistore` commit of an interrupt (`settleInterruptedThreadToolsTx`, `CloseThreadScriptsTx`) | `interrupt` | the Runtime commits the thread's interrupt; the receipt carries the thread's notices |
+| `runtimeapistore` `LoadContext` (`closeLoadedThreadScriptsTx`, `CloseLostThreadScriptsTx`) | `lost` | a load of a thread with a running script; the load returns the thread's notices |
+| `deliverystore` `settleUnboundIdleInterruptTx` (`CloseThreadScriptsTx`) | `interrupt` | `delivery` commits an interrupt of a thread with no open run in a Session with no binding |
+| `deliverystore` `endExhaustedAnswerTx` (`CloseThreadScriptsTx`) | `lost` | a `tool_confirmation` or `custom_tool_result` row that answers a script's call and that no run took has used up its tries |
+| `repairLostBindingTx` (`loss_repair.go`, `CloseLostThreadScriptsTx`) | `lost` | the retirement repair of a lost Runtime, for each thread of a Session that is not archived |
+| `WriteReleaseThreadStepsTx` (`release.go`, `closeReleasedScriptsTx`, `CloseThreadScriptsTx`) | `lost` | the idle release, and the retirement repair of an archived Session |
+| `SettleRuntimeTerminationTx` (`request.go`; `settleRuntimeTerminationDurableFactsTx` and `closeRuntimeTerminatedSessionSiblingsTx` in `termination.go`, `CloseThreadScriptsTx`) | `lost` | a runtime termination of the thread, and of each other thread of the Session when the main thread terminates |

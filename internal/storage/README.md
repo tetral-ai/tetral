@@ -180,6 +180,7 @@ row; that is a rule of the code, listed here.
 | `session_thread_summaries` | Agent Controller: `StoreSummary` and the end of a synchronous summary request insert a row, `CommitCompaction` and `VoidSummary` settle it | Agent Controller LoadContext, `CommitCompaction` and `VoidSummary` |
 | `session_tool_calls` | Agent Controller declaration, settlement and interrupt; Agent Controller settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Agent Controller LoadContext, api approval lookup, `internal/childcontrol` |
 | `session_runtime_operations` | Agent Controller, one receipt per operation and idempotency key | Agent Controller replay of the same operation |
+| `session_scripts` | Agent Controller through `internal/runtimecontrol`: the declaration of an allowed `execute` and of each call of its script, the script's results, `SettleLostScript`, an interrupt's commit, `LoadContext`, the notice's append, `delivery`, retirement repair, idle release and termination | each writer, for the row it changes; `LoadContext` and an interrupt's receipt for a thread's notices |
 | `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Agent Controller), Session creation, Session termination; binding and cleanup columns: Agent Controller (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Agent Controller, repair, api idle check |
 | `session_runtime_bindings` | Agent Controller (placement, delivery, retirement repair, Session cleanup); Agent Controller termination closeout and Agent Controller handoff release through `internal/runtimecontrol` | Agent Controller delivery, reconcile and repair; Agent Controller receipt fences |
 | `runtime_identities`, `runtime_processes` | Agent Controller process registration, report and promotion | Agent Controller receipt fences; Agent Controller placement and delivery fences |
@@ -378,7 +379,23 @@ is applied, never evaluated again under the current policy.
 | `pending` | approval open, undecided; for a script's custom tool call, the client's answer awaited | `agent.tool_use` with `ask`, or `agent.custom_tool_use` | `resolving`, `cancelled` |
 | `resolving` | execution allowed or denied, the Tool Result awaited; for a custom tool call (no decision), the client's answer accepted and not yet committed | `agent.tool_use` with `allow` or `deny`, a `user.tool_confirmation`, or a `user.custom_tool_result` | `resolved`, `cancelled` |
 | `resolved` | terminal Tool Result committed; sets `result_event_id` | the result's settlement | none |
-| `cancelled` | a closeout ended the call before an outcome of its own; `result_event_id` names the closeout's result where it has one | interrupt or request closeout | none |
+| `cancelled` | a closeout ended the call before an outcome of its own; `result_event_id` names the closeout's result where it has one | interrupt or request closeout, or the closeout of the call's script | none |
+
+### session_scripts
+
+One row per script, the run of one `execute` call, under the execution ID the
+Runtime gave that call (`internal/runtimecontrol`, `script.go`).
+
+| Columns | Meaning |
+| --- | --- |
+| `execution_id`, `session_thread_id`, `execute_tool_use_event_id` | the script, its thread and the `execute` Tool Use it runs for; one script per `execute` (`session_scripts_execute_key`), whose `session_tool_calls` row it goes with (`ON DELETE CASCADE`) |
+| `cell_id` | the cell the first result that left the script running named; null until then |
+| `status` | `running`, then `ended` (closed for its own end, an interrupt or a turn end) or `lost` (closed for a loss) |
+| `call_event_ids` | the Tool Uses of the script's calls, in the order they were declared |
+| `notice` | the text the model is owed about a script that stopped after its `execute` was answered running; set only on a closed row, cleared when the thread appends it |
+
+`idx_session_scripts_running` covers the rows that run or hold a notice, the
+rows that the closeouts and the readers of notices look for.
 
 ### session_runtime_operations
 
