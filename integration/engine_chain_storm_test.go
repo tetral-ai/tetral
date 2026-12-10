@@ -1772,7 +1772,11 @@ func (s *compactionStorm) stopsItsChild(name string) *compactingSession {
 			s.asks(name, "spawns", work, false, calls(spawn(kid, map[string]any{"fork_turns": "none"})))
 			s.asks(name, "interrupts", work, true, calls(about("interrupt_agent", kid)))
 			s.asks(name, "closes", work, false, calls(about("close_agent", kid)))
-			for at := range 2 {
+			rests := 2
+			if duringTheSummary {
+				rests = 1
+			}
+			for at := range rests {
 				s.asks(name, fmt.Sprintf("rests %d", at), work, false, textReply("The work of "+name+" rests."))
 			}
 			first := calls(callOf("exec_command", map[string]any{"cmd": "ls", "computer_id": "cmp_missing"}))

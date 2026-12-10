@@ -1072,8 +1072,15 @@ where
     if stopped != IdleStop::RequiresAction {
         scripts::end_of_turn(desk, thread, commands).await?;
     }
+    let interrupted = thread
+        .stored
+        .facts
+        .run
+        .as_ref()
+        .is_some_and(|open| open.standing == RunStanding::Interrupted);
     let mail = match (&thread.stored.facts.task_name, stopped) {
         (Some(_), IdleStop::RequiresAction) | (None, _) => None,
+        (Some(_), _) if interrupted => None,
         (Some(sender), IdleStop::EndTurn | IdleStop::RetriesExhausted) => {
             let ending = match thread.stored.facts.owed_error {
                 Some(_) => RunEnding::Failed,

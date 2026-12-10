@@ -514,14 +514,14 @@ func TestChildrenOpenUpToTheLimitAndACallThatCannotTakeEffectIsAnsweredInItsOwnW
 	}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the child that called spawn_agent was asked next with\n%q\nwant\n%q", got, want)
 	}
-	mails := slices.Clone(noted.history[len(noted.history)-5:])
+	mails := slices.Clone(noted.history[len(noted.history)-4:])
 	slices.Sort(mails)
 	wantMails := []string{
 		"user: " + finalAnswer("a", "Agent errored: Provider rejected the request shape.\n\nThis agent's turn failed. If you still need this agent, use the available collaboration tools to give it another task."),
-		"user: " + finalAnswer("b", ""), "user: " + finalAnswer("c", "Done by c."), "user: " + finalAnswer("d", "Done by d."), "user: " + finalAnswer("e", "Done by e."),
+		"user: " + finalAnswer("c", "Done by c."), "user: " + finalAnswer("d", "Done by d."), "user: " + finalAnswer("e", "Done by e."),
 	}
-	if last := noted.history[len(noted.history)-6]; last != "assistant: Enough." || !reflect.DeepEqual(mails, wantMails) {
-		t.Errorf("after %q the main thread was asked with the mails\n%q\nwant after its answer one mail of each child's ended run\n%q", last, mails, wantMails)
+	if last := noted.history[len(noted.history)-5]; last != "assistant: Enough." || !reflect.DeepEqual(mails, wantMails) {
+		t.Errorf("after %q the main thread was asked with the mails\n%q\nwant after its answer one mail of each child's run that ended by itself and none of the run of b that its interrupt ended\n%q", last, mails, wantMails)
 	}
 	for _, arrival := range v.provider.arrivals() {
 		if arrival.Thread != "a" && strings.Contains(arrival.Body, refusedByTheProvider) || strings.Contains(arrival.Body, anthropicPlatformKey) {

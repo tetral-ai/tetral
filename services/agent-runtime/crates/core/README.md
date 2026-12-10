@@ -482,7 +482,10 @@ outside this Runtime wakes no wait.
 A child's task builds its completion mail when its run ends
 (`thread/completion.rs`): the text of its last reply, or the sentence of a
 failed run, under the lines `Message Type: FINAL_ANSWER`, `Task name: main`,
-`Sender: <task_name>` and `Payload:`. The idle write carries it.
+`Sender: <task_name>` and `Payload:`. The idle write carries it. A run that an
+interrupt ended sends no mail, so an interrupt of a child, by its parent or by
+the client, wakes no other thread; the end of the run still wakes its parent's
+wait.
 
 ### Tools of a script
 
