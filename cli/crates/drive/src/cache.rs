@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -238,6 +239,7 @@ impl ContentCache {
             last_listing: None,
             listing_due: false,
             total: 0,
+            oldest: VecDeque::new(),
             next_expiry: Duration::ZERO,
         };
         tokio::spawn(owner.run(inbox));
@@ -500,6 +502,7 @@ struct Owner {
     last_listing: Option<Duration>,
     listing_due: bool,
     total: u64,
+    oldest: VecDeque<(SystemTime, u64, OsString)>,
     next_expiry: Duration,
 }
 
@@ -581,7 +584,7 @@ impl Owner {
                 });
             }
             Message::Adopt { verified, reply } => {
-                let _ = reply.send(self.store(&verified.path, &verified.sha256));
+                let _ = reply.send(self.store(&verified.path, &verified.sha256).map(drop));
                 self.evict();
             }
             Message::RemoveUnnamed { named, reply } => {
@@ -592,6 +595,7 @@ impl Owner {
                 let cleaned = clean_blobs(&self.blobs);
                 if cleaned.is_ok() {
                     self.total = 0;
+                    self.oldest.clear();
                 }
                 let _ = reply.send(cleaned);
             }
@@ -786,28 +790,36 @@ impl Owner {
                 self.downloads.insert(key, running);
             }
             outcome => {
-                let (stored, mut failure) = match outcome {
-                    DownloadOutcome::Verified(sink) => match self.store(&sink.path, &key.1) {
-                        Ok(()) => (true, None),
-                        Err(error) => (false, Some(("content_write_failed", cause(&error)))),
-                    },
-                    DownloadOutcome::Failed(code) => (false, code),
+                let (verified, mut failure) = match outcome {
+                    DownloadOutcome::Verified(sink) => (Some(sink), None),
+                    DownloadOutcome::Failed(code) => (None, code),
                     DownloadOutcome::Suspended(..) => unreachable!(),
                 };
-                for reply in running.waiting.drain(..) {
-                    let answer = if stored {
-                        self.open(&key.1).inspect_err(|error| {
-                            failure.get_or_insert_with(|| ("content_read_failed", cause(error)));
+                let held = verified.as_ref().and_then(|sink| {
+                    self.store(&sink.path, &key.1)
+                        .inspect_err(|error| {
+                            failure = Some(("content_write_failed", cause(error)));
                         })
-                    } else {
-                        Err(eio())
+                        .ok()
+                });
+                for reply in running.waiting.drain(..) {
+                    let opened = match (held, &verified) {
+                        (Some(true), _) => Some(self.open(&key.1)),
+                        (Some(false), Some(sink)) => Some(File::open(&sink.path)),
+                        _ => None,
+                    };
+                    let answer = match opened {
+                        Some(opened) => opened.inspect_err(|error| {
+                            failure.get_or_insert_with(|| ("content_read_failed", cause(error)));
+                        }),
+                        None => Err(eio()),
                     };
                     let _ = reply.send(answer);
                 }
                 if let Some((code, cause)) = failure {
                     download_failed(&running.span, code, cause);
                 }
-                if stored {
+                if held == Some(true) {
                     self.evict();
                 }
             }
@@ -815,12 +827,88 @@ impl Owner {
         self.start_downloads();
     }
 
-    fn store(&mut self, path: &Path, sha256: &Sha256) -> io::Result<()> {
-        let size = fs::metadata(path)?.len();
-        if store(path, &self.blob(sha256))? {
-            self.total += size;
+    fn store(&mut self, path: &Path, sha256: &Sha256) -> io::Result<bool> {
+        let blob = self.blob(sha256);
+        if blob.exists() {
+            return Ok(true);
         }
-        Ok(())
+        let size = fs::metadata(path)?.len();
+        if !self.room_for(size) {
+            return Ok(false);
+        }
+        fs::rename(path, blob)?;
+        self.total += size;
+        Ok(true)
+    }
+
+    fn fits(&self, size: u64) -> bool {
+        self.total.saturating_add(size) <= self.limits.capacity
+    }
+
+    fn room_for(&mut self, size: u64) -> bool {
+        if self.fits(size) {
+            return true;
+        }
+        if size > self.limits.capacity {
+            return false;
+        }
+        self.delete_oldest(size, None);
+        if !self.fits(size) && self.list(self.clock.now()) {
+            self.delete_oldest(size, None);
+        }
+        self.fits(size)
+    }
+
+    fn list(&mut self, now: Duration) -> bool {
+        if self.next_listing().is_some_and(|listing| now < listing) {
+            return false;
+        }
+        self.last_listing = Some(now);
+        self.oldest.clear();
+        let Ok(entries) = fs::read_dir(&self.blobs) else {
+            return true;
+        };
+        let mut blobs: Vec<(SystemTime, u64, OsString)> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let metadata = entry.metadata().ok()?;
+                Some((metadata.modified().ok()?, metadata.len(), entry.file_name()))
+            })
+            .collect();
+        self.total = blobs.iter().map(|(_, size, _)| size).sum();
+        blobs.sort();
+        self.oldest = blobs.into();
+        true
+    }
+
+    fn delete_oldest(&mut self, room: u64, mut free: Option<u64>) {
+        let wall = SystemTime::now();
+        let read_before = wall.checked_sub(self.limits.kept_after_read);
+        let expired_before = wall.checked_sub(self.limits.expires_unread);
+        while let Some((listed, _, name)) = self.oldest.front() {
+            let path = self.blobs.join(name);
+            let current = fs::metadata(&path)
+                .and_then(|metadata| Ok((metadata.modified()?, metadata.len())))
+                .ok()
+                .filter(|(modified, _)| modified == listed);
+            let Some((modified, size)) = current else {
+                self.oldest.pop_front();
+                continue;
+            };
+            let expired = expired_before.is_some_and(|before| modified < before);
+            let evictable = read_before.is_some_and(|before| modified < before);
+            let needed = self.short(free) || !self.fits(room);
+            if !evictable || !(expired || needed) {
+                return;
+            }
+            self.oldest.pop_front();
+            if fs::remove_file(&path).is_ok() {
+                self.total = self.total.saturating_sub(size);
+            }
+            if free.is_some() {
+                free = (self.free_space)().ok();
+            }
+        }
     }
 
     fn next_listing(&self) -> Option<Duration> {
@@ -829,50 +917,20 @@ impl Owner {
 
     fn evict(&mut self) {
         let now = self.clock.now();
-        let mut free = (self.free_space)().ok();
+        let free = (self.free_space)().ok();
         let expiring = now >= self.next_expiry;
-        if !self.short(free) && self.total <= self.limits.capacity && !expiring {
+        if !self.short(free) && self.fits(0) && !expiring {
             self.listing_due = false;
             return;
         }
-        if self.next_listing().is_some_and(|listing| now < listing) {
-            self.listing_due = true;
+        self.listing_due = !self.list(now);
+        if self.listing_due {
             return;
         }
-        self.last_listing = Some(now);
-        self.listing_due = false;
         if expiring {
             self.next_expiry = now + EXPIRY_INTERVAL;
         }
-        let Ok(entries) = fs::read_dir(&self.blobs) else {
-            return;
-        };
-        let wall = SystemTime::now();
-        let read_before = wall.checked_sub(self.limits.kept_after_read);
-        let expired_before = wall.checked_sub(self.limits.expires_unread);
-        let mut blobs: Vec<(SystemTime, u64, PathBuf)> = entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let metadata = entry.metadata().ok()?;
-                Some((metadata.modified().ok()?, metadata.len(), entry.path()))
-            })
-            .collect();
-        self.total = blobs.iter().map(|(_, size, _)| size).sum();
-        blobs.sort();
-        for (modified, size, path) in blobs {
-            let expired = expired_before.is_some_and(|before| modified < before);
-            let evictable = read_before.is_some_and(|before| modified < before);
-            let needed = self.short(free) || self.total > self.limits.capacity;
-            if !evictable || !(expired || needed) {
-                return;
-            }
-            if fs::remove_file(&path).is_ok() {
-                self.total = self.total.saturating_sub(size);
-            }
-            if free.is_some() {
-                free = (self.free_space)().ok();
-            }
-        }
+        self.delete_oldest(0, free);
     }
 
     fn short(&self, free: Option<u64>) -> bool {
@@ -940,15 +998,6 @@ impl Owner {
         self.upload_series
             .show(self.uploads.granted.len(), self.uploads.queued(), oldest);
     }
-}
-
-fn store(path: &Path, blob: &Path) -> io::Result<bool> {
-    if blob.exists() {
-        fs::remove_file(path)?;
-        return Ok(false);
-    }
-    fs::rename(path, blob)?;
-    Ok(true)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -391,8 +391,11 @@ the cache and stay. `tetral cache clean` sends it and writes the
 answer, and with no App Server deletes the content itself under the root's
 lock, failing with `server_running` while another process holds the lock.
 Without it the App Server keeps the cache within 10 GiB, at least 5 GiB free
-on the root's volume, and deletes content unread for 7 days; content read
-within the last minute is kept beyond those bounds until its minute ends.
+on the root's volume, and deletes content unread for 7 days. Content read
+within the last minute is never deleted for these bounds: while such content
+fills the 10 GiB, further content is read from the drive without entering
+the cache and downloads again at its next read, and the volume may have less
+than 5 GiB free until the minute ends.
 
 **`POST /v1/shutdown`** answers `202` with `{}`. The App Server then stops
 within one five-second deadline shared by everything it waits for, closes

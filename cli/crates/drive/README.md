@@ -206,18 +206,26 @@ Drives on this machine belong here, with two owners:
   are removed, and cache startup clears scratch left by process interruption.
   Its waits and the times of its slots read the clock it is given; the free space it reads is given too, the volume's by default.
 - The blobs are bounded in three ways, all by deletion of the blobs read
-  longest ago, a blob's modification time being its last read: while the
-  volume has less than `FREE_SPACE_MIN` (5 GiB) free, while the blobs hold
-  more than `CAPACITY_MAX` (10 GiB), and, whatever the space, for a blob
-  unread for `EXPIRES_UNREAD` (7 days). A blob read within `KEPT_AFTER_READ`
-  (60 seconds) is never deleted by any of the three, so blobs read within
-  that window may hold more than the capacity, and the volume less than the
-  floor, until their window ends; the first listing after that deletes them
-  as far as needed. The owner keeps the blobs' total from its last listing
-  plus each blob it stored or deleted since, and lists the blobs for the
-  capacity only while that total is over it. Expiry lists the blobs at least
-  once per `EXPIRY_INTERVAL` (one hour) of the owner's clock. Every listing
-  keeps `LISTING_SPACING`. `ContentCache::clean`, and `cache::clean` for a
+  longest ago, a blob's modification time being its last read. The blobs
+  never hold more than `CAPACITY_MAX` (10 GiB): a verified download or an
+  adopted copy enters only with room for it, which the owner makes by
+  deleting blobs. With no room, the readers waiting for a download get
+  descriptors of its verified scratch file, which is then removed, an
+  adopted copy is dropped, and the content downloads again when it is next
+  read. While the volume has less than `FREE_SPACE_MIN` (5 GiB) free blobs
+  are deleted too, and, whatever the space, a blob unread for
+  `EXPIRES_UNREAD` (7 days). A blob read within `KEPT_AFTER_READ`
+  (60 seconds) is never deleted by any of the three, so while the blobs
+  read within that window fill the capacity no further content enters, and
+  the volume may have less than the floor free until their window ends. A
+  root that holds more than the capacity when the owner starts loses the
+  excess at the first listing as far as that window allows. The owner keeps
+  the blobs' total from its last listing plus each blob it stored or
+  deleted since, and that listing's order, from which it deletes without
+  listing again; for the capacity it lists the blobs only when that order
+  gives a new blob no room. Expiry lists the blobs at least once per
+  `EXPIRY_INTERVAL` (one hour) of the owner's clock. Every listing keeps
+  `LISTING_SPACING`. `ContentCache::clean`, and `cache::clean` for a
   state root no App Server owns, delete every blob, those read within the
   window included; a reader that opened a blob before keeps its descriptor.
 
@@ -225,7 +233,8 @@ Drives on this machine belong here, with two owners:
 
 - `cache.rs`: the Content cache owner (`ContentCache`): `cache/blobs/` and
   `cache/tmp/`, a read's download with its digest check, adoption, last
-  read times, eviction under `FREE_SPACE_MIN`, over `CAPACITY_MAX` and
+  read times, admission within `CAPACITY_MAX`, eviction for it, under
+  `FREE_SPACE_MIN` and
   after `EXPIRES_UNREAD` of blobs not read within `KEPT_AFTER_READ`, from a
   listing of the blobs made at most once per `LISTING_SPACING` (one second),
   removal of unnamed blobs, cleaning (`clean`),

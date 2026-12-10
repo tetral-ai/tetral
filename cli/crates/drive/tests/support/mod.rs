@@ -494,6 +494,16 @@ impl Env {
     }
 
     pub fn with_free_space(free_space: drive::cache::FreeSpace) -> Env {
+        Self::with_cache(
+            free_space,
+            Limits {
+                kept_after_read: Duration::ZERO,
+                ..Limits::default()
+            },
+        )
+    }
+
+    pub fn with_cache(free_space: drive::cache::FreeSpace, limits: Limits) -> Env {
         let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         #[cfg(feature = "test-seams")]
         drive::watch::watch(|line| timeline::note("drive", line));
@@ -530,10 +540,7 @@ impl Env {
                 clock: clock.clock(),
                 free_space,
             },
-            Limits {
-                kept_after_read: Duration::ZERO,
-                ..Limits::default()
-            },
+            limits,
         )
         .unwrap();
         Env {
