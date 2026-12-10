@@ -139,3 +139,80 @@ func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheM
 		})
 	}
 }
+
+func TestARuntimeLostWhileAChildWaitsForItsScriptTellsTheChildsModelOnceAndTheMainThreadNothingOfTheScript(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled"), "tools": []any{toolset("always_allow", nil)}})
+	session, computers := c.createSessionOn(v.key, agent, onTheLaptop(laptop))
+	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
+	starts := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); await new Promise((done) => setTimeout(done, 600000));`, listing)}
+	resumes := map[string]any{"cell_id": "1", "yield_time_ms": 600000}
+	v.provider.expect(providerExpectation{ID: "splits", Thread: "main", Contains: "split the work", Answer: calls(spawn("worker", map[string]any{"fork_turns": "none"}))})
+	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of worker", Answer: textReply("Waiting.")})
+	v.provider.expect(providerExpectation{ID: "starts", Thread: "worker", Answer: calls(callOf("execute", starts))})
+	v.provider.expect(providerExpectation{ID: "resumes", Thread: "worker", Contains: "Script running with cell ID 1", Answer: calls(callOf("wait", resumes))})
+	v.provider.expect(providerExpectation{ID: "after", Thread: "worker", Contains: "no longer running", Answer: textReply("Lost by worker.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Lost by worker.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "split the work")
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+	worker := ""
+	c.eventually("the child's wait for its script is declared", 30*time.Second, func() (bool, string) {
+		if worker == "" {
+			worker = c.childrenByName(v.key, session, "worker")["worker"]
+			return false, "the child is not listed"
+		}
+		lines := transcript(c.threadEvents(v.key, session, worker))
+		return slices.Contains(lines, "agent.tool_use wait allow"), fmt.Sprintf("%q", lines)
+	})
+	v.killRuntime()
+	v.startRuntime()
+
+	told := v.provider.reached("after", "finished", 60*time.Second).asked(t)
+	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
+	c.awaitRest(v.key, session)
+	failed, running := "Script failed\nWall time N seconds\nOutput:\n", "Script running with cell ID 1\nWall time N seconds\nOutput:\n"
+	gone := "Script error:\nNo script with cell ID 1 is running."
+	notice := "Script with cell ID 1 is no longer running.\nThe script stopped before it finished. Values saved with store() were cleared." + scriptStoppedAdvice + "\n" +
+		scriptCallsHeading + "1. exec_command " + listing + ": completed\n" + `{"exit_code":0,"stderr":"","stdout":"a.txt\n",wall_time_seconds:N}`
+	if got, want := withoutScriptTimes(told.history), []string{
+		"user: " + named("worker", "do the part of worker"), callLine("execute", starts), resultLine("execute", running, "first"),
+		callLine("wait", resumes), resultLine("wait", failed, gone),
+		"user: " + notice,
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the child's model was asked after the loss with the history %q; want %q", got, want)
+	}
+	for _, line := range noted.history {
+		if strings.Contains(line, "no longer running") || strings.Contains(line, "cell ID") {
+			t.Fatalf("the main thread's model was told %q; want nothing of its child's script", line)
+		}
+	}
+	if got, want := withoutScriptTimes(timeless(transcript(c.threadEvents(v.key, session, worker)))), []string{
+		"session.thread_created",
+		"agent.thread_message_received",
+		"session.thread_status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
+		"agent.tool_result ok " + running + "|first",
+		"span.model_request_start",
+		"agent.tool_use wait allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result error " + failed + "|" + gone,
+		"span.model_request_start",
+		"agent.message Lost by worker.",
+		"span.model_request_end is_error=false",
+		"session.thread_status_idle",
+		"agent.thread_message_sent",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the child's thread shows %q; want %q", got, want)
+	}
+	if got := c.scriptsStored(session); !strings.HasPrefix(got, "lost cell ") || !strings.HasSuffix(got, " notice none") || strings.Contains(got, ";") {
+		t.Fatalf("the Session's scripts are stored as %q; want one lost script whose end no later request is told again", got)
+	}
+	laptop.wasSentNoOtherTool()
+}
