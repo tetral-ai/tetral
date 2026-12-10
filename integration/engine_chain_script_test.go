@@ -1,24 +1,58 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
-var scriptWallTime = regexp.MustCompile(`Wall time [0-9]+\.[0-9] seconds`)
+var (
+	scriptWallTime = regexp.MustCompile(`Wall time [0-9]+\.[0-9] seconds`)
+	callWallTime   = regexp.MustCompile(`\\*"wall_time_seconds\\*":[0-9.e-]+`)
+)
 
 func withoutScriptTimes(lines []string) []string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
-		out[i] = scriptWallTime.ReplaceAllString(line, "Wall time N seconds")
+		out[i] = callWallTime.ReplaceAllString(scriptWallTime.ReplaceAllString(line, "Wall time N seconds"), "wall_time_seconds:N")
 	}
 	return out
+}
+
+func callLine(tool string, input map[string]any) string {
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(input)
+	return "assistant: calls " + tool + " " + strings.TrimSuffix(encoded.String(), "\n")
+}
+
+func resultLine(tool string, parts ...string) string {
+	quoted := make([]string, len(parts))
+	for i, part := range parts {
+		encoded, _ := json.Marshal(part)
+		quoted[i] = string(encoded)
+	}
+	return "user: result of " + tool + " " + strings.Join(quoted, " + ")
+}
+
+func (v *conversation) awaitTheScriptTurn(t *testing.T, session, last string, events, history []string) {
+	t.Helper()
+	asked := v.provider.reached(last, "finished", 30*time.Second).asked(t)
+	v.c.eventually("the turn that ran the scripts rests idle", 20*time.Second, func() (bool, string) {
+		lines := withoutScriptTimes(timeless(transcript(v.c.sessionEvents(v.key, session))))
+		return reflect.DeepEqual(lines, events), fmt.Sprintf("%q", lines)
+	})
+	if got := withoutScriptTimes(asked.history); !reflect.DeepEqual(got, history) {
+		t.Fatalf("the model was asked last with the history %q; want %q", got, history)
+	}
 }
 
 func scriptOf(code string) providerReplyEvent {
@@ -295,4 +329,401 @@ text(said.join("; "));`, computers[0])
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the model was asked again with the history %q; want %q, with no entry of either answer", got, want)
 	}
+}
+
+func TestAValueAScriptStoresIsLoadedByALaterScriptOfTheSession(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	keeps := map[string]any{"code": `store("found", {ids: [3, 5]}); text("kept");`}
+	reads := map[string]any{"code": `text(JSON.stringify(load("found")) + " " + load("never stored"));`}
+	v.provider.expect(providerExpectation{ID: "keeps", Contains: "remember it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", keeps)}}})
+	v.provider.expect(providerExpectation{ID: "reads", Contains: "kept", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", reads)}}})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "undefined", Answer: textReply("Both read.")})
+	c.sendMessage(v.key, session, "remember it")
+
+	heading, read := "Script completed\nWall time N seconds\nOutput:\n", `{"ids":[3,5]} undefined`
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message remember it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + heading + "|kept",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + heading + "|" + read,
+		"span.model_request_start",
+		"agent.message Both read.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: remember it",
+		callLine("execute", keeps),
+		resultLine("execute", heading, "kept"),
+		callLine("execute", reads),
+		resultLine("execute", heading, read),
+	})
+}
+
+func TestAScriptThatOutlastsItsYieldTimeIsResumedByWaitWithOnlyItsNewOutput(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	starts := map[string]any{"yield_time_ms": 200, "code": `text("first"); await new Promise((done) => setTimeout(done, 1500)); text("second");`}
+	resumes := map[string]any{"cell_id": "1", "yield_time_ms": 20000}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "take your time", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}}})
+	v.provider.expect(providerExpectation{ID: "resumes", Contains: "Script running with cell ID 1", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("wait", resumes)}}})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "second", Answer: textReply("It ended.")})
+	c.sendMessage(v.key, session, "take your time")
+
+	running, completed := "Script running with cell ID 1\nWall time N seconds\nOutput:\n", "Script completed\nWall time N seconds\nOutput:\n"
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message take your time",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + running + "|first",
+		"span.model_request_start",
+		"agent.tool_use wait allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + completed + "|second",
+		"span.model_request_start",
+		"agent.message It ended.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: take your time",
+		callLine("execute", starts),
+		resultLine("execute", running, "first"),
+		callLine("wait", resumes),
+		resultLine("wait", completed, "second"),
+	})
+}
+
+func TestWaitStopsARunningScriptWhenItIsToldToTerminateIt(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	starts := map[string]any{"yield_time_ms": 200, "code": `text("first"); await new Promise((done) => setTimeout(done, 600000)); text("second");`}
+	stops := map[string]any{"cell_id": "1", "terminate": true}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "never end", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}}})
+	v.provider.expect(providerExpectation{ID: "stops", Contains: "Script running with cell ID 1", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("wait", stops)}}})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "Script terminated", Answer: textReply("Stopped.")})
+	c.sendMessage(v.key, session, "never end")
+
+	running, terminated := "Script running with cell ID 1\nWall time N seconds\nOutput:\n", "Script terminated\nWall time N seconds\nOutput:\n"
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message never end",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + running + "|first",
+		"span.model_request_start",
+		"agent.tool_use wait allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + terminated,
+		"span.model_request_start",
+		"agent.message Stopped.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: never end",
+		callLine("execute", starts),
+		resultLine("execute", running, "first"),
+		callLine("wait", stops),
+		resultLine("wait", terminated),
+	})
+}
+
+func TestAScriptThatThrowsEndsAsAnErrorWithItsOutputAndTheListOfItsCallsAndOneThatExitsEndsWell(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
+	breaks := map[string]any{"code": fmt.Sprintf(`text("before");
+await tools.exec_command(%s);
+try { await tools.nothing({}); } catch (error) { text("caught " + error); }
+null.field;`, listing)}
+	leaves := map[string]any{"code": `text("leaving"); exit(); text("never");`}
+	v.provider.expect(providerExpectation{ID: "breaks", Contains: "break it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", breaks)}}})
+	v.provider.expect(providerExpectation{ID: "leaves", Contains: "Script failed", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", leaves)}}})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "leaving", Answer: textReply("Seen.")})
+	c.sendMessage(v.key, session, "break it")
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+
+	failed, completed := "Script failed\nWall time N seconds\nOutput:\n", "Script completed\nWall time N seconds\nOutput:\n"
+	thrown := "Script error:\nTypeError: Cannot read properties of null (reading 'field')\n    at exec_main.mjs:4:6"
+	made := "Tool calls made by this script:\n1. exec_command " + listing + ": completed\n" +
+		`{"exit_code":0,"stderr":"","stdout":"a.txt\n",wall_time_seconds:N}` + "\n2. nothing {}: failed\ntool not available"
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message break it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
+		"agent.tool_use nothing deny",
+		"agent.tool_result error tool not available",
+		"agent.tool_result error " + failed + "|before|caught tool not available|" + thrown + "|" + made,
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + completed + "|leaving",
+		"span.model_request_start",
+		"agent.message Seen.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: break it",
+		callLine("execute", breaks),
+		resultLine("execute", failed, "before", "caught tool not available", thrown, made),
+		callLine("execute", leaves),
+		resultLine("execute", completed, "leaving"),
+	})
+	laptop.wasSentNoOtherTool()
+}
+
+func TestAScriptSearchesTheToolsItCanCallAndItsSearchWritesNoEvent(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	custom := func(name, description string) map[string]any {
+		return map[string]any{"type": "custom", "name": name, "description": description, "input_schema": map[string]any{
+			"type": "object", "properties": map[string]any{"order": map[string]any{"type": "string", "description": "The order's number."}}, "required": []any{"order"}}}
+	}
+	agent := c.createAgentAs(v.key, map[string]any{"name": "with custom tools", "model": anthropicModel, "tools": []any{
+		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}},
+		custom("lookup", "Looks an order up in the shop."),
+		custom("refund", "Pays an order back."),
+	}})
+	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	searches := map[string]any{"code": `const spaces = await search({});
+const exact = await search({query: "tools.custom.lookup"});
+const limited = await search({namespace: "custom", limit: 1});
+text(JSON.stringify(spaces));
+text(JSON.stringify(exact));
+text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.remaining);`}
+	v.provider.expect(providerExpectation{ID: "searches", Contains: "look around", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", searches)}}})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "tools.custom", Answer: textReply("Seen.")})
+	c.sendMessage(v.key, session, "look around")
+
+	heading := "Script completed\nWall time N seconds\nOutput:\n"
+	spaces := `{"items":[{"description":"Custom tools registered by the client.","path":"tools.custom","tools":2,"type":"namespace"}],"remaining":0}`
+	exact := `{"items":[{"description":"Looks an order up in the shop.","path":"tools.custom.lookup",` +
+		`"signature":"tools.custom.lookup(input: { order: string }): Promise<{ content: unknown[]; is_error?: boolean }>","type":"tool"}],"remaining":0}`
+	limited := `["tools.custom.lookup"] 1`
+	v.awaitTheScriptTurn(t, session, "answers", []string{
+		"session.thread_created",
+		"user.message look around",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + heading + "|" + spaces + "|" + exact + "|" + limited,
+		"span.model_request_start",
+		"agent.message Seen.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: look around",
+		callLine("execute", searches),
+		resultLine("execute", heading, spaces, exact, limited),
+	})
+}
+
+const (
+	scriptCallsHeading  = "Tool calls made by this script:\n"
+	scriptStoppedAdvice = " Tool calls it already made may have completed; inspect their results before retrying. You may continue with a fresh execute call."
+)
+
+func TestAnInterruptEndsAScriptThatWaitsForItsClientAndTheClientsLateAnswerIsRefused(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	agent := c.createAgentAs(v.key, map[string]any{"name": "with a custom tool", "model": anthropicModel, "tools": []any{
+		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}},
+		map[string]any{"type": "custom", "name": "lookup", "description": "Looks an order up.", "input_schema": map[string]any{"type": "object"}},
+	}})
+	session := c.createSession(v.key, agent)
+
+	asks := map[string]any{"code": `const found = await tools.custom.lookup({order: "A-7"}); text("never");`}
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asks)}}})
+	c.sendMessage(v.key, session, "where is it")
+	asked := c.customToolUse(v.key, session, 30*time.Second)
+	c.interrupt(v.key, session)
+
+	stopped := "Script terminated\nWall time N seconds\nOutput:\n"
+	told := "Script error:\nThe script was stopped because the turn was interrupted." + scriptStoppedAdvice
+	made := scriptCallsHeading + `1. custom.lookup {"order":"A-7"}: failed` + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
+	interrupted := []string{
+		"session.thread_created",
+		"user.message where is it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.custom_tool_use",
+		"session.status_idle requires_action",
+		"user.interrupt",
+		"agent.tool_result error " + stopped + "|" + told + "|" + made,
+		"session.status_idle end_turn",
+	}
+	c.eventually("the interrupt ends the script and the Session rests", 20*time.Second, func() (bool, string) {
+		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+		return reflect.DeepEqual(lines, interrupted), fmt.Sprintf("%q", lines)
+	})
+	late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{map[string]any{
+		"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}}}})
+	if refused, _ := late.json(t)["error"].(map[string]any); late.status != http.StatusConflict || refused["type"] != "invalid_request_error" {
+		t.Fatalf("the answer that came after the interrupt = %d %s; want 409 invalid_request_error", late.status, late.body)
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
+		t.Fatalf("the model was asked %d times by the time the interrupted Session rests; want once, the interrupt asking it nothing", len(arrivals))
+	}
+
+	v.provider.expect(providerExpectation{ID: "after", Contains: "and now", Answer: textReply("Stopped then.")})
+	c.sendMessage(v.key, session, "and now")
+	v.awaitTheScriptTurn(t, session, "after", append(slices.Clone(interrupted),
+		"user.message and now",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.message Stopped then.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	), []string{
+		"user: where is it",
+		callLine("execute", asks),
+		resultLine("execute", stopped, told, made),
+		"user: and now",
+	})
+}
+
+func TestAScriptTheModelLeavesRunningIsStoppedWhenItsTurnEndsAndTheModelIsToldBeforeTheNextMessage(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
+	starts := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); await new Promise((done) => setTimeout(done, 600000));`, listing)}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}}})
+	v.provider.expect(providerExpectation{ID: "leaves", Contains: "Script running with cell ID 1", Answer: textReply("Leaving it.")})
+	c.sendMessage(v.key, session, "start it")
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+
+	running := "Script running with cell ID 1\nWall time N seconds\nOutput:\n"
+	left := []string{
+		"session.thread_created",
+		"user.message start it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
+		"agent.tool_result ok " + running + "|first",
+		"span.model_request_start",
+		"agent.message Leaving it.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}
+	c.eventually("the turn ends with its script left running", 30*time.Second, func() (bool, string) {
+		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
+		return reflect.DeepEqual(lines, left), fmt.Sprintf("%q", lines)
+	})
+
+	v.provider.expect(providerExpectation{ID: "after", Contains: "and now", Answer: textReply("Seen.")})
+	c.sendMessage(v.key, session, "and now")
+	notice := "Script with cell ID 1 is no longer running.\nThe script was stopped because the turn ended." + scriptStoppedAdvice + "\n" +
+		scriptCallsHeading + "1. exec_command " + listing + ": completed\n" + `{"exit_code":0,"stderr":"","stdout":"a.txt\n",wall_time_seconds:N}`
+	v.awaitTheScriptTurn(t, session, "after", append(slices.Clone(left),
+		"user.message and now",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.message Seen.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	), []string{
+		"user: start it",
+		callLine("execute", starts),
+		resultLine("execute", running, "first"),
+		"assistant: Leaving it.",
+		"user: " + notice,
+		"user: and now",
+	})
+	laptop.wasSentNoOtherTool()
+}
+
+func TestAScriptWhoseHostDiesEndsItsCallAsAnErrorAndItsOpenCallAsAnUnknownOutcome(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
+	starts := map[string]any{"code": fmt.Sprintf(`text("first"); await tools.exec_command(%s); text("never");`, listing)}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}}})
+	v.provider.expect(providerExpectation{ID: "after", Contains: "Script failed", Answer: textReply("Lost then.")})
+	c.sendMessage(v.key, session, "start it")
+	sent := laptop.nextTool(30 * time.Second)
+	c.kill("script-host")
+
+	failed := "Script failed\nWall time N seconds\nOutput:\n"
+	unknown := "Tool execution outcome is unknown because its script ended: the call may have run; check effects before retrying."
+	told := "Script error:\nThe script stopped before it finished. Values saved with store() were cleared." + scriptStoppedAdvice
+	made := scriptCallsHeading + "1. exec_command " + listing + ": failed\n" + unknown
+	v.awaitTheScriptTurn(t, session, "after", []string{
+		"session.thread_created",
+		"user.message start it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result error " + unknown,
+		"agent.tool_result error " + failed + "|" + told + "|" + made,
+		"span.model_request_start",
+		"agent.message Lost then.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{
+		"user: start it",
+		callLine("execute", starts),
+		resultLine("execute", failed, told, made),
+	})
+	if cancel := laptop.nextTool(30 * time.Second); cancel.kind != "tool.cancel" || cancel.payload["task_id"] != sent.payload["task_id"] {
+		t.Fatalf("the machine was sent %s for the task %v; want the cancel of the lost script's command %v", cancel.kind, cancel.payload["task_id"], sent.payload["task_id"])
+	}
+	laptop.wasSentNoOtherTool()
 }
