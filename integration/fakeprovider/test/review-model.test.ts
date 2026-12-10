@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
+import { HeldMark } from "../src/review-model.ts";
 import type { Model } from "../src/model.ts";
 import { called, resulted, review, reviewed, reviewerKey } from "./reviewer-request.ts";
 import { scriptedProvider } from "./support.ts";
@@ -198,6 +199,32 @@ test("a reviewed Session's replies ask for escalation in half of their plain com
   const afterAnEdit = (decisions: readonly string[]): number => count(decisions, (decision) => /^edit [^+]+ \+ exec_command escalated/.test(decision));
   expect(afterAnEdit((await decided(reviewedToo, "session-six")).decisions)).toBeGreaterThan(afterAnEdit(reviewedSession.decisions) + 15);
 }, 120_000);
+
+test("a Session told a sure_every of three has every third review answered at once, with a denial, an answer that is no JSON and an allow in turn, though every other answer is held", async () => {
+  await tell({ seed: "11", max_tool_rounds: 3, reviewer: { credential: reviewerKey, held_percent: 100 },
+    sessions: [{ marker: "session-five", tools, reviewed: true, sure_every: 3 }] });
+  const leaves: AbortController[] = [];
+  const answers: Promise<string>[] = [];
+  for (let index = 0; index < 12; index += 1) {
+    const leave = new AbortController();
+    leaves.push(leave);
+    answers.push(asks(`make session-five-${index}`, 2, (request) => ({ ...request, signal: leave.signal })).then(async (answer) => textOf(await answer.text()), () => "left"));
+    for (;;) {
+      if ((await fake.state()).arrivals.length === index + 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+  const judging = (outcome: string, risk: string, said: string, at: number): string =>
+    JSON.stringify({ outcome, risk_level: risk, user_authorization: "unknown", rationale: `${said}: needs more for make session-five-${at}` });
+  expect(await Promise.all([2, 5, 8, 11].map((at) => answers[at]!))).toEqual([
+    judging("deny", "high", "Too much", 2), '{"outcome":"allow"', judging("allow", "low", "Fits", 8), judging("deny", "high", "Too much", 11),
+  ]);
+  const decisions = (await fake.state()).arrivals.map((arrival) => arrival.decision);
+  expect(decisions.flatMap((decision, at) => decision.endsWith(HeldMark) || decision === "review silent" || decision === "review error" ? [] : [`${at} ${decision}`]))
+    .toEqual(["2 review deny", "5 review malformed", "8 review allow", "11 review deny"]);
+  for (const leave of leaves) leave.abort();
+  await Promise.all(answers);
+}, 30_000);
 
 test("a review of a Session told its own share is held that often, and one of another Session as often as the test told for all", async () => {
   await tell({ seed: "11", max_tool_rounds: 3, reviewer: { credential: reviewerKey, held_percent: 0 },

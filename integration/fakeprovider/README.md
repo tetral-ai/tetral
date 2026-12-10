@@ -161,7 +161,11 @@ deny` (risk `high`), `review malformed`, `review empty`, `review error` (HTTP
 two a review). An allow and a denial give as their rationale the
 justification of the action they judge, after `Fits: `, `Too much: ` or, in a
 Session told as `denied`, `Not this: `, so a verdict shows which action it
-answers. A Session told as `denied` has every review denied. With
+answers. A Session told as `denied` has every review denied. A Session told
+a `sure_every` of N has every Nth of its reviews that come to a verdict
+answered at once, never held, with a denial, a `review malformed` and an allow
+in turn, so a test that must see each of the three does not wait for the seed
+to give it. With
 `reviewer.held_percent`, that share of the answers waits, labelled with the
 suffix `, held`, until `POST /_control/arrivals/<sequence>/release`;
 a Session's own `held_percent` is that share for its reviews.
@@ -341,7 +345,12 @@ A script then writes what its steps returned and ends, throws, calls
 `yield_control`, or stays for ten minutes; one that stays names a short
 `yield_time_ms`, another names one six times in ten, and never in a Session
 told `"patient": true`, whose calls therefore stay open while a script's own
-call waits. One reply in twenty runs
+call waits. In a Session told a `pairs_every` of N, every Nth `execute` its
+history shows, asked while no script runs, is a script that stays for ten
+minutes and yields after 200 ms, and the reply to its result runs a script of
+one step with no yield time that makes the first of the told calls: the first
+script has then yielded while the second's first part is open, for as long as
+that call stays open. One reply in twenty runs
 a script that does not parse and one in twenty waits for a cell that is not.
 While the request's results show a script running (a result that begins
 `Script running with cell ID <n>`, with no later result of a `wait` for that

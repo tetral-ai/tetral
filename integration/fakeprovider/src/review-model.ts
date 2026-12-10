@@ -50,7 +50,14 @@ export function decideReview(model: Model, review: Review, credential: string, r
   }
   const kind = random() * 100;
   const held = random() * 100 < (session.held_percent ?? model.reviewer?.held_percent ?? 0);
+  const judged = (remembered.attempts.get(`verdicts for ${session.marker}`) ?? 0) + 1;
+  remembered.attempts.set(`verdicts for ${session.marker}`, judged);
   const allowed = verdict("allow", "low", `Fits: ${reason}`);
+  if (session.sure_every !== undefined && judged % session.sure_every === 0) {
+    const turn = judged / session.sure_every % 3;
+    if (turn === 1) return says("review deny", verdict("deny", "high", `Too much: ${reason}`), false);
+    return turn === 2 ? says("review malformed", '{"outcome":"allow"', false) : says("review allow", allowed, false);
+  }
   if (kind < 40) return says("review allow", allowed, held);
   if (kind < 48) return says("review allow in a fence", "```json\n" + allowed + "\n```", held);
   if (kind < 54) return says("review allow alone", '{"outcome":"allow"}', held);

@@ -25,17 +25,19 @@ import (
 )
 
 const (
-	scriptLostWords      = "The script stopped before it finished."
-	scriptInterruptWords = "The script was stopped because the turn was interrupted."
-	scriptTurnEndWords   = "The script was stopped because the turn ended."
-	scriptNoHostWords    = "The script could not be started and did not run."
-	scriptStormReviewMs  = 3000
-	scriptStormStirs     = 24
-	scriptLingers        = "setTimeout(done, 600000)"
-	scriptStormRounds    = 5
-	scriptStormWindow    = 32_000
-	scriptStormReported  = 15_000
-	scriptStormLongText  = 6_000
+	scriptLostWords       = "The script stopped before it finished."
+	scriptInterruptWords  = "The script was stopped because the turn was interrupted."
+	scriptTurnEndWords    = "The script was stopped because the turn ended."
+	scriptNoHostWords     = "The script could not be started and did not run."
+	scriptStormReviewMs   = 3000
+	scriptStormStirs      = 24
+	scriptStormSureEvery  = 2
+	scriptStormPairsEvery = 3
+	scriptLingers         = "setTimeout(done, 600000)"
+	scriptStormRounds     = 5
+	scriptStormWindow     = 32_000
+	scriptStormReported   = 15_000
+	scriptStormLongText   = 6_000
 )
 
 var scriptStormSeeds = []uint64{20261210, 53, 977}
@@ -206,6 +208,7 @@ type lostScript struct {
 	words      string
 	waits      []string
 	sentBefore int
+	overtaken  bool
 }
 
 type scriptStorm struct {
@@ -602,6 +605,11 @@ func (s *scriptStorm) stable(script *observedScript, others []*observedScript) b
 	}
 	switch script.state {
 	case "first":
+		for _, where := range script.held {
+			if script.parked && (where == "client" || where == "developer") {
+				return true
+			}
+		}
 		return len(script.held) > 0 && !script.brief && time.Since(script.declared) < 6*time.Second
 	case "waited":
 		return len(script.waits) == 1 && script.waits[0].long
@@ -725,12 +733,35 @@ func (s *scriptStorm) interruptsTheThread(session *scriptStormSession, child str
 	if child != "" {
 		interrupt["session_thread_id"] = child
 	}
+	open := map[string]bool{}
+	if child == "" {
+		rows, err := s.c.admin.Query(`SELECT execute_tool_use_event_id FROM session_scripts WHERE session_id = $1 AND status = 'running'`, session.id)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		for rows.Next() {
+			var use string
+			if err := rows.Scan(&use); err != nil {
+				s.t.Fatal(err)
+			}
+			open[use] = true
+		}
+		if err := rows.Close(); err != nil {
+			s.t.Fatal(err)
+		}
+	}
 	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{interrupt}})
 	if answer.status >= http.StatusInternalServerError {
 		s.breaks("the interrupt of %s was answered %d %s", session.marker, answer.status, answer.body)
 	}
 	if answer.status == http.StatusOK {
 		s.reached["interrupts"]++
+		for at := range s.lost {
+			if lost := &s.lost[at]; lost.script.session == session && lost.words == scriptLostWords && open[lost.script.use] && !lost.overtaken {
+				lost.overtaken = true
+				s.note("overtaken", "the interrupt of %s was accepted while its lost script %s was not yet closed: it may end as interrupted", session.marker, lost.script.use)
+			}
+		}
 	}
 	return answer.status
 }
@@ -1155,6 +1186,12 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		on := map[string]any{"instance_id": s.laptop.instance, "working_directory": "/home/dev/" + session.marker}
 		entry := map[string]any{"marker": session.marker, "tools": session.tools, "scripts": session.calls, "reviewed": shape.kind == "judged", "sub_agents": shape.kind == "lead",
 			"patient": shape.kind == "judged" || shape.kind == "servers"}
+		if shape.kind == "judged" {
+			entry["sure_every"] = scriptStormSureEvery
+		}
+		if shape.kind == "plain" {
+			entry["pairs_every"] = scriptStormPairsEvery
+		}
 		if session.summarized {
 			shape.agent["model"] = modelOf(anthropicModel, scriptStormWindow)
 			on = map[string]any{}
@@ -1172,7 +1209,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		told = append(told, entry)
 	}
 	if status, body := v.provider.control(http.MethodPost, "/model", map[string]any{"seed": strconv.FormatUint(seed, 10), "max_tool_rounds": scriptStormRounds, "sessions": told,
-		"reviewer": map[string]any{"credential": openaiPlatformKey, "held_percent": 60}}, nil); status != http.StatusOK {
+		"reviewer": map[string]any{"credential": openaiPlatformKey, "held_percent": 85}}, nil); status != http.StatusOK {
 		t.Fatalf("tell the fake provider its model: %d %s", status, body)
 	}
 
@@ -1345,6 +1382,9 @@ func (s *scriptStorm) verifies() {
 				other = scriptInterruptWords
 			}
 			told := strings.Join(append(slices.Clone(now.results), notices[lost.script.code]...), "\n")
+			if lost.overtaken && strings.Contains(told, scriptInterruptWords) {
+				continue
+			}
 			if strings.Contains(told, other) {
 				t.Errorf("%s, was ended with %q; want %q:\n%s", about, other, lost.words, told)
 			}
@@ -1574,6 +1614,10 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 			call := calls[block.id]
 			if started := scriptStormCell.FindStringSubmatch(block.text); started != nil {
 				if call.name == "execute" {
+					if _, runs := running[started[1]]; runs {
+						s.breaks("the model of the thread %s of %s was told at place %d of its history that a script runs as cell %s, and never that the script it was told runs as that cell at place %d ended",
+							thread, session.marker, at+1, started[1], since[started[1]])
+					}
 					running[started[1]], since[started[1]] = call.code, at+1
 				}
 				continue
@@ -1597,7 +1641,7 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 				order[code] = at + 1
 				continue
 			}
-			if strings.HasPrefix(block.text, "storm message ") {
+			if strings.HasPrefix(block.text, "storm message ") || strings.Contains(block.text, "[[thread ") {
 				order[block.text], lastMessage = at+1, at+1
 			}
 		}

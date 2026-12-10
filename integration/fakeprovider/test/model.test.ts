@@ -383,6 +383,50 @@ test("a request that ends with the prompt for a summary is answered with a text 
   expect(state.arrivals.map((arrival) => kindOf(arrival.decision) === "finish" ? "finish" : arrival.decision)).toEqual(["summarize", "summarize", "finish", "finish"]);
 });
 
+test("a Session told a pairs_every of three runs, as every third script its history shows while none runs, one that stays and yields, and answers its result with a script of one step that names no yield time", async () => {
+  const scripted = [...tools, "execute", "wait"];
+  const model: Model = { seed: "11", max_tool_rounds: 9, sessions: [{ marker: "session-one", tools: scripted, pairs_every: 3,
+    scripts: ["tools.exec_command({ cmd: \"ls {mark}\", computer_id: \"{computer}\" })", "tools.edit({ path: \"{mark}\" })"] }] };
+  const ran = (count: number): unknown[] => Array.from({ length: count }, (_, at) => [
+    called(`c${at}`, "execute", { code: "text(1);" }), resulted(`c${at}`, "Script completed\nWall time 0.1 seconds\nOutput:\n1"),
+  ]).flat();
+  const reply = async (messages: unknown[]): Promise<{ name: string | undefined; input: { code?: string; yield_time_ms?: number } }[]> => {
+    const stream = await (await fetch(`${fake.url}/v1/messages`, asked("unused", { tools: declared(scripted), messages }))).text();
+    const frames = stream.split("\n").filter((line) => line.startsWith("data:"))
+      .map((line) => JSON.parse(line.slice(5)) as { index?: number; content_block?: { type?: string; name?: string }; delta?: { type?: string; partial_json?: string } });
+    return frames.filter((frame) => frame.content_block?.type === "tool_use").map((opened) => ({
+      name: opened.content_block?.name,
+      input: JSON.parse(frames.filter((frame) => frame.index === opened.index && frame.delta?.type === "input_json_delta").map((frame) => frame.delta?.partial_json ?? "").join("") || "{}") as { code?: string; yield_time_ms?: number },
+    }));
+  };
+  await tell(model);
+  const stays: string[] = [];
+  const others: string[] = [];
+  for (let at = 0; at < 40; at += 1) {
+    for (const count of [2, 5, 3]) {
+      for (const call of await reply([said(`message ${at} of session-one`), ...ran(count)])) {
+        (count === 3 ? others : stays).push(`${call.name} ${call.input.yield_time_ms} ${call.input.code?.split("\n").slice(-2).join("|")}`);
+      }
+    }
+  }
+  expect(stays.length).toBeGreaterThan(30);
+  expect([...new Set(stays.map((stay) => stay.replace(/session-one-[0-9]+(-again[0-9]+)?/, "session-one-N")))]).toEqual([
+    "execute 200 text(\"session-one-N lingers for the script after it\");|await new Promise((done) => setTimeout(done, 600000));",
+  ]);
+  expect(others.some((other) => other.includes("lingers for the script after it"))).toBe(false);
+  const beside: string[] = [];
+  for (let at = 0; at < 40; at += 1) {
+    const calls = await reply([said(`message ${at} of session-one`), ...ran(2),
+      called("stays", "execute", { code: "text(\"session-one-5 lingers for the script after it\");", yield_time_ms: 200 }), resulted("stays", "Script running with cell ID 3\nWall time 0.2 seconds\nOutput:\n")]);
+    beside.push(...calls.map((call) => `${call.name} ${call.input.yield_time_ms} ${call.input.code?.split("\n").slice(-2).join("|").replace(/session-one-[0-9]+(-again[0-9]+)?-0/g, "session-one-N-0")}`));
+  }
+  expect(beside.length).toBeGreaterThan(15);
+  expect([...new Set(beside)]).toEqual([
+    "execute undefined await attempt(\"session-one-N-0\", () => tools.exec_command({ cmd: \"ls session-one-N-0\", computer_id: \"comp_00000000000000aa\" }));|text(said.join(\"\\n\"));",
+  ]);
+  expect((await fake.state()).violations).toEqual([]);
+});
+
 test("a Session told with scripts is answered with execute and wait alone: a script calls what the test told under its own mark on a computer of the request, some scripts are out of bounds on purpose, and a script the request shows running is waited for until the request shows its end", async () => {
   const scripted = [...tools, "execute", "wait"];
   const model: Model = { seed: "11", sessions: [{ marker: "session-one", tools: scripted, scripts: ["tools.exec_command({ cmd: \"ls {mark}\", computer_id: \"{computer}\" })"] }], max_tool_rounds: 9 };

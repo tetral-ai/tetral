@@ -18,10 +18,12 @@ export interface ModelSession {
   readonly sub_agents?: boolean;
   readonly reviewed?: boolean;
   readonly denied?: boolean;
+  readonly sure_every?: number;
   readonly held_percent?: number;
   readonly edits_first?: boolean;
   readonly scripts?: readonly string[];
   readonly patient?: boolean;
+  readonly pairs_every?: number;
   readonly usage?: { readonly input_tokens: number; readonly output_tokens: number };
 }
 
@@ -89,6 +91,8 @@ interface Known {
   readonly ended: readonly number[];
   readonly byItsDeveloper: boolean;
   readonly cells: readonly string[];
+  readonly executes: number;
+  readonly lingering: boolean;
 }
 
 interface Speaker {
@@ -100,6 +104,7 @@ interface Speaker {
 }
 
 const UnknownComputer = "comp_0000000000000000";
+const Lingers = "lingers for the script after it";
 const UnknownProcess = 4242;
 const UnknownCell = "4242";
 const Attempts = `const said = [];
@@ -245,16 +250,20 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
   const written: number[] = [];
   const cells: string[] = [];
   let byItsDeveloper = true;
+  let executes = 0;
+  let lingering = false;
   const leaves = (from: string[], task: string): void => {
     const at = from.indexOf(task);
     if (at !== -1) from.splice(at, 1);
   };
   for (const message of messages) {
     const blocks = blocksOf(message.content);
+    lingering = false;
     if (message.role === "assistant") {
       for (const block of blocks) {
         if (block.type !== "tool_use") continue;
         calls.set(block.id ?? "", block);
+        if (block.name === "execute") executes += 1;
         if (block.name === "write_stdin" && typeof block.input?.["session_id"] === "number") written.push(block.input["session_id"]);
       }
       continue;
@@ -276,6 +285,8 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
       if (typeof waited === "string") leaves(cells, waited);
       const runs = call?.name === "execute" || call?.name === "wait" ? /Script running with cell ID (\d+)/.exec(text) : null;
       if (runs !== null && !cells.includes(runs[1]!)) cells.push(runs[1]!);
+      const code = call?.input?.["code"];
+      lingering = call?.name === "execute" && runs !== null && typeof code === "string" && code.includes(Lingers);
       const task = call?.input?.["task_name"];
       if (typeof task !== "string" || block.is_error === true) continue;
       if (call?.name === "spawn_agent" || call?.name === "resume_agent") {
@@ -289,7 +300,7 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
     }
   }
   return {
-    open, closed, byItsDeveloper, cells,
+    open, closed, byItsDeveloper, cells, executes, lingering,
     running: [...new Set(running)].filter((process) => !ended.includes(process) && !written.includes(process)),
     ended: [...new Set(ended)],
   };
@@ -321,6 +332,20 @@ function callsOfAScripter(speaker: Speaker, mark: string, calls: readonly string
   const { random, computers, known } = speaker;
   const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
   const waits = (cell: string, more: Record<string, unknown>, label: string): Made => ({ event: { type: "tool_call", name: "wait", arguments: { cell_id: cell, ...more } }, label });
+  const every = speaker.session.pairs_every;
+  if (every !== undefined && calls.length > 0 && known.lingering) {
+    const call = calls[0]!.replaceAll("{mark}", `${mark}-0`).replaceAll("{computer}", computers[0] ?? UnknownComputer);
+    return [{
+      event: { type: "tool_call", name: "execute", arguments: { code: `${Attempts}await attempt("${mark}-0", () => ${call});\ntext(said.join("\\n"));` } },
+      label: "execute of a script of 1 steps that ends, beside the one that lingers, with no yield time",
+    }];
+  }
+  if (every !== undefined && calls.length > 0 && known.cells.length === 0 && known.executes % every === every - 1) {
+    return [{
+      event: { type: "tool_call", name: "execute", arguments: { code: `${Attempts}text("${mark} ${Lingers}");\nawait new Promise((done) => setTimeout(done, 600000));`, yield_time_ms: 200 } },
+      label: "execute of a script that lingers for the one after it",
+    }];
+  }
   const roll = random();
   if (known.cells.length > 0 && roll < 0.6) {
     const cell = pick(known.cells);

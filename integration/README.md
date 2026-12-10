@@ -502,11 +502,24 @@ its own in that moment (it holds a call at the machine, its client, its
 developer, the remote server or a reviewer, or the result of its call is held
 on its way, or it stays for ten minutes), with its state, and after the storm
 it holds each of them to the end that state demands. A script a fault or an
-interrupt already ended is noted no second time. Whatever ended it, a script
-a main thread's model was told runs must be told ended, by the result of a
-`wait` or by one text, before a later message's turn is asked. Some faults wait until a
+interrupt already ended is noted no second time. A lost script whose row was
+still open when a later interrupt of its Session was accepted may end as
+interrupted, since a loss leaves a script to an accepted interrupt. Whatever ended it, a script
+a thread's model was told runs must be told ended, by the result of a `wait`
+or by one text, before a later turn of that thread is asked, a main thread's
+after a message and a child's after its parent's, and before the model is told
+that another script runs as the same cell. Some faults wait until a
 script stands as they need it, and closing rounds send messages to the
-Sessions that can still bring what a seed lacks. It runs its own three seeds,
+Sessions that can still bring what a seed lacks. A script in its first part
+whose call waits for its client or its developer stands for as long as its
+Session rests for that call, whatever its yield time: the result that would
+tell the model it runs is held until nothing waits for the client. The
+Session whose calls a reviewer judges is told a `sure_every` of two, so
+every second review is answered at once, with a denial, an answer that is no
+JSON and an allow in turn, and the first Session a `pairs_every` of three, so
+every third script of it stays and yields and the next one keeps its first
+part open on a call at the machine: a script that has yielded then stands
+until the storm ends that call. It runs its own three seeds,
 or those of `TETRAL_CHAOS_SEED` alone; on its own seeds each of these must be
 reached by one of them: a script lost in each of the three states, with a
 call at each of the six places, a script an interrupt ended right before a
