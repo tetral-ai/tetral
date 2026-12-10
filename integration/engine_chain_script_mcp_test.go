@@ -44,6 +44,11 @@ func hint(value bool) *bool { return &value }
 
 func (v *conversation) remoteMcpSession(name string, toolsets []any, servers ...string) (mcp *fakeMcp, session string) {
 	v.c.t.Helper()
+	return v.remoteMcpSessionOf(name, anthropicModel, toolsets, servers...)
+}
+
+func (v *conversation) remoteMcpSessionOf(name string, model any, toolsets []any, servers ...string) (mcp *fakeMcp, session string) {
+	v.c.t.Helper()
 	mcp = v.provider.withRemoteMcp()
 	vaults := []string{}
 	mcpServers := []any{}
@@ -57,7 +62,7 @@ func (v *conversation) remoteMcpSession(name string, toolsets []any, servers ...
 		mcpServers = append(mcpServers, map[string]any{"type": "url", "name": server, "url": endpoint})
 	}
 	tools := append([]any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}}}, toolsets...)
-	agent := v.c.createAgentAs(v.key, map[string]any{"name": name, "model": anthropicModel, "mcp_servers": mcpServers, "tools": tools})
+	agent := v.c.createAgentAs(v.key, map[string]any{"name": name, "model": model, "mcp_servers": mcpServers, "tools": tools})
 	return mcp, v.c.createSessionWithVaults(v.key, agent, vaults...)
 }
 
@@ -333,28 +338,27 @@ text(said.join("\n"));`
 	}
 }
 
-func TestTheToolListOfExecuteNamesTheToolsOfASourceOnlyWhileTwoHundredLinesHoldThem(t *testing.T) {
+func TestTheToolListOfExecuteNamesTheToolsOfASourceOnlyWhileTwoHundredLinesHoldThemAlsoInTheRequestAfterASummary(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
-	mcp, session := v.remoteMcpSession("with many tools", []any{
+	custom := func(name, description string) map[string]any {
+		return map[string]any{"type": "custom", "name": name, "description": description, "input_schema": map[string]any{"type": "object"}}
+	}
+	mcp, session := v.remoteMcpSessionOf("with many tools", modelOf(anthropicModel, 32_000), []any{
 		mcpToolset(remoteMcpGitHub, "always_allow"), mcpToolset(remoteMcpSlack, "always_allow"),
-		map[string]any{"type": "custom", "name": "lookup", "description": "Looks an order up.", "input_schema": map[string]any{"type": "object"}},
+		custom("lookup", "Looks an order up."), custom("refund", "Refunds an order."),
 	}, remoteMcpGitHub, remoteMcpSlack)
-	mcp.setTools(remoteMcpGitHub, "", mcpTools("hub", 150))
-	mcp.setTools(remoteMcpSlack, "", mcpTools("chat", 51))
-	mcp.script(remoteMcpSlack, mcpResult{ID: "folded", Tool: "chat50", Answer: mcpTextResult("Found.")})
+	mcp.setTools(remoteMcpGitHub, "", mcpTools("hub", 120))
+	mcp.setTools(remoteMcpSlack, "", mcpTools("chat", 100))
+	mcp.script(remoteMcpSlack, mcpResult{ID: "folded", Tool: "chat99", Answer: mcpTextResult("Found.")})
+	mcp.script(remoteMcpSlack, mcpResult{ID: "folded again", Tool: "chat99", Answer: mcpTextResult("Found again.")})
 
-	code := `const found = await search({query: "tools.slack.chat50"});
-const read = await tools.slack.chat50({query: "x"});
+	code := `const found = await search({query: "tools.slack.chat99"});
+const read = await tools.slack.chat99({query: "x"});
 text(found.items[0].path + " " + read.content[0].text);`
-	v.provider.expect(providerExpectation{ID: "runs", Contains: "find it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}})
-	v.provider.expect(providerExpectation{ID: "answers", Contains: "tools.slack.chat50 Found.", Answer: textReply("Found it.")})
-	c.sendMessage(v.key, session, "find it")
-
-	first := v.provider.reached("runs", "finished", 30*time.Second)
 	lines := []string{"github:"}
-	names := make([]string, 150)
+	names := make([]string, 120)
 	for i := range names {
 		names[i] = fmt.Sprintf("tools.github.hub%d", i)
 	}
@@ -362,15 +366,42 @@ text(found.items[0].path + " " + read.content[0].text);`
 	for _, name := range names {
 		lines = append(lines, fmt.Sprintf("- %s: The tool %s.", name, strings.TrimPrefix(name, "tools.github.")))
 	}
-	lines = append(lines, "slack: 51 tools; use search()", "custom:", "- tools.custom.lookup: Looks an order up.")
-	if got, want := first.scriptToolList(t), strings.Join(lines, "\n"); got != want {
-		t.Fatalf("the model was told of the tools %q; want %q", got, want)
+	lines = append(lines, "slack: 100 tools; use search()", "custom:", "- tools.custom.lookup: Looks an order up.", "- tools.custom.refund: Refunds an order.")
+	told := strings.Join(lines, "\n")
+	if named := strings.Count(told, "\n- "); named != 122 {
+		t.Fatalf("the list this test expects names %d tools; want 122", named)
+	}
+
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "find it", Answer: calls(scriptOf(code))})
+	v.provider.expect(providerExpectation{ID: "answers", Route: "anthropic-messages", Contains: "tools.slack.chat99 Found.", Answer: reportedReply("Found it.", 20_000)})
+	c.sendMessage(v.key, session, "find it")
+	if got := v.provider.reached("runs", "finished", 30*time.Second).scriptToolList(t); got != told {
+		t.Fatalf("the model was told of the tools %q; want %q", got, told)
 	}
 	v.provider.reached("answers", "finished", 30*time.Second)
-	c.eventually("the turn ends", 20*time.Second, func() (bool, string) {
-		lines := transcript(c.sessionEvents(v.key, session))
-		return lines[len(lines)-1] == "session.status_idle end_turn", fmt.Sprint(lines)
-	})
+	c.awaitIdle(v.key, session, 1)
+	if summaries := c.summariesOf(session); len(summaries) != 0 {
+		t.Fatalf("below its ceiling the thread stored the summaries %q; want none", summaries)
+	}
+
+	v.provider.expect(providerExpectation{ID: "summary", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nKeep the tools.")})
+	v.provider.expect(providerExpectation{ID: "runs again", Contains: "Keep the tools.", Answer: calls(scriptOf(code))})
+	v.provider.expect(providerExpectation{ID: "answers again", Contains: "tools.slack.chat99 Found again.", Answer: textReply("Found it again.")})
+	c.sendMessage(v.key, session, "find it once more "+strings.Repeat("w", 40_000))
+	if got := v.provider.reached("summary", "finished", 30*time.Second).scriptToolList(t); got != told {
+		t.Fatalf("the request for the summary told the model of the tools %q; want %q", got, told)
+	}
+	if got := v.provider.reached("runs again", "finished", 30*time.Second).scriptToolList(t); got != told {
+		t.Fatalf("after the summary the model was told of the tools %q; want %q", got, told)
+	}
+	v.provider.reached("answers again", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 2)
+	if summaries := c.summariesOf(session); len(summaries) != 1 {
+		t.Fatalf("the thread stored the summaries %q; want the one of its second turn", summaries)
+	}
+	if got := len(mcp.calls(remoteMcpSlack)); got != 2 {
+		t.Fatalf("the server whose tools the list does not name received %d calls; want the two of the scripts", got)
+	}
 }
 
 func TestARemoteMCPCallThatTheConnectorDoesNotAnswerInTheRuntimesTimeThrowsThatItMayHaveRunAndIsNotSentAgain(t *testing.T) {
