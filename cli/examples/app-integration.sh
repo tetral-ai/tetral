@@ -74,7 +74,7 @@ socket() {
 local_api() {
     sock=$(socket) || return 1
     answer=$(curl -s --unix-socket "$sock" -X "$1" -w "\\n%{http_code}" "http://localhost$2") || return 1
-    answer_status=${answer
+    answer_status=${answer##*"$nl"}
     answer_body=${answer%"$nl"*}
 }
 
@@ -117,7 +117,7 @@ register() {
         --data-binary "$body" -w "\\n%{http_code}" "${TETRAL_BASE_URL%/}/v1/instances")
     sent=$?
     [ "$sent" -eq 0 ] || fail_own request_failed "curl: exit status $sent"
-    status=${response
+    status=${response##*"$nl"}
     response=${response%"$nl"*}
     if [ "$status" != 201 ]; then
         if printf '%s' "$response" | jq -e '.type == "error" and (.error.type | type == "string")' >/dev/null 2>&1; then

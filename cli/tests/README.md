@@ -595,6 +595,8 @@ the isolated harness tests without starting the CLI.
 - `tests/crate_graph.rs`: the rules of the crate graph, checked over the
   output of `cargo metadata`, and the rule that no library crate prints,
   checked over the library crates' sources.
+- `tests/example_client.rs`: `sh -n` parses `examples/app-integration.sh`,
+  the client of the integration guide.
 - `tests/release_seams.rs`: a release build of `tetral` holds no test seam.
 - `tests/release_archive.rs`: a release archive that `scripts/package.sh`
   wrote, named by `TETRAL_TEST_ARCHIVE`, with the digest the script printed
