@@ -64,6 +64,9 @@ func settleRuntimeTerminationDurableFactsTx(
 	failure RuntimeTerminationFailure,
 	now time.Time,
 ) error {
+	if _, err := CloseThreadScriptsTx(ctx, tx, scope, threadScope, ScriptCauseLost, now); err != nil {
+		return err
+	}
 	calls, err := UnfinishedCallsTx(ctx, tx, scope, nil)
 	if err != nil {
 		return err
@@ -224,14 +227,14 @@ func closeRuntimeTerminatedSessionSiblingsTx(
 
 	for _, threadID := range threadIDs {
 		siblingScope := ScopeForThread(scope, threadID)
-		calls, err := UnfinishedCallsTx(ctx, tx, siblingScope, nil)
+		siblingThread, err := LockThreadMutationRowTx(ctx, tx, siblingScope)
 		if err != nil {
 			return err
 		}
-		if len(calls) == 0 {
-			continue
+		if _, err := CloseThreadScriptsTx(ctx, tx, siblingScope, siblingThread, ScriptCauseLost, now); err != nil {
+			return err
 		}
-		siblingThread, err := LockThreadMutationRowTx(ctx, tx, siblingScope)
+		calls, err := UnfinishedCallsTx(ctx, tx, siblingScope, nil)
 		if err != nil {
 			return err
 		}

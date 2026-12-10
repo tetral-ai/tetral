@@ -94,6 +94,9 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	if thread.Role == "approval_reviewer" {
 		return false, repairLostReviewerThreadTx(ctx, tx, scope, thread, now)
 	}
+	if _, err := CloseLostThreadScriptsTx(ctx, tx, scope, thread.MutationScope(), now); err != nil {
+		return false, err
+	}
 	if err := settleLostSubAgentCallsTx(ctx, tx, scope, thread, now); err != nil {
 		return false, err
 	}

@@ -355,6 +355,9 @@ func settleUnboundIdleInterruptTx(ctx context.Context, tx *dbconnect.Tx, owed Ow
 	}
 	commitCtx := runtimecontrol.WithInterruptCloseout(ctx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RuntimeInputID)
 	if _, err := runtimecontrol.CommitInterruptTx(commitCtx, tx, scope, mailbox, func(waiting bool) error {
+		if err := closeThreadScriptsTx(commitCtx, tx, scope, runtimecontrol.ScriptCauseInterrupt, now); err != nil {
+			return err
+		}
 		return closeOutThreadCallsTx(commitCtx, tx, scope, nil, runtimecontrol.CancelInterrupt, waiting, owed.RuntimeInputID, now)
 	}, sessionIdle, now); err != nil {
 		return false, err
@@ -363,6 +366,15 @@ func settleUnboundIdleInterruptTx(ctx context.Context, tx *dbconnect.Tx, owed Ow
 		return false, err
 	}
 	return settleOwedTx(ctx, tx, owed, now)
+}
+
+func closeThreadScriptsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, cause string, now time.Time) error {
+	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	_, err = runtimecontrol.CloseThreadScriptsTx(ctx, tx, scope, threadScope, cause, now)
+	return err
 }
 
 func closeOutThreadCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventIDs []string, cause string, waiting bool, runtimeWriteID string, now time.Time) error {
@@ -397,6 +409,18 @@ func endExhaustedAnswerTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork, 
 			return runtimecontrol.PreparationError{Kind: "runtime_inbox_invariant", Message: "answer content names no call", Retryable: false}
 		}
 		answered = append(answered, answer.ToolUseID)
+	}
+	for _, toolUseEventID := range answered {
+		script, err := runtimecontrol.ScriptCallTx(ctx, tx, scope, toolUseEventID)
+		if err != nil {
+			return err
+		}
+		if script {
+			if err := closeThreadScriptsTx(ctx, tx, scope, runtimecontrol.ScriptCauseLost, now); err != nil {
+				return err
+			}
+			break
+		}
 	}
 	if err := closeOutThreadCallsTx(ctx, tx, scope, answered, runtimecontrol.CancelTurnEnd, true, owed.RuntimeInputID, now); err != nil {
 		return err

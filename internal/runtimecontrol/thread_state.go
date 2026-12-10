@@ -51,9 +51,9 @@ func ThreadFactsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroller
 		              AND c.tool_use_event_id = ANY($4::text[]) AND c.status = 'resolving'
 		              AND EXISTS (SELECT 1 FROM session_runtime_inbox a
 		                           WHERE a.workspace_id = c.workspace_id AND a.session_id = c.session_id
-		                             AND a.session_thread_id = c.session_thread_id AND a.input_kind = 'tool_confirmation'
+		                             AND a.session_thread_id = c.session_thread_id AND a.input_kind IN ('tool_confirmation', 'custom_tool_result')
 		                             AND a.status NOT IN ('committed', 'cancelled', 'dead_lettered')
-		                             AND a.content_json::jsonb -> 0 ->> 'tool_use_id' = c.tool_use_event_id)),
+		                             AND COALESCE(a.content_json::jsonb -> 0 ->> 'tool_use_id', a.content_json::jsonb -> 0 ->> 'custom_tool_use_id') = c.tool_use_event_id)),
 		   EXISTS (SELECT 1 FROM session_tool_calls c
 		            WHERE c.workspace_id = $1 AND c.session_id = $2 AND c.session_thread_id = $3
 		              AND c.tool_use_event_id = ANY($4::text[]) AND c.status = 'pending'),

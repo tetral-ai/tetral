@@ -662,6 +662,8 @@ func CancelToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, ca
 	switch cause {
 	case CancelInterrupt:
 		unknown = MessageOutcomeUnknownInterrupt
+	case CancelScriptEnd:
+		unknown = MessageOutcomeUnknownScriptEnd
 	}
 	call, found, err := readMachineCallTx(ctx, tx, key, false)
 	if err != nil || !found {

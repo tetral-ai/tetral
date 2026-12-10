@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -87,6 +88,12 @@ func DeclaredToolResult(outputJSON string, isError bool) (ToolResult, error) {
 	case []any:
 		for _, value := range typed {
 			part := value.(map[string]any)
+			if part["type"] == "media" {
+				attachmentID, _ := part["attachmentRef"].(string)
+				mediaType, _ := part["mimeType"].(string)
+				result.Items = append(result.Items, ResultItem{Media: &ResultMedia{AttachmentID: attachmentID, MediaType: mediaType}})
+				continue
+			}
 			text, isText := part["text"].(string)
 			if !isText {
 				return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
@@ -96,12 +103,34 @@ func DeclaredToolResult(outputJSON string, isError bool) (ToolResult, error) {
 	}
 	if isError {
 		for _, item := range result.Items {
-			if !runtimeAlreadyCanonicalText(item.Text) {
+			if item.Media == nil && !runtimeAlreadyCanonicalText(item.Text) {
 				return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
 			}
 		}
 	}
 	return result, nil
+}
+
+func ResolveResultMediaTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, result *ToolResult) error {
+	for index := range result.Items {
+		media := result.Items[index].Media
+		if media == nil {
+			continue
+		}
+		var mediaType string
+		err := tx.QueryRow(ctx,
+			`SELECT media_type, size_bytes FROM session_attachments
+			  WHERE workspace_id = $1 AND session_id = $2 AND attachment_id = $3`,
+			scope.GetWorkspaceId(), scope.GetSessionId(), media.AttachmentID,
+		).Scan(&mediaType, &media.SizeBytes)
+		if dbconnect.IsNoRows(err) || (err == nil && mediaType != media.MediaType) {
+			return status.Error(codes.InvalidArgument, "runtime tool result names no stored attachment")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func CanonicalToolResultPart(result *agentcontrollerv1.RuntimeContextToolResult) (map[string]any, error) {
@@ -193,12 +222,32 @@ type ToolResultWrite struct {
 	Result         ToolResult
 	CallStatus     string
 	RuntimeWriteID string
+	Script         *ScriptCallResult
+	DriveSync      *ScriptDriveSync
 	Now            time.Time
 }
 
 type WrittenToolResult struct {
 	ResultEventID string
 	Result        *agentcontrollerv1.RuntimeContextToolResult
+	Script        *StoredScriptCallResult
+}
+
+type StoredScriptCallResult struct {
+	Output    json.RawMessage  `json:"output"`
+	IsError   bool             `json:"is_error"`
+	DriveSync *ScriptDriveSync `json:"drive_sync,omitempty"`
+}
+
+func (r StoredScriptCallResult) Outcome() *agentcontrollerv1.ScriptCallOutcome {
+	outcome := &agentcontrollerv1.ScriptCallOutcome{DriveSync: r.DriveSync.Wire()}
+	var thrown string
+	if json.Unmarshal(r.Output, &thrown) == nil {
+		outcome.Outcome = &agentcontrollerv1.ScriptCallOutcome_Thrown{Thrown: thrown}
+	} else {
+		outcome.Outcome = &agentcontrollerv1.ScriptCallOutcome_DataJson{DataJson: string(r.Output)}
+	}
+	return outcome
 }
 
 func WriteToolResultTx(ctx context.Context, tx *dbconnect.Tx, write ToolResultWrite) (WrittenToolResult, error) {
@@ -206,7 +255,7 @@ func WriteToolResultTx(ctx context.Context, tx *dbconnect.Tx, write ToolResultWr
 	var modelRequestID, modelToolCallID, mcpServerName string
 	var resultEventID sql.NullString
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(model_request_id, ''), model_tool_call_id, COALESCE(mcp_server_name, ''), result_event_id
+		`SELECT COALESCE(model_request_id, ''), COALESCE(model_tool_call_id, ''), COALESCE(mcp_server_name, ''), result_event_id
 		   FROM session_tool_calls
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4
 		  FOR UPDATE`,
@@ -216,28 +265,43 @@ func WriteToolResultTx(ctx context.Context, tx *dbconnect.Tx, write ToolResultWr
 	} else if err != nil {
 		return WrittenToolResult{}, err
 	}
-	if resultEventID.Valid || modelRequestID == "" {
+	if resultEventID.Valid {
 		return WrittenToolResult{}, status.Error(codes.FailedPrecondition, "tool call cannot take a result")
 	}
 	if len(write.Result.Items) == 0 || (write.CallStatus != ToolCallResolved && write.CallStatus != ToolCallCancelled) {
 		return WrittenToolResult{}, status.Error(codes.Internal, "tool result write is incomplete")
 	}
-	part := storedToolResultPart(modelToolCallID, write.Result.output(), write.Result.IsError)
-	if validateStoredToolResultPart(part) != nil {
-		return WrittenToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
-	}
-	header, found, err := LockAssistantMessageHeaderTx(ctx, tx, scope, modelRequestID)
-	if err != nil {
-		return WrittenToolResult{}, err
-	}
-	if !found {
-		return WrittenToolResult{}, status.Error(codes.FailedPrecondition, "tool result lost its durable message")
-	}
-	if _, err := AppendAssistantMessagePartsTx(ctx, tx, AssistantPartsAppend{
-		Scope: scope, ModelRequestID: modelRequestID, Header: &header,
-		Parts: []AssistantPart{{Value: part}}, Now: write.Now,
-	}); err != nil {
-		return WrittenToolResult{}, err
+	var part map[string]any
+	var scriptResult *StoredScriptCallResult
+	var scriptResultJSON any
+	if modelRequestID == "" {
+		stored, err := storedScriptCallResult(write)
+		if err != nil {
+			return WrittenToolResult{}, err
+		}
+		encoded, err := MarshalDataJSON(stored)
+		if err != nil {
+			return WrittenToolResult{}, err
+		}
+		scriptResult, scriptResultJSON = &stored, encoded
+	} else {
+		part = storedToolResultPart(modelToolCallID, write.Result.output(), write.Result.IsError)
+		if validateStoredToolResultPart(part) != nil {
+			return WrittenToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
+		}
+		header, found, err := LockAssistantMessageHeaderTx(ctx, tx, scope, modelRequestID)
+		if err != nil {
+			return WrittenToolResult{}, err
+		}
+		if !found {
+			return WrittenToolResult{}, status.Error(codes.FailedPrecondition, "tool result lost its durable message")
+		}
+		if _, err := AppendAssistantMessagePartsTx(ctx, tx, AssistantPartsAppend{
+			Scope: scope, ModelRequestID: modelRequestID, Header: &header,
+			Parts: []AssistantPart{{Value: part}}, Now: write.Now,
+		}); err != nil {
+			return WrittenToolResult{}, err
+		}
 	}
 	eventType, identityField := "agent.tool_result", "tool_use_id"
 	if mcpServerName != "" {
@@ -269,20 +333,81 @@ func WriteToolResultTx(ctx context.Context, tx *dbconnect.Tx, write ToolResultWr
 		return WrittenToolResult{}, ToolRelationInsertError(err)
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE session_tool_calls SET status = $5, result_event_id = $6, updated_at = $7
+		`UPDATE session_tool_calls SET status = $5, result_event_id = $6, result_json = $8, updated_at = $7
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), write.ToolUseEventID, write.CallStatus, eventID, write.Now,
+		scriptResultJSON,
 	); err != nil {
 		return WrittenToolResult{}, err
 	}
 	if err := consumeMachineCallTx(ctx, tx, MachineCallKey(scope, write.ToolUseEventID), eventID); err != nil {
 		return WrittenToolResult{}, err
 	}
+	if scriptResult != nil {
+		return WrittenToolResult{ResultEventID: eventID, Script: scriptResult}, nil
+	}
 	result, err := contextToolResult(part)
 	if err != nil {
 		return WrittenToolResult{}, err
 	}
 	return WrittenToolResult{ResultEventID: eventID, Result: result}, nil
+}
+
+func storedScriptCallResult(write ToolResultWrite) (StoredScriptCallResult, error) {
+	stored := StoredScriptCallResult{IsError: write.Result.IsError, DriveSync: write.DriveSync}
+	if write.Script != nil && len(write.Script.Data) > 0 {
+		stored.Output, stored.IsError = write.Script.Data, write.Script.IsError
+		return stored, nil
+	}
+	thrown := ""
+	if write.Script != nil {
+		thrown, stored.IsError = write.Script.Thrown, true
+	} else {
+		texts := make([]string, 0, len(write.Result.Items))
+		for _, item := range write.Result.Items {
+			if item.Media == nil {
+				texts = append(texts, item.Text)
+			}
+		}
+		thrown = strings.Join(texts, "\n")
+	}
+	encoded, err := MarshalDataJSON(thrown)
+	stored.Output = json.RawMessage(encoded)
+	return stored, err
+}
+
+func StoredScriptCallResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (StoredScriptCallResult, bool, error) {
+	var resultJSON sql.NullString
+	err := tx.QueryRow(ctx,
+		`SELECT result_json FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4
+		    AND model_request_id IS NULL AND result_event_id IS NOT NULL`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
+	).Scan(&resultJSON)
+	if dbconnect.IsNoRows(err) || (err == nil && !resultJSON.Valid) {
+		return StoredScriptCallResult{}, false, nil
+	}
+	if err != nil {
+		return StoredScriptCallResult{}, false, err
+	}
+	var stored StoredScriptCallResult
+	if json.Unmarshal([]byte(resultJSON.String), &stored) != nil || len(stored.Output) == 0 {
+		return StoredScriptCallResult{}, false, status.Error(codes.FailedPrecondition, "stored script call result is malformed")
+	}
+	return stored, true, nil
+}
+
+func ScriptCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (bool, error) {
+	var script bool
+	err := tx.QueryRow(ctx,
+		`SELECT model_request_id IS NULL FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
+	).Scan(&script)
+	if dbconnect.IsNoRows(err) {
+		return false, nil
+	}
+	return script, err
 }
 
 func StoredToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (*agentcontrollerv1.RuntimeContextToolResult, bool, error) {

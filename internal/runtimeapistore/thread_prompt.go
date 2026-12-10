@@ -175,6 +175,19 @@ func (s *PostgreSQLStore) AppendRuntimeNotification(ctx context.Context, request
 			}
 			text, rendered = report, &report
 		}
+		if executionID, scriptKey := strings.CutPrefix(key, scriptNoticeKeyPrefix); scriptKey {
+			if text != "" {
+				return status.Error(codes.FailedPrecondition, "script notice is appended without a text")
+			}
+			notice, found, err := runtimecontrol.TakeScriptNoticeTx(ctx, tx, scope, executionID, now)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return status.Error(codes.FailedPrecondition, "script owes no notice")
+			}
+			text, rendered = notice, &notice
+		}
 		var sequence int64
 		if text != "" {
 			if sequence, err = appendNoticeEntryTx(ctx, tx, scope, key, text, now); err != nil {

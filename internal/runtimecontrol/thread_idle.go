@@ -2,6 +2,7 @@ package runtimecontrol
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -105,6 +106,25 @@ func WriteThreadIdleTx(ctx context.Context, tx *dbconnect.Tx, idle ThreadIdle) (
 		return "", err
 	}
 	return eventID, nil
+}
+
+func AddWaitingCallToIdleTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string, sessionIdle time.Duration, now time.Time) error {
+	thread, err := LockThreadRowTx(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	if thread.Status != "idle" || thread.StopReason != StopReasonRequiresAction || slices.Contains(thread.StopReasonEventIDs, toolUseEventID) {
+		return nil
+	}
+	_, err = WriteThreadIdleTx(ctx, tx, ThreadIdle{
+		Scope: scope, Thread: thread, StopReason: StopReasonRequiresAction,
+		EventIDs:       append(slices.Clone(thread.StopReasonEventIDs), toolUseEventID),
+		RuntimeWriteID: StableRuntimeID("waiting_call", toolUseEventID), SessionIdle: sessionIdle, Now: now,
+	})
+	if err != nil {
+		return err
+	}
+	return WriteFurtherSessionIdleTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
 }
 
 type TurnClosing struct {

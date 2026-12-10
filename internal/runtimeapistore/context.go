@@ -69,10 +69,17 @@ func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrol
 		if err := verifyRuntimeThreadScopeTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
+		phase = "script_closeout"
+		if err := closeLoadedThreadScriptsTx(ctx, tx, request.GetScope(), s.Logger, s.now()); err != nil {
+			return err
+		}
 		phase = "durable_rows"
 		var err error
 		response, contents, err = s.loadThreadRowsTx(ctx, tx, request.GetScope(), request.GetDeveloperMessageBudgetBytes())
 		if err != nil {
+			return err
+		}
+		if response.Thread.ScriptNotices, err = scriptNoticesTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
 		phase = "binding_token"

@@ -110,7 +110,7 @@ func writeEventDeclarationDigest(
 func writeToolDeclarationDigest(request *agentcontrollerv1.WriteEventRequest, prepared preparedRuntimeToolDeclaration) (string, error) {
 	declaration := prepared.projection
 	contextDelta := map[string]any{"parts": prepared.contextParts}
-	raw, err := marshalPreparedRuntimeToolDeclarationObject(map[string]any{
+	fields := map[string]any{
 		"assistant_context_delta": contextDelta,
 		"deny_message":            nullableDeclarationString(declaration.DenyMessage),
 		"evaluated_permission":    declaration.EvaluatedPermission,
@@ -126,7 +126,11 @@ func writeToolDeclarationDigest(request *agentcontrollerv1.WriteEventRequest, pr
 		"runtime_write_id":        request.GetRuntimeWriteId(),
 		"session_thread_id":       request.GetScope().GetSessionThreadId(),
 		"tool_name":               declaration.ToolName,
-	}, prepared)
+	}
+	if declared := request.GetToolDeclaration(); declared != nil && declared.ScriptExecutionId != nil {
+		fields["script_execution_id"] = declared.GetScriptExecutionId()
+	}
+	raw, err := marshalPreparedRuntimeToolDeclarationObject(fields, prepared)
 	if err != nil {
 		return "", err
 	}
@@ -419,6 +423,7 @@ type requestEndDurableFacts struct {
 	SealedMessageSequence *int64
 	EffectiveDeadline     string
 	InterruptToolResults  []*agentcontrollerv1.RuntimeInterruptToolResult
+	ScriptNotices         []*agentcontrollerv1.ScriptNotice
 	CutReplyEntry         *agentcontrollerv1.LoadedEntry
 }
 

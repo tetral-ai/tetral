@@ -45,8 +45,9 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 	var toolProjection runtimecontrol.ToolProjection
 	var preparedTool *preparedRuntimeToolDeclaration
 	toolDeclaration := request.GetToolDeclaration()
+	scriptCall := declaresScriptCall(toolDeclaration)
 	if toolDeclaration != nil {
-		if request.GetModelRequestId() == "" || request.GetEventType() != "" || request.GetPayloadJson() != "" ||
+		if (request.GetModelRequestId() == "") != scriptCall || request.GetEventType() != "" || request.GetPayloadJson() != "" ||
 			request.GetAssistantContextDelta() != nil || request.ContextThroughMessageSequence != nil ||
 			request.GetRequestKind() != "" || len(request.GetCountedInputIds()) > 0 {
 			return nil, status.Error(codes.InvalidArgument, "Tool declaration carries unrelated write event fields")
@@ -96,14 +97,16 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 		if err != nil {
 			return nil, err
 		}
-		assistantContextDelta = runtimeToolContextDelta(toolProjection)
+		if !scriptCall {
+			assistantContextDelta = runtimeToolContextDelta(toolProjection)
+		}
 	}
 	switch eventType {
 	case "agent.message":
 		if request.GetAssistantContextDelta() == nil {
 			return nil, status.Error(codes.InvalidArgument, "Assistant member event requires one part append")
 		}
-	case "agent.tool_use", "agent.mcp_tool_use":
+	case "agent.tool_use", "agent.mcp_tool_use", "agent.custom_tool_use":
 		if toolDeclaration == nil {
 			return nil, status.Error(codes.InvalidArgument, "Tool Use requires one Tool declaration")
 		}
@@ -125,8 +128,9 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 	key := request.GetRuntimeWriteId()
 	now := s.now()
 	var (
-		facts     writeEventDurableFacts
-		duplicate bool
+		facts        writeEventDurableFacts
+		duplicate    bool
+		scriptClosed bool
 	)
 	if err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.write_event", func(tx *dbconnect.Tx) error {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(
@@ -198,9 +202,23 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 			return status.Error(codes.FailedPrecondition, "a reviewer request starts only in a reviewer thread")
 		}
 		if toolDeclaration != nil && threadScope.Role == "approval_reviewer" {
+			if toolDeclaration.ScriptExecutionId != nil {
+				evidence.Kind = "lineage"
+				return status.Error(codes.FailedPrecondition, "a reviewer thread runs no script")
+			}
 			if err := requireReviewerCommandDeclarationTx(ctx, tx, request.GetScope(), request.GetModelRequestId(), toolProjection); err != nil {
 				evidence.Kind = "lineage"
 				return err
+			}
+		}
+		if scriptCall {
+			running, err := runtimecontrol.ScriptRunningTx(ctx, tx, request.GetScope(), toolDeclaration.GetScriptExecutionId())
+			if err != nil {
+				return err
+			}
+			if !running {
+				scriptClosed = true
+				return nil
 			}
 		}
 		if assistantContextDelta != nil || eventType == "agent.thinking" {
@@ -306,6 +324,9 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 			); err != nil {
 				return err
 			}
+			if err := applyScriptDeclarationTx(ctx, tx, request.GetScope(), eventID, toolDeclaration, scriptCall, toolProjection, s.SessionIdleCleanup, now); err != nil {
+				return err
+			}
 		}
 		if threadScope.Role == "main" && durableEventType == "session.status_running" {
 			if err := markPublicSessionRunningTx(ctx, tx, request.GetScope(), s.SessionIdleCleanup, now); err != nil {
@@ -329,6 +350,11 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 		)
 	}); err != nil {
 		return nil, err
+	}
+	if scriptClosed {
+		return &agentcontrollerv1.WriteEventResponse{Outcome: &agentcontrollerv1.WriteEventResponse_RefusedByClosedScript{
+			RefusedByClosedScript: &agentcontrollerv1.WriteRefusedByClosedScript{},
+		}}, nil
 	}
 	if !validWriteEventDurableFacts(facts) {
 		return nil, status.Error(codes.FailedPrecondition, "write event result is invalid")
@@ -689,6 +715,13 @@ func markPublicSessionReschedulingTx(ctx context.Context, tx *dbconnect.Tx, scop
 }
 
 func runtimeToolEventPayloadJSON(projection runtimecontrol.ToolProjection) (string, error) {
+	if projection.EventType == "agent.custom_tool_use" {
+		return runtimecontrol.MarshalJSON(map[string]any{
+			"input": projection.CanonicalExecutionInput,
+			"name":  projection.ToolName,
+			"type":  projection.EventType,
+		})
+	}
 	payload := map[string]any{
 		"evaluated_permission": projection.EvaluatedPermission,
 		"input":                projection.CanonicalExecutionInput,
@@ -710,10 +743,25 @@ type preparedRuntimeToolDeclaration struct {
 	rawInputsNormalized bool
 }
 
+func declaresScriptCall(declaration *agentcontrollerv1.RuntimeToolDeclaration) bool {
+	if declaration == nil || declaration.ScriptExecutionId == nil {
+		return false
+	}
+	return declaration.GetRouteCapability() != runtimecontrol.RouteScript || declaration.GetToolName() != runtimecontrol.ToolExecute ||
+		declaration.GetEventKind() != agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_TOOL
+}
+
 func normalizeRuntimeToolDeclaration(declaration *agentcontrollerv1.RuntimeToolDeclaration) (preparedRuntimeToolDeclaration, error) {
-	if declaration == nil || !runtimecontrol.RuntimeAlreadyCanonicalIdentifier(declaration.GetModelToolCallId()) ||
+	scriptCall := declaresScriptCall(declaration)
+	if declaration == nil || scriptCall == runtimecontrol.RuntimeAlreadyCanonicalIdentifier(declaration.GetModelToolCallId()) ||
 		!runtimecontrol.RuntimeAlreadyCanonicalIdentifier(declaration.GetToolName()) ||
-		!runtimecontrol.RuntimeToolRouteCapabilityAllowed(declaration.GetRouteCapability()) {
+		!runtimecontrol.RuntimeToolRouteCapabilityAllowed(declaration.GetRouteCapability()) ||
+		(declaration.ScriptExecutionId != nil && !runtimecontrol.RuntimeAlreadyCanonicalIdentifier(declaration.GetScriptExecutionId())) ||
+		(scriptCall && (declaration.GetModelToolCallId() != "" || declaration.DistinctProviderInputJson != nil || len(declaration.GetLeadingReasoning()) > 0 ||
+			declaration.GetRouteCapability() == runtimecontrol.RouteScript)) ||
+		((declaration.GetRouteCapability() == runtimecontrol.RouteCustomTool) !=
+			(declaration.GetEventKind() == agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_CUSTOM)) ||
+		(declaration.GetRouteCapability() == runtimecontrol.RouteCustomTool && !scriptCall) {
 		return preparedRuntimeToolDeclaration{}, status.Error(codes.InvalidArgument, "Tool declaration identity is invalid")
 	}
 	inputJSON, err := runtimecontrol.CanonicalRunToolJSON(declaration.GetPublicExecutionInputJson())
@@ -734,13 +782,23 @@ func normalizeRuntimeToolDeclaration(declaration *agentcontrollerv1.RuntimeToolD
 	if declaration.GetEvaluatedPermission() != "allow" && declaration.GetEvaluatedPermission() != "ask" && declaration.GetEvaluatedPermission() != "deny" {
 		return preparedRuntimeToolDeclaration{}, status.Error(codes.InvalidArgument, "Tool declaration permission is invalid")
 	}
-	evaluation, denyMessage, err := runtimecontrol.DeclaredToolDecision(declaration.GetEvaluatedPermission(), declaration.EvaluationJson, declaration.DenyMessage)
-	if err != nil {
+	var evaluation json.RawMessage
+	denyMessage := ""
+	if declaration.GetEventKind() == agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_CUSTOM {
+		if declaration.GetEvaluatedPermission() != "ask" || declaration.EvaluationJson != nil || declaration.DenyMessage != nil {
+			return preparedRuntimeToolDeclaration{}, status.Error(codes.InvalidArgument, "Tool declaration decision is invalid")
+		}
+	} else if evaluation, denyMessage, err = runtimecontrol.DeclaredToolDecision(declaration.GetEvaluatedPermission(), declaration.EvaluationJson, declaration.DenyMessage); err != nil {
 		return preparedRuntimeToolDeclaration{}, err
 	}
 	eventType := "agent.tool_use"
 	mcpServerName := ""
 	switch declaration.GetEventKind() {
+	case agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_CUSTOM:
+		if declaration.McpServerName != nil {
+			return preparedRuntimeToolDeclaration{}, status.Error(codes.InvalidArgument, "custom Tool declaration has an MCP server")
+		}
+		eventType = "agent.custom_tool_use"
 	case agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_TOOL:
 		if declaration.McpServerName != nil {
 			return preparedRuntimeToolDeclaration{}, status.Error(codes.InvalidArgument, "ordinary Tool declaration has an MCP server")
@@ -767,11 +825,40 @@ func normalizeRuntimeToolDeclaration(declaration *agentcontrollerv1.RuntimeToolD
 		DenyMessage:             denyMessage,
 		LeadingReasoning:        declaration.GetLeadingReasoning(),
 	}
+	if scriptCall {
+		return preparedRuntimeToolDeclaration{projection: projection, contextParts: []map[string]any{}, rawInputsNormalized: true}, nil
+	}
 	parts, err := canonicalRuntimeContextParts(runtimeToolContextDelta(projection))
 	if err != nil {
 		return preparedRuntimeToolDeclaration{}, err
 	}
 	return preparedRuntimeToolDeclaration{projection: projection, contextParts: parts, rawInputsNormalized: true}, nil
+}
+
+func applyScriptDeclarationTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *agentcontrollerv1.RuntimeScope,
+	eventID string,
+	declaration *agentcontrollerv1.RuntimeToolDeclaration,
+	scriptCall bool,
+	projection runtimecontrol.ToolProjection,
+	sessionIdle time.Duration,
+	now time.Time,
+) error {
+	if declaration.ScriptExecutionId == nil {
+		return nil
+	}
+	if !scriptCall {
+		return runtimecontrol.InsertScriptTx(ctx, tx, scope, declaration.GetScriptExecutionId(), eventID, now)
+	}
+	if err := runtimecontrol.AppendScriptCallTx(ctx, tx, scope, declaration.GetScriptExecutionId(), eventID, now); err != nil {
+		return err
+	}
+	if projection.EvaluatedPermission != "ask" {
+		return nil
+	}
+	return runtimecontrol.AddWaitingCallToIdleTx(ctx, tx, scope, eventID, sessionIdle, now)
 }
 
 func runtimeToolContextDelta(projection runtimecontrol.ToolProjection) *agentcontrollerv1.RuntimeContextDelta {
@@ -796,7 +883,7 @@ func applyToolUseBookkeepingTx(
 	projection runtimecontrol.ToolProjection,
 	now time.Time,
 ) error {
-	if projection.ModelToolCallID == "" || projection.ToolName == "" || len(projection.CanonicalExecutionInput) == 0 {
+	if (projection.ModelToolCallID == "") != (modelRequestID == "") || projection.ToolName == "" || len(projection.CanonicalExecutionInput) == 0 {
 		return status.Error(codes.FailedPrecondition, "tool use declaration is missing its tool part")
 	}
 	switch projection.EvaluatedPermission {

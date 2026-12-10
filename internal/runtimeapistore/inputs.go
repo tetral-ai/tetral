@@ -282,7 +282,7 @@ func commitInterruptInputTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 	result := &commitInputsTypedResult{}
 	commit, err := runtimecontrol.CommitInterruptTx(ctx, tx, scope, mailbox, func(waiting bool) error {
 		var err error
-		result.interruptToolResults, err = settleInterruptedThreadToolsTx(ctx, tx, scope, mailbox.RuntimeInputID, waiting, now)
+		result.interruptToolResults, result.scriptNotices, err = settleInterruptedThreadToolsTx(ctx, tx, scope, mailbox.RuntimeInputID, waiting, now)
 		return err
 	}, sessionIdle, now)
 	if err != nil {
@@ -363,6 +363,7 @@ func commitInputKindTx(ctx context.Context, tx *dbconnect.Tx, request *agentcont
 type commitInputsTypedResult struct {
 	assignedContextSequences []int64
 	interruptToolResults     []*agentcontrollerv1.RuntimeInterruptToolResult
+	scriptNotices            []*agentcontrollerv1.ScriptNotice
 	cancelledRuntimeInputIDs []string
 	committedEntries         []*agentcontrollerv1.LoadedEntry
 	threadClosed             bool
@@ -420,6 +421,7 @@ func unmarshalCommitInputsReplay(inputKind string, raw string) (*commitInputsTyp
 			}
 		}
 		result.interruptToolResults = append([]*agentcontrollerv1.RuntimeInterruptToolResult(nil), application.Interrupt.GetInterruptToolResults()...)
+		result.scriptNotices = append([]*agentcontrollerv1.ScriptNotice(nil), application.Interrupt.GetScriptNotices()...)
 		result.cancelledRuntimeInputIDs = append([]string(nil), application.Interrupt.GetCancelledRuntimeInputIds()...)
 		result.committedEntries = append([]*agentcontrollerv1.LoadedEntry(nil), application.Interrupt.GetCommittedEntries()...)
 		result.threadClosed = application.Interrupt.GetThreadClosed()
@@ -434,6 +436,7 @@ func commitInputsCommittedResult(inputKind string, result *commitInputsTypedResu
 		return &agentcontrollerv1.CommitInputsCommitted{Application: &agentcontrollerv1.CommitInputsCommitted_Interrupt{
 			Interrupt: &agentcontrollerv1.CommitInputsInterruptApplication{
 				InterruptToolResults:     result.interruptToolResults,
+				ScriptNotices:            result.scriptNotices,
 				CancelledRuntimeInputIds: result.cancelledRuntimeInputIDs,
 				CommittedEntries:         result.committedEntries,
 				ThreadClosed:             result.threadClosed,

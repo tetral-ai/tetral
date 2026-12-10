@@ -44,7 +44,7 @@ func UnfinishedCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontro
 		     ON declared.workspace_id = call.workspace_id AND declared.session_id = call.session_id AND declared.event_id = call.tool_use_event_id
 		  WHERE call.workspace_id = $1 AND call.session_id = $2 AND call.session_thread_id = $3
 		    AND call.status IN ('pending', 'resolving') AND call.result_event_id IS NULL
-		    AND ($4::text[] IS NULL OR call.tool_use_event_id = ANY($4::text[]))
+		    AND (($4::text[] IS NULL AND call.model_request_id IS NOT NULL) OR call.tool_use_event_id = ANY($4::text[]))
 		  ORDER BY declared.sequence
 		  FOR UPDATE OF call`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventIDs,

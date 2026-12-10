@@ -419,6 +419,7 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 				}
 			}
 			facts.InterruptToolResults = append([]*agentcontrollerv1.RuntimeInterruptToolResult(nil), interruptResult.interruptToolResults...)
+			facts.ScriptNotices = append([]*agentcontrollerv1.ScriptNotice(nil), interruptResult.scriptNotices...)
 		}
 		replayJSON, err := marshalRequestEndReplay(facts)
 		if err != nil {
@@ -469,6 +470,7 @@ func requestEndCommittedResult(facts requestEndDurableFacts) *agentcontrollerv1.
 		RequestEndEventId:    facts.RequestEndEventID,
 		InterruptToolResults: facts.InterruptToolResults,
 		CutReplyEntry:        facts.CutReplyEntry,
+		ScriptNotices:        facts.ScriptNotices,
 	}
 	switch facts.Disposition {
 	case "ordinary":
@@ -484,6 +486,7 @@ func requestEndDuplicateResult(facts requestEndDurableFacts) *agentcontrollerv1.
 		RequestEndEventId:    facts.RequestEndEventID,
 		InterruptToolResults: facts.InterruptToolResults,
 		CutReplyEntry:        facts.CutReplyEntry,
+		ScriptNotices:        facts.ScriptNotices,
 	}
 	switch facts.Disposition {
 	case "ordinary":
@@ -511,6 +514,7 @@ func unmarshalRequestEndReplay(raw string) (requestEndDurableFacts, error) {
 		RequestEndEventID:    stored.GetRequestEndEventId(),
 		InterruptToolResults: append([]*agentcontrollerv1.RuntimeInterruptToolResult(nil), stored.GetInterruptToolResults()...),
 		CutReplyEntry:        stored.GetCutReplyEntry(),
+		ScriptNotices:        append([]*agentcontrollerv1.ScriptNotice(nil), stored.GetScriptNotices()...),
 	}
 	switch disposition := stored.GetDisposition().(type) {
 	case *agentcontrollerv1.WriteRequestEndCommitted_Ordinary:

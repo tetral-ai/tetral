@@ -34,7 +34,7 @@ func LoadDurableToolExecutionTx(
 	eventType string,
 	lock bool,
 ) (DurableToolExecution, error) {
-	query := `SELECT COALESCE(model_request_id, ''), model_tool_call_id, tool_name, COALESCE(mcp_server_name, ''),
+	query := `SELECT COALESCE(model_request_id, ''), COALESCE(model_tool_call_id, ''), tool_name, COALESCE(mcp_server_name, ''),
 		       COALESCE(provider_input, ''), canonical_execution_input, route_capability, evaluated_permission
 		  FROM session_tool_calls
 		 WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4`
@@ -55,7 +55,7 @@ func LoadDurableToolExecutionTx(
 		return DurableToolExecution{}, status.Error(codes.FailedPrecondition, "durable tool use is missing")
 	}
 	inputJSON, inputHash, err := CanonicalRunToolInput(canonicalInput)
-	if err != nil || tool.ModelRequestID == "" || tool.ProviderInputJSON == "" || !RuntimeToolRouteCapabilityAllowed(tool.RouteCapability) {
+	if err != nil || (tool.ModelRequestID == "") != (tool.ModelToolCallID == "") || tool.ProviderInputJSON == "" || !RuntimeToolRouteCapabilityAllowed(tool.RouteCapability) {
 		return DurableToolExecution{}, status.Error(codes.FailedPrecondition, "durable tool execution facts are incomplete")
 	}
 	tool.InputJSON = inputJSON

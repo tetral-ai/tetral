@@ -798,6 +798,7 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
             OwnResult::Error(text) => (Some(json!(&*text).to_string()), true),
         };
         let request = agent_controller::SettleToolResultRequest {
+            script_data_json: None,
             scope: Some(wire_scope(scope)),
             settlement: Some(agent_controller::RuntimeToolSettlement {
                 tool_use_event_id: write.call.0,

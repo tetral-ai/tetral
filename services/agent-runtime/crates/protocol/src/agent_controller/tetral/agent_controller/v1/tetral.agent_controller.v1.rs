@@ -1101,6 +1101,8 @@ pub struct SettleToolResultRequest {
     pub script_state: ::core::option::Option<ScriptResultState>,
     #[prost(message, optional, tag="5")]
     pub script_drive_sync: ::core::option::Option<ScriptDriveSync>,
+    #[prost(string, optional, tag="6")]
+    pub script_data_json: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SettleToolResultResponse {
@@ -1223,6 +1225,8 @@ pub struct WriteRequestEndCommitted {
     pub interrupt_tool_results: ::prost::alloc::vec::Vec<RuntimeInterruptToolResult>,
     #[prost(message, optional, tag="7")]
     pub cut_reply_entry: ::core::option::Option<LoadedEntry>,
+    #[prost(message, repeated, tag="8")]
+    pub script_notices: ::prost::alloc::vec::Vec<ScriptNotice>,
     #[prost(oneof="write_request_end_committed::Disposition", tags="2, 3")]
     pub disposition: ::core::option::Option<write_request_end_committed::Disposition>,
 }
@@ -1244,6 +1248,8 @@ pub struct WriteRequestEndDuplicate {
     pub interrupt_tool_results: ::prost::alloc::vec::Vec<RuntimeInterruptToolResult>,
     #[prost(message, optional, tag="7")]
     pub cut_reply_entry: ::core::option::Option<LoadedEntry>,
+    #[prost(message, repeated, tag="8")]
+    pub script_notices: ::prost::alloc::vec::Vec<ScriptNotice>,
     #[prost(oneof="write_request_end_duplicate::Disposition", tags="2, 3")]
     pub disposition: ::core::option::Option<write_request_end_duplicate::Disposition>,
 }

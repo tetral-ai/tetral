@@ -81,6 +81,9 @@ func SettleSubAgentCallTx(ctx context.Context, tx *dbconnect.Tx, settlement SubA
 		return nil, errNoSubAgentCall
 	}
 	if resultEventID.Valid {
+		if script, err := ScriptCallTx(ctx, tx, scope, settlement.ToolUseEventID); err != nil || script {
+			return nil, err
+		}
 		stored, found, err := StoredToolResultTx(ctx, tx, scope, settlement.ToolUseEventID)
 		if err != nil {
 			return nil, err

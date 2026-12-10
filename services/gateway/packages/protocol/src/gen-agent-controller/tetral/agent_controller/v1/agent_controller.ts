@@ -1167,6 +1167,7 @@ export interface SettleToolResultRequest {
   settlement: RuntimeToolSettlement | undefined;
   scriptState: ScriptResultState | undefined;
   scriptDriveSync: ScriptDriveSync | undefined;
+  scriptDataJson?: string | undefined;
 }
 
 export interface SettleToolResultResponse {
@@ -1237,6 +1238,7 @@ export interface WriteRequestEndCommitted {
   rescheduled?: RequestEndRescheduled | undefined;
   interruptToolResults: RuntimeInterruptToolResult[];
   cutReplyEntry: LoadedEntry | undefined;
+  scriptNotices: ScriptNotice[];
 }
 
 export interface WriteRequestEndDuplicate {
@@ -1245,6 +1247,7 @@ export interface WriteRequestEndDuplicate {
   rescheduled?: RequestEndRescheduled | undefined;
   interruptToolResults: RuntimeInterruptToolResult[];
   cutReplyEntry: LoadedEntry | undefined;
+  scriptNotices: ScriptNotice[];
 }
 
 export interface WriteRequestEndStale {
@@ -13151,7 +13154,13 @@ export const WriteEventStale: MessageFns<WriteEventStale> = {
 };
 
 function createBaseSettleToolResultRequest(): SettleToolResultRequest {
-  return { scope: undefined, settlement: undefined, scriptState: undefined, scriptDriveSync: undefined };
+  return {
+    scope: undefined,
+    settlement: undefined,
+    scriptState: undefined,
+    scriptDriveSync: undefined,
+    scriptDataJson: undefined,
+  };
 }
 
 export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
@@ -13167,6 +13176,9 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     }
     if (message.scriptDriveSync !== undefined) {
       ScriptDriveSync.encode(message.scriptDriveSync, writer.uint32(42).fork()).join();
+    }
+    if (message.scriptDataJson !== undefined) {
+      writer.uint32(50).string(message.scriptDataJson);
     }
     return writer;
   },
@@ -13210,6 +13222,14 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
           message.scriptDriveSync = ScriptDriveSync.decode(reader, reader.uint32());
           continue;
         }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.scriptDataJson = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -13233,6 +13253,11 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
         : isSet(object.script_drive_sync)
         ? ScriptDriveSync.fromJSON(object.script_drive_sync)
         : undefined,
+      scriptDataJson: isSet(object.scriptDataJson)
+        ? globalThis.String(object.scriptDataJson)
+        : isSet(object.script_data_json)
+        ? globalThis.String(object.script_data_json)
+        : undefined,
     };
   },
 
@@ -13249,6 +13274,9 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     }
     if (message.scriptDriveSync !== undefined) {
       obj.scriptDriveSync = ScriptDriveSync.toJSON(message.scriptDriveSync);
+    }
+    if (message.scriptDataJson !== undefined) {
+      obj.scriptDataJson = message.scriptDataJson;
     }
     return obj;
   },
@@ -13270,6 +13298,7 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     message.scriptDriveSync = (object.scriptDriveSync !== undefined && object.scriptDriveSync !== null)
       ? ScriptDriveSync.fromPartial(object.scriptDriveSync)
       : undefined;
+    message.scriptDataJson = object.scriptDataJson ?? undefined;
     return message;
   },
 };
@@ -14379,6 +14408,7 @@ function createBaseWriteRequestEndCommitted(): WriteRequestEndCommitted {
     rescheduled: undefined,
     interruptToolResults: [],
     cutReplyEntry: undefined,
+    scriptNotices: [],
   };
 }
 
@@ -14398,6 +14428,9 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     }
     if (message.cutReplyEntry !== undefined) {
       LoadedEntry.encode(message.cutReplyEntry, writer.uint32(58).fork()).join();
+    }
+    for (const v of message.scriptNotices) {
+      ScriptNotice.encode(v!, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -14449,6 +14482,14 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
           message.cutReplyEntry = LoadedEntry.decode(reader, reader.uint32());
           continue;
         }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.scriptNotices.push(ScriptNotice.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -14477,6 +14518,11 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
         : isSet(object.cut_reply_entry)
         ? LoadedEntry.fromJSON(object.cut_reply_entry)
         : undefined,
+      scriptNotices: globalThis.Array.isArray(object?.scriptNotices)
+        ? object.scriptNotices.map((e: any) => ScriptNotice.fromJSON(e))
+        : globalThis.Array.isArray(object?.script_notices)
+        ? object.script_notices.map((e: any) => ScriptNotice.fromJSON(e))
+        : [],
     };
   },
 
@@ -14496,6 +14542,9 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     }
     if (message.cutReplyEntry !== undefined) {
       obj.cutReplyEntry = LoadedEntry.toJSON(message.cutReplyEntry);
+    }
+    if (message.scriptNotices?.length) {
+      obj.scriptNotices = message.scriptNotices.map((e) => ScriptNotice.toJSON(e));
     }
     return obj;
   },
@@ -14517,6 +14566,7 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     message.cutReplyEntry = (object.cutReplyEntry !== undefined && object.cutReplyEntry !== null)
       ? LoadedEntry.fromPartial(object.cutReplyEntry)
       : undefined;
+    message.scriptNotices = object.scriptNotices?.map((e) => ScriptNotice.fromPartial(e)) || [];
     return message;
   },
 };
@@ -14528,6 +14578,7 @@ function createBaseWriteRequestEndDuplicate(): WriteRequestEndDuplicate {
     rescheduled: undefined,
     interruptToolResults: [],
     cutReplyEntry: undefined,
+    scriptNotices: [],
   };
 }
 
@@ -14547,6 +14598,9 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
     }
     if (message.cutReplyEntry !== undefined) {
       LoadedEntry.encode(message.cutReplyEntry, writer.uint32(58).fork()).join();
+    }
+    for (const v of message.scriptNotices) {
+      ScriptNotice.encode(v!, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -14598,6 +14652,14 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
           message.cutReplyEntry = LoadedEntry.decode(reader, reader.uint32());
           continue;
         }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.scriptNotices.push(ScriptNotice.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -14626,6 +14688,11 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
         : isSet(object.cut_reply_entry)
         ? LoadedEntry.fromJSON(object.cut_reply_entry)
         : undefined,
+      scriptNotices: globalThis.Array.isArray(object?.scriptNotices)
+        ? object.scriptNotices.map((e: any) => ScriptNotice.fromJSON(e))
+        : globalThis.Array.isArray(object?.script_notices)
+        ? object.script_notices.map((e: any) => ScriptNotice.fromJSON(e))
+        : [],
     };
   },
 
@@ -14645,6 +14712,9 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
     }
     if (message.cutReplyEntry !== undefined) {
       obj.cutReplyEntry = LoadedEntry.toJSON(message.cutReplyEntry);
+    }
+    if (message.scriptNotices?.length) {
+      obj.scriptNotices = message.scriptNotices.map((e) => ScriptNotice.toJSON(e));
     }
     return obj;
   },
@@ -14666,6 +14736,7 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
     message.cutReplyEntry = (object.cutReplyEntry !== undefined && object.cutReplyEntry !== null)
       ? LoadedEntry.fromPartial(object.cutReplyEntry)
       : undefined;
+    message.scriptNotices = object.scriptNotices?.map((e) => ScriptNotice.fromPartial(e)) || [];
     return message;
   },
 };

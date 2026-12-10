@@ -1816,6 +1816,7 @@ impl StoredThread {
                 held.answer(&agent_controller::WriteRequestEndResponse {
                     outcome: Some(write_request_end_response::Outcome::Committed(
                         agent_controller::WriteRequestEndCommitted {
+                            script_notices: Vec::new(),
                             request_end_event_id,
                             disposition: Some(disposition),
                             interrupt_tool_results: vec![],

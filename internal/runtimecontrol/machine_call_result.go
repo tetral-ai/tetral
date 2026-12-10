@@ -22,6 +22,7 @@ const firstModelSessionID = 1000
 
 type MachineCallResult struct {
 	Result         *agentcontrollerv1.RuntimeContextToolResult
+	Script         *StoredScriptCallResult
 	ModelSessionID int64
 }
 
@@ -59,15 +60,27 @@ func SettleMachineCallResultTx(ctx context.Context, tx *dbconnect.Tx, write Mach
 		return MachineCallResult{}, errNoMachineCall
 	}
 	if resultEventID.Valid {
-		stored, found, err := StoredToolResultTx(ctx, tx, scope, write.ToolUseEventID)
-		if err != nil {
-			return MachineCallResult{}, err
-		}
-		if !found || call.ExecutionState != "consumed" {
+		if call.ExecutionState != "consumed" {
 			return MachineCallResult{}, errNoMachineCall
 		}
-		modelSessionID, err := startedCommandSessionTx(ctx, tx, scope, write.ToolUseEventID)
-		return MachineCallResult{Result: stored, ModelSessionID: modelSessionID}, err
+		settled := MachineCallResult{}
+		if script, found, err := StoredScriptCallResultTx(ctx, tx, scope, write.ToolUseEventID); err != nil {
+			return MachineCallResult{}, err
+		} else if found {
+			settled.Script = &script
+		} else {
+			stored, found, err := StoredToolResultTx(ctx, tx, scope, write.ToolUseEventID)
+			if err != nil {
+				return MachineCallResult{}, err
+			}
+			if !found {
+				return MachineCallResult{}, errNoMachineCall
+			}
+			settled.Result = stored
+		}
+		var err error
+		settled.ModelSessionID, err = startedCommandSessionTx(ctx, tx, scope, write.ToolUseEventID)
+		return settled, err
 	}
 	if call.ExecutionState != "terminal_unconsumed" {
 		return MachineCallResult{}, errNoMachineCall
@@ -109,7 +122,8 @@ func SettleMachineCallResultTx(ctx context.Context, tx *dbconnect.Tx, write Mach
 	}
 	written, err := WriteToolResultTx(ctx, tx, ToolResultWrite{
 		Scope: scope, Thread: write.Thread, ToolUseEventID: write.ToolUseEventID, Result: rendered.Result,
-		CallStatus: write.CallStatus, RuntimeWriteID: write.RuntimeWriteID, Now: write.Now,
+		CallStatus: write.CallStatus, RuntimeWriteID: write.RuntimeWriteID, Script: rendered.Script, DriveSync: rendered.DriveSync,
+		Now: write.Now,
 	})
 	if err != nil {
 		return MachineCallResult{}, err
@@ -123,7 +137,7 @@ func SettleMachineCallResultTx(ctx context.Context, tx *dbconnect.Tx, write Mach
 				slog.String("thread.id", scope.GetSessionThreadId()), slog.String("tool_use.id", write.ToolUseEventID))
 		}
 	})
-	return MachineCallResult{Result: written.Result, ModelSessionID: announced}, nil
+	return MachineCallResult{Result: written.Result, Script: written.Script, ModelSessionID: announced}, nil
 }
 
 func announceCommandTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, taskID string, record string, now time.Time) (int64, string, error) {

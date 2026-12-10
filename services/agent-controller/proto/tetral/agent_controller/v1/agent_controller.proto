@@ -800,6 +800,7 @@ message SettleToolResultRequest {
   reserved 3;
   ScriptResultState script_state = 4;
   ScriptDriveSync script_drive_sync = 5;
+  optional string script_data_json = 6;
 }
 
 message SettleToolResultResponse {
@@ -890,6 +891,7 @@ message WriteRequestEndCommitted {
   reserved "compacted";
   repeated RuntimeInterruptToolResult interrupt_tool_results = 5;
   LoadedEntry cut_reply_entry = 7;
+  repeated ScriptNotice script_notices = 8;
 }
 message WriteRequestEndDuplicate {
   reserved 6;
@@ -903,6 +905,7 @@ message WriteRequestEndDuplicate {
   reserved "compacted";
   repeated RuntimeInterruptToolResult interrupt_tool_results = 5;
   LoadedEntry cut_reply_entry = 7;
+  repeated ScriptNotice script_notices = 8;
 }
 message WriteRequestEndStale {}
 message RequestEndOrdinary {

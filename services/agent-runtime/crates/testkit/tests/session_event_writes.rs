@@ -1039,6 +1039,7 @@ fn request_end(
 ) -> agent_controller::WriteRequestEndResponse {
     let outcome = if committed {
         write_request_end_response::Outcome::Committed(agent_controller::WriteRequestEndCommitted {
+            script_notices: Vec::new(),
             request_end_event_id: event_id.to_owned(),
             disposition,
             interrupt_tool_results,
@@ -1046,6 +1047,7 @@ fn request_end(
         })
     } else {
         write_request_end_response::Outcome::Duplicate(agent_controller::WriteRequestEndDuplicate {
+            script_notices: Vec::new(),
             request_end_event_id: event_id.to_owned(),
             disposition: disposition.map(|disposition| match disposition {
                 write_request_end_committed::Disposition::Ordinary(ordinary) => {
@@ -1914,6 +1916,7 @@ async fn interrupted_end_answered(
         .answer(&agent_controller::WriteRequestEndResponse {
             outcome: Some(write_request_end_response::Outcome::Committed(
                 agent_controller::WriteRequestEndCommitted {
+                    script_notices: Vec::new(),
                     request_end_event_id: "evt-end".to_owned(),
                     disposition: ordinary(Some(7)),
                     interrupt_tool_results: vec![],

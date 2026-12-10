@@ -127,6 +127,19 @@ func archivedSessionIdleStopReasonTx(ctx context.Context, tx *dbconnect.Tx, work
 	return StopReasonJSON(StopReasonRequiresAction, waiting)
 }
 
+func pendingNamedCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, named []string) ([]string, error) {
+	var waiting []string
+	err := tx.QueryRow(ctx,
+		`SELECT COALESCE(array_agg(waited.event_id ORDER BY waited.position), '{}')
+		   FROM unnest($4::text[]) WITH ORDINALITY AS waited(event_id, position)
+		  WHERE EXISTS (SELECT 1 FROM session_tool_calls
+		                 WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		                   AND tool_use_event_id = waited.event_id AND status = 'pending' AND result_event_id IS NULL)`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), named,
+	).Scan(pgtype.NewMap().SQLScanner(&waiting))
+	return waiting, err
+}
+
 func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) (bool, error) {
 	thread, err := LockThreadRowTx(ctx, tx, scope)
 	if err != nil {
@@ -140,7 +153,8 @@ func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *age
 		`SELECT COALESCE(array_agg(tool_use_event_id ORDER BY created_at, tool_use_event_id), '{}')
 		   FROM session_tool_calls
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND tool_use_event_id = ANY($4) AND status IN ('pending', 'resolving') AND evaluated_permission = 'ask' AND result_event_id IS NULL`,
+		    AND tool_use_event_id = ANY($4) AND status IN ('pending', 'resolving') AND evaluated_permission = 'ask' AND result_event_id IS NULL
+		    AND model_request_id IS NOT NULL`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), thread.StopReasonEventIDs,
 	).Scan(pgtype.NewMap().SQLScanner(&approvals)); err != nil {
 		return false, err
@@ -158,15 +172,8 @@ func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *age
 			return false, err
 		}
 	}
-	var waiting []string
-	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(array_agg(waited.event_id ORDER BY waited.position), '{}')
-		   FROM unnest($4::text[]) WITH ORDINALITY AS waited(event_id, position)
-		  WHERE EXISTS (SELECT 1 FROM session_tool_calls
-		                 WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		                   AND tool_use_event_id = waited.event_id AND status = 'pending' AND result_event_id IS NULL)`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), thread.StopReasonEventIDs,
-	).Scan(pgtype.NewMap().SQLScanner(&waiting)); err != nil {
+	waiting, err := pendingNamedCallsTx(ctx, tx, scope, thread.StopReasonEventIDs)
+	if err != nil {
 		return false, err
 	}
 	switch {

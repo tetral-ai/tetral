@@ -201,7 +201,7 @@ func DenyMessageWithinBound(denyMessage string) bool {
 
 func RuntimeToolRouteCapabilityAllowed(value string) bool {
 	switch value {
-	case "mcp_execute",
+	case RouteMCPExecute, RouteScript, RouteCustomTool, RouteMachineMCP, RouteUnrouted,
 		"machine_tool", "machine_control", "child_create", "child_message", "child_wait", "child_interrupt", "child_close", "child_resume", "child_list":
 		return true
 	default:

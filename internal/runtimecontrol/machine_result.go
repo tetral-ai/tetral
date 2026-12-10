@@ -53,6 +53,8 @@ type RenderedMachineResult struct {
 	Result        ToolResult
 	Outcome       string
 	BytesRejected bool
+	Script        *ScriptCallResult
+	DriveSync     *ScriptDriveSync
 }
 
 type machineSettlement struct {
@@ -140,24 +142,30 @@ func renderEnvelope(source MachineResultSource, settled machineSettlement) (Rend
 		return RenderedMachineResult{}, err
 	}
 	rendered := RenderedMachineResult{Outcome: outcome, Result: ToolResult{IsError: statusValue == "error"}}
+	if rendered.DriveSync, err = scriptDriveSyncOfCall(envelope["drive_sync"], source.ComputerID); err != nil {
+		return RenderedMachineResult{}, err
+	}
+	data := map[string]any{}
 	var text string
+	var media *ResultMedia
 	switch source.Tool {
 	case MachineToolExecCommand, MachineToolWriteStdin:
 		seconds := settled.ReportedAt.Sub(source.CallCreatedAt).Seconds()
 		if seconds < 0 || settled.ReportedAt.IsZero() {
 			seconds = 0
 		}
-		text = commandLines(commandRendering{
+		rendering := commandRendering{
 			Seconds: seconds, Status: statusValue, Result: result, ToolError: envelope["error"],
 			ReplyError: settled.ReplyError, ModelSessionID: source.ModelSessionID, Budget: outputBudget(source.InputJSON),
-		})
+		}
+		text, data = commandLines(rendering), commandData(rendering)
 		if settled.ReplyError != nil {
 			rendered.Result.IsError = true
 			rendered.Outcome = MachineResultError
 		}
 	case MachineToolEdit:
 		if statusValue == "error" {
-			text = toolErrorLine(envelope["error"])
+			text, data["error"] = toolErrorLine(envelope["error"]), envelope["error"]
 			break
 		}
 		var input struct {
@@ -165,9 +173,10 @@ func renderEnvelope(source MachineResultSource, settled machineSettlement) (Rend
 		}
 		_ = json.Unmarshal([]byte(source.InputJSON), &input)
 		text = "Edited " + input.Path + "\nReplacements: " + integerText(result["replacements"]) + "\nBytes written: " + integerText(result["bytes_written"])
+		data["replacements"], data["bytes_written"] = result["replacements"], result["bytes_written"]
 	case MachineToolViewImage:
 		if statusValue == "error" {
-			text = toolErrorLine(envelope["error"])
+			text, data["error"] = toolErrorLine(envelope["error"]), envelope["error"]
 			break
 		}
 		attachment, _ := result["attachment"].(map[string]any)
@@ -177,19 +186,65 @@ func renderEnvelope(source MachineResultSource, settled machineSettlement) (Rend
 		if attachmentID == "" || mediaType == "" || sizeErr != nil {
 			return RenderedMachineResult{Result: ErrorToolResult(MessageToolResultInvalid), Outcome: MachineResultError, BytesRejected: true}, nil
 		}
-		rendered.Result.Items = []ResultItem{{Media: &ResultMedia{AttachmentID: attachmentID, MediaType: mediaType, SizeBytes: size}}}
-		if hasBlock {
-			rendered.Result.Items = append(rendered.Result.Items, ResultItem{Text: block})
-		}
-		return rendered, nil
+		media = &ResultMedia{AttachmentID: attachmentID, MediaType: mediaType, SizeBytes: size}
+		data["type"], data["attachment_ref"], data["size_bytes"], data["mimeType"] = "image", attachmentID, size, mediaType
 	default:
 		return RenderedMachineResult{}, errors.New("machine tool is unknown")
 	}
-	if hasBlock {
-		text = endedLine(text) + "\n" + block
+	switch {
+	case media != nil:
+		rendered.Result.Items = []ResultItem{{Media: media}}
+		if hasBlock {
+			rendered.Result.Items = append(rendered.Result.Items, ResultItem{Text: block})
+		}
+	case hasBlock:
+		rendered.Result.Items = []ResultItem{{Text: endedLine(text) + "\n" + block}}
+	default:
+		rendered.Result.Items = []ResultItem{{Text: text}}
 	}
-	rendered.Result.Items = []ResultItem{{Text: text}}
+	if hasBlock {
+		data["drive_sync"] = block
+	}
+	encoded, err := MarshalDataJSON(data)
+	if err != nil {
+		return RenderedMachineResult{}, err
+	}
+	rendered.Script = &ScriptCallResult{Data: json.RawMessage(encoded), IsError: rendered.Result.IsError}
 	return rendered, nil
+}
+
+func commandData(r commandRendering) map[string]any {
+	stdout := streamText(r.Result["stdout"])
+	stderr := streamText(r.Result["stderr"])
+	originalTokens := tokenCount(len(stdout)) + tokenCount(len(stderr))
+	stdout, stderr, cut := cutOutputs(stdout, stderr, r.Budget)
+	data := map[string]any{"wall_time_seconds": r.Seconds, "stdout": stdout, "stderr": stderr}
+	if exitCode, err := integerOf(r.Result["exit_code"]); err == nil {
+		data["exit_code"] = exitCode
+	}
+	if signal, ok := r.Result["signal"].(string); ok {
+		data["signal"] = signal
+	}
+	if r.Result["timed_out"] == true {
+		data["timed_out"] = true
+	}
+	if r.Result["cancelled"] == true {
+		data["cancelled"] = true
+	}
+	if r.Status == "running" {
+		data["session_id"] = r.ModelSessionID
+	}
+	if cut {
+		data["original_token_count"] = originalTokens
+	}
+	toolError, inner := r.ToolError.(map[string]any)
+	switch {
+	case r.Status == "error" && inner:
+		data["error"] = toolError
+	case r.ReplyError != nil:
+		data["error"] = map[string]any{"kind": r.ReplyError["code"], "message": r.ReplyError["message"]}
+	}
+	return data
 }
 
 func RenderCommandEnd(modelSessionID int64, terminalStatus string, terminalResultJSON string, computerID string, sessionID string) (string, error) {

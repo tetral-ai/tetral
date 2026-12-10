@@ -139,37 +139,64 @@ func DriveSyncNoticeTextTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 }
 
 func DriveSyncBlock(opening, sessionID string, outcome protocol.DriveSyncOutcome) string {
+	lines := driveSyncLines{RejectedTotal: outcome.RejectedTotal, NotSyncedTotal: outcome.NotSyncedTotal, DownloadingTotal: outcome.DownloadingTotal}
+	for _, failure := range outcome.Unmounted.Value {
+		lines.Unmounted = append(lines.Unmounted, driveMountFailureLine(failure))
+	}
+	for _, rejection := range outcome.Rejected {
+		lines.Rejected = append(lines.Rejected, driveRejectionLine(sessionID, rejection))
+	}
+	for _, path := range outcome.NotSynced {
+		lines.NotSynced = append(lines.NotSynced, driveNotSyncedLine(path))
+	}
+	for _, download := range outcome.Downloading.Value {
+		lines.Downloading = append(lines.Downloading, fmt.Sprintf("%s: %d of %d bytes", download.Path, download.DownloadedBytes, download.SizeBytes))
+	}
+	return driveSyncBlockText(opening, outcome.Committed, outcome.Deleted, lines)
+}
+
+type driveSyncLines struct {
+	Unmounted        []string
+	UnmountedTotal   protocol.Optional[int64]
+	Rejected         []string
+	RejectedTotal    protocol.Optional[int64]
+	NotSynced        []string
+	NotSyncedTotal   protocol.Optional[int64]
+	Downloading      []string
+	DownloadingTotal protocol.Optional[int64]
+}
+
+func driveMountFailureLine(failure protocol.DriveMountFailure) string {
+	return failure.DriveID + ": " + failure.Error
+}
+
+func driveRejectionLine(sessionID string, rejection protocol.DriveRejection) string {
+	return rejection.Path + ": " + driveRejectionText(sessionID, rejection)
+}
+
+func driveNotSyncedLine(path protocol.DriveNotSynced) string {
+	return path.Path + ": " + driveNotSyncedText(path.Reason)
+}
+
+func driveSyncBlockText(opening string, committed, deleted int64, lines driveSyncLines) string {
 	var block strings.Builder
-	fmt.Fprintf(&block, "%s: saved %d written and %d deleted files to the drives", opening, outcome.Committed, outcome.Deleted)
-	section := func(heading string, lines []string, total protocol.Optional[int64]) {
-		if len(lines) == 0 && !total.Set {
+	fmt.Fprintf(&block, "%s: saved %d written and %d deleted files to the drives", opening, committed, deleted)
+	section := func(heading string, entries []string, total protocol.Optional[int64]) {
+		if len(entries) == 0 && !total.Set {
 			return
 		}
 		block.WriteString("\n" + heading)
-		for _, line := range lines {
-			block.WriteString("\n" + line)
+		for _, entry := range entries {
+			block.WriteString("\n" + entry)
 		}
 		if total.Set {
-			fmt.Fprintf(&block, "\n... and %d more", total.Value-int64(len(lines)))
+			fmt.Fprintf(&block, "\n... and %d more", total.Value-int64(len(entries)))
 		}
 	}
-	var unmounted, rejected, notSynced, downloading []string
-	for _, failure := range outcome.Unmounted.Value {
-		unmounted = append(unmounted, failure.DriveID+": "+failure.Error)
-	}
-	for _, rejection := range outcome.Rejected {
-		rejected = append(rejected, rejection.Path+": "+driveRejectionText(sessionID, rejection))
-	}
-	for _, path := range outcome.NotSynced {
-		notSynced = append(notSynced, path.Path+": "+driveNotSyncedText(path.Reason))
-	}
-	for _, download := range outcome.Downloading.Value {
-		downloading = append(downloading, fmt.Sprintf("%s: %d of %d bytes", download.Path, download.DownloadedBytes, download.SizeBytes))
-	}
-	section("Drives that failed to mount; $TETRAL_DRIVES/<drive_id> is missing on the computer until a later command there mounts it:", unmounted, protocol.Optional[int64]{})
-	section("Not saved; each path again holds the drive's version, or no file where the drive has none:", rejected, outcome.RejectedTotal)
-	section("Not synced to the drives:", notSynced, outcome.NotSyncedTotal)
-	section("Still downloading; a command reading these files waits until they arrive:", downloading, outcome.DownloadingTotal)
+	section("Drives that failed to mount; $TETRAL_DRIVES/<drive_id> is missing on the computer until a later command there mounts it:", lines.Unmounted, lines.UnmountedTotal)
+	section("Not saved; each path again holds the drive's version, or no file where the drive has none:", lines.Rejected, lines.RejectedTotal)
+	section("Not synced to the drives:", lines.NotSynced, lines.NotSyncedTotal)
+	section("Still downloading; a command reading these files waits until they arrive:", lines.Downloading, lines.DownloadingTotal)
 	return block.String()
 }
 
