@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
 func TestAScriptCallsEachToolAboutASubAgentAndReadsEachResultAsItsData(t *testing.T) {
@@ -182,6 +183,20 @@ func TestAScriptThatWaitsForTheChildItJustOpenedReadsTheChildsFirstAnswerAndNotA
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
+	toTheRuntime := v.reachTheRuntimeThroughARelay()
+	toTheRuntime.rewrite("AcceptAgentMail", func(request []byte) []byte {
+		var mail agentruntimev1.AcceptAgentMailRequest
+		if proto.Unmarshal(request, &mail) != nil || !strings.Contains(mail.GetContent(), named("refused", "")) {
+			return request
+		}
+		mail.Content = ""
+		rewritten, err := proto.Marshal(&mail)
+		if err != nil {
+			t.Error(err)
+			return request
+		}
+		return rewritten
+	})
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
 	main := c.mainThread(session)
 	starting := v.controller.holdEvery("WriteEvent", func(request []byte) bool {
@@ -220,4 +235,56 @@ text(said.join("\n"));`
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the model reads\n%s\nwant the wait to end with the child's first answer\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+
+	opening := named("big", "do the part of big ")
+	big := opening + strings.Repeat("x", 2097152-len(opening))
+	more := scriptAttempts + `const opening = "` + opening + `";
+await attempt("opened big", () => tools.spawn_agent({task_name: "big", prompt: opening + "x".repeat(2097152 - opening.length), fork_turns: "none"}));
+await attempt("waited big", () => tools.wait_agent({task_name: "big", timeout_ms: 60000}));
+await attempt("opened heavy", () => tools.spawn_agent({task_name: "heavy", prompt: "\x01".repeat(699000), fork_turns: "none"}));
+await attempt("opened refused", () => tools.spawn_agent({task_name: "refused", prompt: "` + named("refused", "do the part of refused") + `", fork_turns: "none"}));
+await attempt("waited refused", () => tools.wait_agent({task_name: "refused", timeout_ms: 60000}));
+text(said.join("\n"));`
+	v.provider.expect(providerExpectation{ID: "opens more", Thread: "main", Contains: "open more", Answer: calls(scriptOf(more))})
+	v.provider.expect(providerExpectation{ID: "works big", Thread: "big", Answer: textReply("Worked big.")})
+	v.provider.expect(providerExpectation{ID: "ends more", Thread: "main", Contains: "waited refused", Answer: textReply("Done more.")})
+	v.provider.expect(providerExpectation{ID: "notes more", Thread: "main", Contains: "Done more.", Answer: textReply("Noted more.")})
+	c.sendMessage(v.key, session, "open more")
+	bigAsked := v.provider.reached("works big", "finished", 60*time.Second).asked(t)
+	endedMore := v.provider.reached("ends more", "finished", 150*time.Second).asked(t)
+	v.provider.reached("notes more", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+
+	if got, want := withLongRunsCounted(bigAsked.history), withLongRunsCounted([]string{"user: " + big}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the child opened with a prompt of 2097152 bytes is asked with\n%q\nwant\n%q", got, want)
+	}
+	opened := c.childrenByName(v.key, session, "worker", "big", "refused")
+	aboutChild := func(name, status string) string {
+		return `"session_thread_id":"` + opened[name] + `","status":"` + status + `","task_name":"` + name + `"`
+	}
+	bigMail := "Message Type: FINAL_ANSWER\nTask name: main\nSender: big\nPayload:\nWorked big."
+	refusedMail := "Message Type: FINAL_ANSWER\nTask name: main\nSender: refused\nPayload:\nAgent errored: internal error\n\nThis agent's turn failed. If you still need this agent, use the available collaboration tools to give it another task."
+	saidMore := strings.Join([]string{
+		"opened big returned {" + aboutChild("big", "delivered") + "}",
+		"waited big returned " + `{"final_message":` + quoted(bigMail) + `,` + aboutChild("big", "idle") + `,"timed_out":false}`,
+		"opened heavy threw The tool call was not executed.",
+		"opened refused returned {" + aboutChild("refused", "delivered") + "}",
+		"waited refused returned " + `{"final_message":` + quoted(refusedMail) + `,` + aboutChild("refused", "failed") + `,"timed_out":false}`,
+	}, "\n")
+	if got := withoutScriptTimes(endedMore.history); len(got) == 0 || got[len(got)-1] != resultLine("execute", "Script completed\nWall time N seconds\nOutput:\n", saidMore) {
+		t.Fatalf("the model reads\n%s\nwant the end of the script that opened the big, the heavy and the refused child\n%s", strings.Join(got, "\n"), saidMore)
+	}
+	if state := c.inputsOfTheThread(session, opened["refused"]); state != "agent_mail dead_lettered" {
+		t.Fatalf("the mail the Runtime refused before its child's turn is stored as %q; want it dead-lettered", state)
+	}
+}
+
+func (c *engineChain) inputsOfTheThread(session, thread string) string {
+	c.t.Helper()
+	var state string
+	if err := c.admin.QueryRow(`SELECT COALESCE(string_agg(input_kind || ' ' || status, ', ' ORDER BY created_at, runtime_input_id), '') FROM session_runtime_inbox WHERE session_id = $1 AND session_thread_id = $2`,
+		session, thread).Scan(&state); err != nil {
+		c.t.Fatal(err)
+	}
+	return state
 }

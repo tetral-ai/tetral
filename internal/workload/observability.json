@@ -369,6 +369,11 @@
           "class": "session_error",
           "message_safe": "mail to a sub-agent could not be delivered",
           "cause": true
+        },
+        "subagent_mail_refused": {
+          "class": "session_error",
+          "message_safe": "a Runtime refused mail to a sub-agent before its turn",
+          "cause": true
         }
       }
     },
@@ -954,7 +959,8 @@
           "request_failed",
           "runtime_lost",
           "runtime_terminated",
-          "subagent_mail_exhausted"
+          "subagent_mail_exhausted",
+          "subagent_mail_refused"
         ]
       }
     }

@@ -607,6 +607,9 @@ func BirthAgentMailCustodyTx(ctx context.Context, tx *dbconnect.Tx, custody Agen
 	if err != nil {
 		return err
 	}
+	if !AdmittedAgentMailFitsOneDelivery(custody.WorkspaceID, custody.SessionID, custody.DeliveryID, len(contentJSON)) {
+		return status.Error(codes.InvalidArgument, "agent mail is too large to deliver once encoded as JSON")
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,
 		event_ids_json,content_json,mail_delivery_id,mail_source_thread_id,mail_cause,status,created_at,updated_at

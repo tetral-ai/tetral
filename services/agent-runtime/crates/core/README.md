@@ -469,7 +469,7 @@ at work: until that turn ends, the wait's timeout, or an interrupt.
 | --- | --- |
 | `spawn_agent` | Agent Controller's stored result; an error when the name is taken or the limit of open children is reached |
 | `send_message` | Agent Controller's stored result; an error when no child has the name, the child is being closed, or its status takes no mail |
-| `wait_agent` | `task_name`, `session_thread_id`, `status`, `timed_out` and, for a child that is not at work and has sent mail, `final_message:` with the mail on the lines after it; the one sentence `Sub-agent <task_name> failed: its model request failed, and its task is not done.` for a child whose status is `failed` or whose latest mail tells a failed run; no mail for a terminated child |
+| `wait_agent` | `task_name`, `session_thread_id`, `status`, `timed_out` and, for a child that is not at work and has sent mail, `final_message:` with the mail on the lines after it; the one sentence `Sub-agent <task_name> failed: its model request failed, and its task is not done.` for a child whose status is `failed` or whose latest mail tells a failed run; no mail for a terminated child. A wait reads the children again each time a child of the session ends a turn and each time a thread of the session accepts agent mail: Agent Controller sends the parent mail in the transaction that ends a child on its own, as when the child's mail is refused, and that mail wakes the wait |
 | `interrupt_agent` | `interrupted`, and `status` for a child that stays `failed` or `terminated` |
 | `close_agent`, `resume_agent` | `status` |
 | `list_agents` | `agents`, each with `task_name`, `session_thread_id`, `status` and `agent`, as JSON indented by two spaces |

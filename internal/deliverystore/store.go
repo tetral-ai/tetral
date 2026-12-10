@@ -683,12 +683,11 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 				return err
 			}
 			if role == "subagent" {
+				record, cause := "subagent_mail_exhausted", errTriesUsedUp
 				if !nothingSent {
-					finalized = result
-					finalized.Retryable = true
-					return nil
+					record, cause = "subagent_mail_refused", fmt.Errorf("%s: %s", result.ErrorKind, result.ErrorMessage)
 				}
-				finalized, err = finalizeSubagentAgentMailFailureTx(ctx, tx, owed, s.SessionIdleCleanup, now)
+				finalized, err = finalizeSubagentAgentMailFailureTx(ctx, tx, owed, record, cause, s.SessionIdleCleanup, now)
 				return err
 			}
 			if err := settleAgentMailDeliveryExhaustionTx(ctx, tx, owed, now); err != nil {
@@ -1206,6 +1205,8 @@ func finalizeSubagentAgentMailFailureTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	owed OwedWork,
+	record string,
+	cause error,
 	sessionIdle time.Duration,
 	now time.Time,
 ) (RuntimeDeliveryResult, error) {
@@ -1214,7 +1215,7 @@ func finalizeSubagentAgentMailFailureTx(
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	runtimecontrol.RecordInternalErrorTx(ctx, tx, "subagent_mail_exhausted", errTriesUsedUp, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.String("runtime.input.id", owed.RuntimeInputID), slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
+	runtimecontrol.RecordInternalErrorTx(ctx, tx, record, cause, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.String("runtime.input.id", owed.RuntimeInputID), slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
 	failure := runtimecontrol.RuntimeTerminationFailure{
 		Type: "runtime", Code: "runtime_persistence_exhausted",
 		Message: workload.InternalErrorMessage,

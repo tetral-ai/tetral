@@ -190,7 +190,7 @@ func (c *engineChain) customToolUse(key, session string, within time.Duration) m
 	return asked
 }
 
-func TestAScriptCallsACustomToolTheClientAnswersAndReadsTheAnswerAsItsDataAfterAnAnswerTooLargeToDeliverIsRefused(t *testing.T) {
+func TestAScriptCallsACustomToolTheClientAnswersAndReadsAnAnswerOfThreeMillionEncodedBytesAsItsDataAfterAnAnswerTooLargeToDeliverIsRefusedWithNothingWritten(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
@@ -202,13 +202,14 @@ func TestAScriptCallsACustomToolTheClientAnswersAndReadsTheAnswerAsItsDataAfterA
 	}})
 	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 
-	code := `const found = await tools.custom.lookup({order: "A-7"}); text(found.content[0].text + " " + found.is_error);`
+	code := `const found = await tools.custom.lookup({order: "A-7"}); const told = found.content[0].text; text(told.length + " " + told.slice(-7) + " " + found.is_error);`
 	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}})
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "shipped", Answer: textReply("It shipped.")})
 	c.sendMessage(v.key, session, "where is it")
 
 	asked := c.customToolUse(v.key, session, 30*time.Second)
 	escaped := strings.Repeat("\x01", sessionevent.EventTextByteLimit)
+	written := c.writesOfTheSession(session)
 	for _, event := range []map[string]any{
 		{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": escaped}}},
 		{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": escaped}}},
@@ -224,15 +225,22 @@ func TestAScriptCallsACustomToolTheClientAnswersAndReadsTheAnswerAsItsDataAfterA
 		if json.Unmarshal(refused.body, &body) != nil || refused.status != http.StatusBadRequest || body.Error.Type != "invalid_request_error" || body.Error.Message != want {
 			t.Fatalf("a %s of %d bytes of text that JSON escapes sixfold = %d %.300s; want 400 invalid_request_error %q", event["type"], len(escaped), refused.status, refused.body, want)
 		}
+		if now := c.writesOfTheSession(session); now != written {
+			t.Fatalf("after the refused %s the Session holds %s; want what it held before, %s", event["type"], now, written)
+		}
+	}
+	told := strings.Repeat("\x01", 500000) + "shipped"
+	if encoded, _ := json.Marshal(told); len(encoded) < 3000000 {
+		t.Fatalf("the answer is %d bytes once encoded; want at least 3000000", len(encoded))
 	}
 	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}},
+		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": told}}},
 	}})
 	if answer.status != http.StatusOK {
 		t.Fatalf("the client's answer of the custom tool = %d %s; want 200", answer.status, answer.body)
 	}
 	arrival := v.provider.reached("answers", "finished", 30*time.Second).asked(t)
-	heading, read := "Script completed\nWall time N seconds\nOutput:\n", "shipped false"
+	heading, read := "Script completed\nWall time N seconds\nOutput:\n", "500007 shipped false"
 	c.eventually("the turn that ran the script rests idle", 20*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
 		return reflect.DeepEqual(lines, []string{
@@ -837,4 +845,14 @@ func TestAScriptWhoseHostDiesEndsItsCallAsAnErrorAndItsOpenCallAsAnUnknownOutcom
 		t.Fatalf("the machine was sent %s for the task %v; want the cancel of the lost script's command %v", cancel.kind, cancel.payload["task_id"], sent.payload["task_id"])
 	}
 	laptop.wasSentNoOtherTool()
+}
+
+func (c *engineChain) writesOfTheSession(session string) string {
+	c.t.Helper()
+	var events, inputs, calls int
+	if err := c.admin.QueryRow(`SELECT (SELECT count(*) FROM session_events WHERE session_id = $1), (SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1), (SELECT count(*) FROM session_tool_calls WHERE session_id = $1 AND status <> 'pending')`,
+		session).Scan(&events, &inputs, &calls); err != nil {
+		c.t.Fatal(err)
+	}
+	return fmt.Sprintf("%d events, %d inputs, %d answered calls", events, inputs, calls)
 }

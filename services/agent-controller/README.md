@@ -187,7 +187,7 @@ counter is `tetral_session_internal_errors_total{cause}`. The developer
 receives `internal error` and nothing else. The codes: `delivery_exhausted`,
 `input_rejected`, `interrupt_exhausted`, `recovery_exhausted`,
 `released_before_continuation`, `runtime_lost`, `runtime_terminated`,
-`subagent_mail_exhausted`, and, written by the public entry for a request it
+`subagent_mail_exhausted`, `subagent_mail_refused`, and, written by the public entry for a request it
 answers `500`, `request_failed` (with `request.id` and `http.route`).
 
 `delivery` writes one `delivery.step` record for each look at owed work and

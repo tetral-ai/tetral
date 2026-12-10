@@ -555,7 +555,13 @@ changes provider-context eligibility while retaining the original audit events.
   whatever its bytes, as the tool's definition tells the model
   (`validActorTaskName`). An initial prompt and the content of
   `DeliverInterAgentMail` are valid UTF-8 of at most 2 MiB that is not empty
-  and not all white space (`validAgentMailText`); the text is stored and
+  and not all white space (`validAgentMailText`), and that, encoded as the
+  inbox row's content, fits one 4 MiB command with the widest IDs such a
+  command can carry (`runtimecontrol.AdmittedAgentMailFitsOneDelivery`,
+  checked as the custody is born in `BirthAgentMailCustodyTx`); a mail that
+  does not fit is refused `InvalidArgument`, which the Runtime gives the
+  model or the script as `The tool call was not executed.`, so no mail is
+  admitted that cannot be sent to the Runtime. The text is stored and
   handed to the child as it was given, with the white space and the
   newlines at its ends. The Runtime refuses a prompt or a message of white
   space only when it judges the call, so this refusal is met only by a

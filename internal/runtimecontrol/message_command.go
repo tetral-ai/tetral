@@ -99,6 +99,13 @@ func AdmittedCustomToolResultFitsOneDelivery(workspaceID, sessionID, customToolU
 	return encoded <= RuntimeCommandDeliveryBytes
 }
 
+func AdmittedAgentMailFitsOneDelivery(workspaceID, sessionID, deliveryID string, contentJSONBytes int) bool {
+	encoded := WidestAdmittedMessageCommand(workspaceID, sessionID).addressBytes() +
+		protoStringField(len(deliveryID)) +
+		protoStringField(contentJSONBytes)
+	return encoded <= RuntimeCommandDeliveryBytes
+}
+
 func protoStringField(length int) int {
 	if length == 0 {
 		return 0

@@ -378,7 +378,7 @@ where
         model: setup.model,
         reviewer: setup.reviewer,
         pressure: setup.pressure,
-        child_statuses: setup.child_statuses,
+        child_statuses: setup.child_statuses.clone(),
         developer_messages: setup.developer_messages.clone(),
         owner: setup.owner,
         signal,
@@ -422,6 +422,7 @@ where
         cleanups: Cleanups::default(),
         review_list: Arc::new(ReviewList::default()),
         developer_messages: setup.developer_messages,
+        child_statuses: setup.child_statuses,
     };
     (
         ThreadHandle {
@@ -467,6 +468,7 @@ pub(super) struct Resident {
     pub(super) cleanups: Cleanups,
     pub(super) review_list: Arc<ReviewList>,
     developer_messages: DeveloperMessages,
+    child_statuses: ChildStatuses,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -762,8 +764,12 @@ impl Resident {
                     ),
                     _ => None,
                 };
+                let mail = matches!(input.content, InputContent::AgentMail(_));
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
+                if mail && acceptance == Acceptance::Accepted {
+                    self.child_statuses.changed(signal).await;
+                }
                 if let (Some(row), Acceptance::Accepted | Acceptance::Duplicate) =
                     (delivered, acceptance)
                 {

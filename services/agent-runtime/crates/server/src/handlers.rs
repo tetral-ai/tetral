@@ -36,14 +36,15 @@ use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tonic::{Request, Response, Status};
 
 use tetral_runtime_ports::scope_wire::content_digest;
-use tetral_runtime_ports::transport::runtime_config_message_bytes;
+use tetral_runtime_ports::transport::{
+    runtime_command_message_bytes, runtime_config_message_bytes,
+};
 
 use crate::grpc_server::{DEFECT_MESSAGE, RequestScope};
 
 const ID_LIMIT_BYTES: usize = 128;
 const RUNTIME_ID_LIMIT_BYTES: usize = 128;
 const BINDING_GENERATION_LIMIT: i64 = 0xffff_ffff;
-const CONTENT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 const INPUT_ORDER_LIMIT: i64 = (1 << 53) - 1;
 const MACHINE_MESSAGE: &str = "machine_message";
 const DRIVE_SYNC: &str = "drive_sync";
@@ -272,7 +273,7 @@ fn valid_id(value: &str) -> bool {
 }
 
 fn valid_content(value: &str) -> bool {
-    valid_bytes(value, CONTENT_LIMIT_BYTES)
+    valid_bytes(value, runtime_command_message_bytes())
 }
 
 fn valid_input_order(value: i64) -> bool {
@@ -715,7 +716,7 @@ fn valid_resolve_tool_confirmation(
         && request
             .deny_message
             .as_ref()
-            .is_none_or(|message| message.len() <= CONTENT_LIMIT_BYTES)
+            .is_none_or(|message| message.len() <= runtime_command_message_bytes())
 }
 
 fn valid_resolve_custom_tool_result(

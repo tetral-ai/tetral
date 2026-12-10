@@ -179,6 +179,11 @@ Each committed decision to send is one try, counted on the row. The limit is
   an `internal error` with `retry_status`, and the cause is recorded as
   `delivery_exhausted`, `interrupt_exhausted`, `recovery_exhausted` or
   `subagent_mail_exhausted`.
+- Mail to a sub-agent that the Runtime refuses for good (an invalid command,
+  the transport fuse, a broken invariant) is not tried again, since the same
+  command meets the same answer: it is settled at once as at the limit, the
+  child ending `failed` with `internal error` and its parent sent the mail of
+  that end, and the cause is recorded as `subagent_mail_refused`.
 - An interrupt's limit is one below, so that its last opportunity ends the
   thread instead of leaving a run open for ever.
 - A hand-back (a Runtime retired, released or quiesced) returns a row to
