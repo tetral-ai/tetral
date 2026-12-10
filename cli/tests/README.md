@@ -380,9 +380,9 @@ the isolated harness tests without starting the CLI.
   acknowledged, and a close sent then is answered without it; a close whose
   connection ends in its final upload leaves the change to the close sent on
   the next connection; a removal's abandonment of 100 new files and a
-  deletion, whose record the Session's database refuses while a second
-  SQLite connection holds its write lock, goes on only once the record is
-  stored; a kill then, before the changes are dropped, gives the first
+  deletion, held just before it writes its record, which the Session's
+  database then refuses while a second SQLite connection holds its write
+  lock, goes on only once the record is stored; a kill then, before the changes are dropped, gives the first
   ready of the App Server started again the whole loss, 100 paths of 101,
   which a ready left unacknowledged lists again; the Session prepared again
   under the same held write lock, which refuses the dropping, sends no

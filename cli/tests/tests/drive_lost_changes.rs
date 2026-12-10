@@ -666,16 +666,20 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
     std::fs::remove_file(machine.mount(DRIVE).join("seed.txt")).unwrap();
     std::fs::write(machine.mount(OTHER).join("o.txt"), "other").unwrap();
     let seams = &machine.machine().seams;
+    seams.hold("drive.abandon_marking");
     seams.hold("drive.abandon_marked");
     let final_uploads = seams.count(FINAL_UPLOAD);
     let removal = machine.change_drives(SESSION, BINDING, &[(OTHER, READ_WRITE)]);
     seams.wait_for_count(FINAL_UPLOAD, final_uploads + 1);
-    for _ in 0..29 {
-        machine.step(SECOND);
-    }
+    machine.advance_until(
+        "the removal at its end time about to record the abandonment",
+        SECOND,
+        Duration::from_secs(40),
+        || seams.waiting("drive.abandon_marking") == 1,
+    );
     let refused = state_writes_refused(&machine);
     let mut writes = hold_writes(&machine);
-    machine.step(SECOND);
+    seams.release("drive.abandon_marking");
     wait_until(
         "the record of the abandonment refused by the database another connection writes",
         || state_writes_refused(&machine) > refused,

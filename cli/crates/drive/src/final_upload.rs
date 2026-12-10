@@ -399,6 +399,7 @@ impl Owner {
             };
             after.abandoned_changes.insert(mark.key(), mark);
         }
+        state::seams::barrier("drive.abandon_marking").await;
         if self
             .write(crate::state::diff(&before, &after))
             .await
