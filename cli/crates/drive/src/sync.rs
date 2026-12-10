@@ -219,6 +219,8 @@ impl DriveSync {
             startup_due: HashSet::new(),
             final_uploads: BTreeMap::new(),
             closed: HashSet::new(),
+            reported: HashSet::new(),
+            abandoned_retry: None,
             flights: HashMap::new(),
             flight_ids: 0,
             commit_batch_size: config
@@ -518,6 +520,8 @@ pub(crate) struct Owner {
     pub(crate) startup_due: HashSet<Key>,
     pub(crate) final_uploads: BTreeMap<u64, crate::final_upload::Final>,
     pub(crate) closed: HashSet<String>,
+    pub(crate) reported: HashSet<Key>,
+    pub(crate) abandoned_retry: Option<std::time::Duration>,
     pub(crate) flights: HashMap<String, Flight>,
     pub(crate) flight_ids: u64,
     pub(crate) commit_batch_size: usize,
@@ -571,23 +575,14 @@ pub(crate) fn now_ns() -> i64 {
 
 impl Owner {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
-        let covered: std::collections::BTreeSet<String> = self
-            .state
-            .tables()
-            .abandoned_changes
-            .values()
-            .filter(|mark| mark.covers)
-            .map(|mark| mark.entry.drive_id.as_str().to_owned())
-            .collect();
-        if !covered.is_empty() {
-            self.drop_covered(&covered, None).await;
-        }
+        self.settle_abandoned().await;
         self.retry_faults(None).await;
         self.startup_due = self
             .state
             .tables()
             .pending_changes
             .keys()
+            .filter(|(drive, _)| !self.is_abandoned(drive))
             .cloned()
             .collect();
         self.resend_stored();
@@ -597,6 +592,7 @@ impl Owner {
                 self.sync_point_wake(),
                 self.final_wake(),
                 self.report_wake(),
+                self.abandoned_retry,
             ]
             .into_iter()
             .flatten()
@@ -605,6 +601,12 @@ impl Owner {
                 Some(at) => tokio::select! {
                     message = inbox.recv() => message,
                     () = self.clock.sleep_until(at) => {
+                        if self
+                            .abandoned_retry
+                            .is_some_and(|due| self.clock.now() >= due)
+                        {
+                            self.settle_abandoned().await;
+                        }
                         self.send_reports();
                         self.quiet_uploads();
                         self.sync_points_progress().await;

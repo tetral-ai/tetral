@@ -151,7 +151,7 @@ impl Owner {
             })
             && self.binding.borrow().is_some()
             && !self.uploads.running.contains_key(key)
-            && !self.closed.contains(&key.0)
+            && !self.held_back(&key.0)
     }
 
     pub(crate) fn start_upload(&mut self, key: &Key, traceparent: Option<String>) {

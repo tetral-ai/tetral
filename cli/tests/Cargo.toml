@@ -25,6 +25,7 @@ execution.workspace = true
 flate2.workspace = true
 mcp.workspace = true
 session.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio"] }
 tar.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

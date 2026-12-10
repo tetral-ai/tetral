@@ -48,18 +48,28 @@ Drives on this machine belong here, with two owners:
   (the instruction's `message_id`, the drive, at most 100 sampled paths and
   the count of all, held WRITEs included), `covers`, the duty to drop the
   drive's pending changes and stored commit, and `report`, the duty to
-  report the entry. Only then are the entries handed to the Connection
-  owner, and once it answers, one transaction drops the covered drives'
-  pending changes and stored commits, restores their paths, clears `covers`
-  and, when the Connection owner saved the entries, deletes the marks. A
-  drive sync that opens drops, before it resumes any upload or commit,
-  everything a mark with `covers` names, so a process that ends between the
-  two transactions never sends an abandoned change. A mark whose entry could
-  not be saved keeps `report` until the Connection owner tells the drive
-  sync (`DriveSync::losses_acknowledged`) that a report or ready carrying
-  the entry was acknowledged; the removal of a drive's rows clears its
-  marks' `covers`. A late close of a Session with no open drive sync leaves
-  a covered drive's pending changes out of its entries.
+  report the entry. Until that transaction commits the abandonment goes no
+  further: the final upload stays open with its drives closed, hands no
+  entry to the Connection owner, answers nothing, and writes the marks
+  again every `ABANDONED_RETRY` (one second) of the owner's clock. Only
+  then are the entries handed to the Connection owner, and once it answers,
+  one transaction clears `report` on the marks whose entries it saved, and
+  a second one drops the covered drives' pending changes and stored
+  commits, restores their paths and clears `covers`; a mark left with
+  neither duty is deleted. While a mark with `covers` names a drive, no
+  upload or commit of that drive starts and no stored commit of it is sent
+  again, also once the drive is mounted again. A drive sync that opens
+  drops everything such marks name before it resumes any upload or commit,
+  and a dropping, or a clearing of `report`, that the database refused is
+  tried again every `ABANDONED_RETRY`. So neither a process that ends
+  between the transactions nor a database that refuses one sends an
+  abandoned change. A mark whose entry could not be saved keeps `report`
+  until the Connection owner tells the drive sync
+  (`DriveSync::losses_acknowledged`) that a report or ready carrying the
+  entry was acknowledged, which clears it whether or not the drive's
+  changes are dropped yet; the removal of a drive's rows clears its marks'
+  `covers`. A late close of a Session with no open drive sync leaves a
+  covered drive's pending changes out of its entries.
 - A drive sync is the only writer of its Session's content files
   (`sessions/<session_id>/content/`), and of the bytes of the Mac's own
   AppleDouble files, which are no content (`sessions/<session_id>/metadata/`).

@@ -146,7 +146,7 @@ impl Owner {
         traceparent: Option<String>,
         covered: &HashSet<Key>,
     ) -> bool {
-        if self.flights.contains_key(drive) || self.closed.contains(drive) {
+        if self.flights.contains_key(drive) || self.held_back(drive) {
             return false;
         }
         let due: Vec<CommitChange> = self
@@ -225,7 +225,7 @@ impl Owner {
         let Ok(drive_id) = Id::new(drive) else {
             return;
         };
-        if self.closed.contains(drive) {
+        if self.held_back(drive) {
             return;
         }
         self.flight_ids += 1;

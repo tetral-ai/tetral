@@ -16,6 +16,99 @@ const OTHER: &str = "drive_b";
 
 const SECOND: Duration = Duration::from_secs(1);
 
+const STATE_WRITE_FAILED: &str = "drive.state_write_failed";
+
+struct HeldWrites {
+    runtime: tokio::runtime::Runtime,
+    connection: sqlx::SqliteConnection,
+}
+
+fn sync_state(machine: &DriveMachine) -> sqlx::sqlite::SqliteConnectOptions {
+    sqlx::sqlite::SqliteConnectOptions::new().filename(
+        machine
+            .root
+            .join("sessions")
+            .join(SESSION)
+            .join("sync-state.db"),
+    )
+}
+
+fn hold_writes(machine: &DriveMachine) -> HeldWrites {
+    use sqlx::Connection;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let connection = runtime.block_on(async {
+        let mut connection = sqlx::SqliteConnection::connect_with(&sync_state(machine))
+            .await
+            .unwrap();
+        sqlx::raw_sql("BEGIN IMMEDIATE")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        connection
+    });
+    HeldWrites {
+        runtime,
+        connection,
+    }
+}
+
+impl HeldWrites {
+    fn abandoned(&mut self) -> (i64, i64) {
+        self.runtime
+            .block_on(abandoned_in(&mut self.connection, DRIVE))
+    }
+
+    fn release(mut self) {
+        use sqlx::Connection;
+        self.runtime.block_on(async {
+            sqlx::raw_sql("ROLLBACK")
+                .execute(&mut self.connection)
+                .await
+                .unwrap();
+            self.connection.close().await.unwrap();
+        });
+    }
+}
+
+async fn abandoned_in(connection: &mut sqlx::SqliteConnection, drive: &str) -> (i64, i64) {
+    let marks =
+        sqlx::query_scalar("SELECT count(*) FROM abandoned_changes WHERE covers AND drive_id = ?")
+            .bind(drive)
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+    let pending = sqlx::query_scalar("SELECT count(*) FROM pending_changes WHERE drive_id = ?")
+        .bind(drive)
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    (marks, pending)
+}
+
+fn abandoned(machine: &DriveMachine) -> (i64, i64) {
+    use sqlx::Connection;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut connection =
+                sqlx::SqliteConnection::connect_with(&sync_state(machine).read_only(true))
+                    .await
+                    .unwrap();
+            let stored = abandoned_in(&mut connection, DRIVE).await;
+            connection.close().await.unwrap();
+            stored
+        })
+}
+
+fn state_writes_refused(machine: &DriveMachine) -> usize {
+    machine.records(STATE_WRITE_FAILED).len()
+}
+
 fn close(machine: &DriveMachine) -> String {
     let issued = machine.engine.control(
         "close",
@@ -577,11 +670,29 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
     let final_uploads = seams.count(FINAL_UPLOAD);
     let removal = machine.change_drives(SESSION, BINDING, &[(OTHER, READ_WRITE)]);
     seams.wait_for_count(FINAL_UPLOAD, final_uploads + 1);
-    pass_the_final_upload(&machine);
-    machine
-        .machine()
-        .seams
-        .wait_until_waiting("drive.abandon_marked", 1);
+    for _ in 0..29 {
+        machine.step(SECOND);
+    }
+    let refused = state_writes_refused(&machine);
+    let mut writes = hold_writes(&machine);
+    machine.step(SECOND);
+    wait_until(
+        "the record of the abandonment refused by the database another connection writes",
+        || state_writes_refused(&machine) > refused,
+    );
+    assert_eq!(writes.abandoned(), (0, 101));
+    writes.release();
+    machine.advance_until(
+        "the abandonment recorded",
+        SECOND,
+        Duration::from_secs(10),
+        || seams.waiting("drive.abandon_marked") == 1,
+    );
+    assert_eq!(
+        abandoned(&machine),
+        (1, 101),
+        "the removal went on past its abandonment with (marks, pending changes) of the drive stored"
+    );
     assert_eq!(
         drives::files(&machine.engine, DRIVE),
         [("seed.txt".to_owned(), sha256(b"seeded"))]
@@ -612,7 +723,7 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
         "the first ready after the restart lists the whole loss"
     );
     case.observe(format!(
-        "killed after {uploaded} uploads of the drive, with its commit unanswered and the other drive's change not committed; the first ready of the App Server started again listed the removal's loss of 100 paths of 101: {expected}"
+        "the database refused the abandonment's record while another connection held its write lock, and the removal went on only once the record was stored; killed then, after {uploaded} uploads of the drive, with its commit unanswered and the other drive's change not committed; the first ready of the App Server started again listed the removal's loss of 100 paths of 101: {expected}"
     ));
     case.pass();
 
@@ -629,6 +740,8 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
         "the ready after an unacknowledged one lists the loss again"
     );
     let commits = drives::requests(&machine.engine, "commit", DRIVE).len();
+    let refused = state_writes_refused(&machine);
+    let mut writes = hold_writes(&machine);
     let again = machine.prepare_with(
         SESSION,
         "bind_2",
@@ -636,6 +749,12 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
         &[(DRIVE, READ_WRITE), (OTHER, READ_WRITE)],
         &[],
     );
+    wait_until(
+        "the dropping of the abandoned changes refused by the database another connection writes",
+        || state_writes_refused(&machine) > refused,
+    );
+    assert_eq!(writes.abandoned(), (1, 101));
+    writes.release();
     let prepared = machine.session_report(&again);
     assert_eq!(prepared["status"], "prepared", "{prepared}");
     machine.answers_settled();
@@ -648,6 +767,12 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
                 .iter()
                 .any(|(path, _)| path == "o.txt")
         },
+    );
+    machine.advance_until(
+        "the abandoned changes dropped",
+        SECOND,
+        Duration::from_secs(60),
+        || abandoned(&machine) == (0, 0),
     );
     assert_eq!(
         (
@@ -667,7 +792,7 @@ fn a_kill_between_recording_an_abandonment_and_dropping_its_changes_sends_none_o
     );
     assert!(!machine.mount(DRIVE).join("f000").exists());
     case.observe(
-        "45 seconds without the ACK the App Server gave the connection up, and the next connection's ready listed the same loss and was acknowledged; prepared again, the Session committed the other drive's o.txt, sent no upload or commit of the drive, and its mount shows seed.txt again and none of the 100 files",
+        "45 seconds without the ACK the App Server gave the connection up, and the next connection's ready listed the same loss and was acknowledged; prepared again while another connection held the database's write lock, which refused the dropping of the abandoned changes, the Session committed the other drive's o.txt, sent no upload or commit of the drive, dropped the changes once the lock was gone, and its mount shows seed.txt again and none of the 100 files",
     );
     case.pass();
 

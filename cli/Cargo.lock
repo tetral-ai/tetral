@@ -6845,6 +6845,7 @@ dependencies = [
  "serde_json",
  "session",
  "sha2 0.11.1",
+ "sqlx",
  "state",
  "tar",
  "tempfile",

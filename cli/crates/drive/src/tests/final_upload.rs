@@ -546,3 +546,85 @@ async fn the_ends_given_during_the_flush_apply_right_after_the_start() {
         }
     }
 }
+
+fn marks(tables: &drive::state::Tables) -> Vec<(bool, bool)> {
+    tables
+        .abandoned_changes
+        .values()
+        .map(|mark| (mark.covers, mark.report))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_database_that_refuses_the_dropping_keeps_the_abandoned_changes_unsent_and_stores_their_acknowledgement()
+ {
+    use sqlx::Connection;
+    let mut env = Env::new();
+    let (session, held) = with_held_commit(&mut env).await;
+    let options =
+        sqlx::sqlite::SqliteConnectOptions::new().filename(session.directory.join("sync-state.db"));
+    let mut db = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap();
+    sqlx::raw_sql("CREATE TRIGGER refuse_the_dropping BEFORE DELETE ON pending_changes BEGIN SELECT RAISE(ABORT, 'storage failure'); END")
+        .execute(&mut db).await.unwrap();
+    let keeper = Arc::new(Keeper::default());
+    *keeper.1.lock().unwrap() = Some(Vec::new());
+    let upload = start(&session, Duration::from_secs(10), abandon(&keeper));
+    env.advance(Duration::from_secs(10)).await;
+    support::eventually(|| {
+        keeper
+            .1
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|kept| !kept.is_empty())
+    })
+    .await;
+    for kept in keeper.1.lock().unwrap().take().unwrap() {
+        kept(false);
+    }
+    let lost = ended(upload).await;
+    assert_eq!(
+        serde_json::to_value(&lost).unwrap(),
+        json!([{
+            "request_message_id": "close_a", "drive_id": support::DRIVE,
+            "paths": ["g"], "paths_total": 1,
+        }])
+    );
+    let tables = session.tables().await;
+    assert_eq!(marks(&tables), [(true, true)]);
+    assert!(tables.pending_changes.contains_key(&key("g")));
+
+    session.sync.losses_acknowledged(lost);
+    session
+        .until(|tables| marks(tables) == [(true, false)])
+        .await;
+    session.sync.mounted(session.drive.clone(), Vec::new());
+    session.caught_up().await;
+    let before = session.sync.inspect().await;
+    env.advance(Duration::from_secs(5)).await;
+    env.no_call(Duration::from_millis(200)).await;
+    let after = session.sync.inspect().await;
+    assert_eq!(
+        (after.upload_requests, after.commit_requests),
+        (before.upload_requests, before.commit_requests)
+    );
+    let tables = session.tables().await;
+    assert_eq!(marks(&tables), [(true, false)]);
+    assert!(tables.pending_changes.contains_key(&key("g")));
+
+    sqlx::raw_sql("DROP TRIGGER refuse_the_dropping")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    env.advance(Duration::from_secs(1)).await;
+    session
+        .until(|tables| tables.abandoned_changes.is_empty() && tables.pending_changes.is_empty())
+        .await;
+    let tables = session.tables().await;
+    assert!(tables.inflight_commits.is_empty());
+    assert!(!tables.files.contains_key(&key("g")));
+    env.no_call(Duration::from_millis(200)).await;
+    drop(held);
+}

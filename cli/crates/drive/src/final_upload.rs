@@ -160,12 +160,16 @@ impl DriveSync {
     }
 }
 
+pub(crate) const ABANDONED_RETRY: Duration = Duration::from_secs(1);
+
 pub(crate) struct Final {
     session_close: bool,
     drives: BTreeSet<String>,
     covered: HashSet<Key>,
     end: Duration,
     mode: FinalMode,
+    refused: Vec<Key>,
+    marking: bool,
     reply: oneshot::Sender<Vec<LostChange>>,
 }
 
@@ -205,6 +209,8 @@ impl Owner {
                 covered,
                 end: request.end,
                 mode: request.mode,
+                refused: Vec::new(),
+                marking: false,
                 reply,
             },
         );
@@ -233,6 +239,11 @@ impl Owner {
     pub(crate) async fn final_keep(&mut self, id: u64) {
         if let Some(upload) = self.final_uploads.get_mut(&id) {
             upload.mode = FinalMode::Keep;
+            if upload.marking {
+                for drive in &upload.drives {
+                    self.closed.remove(drive);
+                }
+            }
             self.end_final(id).await;
         }
     }
@@ -251,11 +262,12 @@ impl Owner {
             .iter()
             .filter(|(_, upload)| {
                 now >= upload.end
-                    || upload.covered.iter().all(|key| {
-                        pending
-                            .get(key)
-                            .is_none_or(|change| change.fault_code.is_some())
-                    })
+                    || !upload.marking
+                        && upload.covered.iter().all(|key| {
+                            pending
+                                .get(key)
+                                .is_none_or(|change| change.fault_code.is_some())
+                        })
             })
             .map(|(id, _)| *id)
             .collect();
@@ -269,7 +281,7 @@ impl Owner {
     }
 
     async fn end_final(&mut self, id: u64) {
-        let Some(upload) = self.final_uploads.remove(&id) else {
+        let Some(mut upload) = self.final_uploads.remove(&id) else {
             return;
         };
         let uploading: Vec<Key> = self
@@ -297,14 +309,26 @@ impl Owner {
         }
         self.recorded_during_flight
             .retain(|(drive, _), _| !upload.drives.contains(drive));
-        let lost_changes = match &upload.mode {
-            FinalMode::Keep => Vec::new(),
+        let abandoning = match &upload.mode {
+            FinalMode::Keep => None,
             FinalMode::Abandon {
                 request_message_id,
                 connection,
-            } => {
-                self.abandon(&upload, request_message_id, connection.as_ref())
-                    .await
+            } => Some((request_message_id.clone(), connection.clone())),
+        };
+        let lost_changes = match abandoning {
+            None => Vec::new(),
+            Some((request_message_id, connection)) => {
+                let abandoned = self
+                    .abandon(&mut upload, &request_message_id, connection.as_ref())
+                    .await;
+                let Some(lost_changes) = abandoned else {
+                    upload.marking = true;
+                    upload.end = self.clock.now() + ABANDONED_RETRY;
+                    self.final_uploads.insert(id, upload);
+                    return;
+                };
+                lost_changes
             }
         };
         let _ = upload.reply.send(lost_changes);
@@ -330,13 +354,27 @@ impl Owner {
         Vec::new()
     }
 
+    pub(crate) fn is_abandoned(&self, drive: &str) -> bool {
+        self.state
+            .tables()
+            .abandoned_changes
+            .values()
+            .any(|mark| mark.covers && mark.entry.drive_id.as_str() == drive)
+    }
+
+    pub(crate) fn held_back(&self, drive: &str) -> bool {
+        self.closed.contains(drive) || self.is_abandoned(drive)
+    }
+
     async fn abandon(
         &mut self,
-        upload: &Final,
+        upload: &mut Final,
         request_message_id: &Id,
         connection: &dyn ConnectionPort,
-    ) -> Vec<LostChange> {
+    ) -> Option<Vec<LostChange>> {
         self.closed.extend(upload.drives.iter().cloned());
+        let refused = self.refuse_held_writes(&upload.drives);
+        upload.refused.extend(refused);
         let abandoned = self
             .state
             .tables()
@@ -344,10 +382,12 @@ impl Owner {
             .keys()
             .filter(|(drive, _)| upload.drives.contains(drive))
             .cloned();
-        let held = self.refuse_held_writes(&upload.drives);
-        let entries = crate::lost_changes::entries(request_message_id, abandoned.chain(held));
+        let entries = crate::lost_changes::entries(
+            request_message_id,
+            abandoned.chain(upload.refused.iter().cloned()),
+        );
         if entries.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         let before = self.state.tables().clone();
         let mut after = before.clone();
@@ -359,7 +399,13 @@ impl Owner {
             };
             after.abandoned_changes.insert(mark.key(), mark);
         }
-        let _ = self.write(crate::state::diff(&before, &after)).await;
+        if self
+            .write(crate::state::diff(&before, &after))
+            .await
+            .is_err()
+        {
+            return None;
+        }
         state::seams::barrier("drive.abandon_marked").await;
         let (kept, written) = oneshot::channel();
         connection.keep_lost_changes(
@@ -368,21 +414,56 @@ impl Owner {
                 let _ = kept.send(saved);
             }),
         );
-        let saved = written.await.unwrap_or(false);
-        let mut covered = upload.drives.clone();
-        covered.extend(
-            after
-                .abandoned_changes
-                .values()
-                .filter(|mark| mark.covers)
-                .map(|mark| mark.entry.drive_id.as_str().to_owned()),
-        );
-        self.drop_covered(&covered, saved.then_some(request_message_id))
-            .await;
-        entries
+        if written.await.unwrap_or(false) {
+            self.reported.extend(entries.iter().map(loss_key));
+        }
+        self.settle_abandoned().await;
+        Some(entries)
     }
 
-    pub(crate) async fn drop_covered(&mut self, drives: &BTreeSet<String>, reported: Option<&Id>) {
+    pub(crate) async fn settle_abandoned(&mut self) {
+        let recorded = self.record_reported().await;
+        let dropped = self.drop_covered().await;
+        self.abandoned_retry = (!(recorded && dropped)).then(|| self.clock.now() + ABANDONED_RETRY);
+    }
+
+    async fn record_reported(&mut self) -> bool {
+        if self.reported.is_empty() {
+            return true;
+        }
+        let before = self.state.tables().clone();
+        let mut after = before.clone();
+        after.abandoned_changes.retain(|key, mark| {
+            if self.reported.contains(key) {
+                mark.report = false;
+            }
+            mark.covers || mark.report
+        });
+        if after != before
+            && self
+                .write(crate::state::diff(&before, &after))
+                .await
+                .is_err()
+        {
+            return false;
+        }
+        self.reported.clear();
+        true
+    }
+
+    async fn drop_covered(&mut self) -> bool {
+        let drives: BTreeSet<String> = self
+            .state
+            .tables()
+            .abandoned_changes
+            .values()
+            .filter(|mark| mark.covers)
+            .map(|mark| mark.entry.drive_id.as_str().to_owned())
+            .collect();
+        if drives.is_empty() {
+            return true;
+        }
+        let drives = &drives;
         let before = self.state.tables().clone();
         let mut after = before.clone();
         let abandoned: Vec<Key> = before
@@ -409,13 +490,8 @@ impl Owner {
             }
         }
         after.abandoned_changes.retain(|_, mark| {
-            if drives.contains(mark.entry.drive_id.as_str()) {
-                mark.covers = false;
-            }
-            if reported == Some(&mark.entry.request_message_id) {
-                mark.report = false;
-            }
-            mark.covers || mark.report
+            mark.covers = false;
+            mark.report
         });
         let mut removed = Vec::new();
         for drive in drives {
@@ -428,7 +504,7 @@ impl Owner {
             .await
             .is_err()
         {
-            return;
+            return false;
         }
         for (drive, file_id) in removed {
             self.remove_content(&drive, file_id);
@@ -442,22 +518,18 @@ impl Owner {
             self.uploads.last_write.remove(&Owner::key(drive, path));
         }
         self.forget_settled();
+        true
     }
 
     pub(crate) async fn losses_acknowledged(&mut self, acked: Vec<LostChange>) {
-        let before = self.state.tables().clone();
-        let mut after = before.clone();
-        after.abandoned_changes.retain(|_, mark| {
-            if acked.iter().any(|loss| {
-                loss.request_message_id == mark.entry.request_message_id
-                    && loss.drive_id == mark.entry.drive_id
-            }) {
-                mark.report = false;
-            }
-            mark.covers || mark.report
-        });
-        if after != before {
-            let _ = self.write(crate::state::diff(&before, &after)).await;
-        }
+        self.reported.extend(acked.iter().map(loss_key));
+        self.settle_abandoned().await;
     }
+}
+
+fn loss_key(loss: &LostChange) -> Key {
+    (
+        loss.request_message_id.as_str().to_owned(),
+        loss.drive_id.as_str().to_owned(),
+    )
 }
