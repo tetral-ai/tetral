@@ -21,7 +21,7 @@ func TestARuntimeThatLostItsSessionToANewProcessHasItsNextWriteAnsweredStaleAndW
 	c.sendMessage(v.key, session, "the message")
 	v.provider.reached("the first process's", "arrived", 30*time.Second)
 	first, _, _ := c.currentProcess("runtime-1")
-	report := v.controller.hold("ReportRuntimeProcess", beforeTheCall, func(request []byte) bool {
+	report := v.controller.holdEvery("ReportRuntimeProcess", func(request []byte) bool {
 		var told agentcontrollerv1.ReportRuntimeProcessRequest
 		return proto.Unmarshal(request, &told) == nil && told.GetRuntimeProcessId() == first
 	})

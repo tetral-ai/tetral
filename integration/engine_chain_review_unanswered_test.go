@@ -220,7 +220,7 @@ func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFi
 	end.await(30 * time.Second)
 	v.provider.reached("sums up on the process that lost the Session", "arrived", 60*time.Second)
 	first, _, _ := c.currentProcess("runtime-1")
-	report := v.controller.hold("ReportRuntimeProcess", beforeTheCall, func(request []byte) bool {
+	report := v.controller.holdEvery("ReportRuntimeProcess", func(request []byte) bool {
 		var told agentcontrollerv1.ReportRuntimeProcessRequest
 		return proto.Unmarshal(request, &told) == nil && told.GetRuntimeProcessId() == first
 	})
