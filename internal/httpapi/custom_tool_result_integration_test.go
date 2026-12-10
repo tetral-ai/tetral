@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/eventstream"
@@ -161,7 +162,16 @@ func (s *scriptOnAThread) ends() {
 
 func (b *customToolBench) post(key, body string) *httptest.ResponseRecorder {
 	b.t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions/"+b.session+"/events", strings.NewReader(body))
+	return b.send(httptest.NewRequest(http.MethodPost, "/v1/sessions/"+b.session+"/events", strings.NewReader(body)), key)
+}
+
+func (b *customToolBench) postOutsideTheFile(body string) *httptest.ResponseRecorder {
+	b.t.Helper()
+	return b.send(enginetest.InvalidRequest(httptest.NewRequest(http.MethodPost, "/v1/sessions/"+b.session+"/events", strings.NewReader(body))), "")
+}
+
+func (b *customToolBench) send(request *http.Request, key string) *httptest.ResponseRecorder {
+	b.t.Helper()
 	setAuthHeader(request)
 	request.Header.Set("Content-Type", "application/json")
 	if key != "" {
@@ -288,10 +298,11 @@ func TestACustomToolResultIsAdmittedOnlyForACustomToolCallThatStillWaitsAndAllOr
 	text := `[{"type":"text","text":"found it"}]`
 
 	steps := []struct {
-		name  string
-		body  string
-		want  answered
-		after func(*customFacts)
+		name    string
+		body    string
+		outside bool
+		want    answered
+		after   func(*customFacts)
 	}{
 		{name: "a confirmation that names a custom tool call", body: eventsOf(`{"type":"user.tool_confirmation","tool_use_id":"` + lookup + `","result":"allow"}`),
 			want: answered{Status: 409, Kind: "invalid_request_error", Message: "pending approval not found"}},
@@ -303,6 +314,8 @@ func TestACustomToolResultIsAdmittedOnlyForACustomToolCallThatStillWaitsAndAllOr
 			want: answered{Status: 409, Kind: "invalid_request_error", Message: "pending custom tool call not found"}},
 		{name: "a request that answers the waiting call twice", body: eventsOf(answerTo(lookup, text, false), answerTo(lookup, `[]`, false)),
 			want: answered{Status: 409, Kind: "invalid_request_error", Message: "custom tool call is not pending"}},
+		{name: "an answer whose search result names its citations as null", body: eventsOf(answerTo(lookup, `[{"type":"search_result","source":"https://example.com/a","title":"A","content":[{"type":"text","text":"the page"}],"citations":null}]`, false)),
+			outside: true, want: answered{Status: 400, Kind: "invalid_request_error", Message: "search_result block citations must be an object with a boolean enabled"}},
 		{name: "the answer to the waiting call", body: eventsOf(answerTo(lookup, text, false)), want: answered{Status: 200},
 			after: func(f *customFacts) {
 				f.Calls[lookup], f.Answers = "resolving", 1
@@ -312,7 +325,11 @@ func TestACustomToolResultIsAdmittedOnlyForACustomToolCallThatStillWaitsAndAllOr
 			want: answered{Status: 409, Kind: "invalid_request_error", Message: "custom tool call is not pending"}},
 	}
 	for _, step := range steps {
-		got := readAnswer(t, b.post("", step.body))
+		sent := b.post
+		if step.outside {
+			sent = func(_, body string) *httptest.ResponseRecorder { return b.postOutsideTheFile(body) }
+		}
+		got := readAnswer(t, sent("", step.body))
 		if step.want.Status == 200 && len(got.IDs) == 1 {
 			step.want.IDs = got.IDs
 		}

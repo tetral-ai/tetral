@@ -609,7 +609,7 @@ func decodeSearchResultBlock(fields map[string]json.RawMessage) (ContentBlock, e
 		}
 		result.Texts = append(result.Texts, value)
 	}
-	if rawCitations, ok := fields["citations"]; ok && !isJSONNull(rawCitations) {
+	if rawCitations, ok := fields["citations"]; ok {
 		var citations map[string]json.RawMessage
 		var enabled bool
 		if err := json.Unmarshal(rawCitations, &citations); err != nil || citations == nil || len(citations) != 1 ||
