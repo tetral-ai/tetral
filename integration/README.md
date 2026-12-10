@@ -462,7 +462,9 @@ its own in that moment (it holds a call at the machine, its client, its
 developer, the remote server or a reviewer, or the result of its call is held
 on its way, or it stays for ten minutes), with its state, and after the storm
 it holds each of them to the end that state demands. A script a fault or an
-interrupt already ended is noted no second time. Some faults wait until a
+interrupt already ended is noted no second time. Whatever ended it, a script
+a main thread's model was told runs must be told ended, by the result of a
+`wait` or by one text, before a later message's turn is asked. Some faults wait until a
 script stands as they need it, and closing rounds send messages to the
 Sessions that can still bring what a seed lacks. It runs its own three seeds,
 or those of `TETRAL_CHAOS_SEED` alone; on its own seeds each of these must be

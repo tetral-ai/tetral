@@ -1371,7 +1371,8 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 	if last == "" {
 		return notices, order
 	}
-	calls, running := map[string]spokenBlock{}, map[string]string{}
+	calls, running, since := map[string]spokenBlock{}, map[string]string{}, map[string]int{}
+	lastMessage := 0
 	spoken := spokenIn(s.t, last)
 	for at, block := range spoken {
 		switch {
@@ -1381,7 +1382,7 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 			call := calls[block.id]
 			if started := scriptStormCell.FindStringSubmatch(block.text); started != nil {
 				if call.name == "execute" {
-					running[started[1]] = call.code
+					running[started[1]], since[started[1]] = call.code, at+1
 				}
 				continue
 			}
@@ -1405,8 +1406,14 @@ func (s *scriptStorm) theHistoryOf(session *scriptStormSession, thread string, a
 				continue
 			}
 			if strings.HasPrefix(block.text, "storm message ") {
-				order[block.text] = at + 1
+				order[block.text], lastMessage = at+1, at+1
 			}
+		}
+	}
+	for cell := range running {
+		if since[cell] < lastMessage {
+			s.breaks("the model of the thread %s of %s was told that the script of cell %s runs, at place %d of its history, and never that it ended, though a later turn began at place %d",
+				thread, session.marker, cell, since[cell], lastMessage)
 		}
 	}
 	return notices, order
