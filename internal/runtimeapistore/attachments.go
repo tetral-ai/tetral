@@ -30,8 +30,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// This file owns the RuntimeAPI attachments protocol-family boundary.
-
 func (s *PostgreSQLStore) ResolveTransientAttachment(ctx context.Context, request *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error) {
 	if err := validateResolveTransientAttachmentRequest(request); err != nil {
 		return nil, err
@@ -112,10 +110,6 @@ func (s *PostgreSQLStore) ResolveTransientAttachment(ctx context.Context, reques
 	}, nil
 }
 
-// ResolveAttachment returns an image store attachment's media type and bytes
-// while it is live and belongs to the scope's Session, and the same
-// unavailable outcome for an unknown ID, another Session's attachment and an
-// expired one.
 func (s *PostgreSQLStore) ResolveAttachment(ctx context.Context, request *agentcontrollerv1.ResolveAttachmentRequest) (*agentcontrollerv1.ResolveAttachmentResponse, error) {
 	if id := request.GetAttachmentId(); id == "" || len(id) > 1024 || !utf8.ValidString(id) {
 		return nil, status.Error(codes.InvalidArgument, "invalid attachment resolve request")
@@ -153,7 +147,6 @@ func (s *PostgreSQLStore) ResolveAttachment(ctx context.Context, request *agentc
 	return &agentcontrollerv1.ResolveAttachmentResponse{Outcome: &agentcontrollerv1.ResolveAttachmentResponse_Resolved{Resolved: resolved}}, nil
 }
 
-// attachmentLifetime is how long an image store attachment stays live.
 func (s *PostgreSQLStore) attachmentLifetime() time.Duration {
 	if s.AttachmentLifetime > 0 {
 		return s.AttachmentLifetime
@@ -161,9 +154,6 @@ func (s *PostgreSQLStore) attachmentLifetime() time.Duration {
 	return DefaultAttachmentLifetime
 }
 
-// StartAttachmentGC deletes, every interval, at most limit image store
-// attachments past their lifetime and the blobs no row names any more, and
-// returns the owning process's stop-and-join operation.
 func StartAttachmentGC(ctx context.Context, store *PostgreSQLStore, logger *slog.Logger, interval time.Duration, limit int, lifetime incharge.Limit) func() {
 	if store == nil || store.AttachmentBlobStore == nil || interval <= 0 {
 		return func() {}
@@ -236,12 +226,6 @@ func (r *TransientAttachmentGCResult) failed(err error) {
 	}
 }
 
-// ReconcileTransientAttachments is the business GC for transient media. The
-// object bucket's lifecycle rule is only a safety net. Uploading and staged
-// media remain protected while their source execution is unconsumed. GC
-// deletes are ordered: the index row leaves its readable state and commits
-// before its Blob is deleted, so a resolver cannot serve bytes after custody
-// is released.
 func (s *PostgreSQLStore) ReconcileTransientAttachments(ctx context.Context, limit int) (TransientAttachmentGCResult, error) {
 	if s == nil || s.AttachmentBlobStore == nil {
 		return TransientAttachmentGCResult{}, status.Error(codes.FailedPrecondition, "transient attachment blob store is unavailable")
@@ -328,10 +312,6 @@ func (s *PostgreSQLStore) markTransientAttachmentsForDeletion(ctx context.Contex
 }
 
 func (s *PostgreSQLStore) markTransientAttachmentDeleted(ctx context.Context, row transientAttachmentGCRow, now time.Time) error {
-	// This settles one already-identified row and holds its workspace, so it runs
-	// under ordinary workspace isolation. The cross-workspace sweep policy stays
-	// closed here: opening it on a path the tool runner also reaches would switch
-	// off the database-side isolation backstop for this table on the hot path.
 	return s.Client.WithWorkspaceTx(ctx, row.WorkspaceID, "runtimeapi.transient_attachment_deleted", func(tx *dbconnect.Tx) error {
 		_, err := tx.Exec(ctx,
 			`UPDATE session_transient_attachments
@@ -348,7 +328,6 @@ func (s *PostgreSQLStore) markTransientAttachmentDeleted(ctx context.Context, ro
 	})
 }
 
-// StartTransientAttachmentGC returns the owning process's stop-and-join operation.
 func StartTransientAttachmentGC(ctx context.Context, store *PostgreSQLStore, logger *slog.Logger, interval time.Duration, limit int) func() {
 	if store == nil || interval <= 0 {
 		return func() {}
@@ -366,8 +345,6 @@ func StartTransientAttachmentGC(ctx context.Context, store *PostgreSQLStore, log
 			case <-ticker.C:
 				result, err := store.ReconcileTransientAttachments(ctx, limit)
 				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-					// Planned stop is quiet, while failures already observed before
-					// cancellation keep their own partial-failure disposition.
 					if result.Failed > 0 {
 						logTransientAttachmentGC(logger, result, nil)
 					}
@@ -543,16 +520,6 @@ func transientAttachmentDigest(data []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// validateTransientAttachmentsForConsumptionTx returns the subset of the
-// snapshotted refs still in status 'active' (the consumable set). Its caller in
-// WriteRequestEnd consumes that set IFF the request-end commits settled model
-// output — the durable predicate is exactly IsError == false (the completed and
-// waiting_external dispositions, success being structurally exclusive with
-// reschedule on the wire). Failed, interrupted, and rescheduled ends consume
-// nothing, so user media re-derives and rides the next attempt or turn. This
-// durable gate and the Runtime's hot ride disposition express ONE act and must
-// change together; if they diverge, a live Runtime and a cold re-derivation disagree
-// about the same ride (media silently spent, or double-ridden).
 func validateTransientAttachmentsForConsumptionTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -612,29 +579,6 @@ func validateTransientAttachmentsForConsumptionTx(
 	return active, nil
 }
 
-// markTransientAttachmentsConsumedTx is RuntimeAPI's conversation-side transition
-// site for the transient attachment status machine. RuntimeAPI owns activation and
-// consumption:
-//
-//	status      meaning                                     transitions
-//	uploading   bytes being written through blob APIs        -> staged | deleting
-//	staged      committed by a tool, not yet model-visible    -> active | deleting
-//	active      resolvable by the Gateway; may be consumed    -> consumed | deleting
-//	consumed    spent by a settled-output request-end        (GC-eligible)
-//	expired     TTL passed before consumption                (never written)
-//	deleting    GC has claimed the row                       -> deleted
-//	deleted     blob released                                 (terminal)
-//	failed      write failed                                  (never written)
-//
-// The GC sweep reclaims deleting and consumed rows, plus expired uploading,
-// staged, or active rows.
-//
-// The UPDATE flips 'active' -> 'consumed' ONLY (WHERE status = 'active'). A ref
-// the caller already validated as present but in ANY non-active in-scope status
-// (including uploading) settles as a status-preserving no-op, so a GC that raced
-// ahead of a still-in-flight request can never roll back the request-end
-// transaction; consumed-marking is bookkeeping, never a liveness gate on the
-// settlement.
 func markTransientAttachmentsConsumedTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

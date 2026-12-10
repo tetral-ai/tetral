@@ -59,8 +59,6 @@ func (s *Store) Disconnect(ctx context.Context, id ClientIdentity, request proto
 		if err != nil {
 			return err
 		}
-		// No disconnect is ever recorded, so any record of its message_id
-		// is another message's.
 		if _, found, err := instance.FindUpstreamMessage(ctx, tx, id.Workspace, connection, request.MessageID); err != nil || found {
 			if err == nil {
 				err = Refuse(protocol.ErrorMessageConflict, "the message_id was used on this connection with different content")
@@ -190,8 +188,6 @@ func (s *Store) ReportMCPTools(ctx context.Context, id ClientIdentity, report pr
 		if err != nil {
 			return err
 		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
 		connection, err := instance.LockLiveConnection(ctx, tx, id.Workspace, id.InstanceID, report.ConnectionID, granted.Now, true)
 		if err != nil {
 			return err
@@ -218,8 +214,6 @@ func (s *Store) ReportProtocolError(ctx context.Context, id ClientIdentity, repo
 		if err != nil {
 			return err
 		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
 		connection, err := instance.LockLiveConnection(ctx, tx, id.Workspace, id.InstanceID, report.ConnectionID, granted.Now, true)
 		if err != nil {
 			return err
@@ -377,8 +371,6 @@ func (s *Store) ReportDriveSync(ctx context.Context, id ClientIdentity, report p
 		if err != nil {
 			return err
 		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
 		connection, err := instance.LockLiveConnection(ctx, tx, id.Workspace, id.InstanceID, report.ConnectionID, granted.Now, true)
 		if err != nil {
 			return err
@@ -462,8 +454,6 @@ func (s *Store) ReportToolStatus(ctx context.Context, id ClientIdentity, address
 		if err != nil {
 			return err
 		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
 		connection, err := instance.LockLiveConnection(ctx, tx, id.Workspace, id.InstanceID, address.ConnectionID, granted.Now, true)
 		if err != nil {
 			return err

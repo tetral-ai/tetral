@@ -299,8 +299,11 @@ A database failure answers `503` and changes nothing. Every transaction locks
 the instance, then credentials, then the connection, each at once in the mode
 its writes need (`internal/instance`):
 
-- a protocol-error report locks the connection `FOR UPDATE`, so a copy in
-  flight waits and gets the stored ACK;
+- a protocol-error report, a tool-status report, a drive sync report and an
+  MCP tool list lock the connection `FOR UPDATE`, so a copy in flight waits
+  and then finds the first one's replay record and gets the stored ACK;
+- a disconnect is never saved in the ledger, so a record under its
+  `message_id` is another message's and answers `409 message_conflict`;
 - a credential fetch reads the credential it names without a lock and, when
   it is `pending` and the principal is `active`, locks it `FOR UPDATE` before
   the principal's, the order of the renewal's activation; otherwise it
@@ -432,7 +435,9 @@ the ready's record and the latest heartbeat's; other messages are rows of
   `unknown` until the instance's next ready closes it late.
 - `POST /v1/client/tool-status` (`tool_status.go`) reads at most 14,680,064
   bytes, within 10 seconds per 65,536 bytes of its `Content-Length` and 10
-  seconds without a byte; a longer body answers `413`, a cut or short one
+  seconds without a byte, bounds the handler lifts from the connection once
+  the body is read, since they would otherwise end the server's read of the
+  next request; a longer body answers `413`, a cut or short one
   ends with no ACK and nothing stored. Then, the first failure answering with
   nothing stored: more than 524,288 JSON values (`400 invalid_message`, read
   no further); the report schema with each member's budget (`400
@@ -459,7 +464,8 @@ the ready's record and the latest heartbeat's; other messages are rows of
   rejection on the connection, one `drive_mount_error` per unmounted drive)
   and saves the ACK. After the commit a rejection with
   `invalid_input`, `task_conflict`, `unsupported_policy` or
-  `resource_exhausted` is logged as `WARN` `tool.report_rejected`, and a
+  `resource_exhausted` is logged as `WARN` `tool.report_rejected` without the
+  CLI's own message, the rejection's only text, and a
   terminal report's metrics become the spans `execute_tool <tool>`, `queued`,
   `drive_wait`, `run` and `sync` in the admitting turn's trace, with
   `tool.settle` for a report that settled its call.

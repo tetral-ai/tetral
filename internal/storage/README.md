@@ -442,6 +442,33 @@ Agent Controller's replay tells a refusal from spent deliveries.
   transaction's database clock. `pdf_page_count` is the pages of a PDF as its
   admission counted them: a count of zero or more on every `application/pdf`
   row and NULL on every other, which the table checks.
+- `session_transient_attachments`: one piece of media a tool returned for the
+  model's next request. Agent Controller's Runtime API store
+  (`internal/runtimeapistore/attachments.go`) moves its `status`:
+
+  | Status | Meaning | Next |
+  | --- | --- | --- |
+  | `uploading` | its bytes are being written to the blob store | `staged`, `deleting` |
+  | `staged` | a tool committed it; no request shows it yet | `active`, `deleting` |
+  | `active` | Gateway may resolve it; a request end may consume it | `consumed`, `deleting` |
+  | `consumed` | a request end that committed settled model output spent it | `deleting` |
+  | `deleting` | the collection claimed the row | `deleted` |
+  | `deleted` | its blob is released | none |
+  | `expired`, `failed` | admitted by the table, written by no code | none |
+
+  A request end consumes the `active` references of its request only when it
+  is no error; a failed, interrupted or rescheduled end consumes none, so the
+  media rides the next attempt or turn, as the Runtime's own hot state does,
+  and the two change together. Consuming moves `active` rows alone: a
+  reference in any other status is left as it is and never fails the request
+  end. The collection (`ReconcileTransientAttachments`) claims `deleting` and
+  `consumed` rows and `uploading`, `staged` and `active` rows past
+  `expires_at`, and commits the row out of its readable status before it
+  deletes the blob, so no resolver serves bytes whose custody is released; the
+  bucket's own lifecycle rule is a safety net behind it. Marking one claimed
+  row `deleted` runs under the row's Workspace, not under the cross-Workspace
+  sweep policy. A collection stopped by its process's shutdown logs nothing
+  but the failures it had already met.
 - `session_attachment_uploads`: an upload whose bytes are in the blob store and
   whose caller has not committed its `session_attachments` row. `check_after` is
   one hour after the upload's database clock; collection releases the bytes of

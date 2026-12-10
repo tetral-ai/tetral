@@ -18,40 +18,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// The large-report deadlines of a tool-status, drive sync or MCP tool list
-// body: the total allows
-// reportDeadlineStep per 65,536 bytes of its Content-Length (at least one
-// step; a body without one gets the deadline of its limit), and each
-// read waits at most reportProgressTimeout for a byte.
 const (
 	reportDeadlineStep    = 10 * time.Second
 	reportProgressTimeout = 10 * time.Second
 	reportDeadlineBytes   = 65_536
 )
 
-// toolStatus answers POST /v1/client/tool-status on the live connection. The
-// first failing check answers, with nothing stored and no ACK:
-//
-//  1. the body: at most protocol.MediaToolStatusJSONBytes read under the
-//     large-report deadlines (readReportBody), then the report schema with
-//     each member's budget (400 invalid_message) and the complete limit the
-//     report's own result chooses (413 request_too_large);
-//  2. the instance's live connection, else 409 stale_connection;
-//  3. the replay ledger: an equal copy gets the stored ACK and nothing else;
-//  4. the dispatch record the report answers (runtimecontrol.ReportedDispatchTx),
-//     else 409 unknown_instruction;
-//  5. the complete limit of the record's tool: 14 MiB for view_image, else
-//     320 KiB (413 request_too_large);
-//  6. the result's tool against the record's, and a view_image image's
-//     content against its MIME type (400 invalid_message).
-//
-// An image is uploaded to the image store before the transaction and stored
-// in it; the stored report and its settlement hold its reference in place
-// of data_base64. One transaction then stores the report and applies its
-// rules (runtimecontrol.StoreToolReportTx), writes the Session errors those
-// rules name, and saves the ACK in the replay ledger. The Session's runtime
-// mutation lock is taken first, the order of every writer of a Session
-// event.
 func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	received := time.Now()
@@ -72,7 +44,7 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 		imageErr error
 	)
 	if media, ok := report.Image(); ok {
-		data, _ := base64.StdEncoding.DecodeString(media.DataBase64) // the decoder checked it
+		data, _ := base64.StdEncoding.DecodeString(media.DataBase64)
 		if detected := http.DetectContentType(data); detected != media.Mime {
 			imageErr = hubstore.Refuse(protocol.ErrorInvalidMessage, "the image content is "+detected+", not "+media.Mime)
 		} else {
@@ -106,10 +78,6 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 	writeClientAnswer(w, answer)
 }
 
-// readReportBody reads a report body of at most limit bytes under the
-// large-report deadlines. A longer body answers 413 request_too_large; one
-// that ends before its Content-Length, or passes a deadline, answers 400
-// invalid_message.
 func readReportBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
 	tooLarge := hubstore.Refuse(protocol.ErrorRequestTooLarge, "the request body exceeds its limit of "+strconv.FormatInt(limit, 10)+" bytes")
 	if r.ContentLength > limit {
@@ -123,8 +91,6 @@ func readReportBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte
 	reader := &progressReader{body: io.LimitReader(r.Body, limit+1), controller: http.NewResponseController(w),
 		deadline: time.Now().Add(time.Duration(steps) * reportDeadlineStep)}
 	body, err := io.ReadAll(reader)
-	// The server's read of the next request starts at the body's end; a
-	// deadline left set would end it, and cancel this request, later.
 	if err := reader.controller.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return nil, err
 	}
@@ -137,8 +103,6 @@ func readReportBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte
 	return body, nil
 }
 
-// progressReader bounds each read of a body by reportProgressTimeout and by
-// the body's total deadline, through the connection's read deadline.
 type progressReader struct {
 	body       io.Reader
 	controller *http.ResponseController
@@ -156,15 +120,11 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	return p.body.Read(b)
 }
 
-// observeToolReport records, after the commit, a stored report's log record
-// and spans: tool.report_rejected for a logged rejection, and the spans of
-// runtimecontrol.RecordToolSpans.
 func (h *clientHandler) observeToolReport(ctx context.Context, id hubstore.ClientIdentity, report protocol.ReceivedToolStatus, stored runtimecontrol.StoredReport,
 	received, settleStart, settleEnd time.Time) {
 	address := report.Status.Address()
 	execution, _ := report.Status.(protocol.ExecutionReport)
 	if stored.LogRejection {
-		// The CLI's own message is the rejection's only text and is not recorded.
 		workload.WriteFailure(ctx, h.logger, "tool.report_rejected", execution.Error.Value.Code, workload.NoCause,
 			slog.String("instance.id", id.InstanceID),
 			slog.String("connection.id", address.ConnectionID),

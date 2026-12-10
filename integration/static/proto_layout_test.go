@@ -12,8 +12,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// buf lints and generates the modules its workspace file lists. A module
-// is a service's own proto directory, and no proto file lies outside one.
 func TestBufWorkspaceListsEveryProtoModule(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	body, err := os.ReadFile(filepath.Join(root, "buf.yaml")) //nolint:gosec // repository-local config path.
