@@ -382,7 +382,7 @@ func TestAnInterruptThatTakesBackAMessageNoThreadTookEndsTheReviewConversationTh
 	besideOtherTests(t)
 	m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
 	rests := m.restsOfTheMainThread()
-	m.r.v.c.interrupt(m.r.v.key, m.r.session)
+	m.r.v.c.interruptTheMainThread(m.r.v.key, m.r.session)
 	m.theThirdIsTakenBack()
 	m.theMainThreadRestsAgainAfter(rests)
 	m.theNextReviewIsTheFirstOfANewConversationOverTheFirstTwo("after the message was taken back")
@@ -415,7 +415,7 @@ func (m *lastTwoOfThree) theInterruptIsStoredAndNoneOfItsAnswersArrives(carriedB
 		v.controller.hold(carriedBy, beforeItsAnswer, carriesAnInterrupt(carriedBy)).lose()
 	}
 	loads := len(v.loadsOf(m.r.session))
-	c.interrupt(v.key, m.r.session)
+	c.interruptTheMainThread(v.key, m.r.session)
 	m.theThirdIsTakenBack()
 	main := c.mainThread(m.r.session)
 	c.eventually("the main thread was read again after no answer of its interrupt arrived", 60*time.Second, func() (bool, string) {
@@ -502,7 +502,7 @@ func (m *lastTwoOfThree) readsOfTheChild() func(request []byte) bool {
 func (m *lastTwoOfThree) theInterruptIsAnswered() {
 	m.r.v.c.t.Helper()
 	rests := m.restsOfTheMainThread()
-	m.r.v.c.interrupt(m.r.v.key, m.r.session)
+	m.r.v.c.interruptTheMainThread(m.r.v.key, m.r.session)
 	m.theThirdIsTakenBack()
 	m.theMainThreadRestsAgainAfter(rests)
 }

@@ -37,6 +37,15 @@ func (c *engineChain) interrupt(key, session string) {
 	}
 }
 
+func (c *engineChain) interruptTheMainThread(key, session string) {
+	c.t.Helper()
+	interrupt := map[string]any{"type": "user.interrupt", "session_thread_id": c.mainThread(session)}
+	sent := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{interrupt}})
+	if sent.status != http.StatusOK {
+		c.t.Errorf("send the interrupt of the main thread: %d %s", sent.status, sent.body)
+	}
+}
+
 func (c *engineChain) deliveryTo(address string) (agentruntimev1.AgentRuntimeServiceClient, context.Context) {
 	c.t.Helper()
 	secrets, err := launcher.Home{Dir: c.home}.ReadSecrets()
@@ -742,15 +751,16 @@ func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOf
 	if cancel := laptop.nextTool(30 * time.Second); cancel.kind != "tool.cancel" || cancel.payload["task_id"] != made.payload["task_id"] {
 		t.Fatalf("the interrupts sent the machine %s for the task %v; want a cancel of the open command, %v", cancel.kind, cancel.payload["task_id"], made.payload["task_id"])
 	}
-	c.eventually("both interrupts are committed", 30*time.Second, func() (bool, string) {
+	c.eventually("both interrupts are committed in the main thread and in the idle child", 30*time.Second, func() (bool, string) {
 		got := statuses(c.inbox(session))
-		return len(got) == 8 && got[6] == "interrupt_control committed" && got[7] == "interrupt_control committed", strings.Join(got, ", ")
+		return len(got) == 10 && !slices.ContainsFunc(got[6:], func(row string) bool { return row != "interrupt_control committed" }), strings.Join(got, ", ")
 	})
 	stored := statuses(c.inbox(session))
 	slices.Sort(stored[3:])
 	if want := []string{"messages committed", "agent_mail committed", "messages committed",
-		"agent_mail committed", "interrupt_control committed", "interrupt_control committed", "messages cancelled", "task_notification committed"}; !reflect.DeepEqual(stored, want) {
-		t.Fatalf("with both interrupts committed the Session's inputs are stored %q; want the message that waited cancelled and the mail and the end of the command kept, %q", stored, want)
+		"agent_mail committed", "interrupt_control committed", "interrupt_control committed", "interrupt_control committed", "interrupt_control committed",
+		"messages cancelled", "task_notification committed"}; !reflect.DeepEqual(stored, want) {
+		t.Fatalf("with both interrupts committed the Session's inputs are stored %q; want the message that waited cancelled, the mail and the end of the command kept, and each interrupt committed in the main thread and in the idle child, %q", stored, want)
 	}
 	if _, cancelled := v.cancelledByTheInterruptCommits(session); !reflect.DeepEqual(cancelled, []string{steering}) {
 		t.Fatalf("the interrupts cancelled %q; want the one message that waited, %s", cancelled, steering)

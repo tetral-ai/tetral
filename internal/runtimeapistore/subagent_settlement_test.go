@@ -152,6 +152,9 @@ func TestAnAcceptedCommandIsRefusedNothingAfterItsCallWasClosedOutAndAnAcceptedC
 	late := h.calls("close_agent", "child_close", "toolu_late_close")
 	_, operation := h.closes(children[0])
 	h.interrupt()
+	for _, open := range children[1:] {
+		open.takesItsInterrupt()
+	}
 	before := h.everything()
 	if admitted, err := h.commands(late, children[1], closeOf); err == nil || h.everything() != before {
 		t.Fatalf("a close whose call the interrupt closed out answered %v, %v and left\n%s\nwant it refused and the rows as the interrupt left them\n%s", admitted, err, h.everything(), before)

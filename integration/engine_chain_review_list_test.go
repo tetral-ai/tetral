@@ -37,7 +37,7 @@ func owingAReadAfterItsThirdMessageWasTakenBack(m *lastTwoOfThree) *readsOfTheLi
 	r := m.r
 	c := r.v.c
 	rests := m.restsOfTheMainThread()
-	c.interrupt(r.v.key, r.session)
+	c.interruptTheMainThread(r.v.key, r.session)
 	m.theThirdIsTakenBack()
 	c.eventually("the Runtime was answered that the interrupt ended the request of the main thread", 30*time.Second, func() (bool, string) {
 		ended := r.wasCalled("WriteRequestEnd", carriesAnInterrupt("WriteRequestEnd"))
@@ -351,7 +351,7 @@ func TestAMessageOlderThanTheOneACutReadOfTheListBeginsAtIsNotListedBeforeTheMes
 			v.provider.reached("fresh asks for the command 4", "arrived", 60*time.Second)
 
 			rests := m.restsOfTheMainThread()
-			c.interrupt(v.key, r.session)
+			c.interruptTheMainThread(v.key, r.session)
 			c.eventually("the interrupt took back the newest message", 30*time.Second, func() (bool, string) {
 				stored := l.stores(three, 100, 700, 400)
 				return slices.Equal(stored, []string{"committed", "committed", "cancelled"}), fmt.Sprint(stored)
