@@ -545,6 +545,12 @@ A call of a remote server is judged by its toolset's policy for the tool
 says `readOnlyHint: true`, or `destructiveHint: false` with `openWorldHint:
 false`, and has it reviewed otherwise. It runs alone at the script's gate.
 
+The calls of every script of a thread share one gate (`advance_calls`). A call
+joins its queue when it may run: when its declaration is stored with a
+decision to run, or when the answer that allows it is committed, so calls
+allowed one after another start in the order their answers are committed,
+whichever script declared them and in whatever order.
+
 A call about a sub-agent runs as a reply's does (`child_call`,
 `run_child_call`), in the main thread only: in a sub-agent thread it throws
 `Agent depth limit reached. Solve the task yourself.` A child that

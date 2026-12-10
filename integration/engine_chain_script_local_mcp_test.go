@@ -275,7 +275,7 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 
 func TestALocalMCPCallThatAsksFirstIsSentOnlyOnceAllowedAndOnlyWhileItsComputerStillListsTheTool(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{}))
 	session, computers := v.localMcpSession("with a local server that asks", "always_ask", laptop)
@@ -366,6 +366,65 @@ text(said.join("\n"));`, computers[0])
 		callLine("execute", map[string]any{"code": code}),
 		resultLine("execute", heading, said),
 	})
+	laptop.wasSentNoOtherTool()
+
+	laptop.reportsMcpTools(localMcpServer, "", typed, pressed)
+	both := fmt.Sprintf(`const laptop = %q;
+const done = await Promise.all([tools.cua.press({text: "enter", computer_id: laptop}), tools.cua.type({text: "hi", computer_id: laptop})]);
+text(JSON.stringify(done));`, computers[0])
+	v.provider.expect(providerExpectation{ID: "runs both", Contains: "both at once", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(both)}}})
+	v.provider.expect(providerExpectation{ID: "answers both", Contains: "Pressed enter.", Answer: textReply("Both done.")})
+	c.sendMessage(v.key, session, "both at once")
+	toolOf := map[string]string{}
+	c.eventually("the script's press and type both wait for an answer", 30*time.Second, func() (bool, string) {
+		for _, event := range c.sessionEvents(v.key, session) {
+			if id, _ := event["id"].(string); event["type"] == "agent.mcp_tool_use" && !slices.Contains(uses, id) {
+				toolOf[id], _ = event["name"].(string)
+			}
+		}
+		waiting := c.callsThatWait(v.key, session)
+		return len(waiting) == 2 && len(toolOf) == 2, fmt.Sprintf("waiting %q of %v", waiting, toolOf)
+	})
+	var pressingUse, typingUse string
+	for id, tool := range toolOf {
+		switch tool {
+		case "press":
+			pressingUse = id
+		case "type":
+			typingUse = id
+		}
+	}
+	laptop.wasSentNoOtherTool()
+	commit := v.controller.hold("CommitInputs", beforeItsAnswer, of(session))
+	if answer := c.answerCall(v.key, session, typingUse, "allow", nil); answer.status != http.StatusOK {
+		t.Fatalf("the allow of the type = %d %s", answer.status, answer.body)
+	}
+	commit.await(30 * time.Second)
+	if answer := c.answerCall(v.key, session, pressingUse, "allow", nil); answer.status != http.StatusOK {
+		t.Fatalf("the allow of the press = %d %s", answer.status, answer.body)
+	}
+	c.eventually("the Runtime holds the press's answer while the type's answer is being committed", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return len(got) >= 2 && slices.Equal(got[len(got)-2:], []string{"tool_confirmation committed", "tool_confirmation accepted"}), fmt.Sprint(got)
+	})
+	laptop.wasSentNoOtherTool()
+	commit.release()
+	firstSent, sent := laptop.nextMcpCall(30 * time.Second)
+	if want := `cua.type {"text":"hi"}`; sent != want {
+		t.Fatalf("the laptop was sent first %s; want %s, the call whose answer was committed first", sent, want)
+	}
+	laptop.reportsMcpCall(enginetest.McpCallSucceeded(laptop.machine.ConnectionID, firstSent.event, enginetest.McpCallResult(enginetest.McpTextContent("Typed hi."))))
+	secondSent, sent := laptop.nextMcpCall(30 * time.Second)
+	if want := `cua.press {"text":"enter"}`; sent != want {
+		t.Fatalf("the laptop was sent second %s; want %s", sent, want)
+	}
+	laptop.reportsMcpCall(enginetest.McpCallSucceeded(laptop.machine.ConnectionID, secondSent.event, enginetest.McpCallResult(enginetest.McpTextContent("Pressed enter."))))
+	asked := withoutScriptTimes(timeless(v.provider.reached("answers both", "finished", 30*time.Second).asked(t).history))
+	done := `[{"content":[{"text":"Pressed enter.","type":"text"}]},{"content":[{"text":"Typed hi.","type":"text"}]}]`
+	if want := resultLine("execute", heading, done); len(asked) == 0 || asked[len(asked)-1] != want {
+		t.Fatalf("the model was asked last with %q; want the script's result %q", asked, want)
+	}
+	c.awaitIdle(v.key, session, 2)
 	laptop.wasSentNoOtherTool()
 }
 

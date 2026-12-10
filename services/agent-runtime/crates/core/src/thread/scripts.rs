@@ -187,6 +187,7 @@ struct ScriptCall {
     callee: Callee,
     input: Map<String, Value>,
     standing: Standing,
+    runnable_since: u64,
     queued: bool,
     abandoned: bool,
 }
@@ -235,6 +236,7 @@ pub(super) struct Scripts {
     owner: Spawner,
     session: Option<Session>,
     epochs: u64,
+    runnable_calls: u64,
     news: Option<QueueReceiver<News>>,
     reporter: QueueSender<News>,
     declared: BTreeMap<EventId, ScriptExecutionId>,
@@ -262,6 +264,7 @@ impl Scripts {
             gate: Gate::of(pressure),
             session: None,
             epochs: 0,
+            runnable_calls: 0,
             news: Some(news),
             reporter,
             declared: BTreeMap::new(),
@@ -342,6 +345,8 @@ impl Scripts {
     }
 
     pub(super) fn answer(&mut self, call: &EventId, decision: Decision) {
+        self.runnable_calls += 1;
+        let since = self.runnable_calls;
         if let Some(waiting) = self
             .calls
             .iter_mut()
@@ -351,6 +356,7 @@ impl Scripts {
                 Decision::Allow => Standing::Runnable,
                 Decision::Deny => Standing::Denied,
             };
+            waiting.runnable_since = since;
         }
     }
 
@@ -1601,6 +1607,8 @@ where
             return Ok(Declared::ScriptClosed);
         }
     };
+    thread.scripts.runnable_calls += 1;
+    let runnable_since = thread.scripts.runnable_calls;
     thread.scripts.calls.push(ScriptCall {
         event,
         execution: call.execution.clone(),
@@ -1609,6 +1617,7 @@ where
         callee: call.callee.clone(),
         input: call.input.clone(),
         standing: stand.standing,
+        runnable_since,
         queued: false,
         abandoned: false,
     });
@@ -2100,11 +2109,13 @@ where
             continue;
         }
         let scripts = &mut thread.scripts;
-        for call in scripts
+        let mut runnable: Vec<&mut ScriptCall> = scripts
             .calls
             .iter_mut()
             .filter(|call| call.standing == Standing::Runnable && !call.queued && !call.abandoned)
-        {
+            .collect();
+        runnable.sort_by_key(|call| call.runnable_since);
+        for call in runnable {
             let class = match &call.callee {
                 Callee::BuiltIn(tool) => tool.class(),
                 Callee::Remote { .. } | Callee::Local { .. } => GateClass::Exclusive,
