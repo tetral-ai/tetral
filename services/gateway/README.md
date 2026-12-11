@@ -1066,7 +1066,12 @@ that holds for a JSON-RPC error of invalid params (`-32602`) too: the server
 refused the page's cursor, not the arguments of the tool. Only a `tools/call`
 the server answered with invalid params ends as `mcp_invalid_input` with
 `MCP server rejected the arguments.` and `call_sent` true. None carries the
-server's own text. It
+server's own text, and none is chosen by it: a JSON-RPC error the server
+answered is told by the step it came in and its code alone, so a server whose
+error message reads like the SDK's own words for a stream it could not
+reconnect (`Maximum reconnection attempts (3) exceeded.`) is still a refused
+page or refused arguments; those words tell of retries only in an error of
+the SDK's transport. It
 overrides `callTool()` to send `tools/call` without output-schema validation. Its
 `request()` override for `tools/list` follows every page with
 `super.request()`, reads the answer as a tool list itself, so that a page that

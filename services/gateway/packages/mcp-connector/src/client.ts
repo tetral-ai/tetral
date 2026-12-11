@@ -7,7 +7,7 @@ import type { McpExecutionObservation } from "./logger.js";
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import { causeOf, semanticErrorFields } from "@tetral/ts-observability";
 import type { FailureCause } from "@tetral/ts-observability";
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServerResolver, ResolvedMcpServer } from "./server-resolver.js";
 import { validateAdapter } from "./adapters/registry.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -829,6 +829,7 @@ function isInvalidParamsError(error: unknown): boolean {
 }
 
 function mcpConnectionFailureError(error: unknown): McpConnectorError | undefined {
+  if (error instanceof McpError) return undefined;
   const message = error instanceof Error ? error.message : String(error);
   if (isReconnectExhaustedError(error)) {
     return new McpConnectorError("mcp_connection_failed", "MCP connection retries exhausted.", "exhausted");
