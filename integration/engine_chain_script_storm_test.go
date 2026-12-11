@@ -959,87 +959,111 @@ func (s *scriptStorm) theClientAnswers(all bool) int {
 	answered := 0
 	for _, at := range s.random.Perm(len(s.sessions)) {
 		session := s.sessions[at]
-		settled := map[string]bool{}
-		var asked []map[string]any
-		for _, event := range s.c.sessionEvents(s.v.key, session.id) {
-			switch event["type"] {
-			case "agent.custom_tool_use":
-				asked = append(asked, event)
-			case "agent.tool_use", "agent.mcp_tool_use":
-				if event["evaluated_permission"] == "ask" {
-					asked = append(asked, event)
-				}
-			case "user.tool_confirmation", "agent.tool_result":
-				settled[fmt.Sprint(event["tool_use_id"])] = true
-			case "agent.mcp_tool_result":
-				settled[fmt.Sprint(event["mcp_tool_use_id"])] = true
-			case "user.custom_tool_result":
-				settled[fmt.Sprint(event["custom_tool_use_id"])] = true
-			}
-		}
-		asked = slices.DeleteFunc(asked, func(event map[string]any) bool {
-			use, _ := event["id"].(string)
-			return settled[use] || session.refused[use]
-		})
-		var declared []string
-		for _, event := range asked {
-			if use, _ := event["id"].(string); event["type"] != "agent.custom_tool_use" {
-				declared = append(declared, use)
-			}
-		}
+		asked, declared := s.askedOf(session)
 		s.random.Shuffle(len(asked), func(i, j int) { asked[i], asked[j] = asked[j], asked[i] })
 		for _, event := range asked {
 			use, _ := event["id"].(string)
+			if !all && answered > 0 && !session.overtaken[use] {
+				continue
+			}
 			var askedBefore []string
 			if event["type"] != "agent.custom_tool_use" {
 				askedBefore = slices.Clone(declared[:slices.Index(declared, use)])
 				declared = slices.DeleteFunc(declared, func(each string) bool { return each == use })
 			}
-			var answer publicAnswer
-			what := ""
-			if event["type"] == "agent.custom_tool_use" {
-				failed := s.random.IntN(4) == 0
-				what = fmt.Sprintf("the client's result, an error: %v", failed)
-				answer = s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{map[string]any{
-					"type": "user.custom_tool_result", "custom_tool_use_id": use, "is_error": failed, "content": []any{map[string]any{"type": "text", "text": "answer to " + use}},
-				}}})
-				if answer.status == http.StatusOK {
-					s.reached["calls of a script its client answered"]++
-				}
-			} else if s.reached["calls of a script its developer denied"] < s.reached["calls of a script its developer allowed"] {
-				words := strings.Repeat("not this edit, the file is another's. ", 40)
-				what = "deny, with many words"
-				if answer = s.c.answerCall(s.v.key, session.id, use, "deny", &words); answer.status == http.StatusOK {
-					s.reached["calls of a script its developer denied"]++
-				}
-			} else {
-				what = "allow"
-				if answer = s.c.answerCall(s.v.key, session.id, use, "allow", nil); answer.status == http.StatusOK {
-					s.reached["calls of a script its developer allowed"]++
-					session.allowed = append(session.allowed, use)
-				}
-			}
-			if answer.status >= http.StatusInternalServerError {
-				s.breaks("%s for a call of %s was answered %d %s", what, session.marker, answer.status, answer.body)
-			}
-			if answer.status != http.StatusOK {
-				session.refused[use] = true
-			} else if event["type"] != "agent.custom_tool_use" {
-				if session.overtaken[use] {
-					s.reached["approvals given in another order than asked"]++
-				}
-				for _, earlier := range askedBefore {
-					session.overtaken[earlier] = true
-				}
-			}
+			s.answers(session, event, askedBefore)
 			answered++
-			s.note("client", "%s for a call of %s: %d", what, session.marker, answer.status)
-			if !all {
-				return answered
-			}
+		}
+		if !all && answered > 0 {
+			return answered
 		}
 	}
 	return answered
+}
+
+func (s *scriptStorm) answersTheLastAskedFirst(session *scriptStormSession) {
+	s.t.Helper()
+	asked, declared := s.askedOf(session)
+	for at := len(declared) - 1; at >= 0; at-- {
+		event := asked[slices.IndexFunc(asked, func(event map[string]any) bool { return event["id"] == declared[at] })]
+		s.answers(session, event, slices.Clone(declared[:at]))
+	}
+}
+
+func (s *scriptStorm) askedOf(session *scriptStormSession) ([]map[string]any, []string) {
+	s.t.Helper()
+	settled := map[string]bool{}
+	var asked []map[string]any
+	for _, event := range s.c.sessionEvents(s.v.key, session.id) {
+		switch event["type"] {
+		case "agent.custom_tool_use":
+			asked = append(asked, event)
+		case "agent.tool_use", "agent.mcp_tool_use":
+			if event["evaluated_permission"] == "ask" {
+				asked = append(asked, event)
+			}
+		case "user.tool_confirmation", "agent.tool_result":
+			settled[fmt.Sprint(event["tool_use_id"])] = true
+		case "agent.mcp_tool_result":
+			settled[fmt.Sprint(event["mcp_tool_use_id"])] = true
+		case "user.custom_tool_result":
+			settled[fmt.Sprint(event["custom_tool_use_id"])] = true
+		}
+	}
+	asked = slices.DeleteFunc(asked, func(event map[string]any) bool {
+		use, _ := event["id"].(string)
+		return settled[use] || session.refused[use]
+	})
+	var declared []string
+	for _, event := range asked {
+		if use, _ := event["id"].(string); event["type"] != "agent.custom_tool_use" {
+			declared = append(declared, use)
+		}
+	}
+	return asked, declared
+}
+
+func (s *scriptStorm) answers(session *scriptStormSession, event map[string]any, askedBefore []string) {
+	s.t.Helper()
+	use, _ := event["id"].(string)
+	var answer publicAnswer
+	what := ""
+	if event["type"] == "agent.custom_tool_use" {
+		failed := s.random.IntN(4) == 0
+		what = fmt.Sprintf("the client's result, an error: %v", failed)
+		answer = s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{map[string]any{
+			"type": "user.custom_tool_result", "custom_tool_use_id": use, "is_error": failed, "content": []any{map[string]any{"type": "text", "text": "answer to " + use}},
+		}}})
+		if answer.status == http.StatusOK {
+			s.reached["calls of a script its client answered"]++
+		}
+	} else if s.reached["calls of a script its developer denied"] < s.reached["calls of a script its developer allowed"] {
+		words := strings.Repeat("not this edit, the file is another's. ", 40)
+		what = "deny, with many words"
+		if answer = s.c.answerCall(s.v.key, session.id, use, "deny", &words); answer.status == http.StatusOK {
+			s.reached["calls of a script its developer denied"]++
+		}
+	} else {
+		what = "allow"
+		if answer = s.c.answerCall(s.v.key, session.id, use, "allow", nil); answer.status == http.StatusOK {
+			s.reached["calls of a script its developer allowed"]++
+			session.allowed = append(session.allowed, use)
+		}
+	}
+	if answer.status >= http.StatusInternalServerError {
+		s.breaks("%s for a call of %s was answered %d %s", what, session.marker, answer.status, answer.body)
+	}
+	if answer.status != http.StatusOK {
+		session.refused[use] = true
+	} else if event["type"] != "agent.custom_tool_use" {
+		if session.overtaken[use] {
+			s.reached["approvals given in another order than asked"]++
+		}
+		for _, earlier := range askedBefore {
+			session.overtaken[earlier] = true
+		}
+	}
+	s.note("client", "%s for a call of %s: %d", what, session.marker, answer.status)
 }
 
 func (s *scriptStorm) arrived() int {
@@ -1187,12 +1211,22 @@ func (s *scriptStorm) firesWhatItAwaited() {
 	s.takesWhatTheMachineWasSent()
 	stand := map[string]bool{}
 	var written *scriptStormCall
+	var paired *scriptStormSession
 	owner := ""
 	for _, session := range s.sessions {
 		scripts := s.observed(session)
+		developers := 0
 		for _, script := range scripts {
 			if !s.stable(script, scripts) {
 				continue
+			}
+			for _, where := range script.held {
+				if where == "developer" {
+					developers++
+				}
+			}
+			if developers > 1 && paired == nil {
+				paired = session
 			}
 			stand[script.state], stand["any"] = true, true
 			stand["summarized"] = stand["summarized"] || (session.summarized &&
@@ -1206,10 +1240,10 @@ func (s *scriptStorm) firesWhatItAwaited() {
 			}
 		}
 	}
-	stand["written"] = written != nil
+	stand["written"], stand["paired"] = written != nil, paired != nil
 	for at, action := range s.awaited {
 		needs := map[string]string{"interrupt and kill": "any", "kill under a wait": "waited", "host under a wait": "waited", "kill after a yield": "yielded", "host after a yield": "yielded",
-			"kill under a review": "reviewer", "kill with a call at the server": "server", "kill with a call at the client": "client", "kill with a call at the developer": "developer", "kill under a held write": "written", "kill before a report": "written", "kill under a summarized history": "summarized"}[action]
+			"kill under a review": "reviewer", "kill with a call at the server": "server", "kill with a call at the client": "client", "kill with a call at the developer": "developer", "kill under a held write": "written", "kill before a report": "written", "kill under a summarized history": "summarized", "answers in another order": "paired"}[action]
 		if !stand[needs] {
 			continue
 		}
@@ -1220,6 +1254,15 @@ func (s *scriptStorm) firesWhatItAwaited() {
 		}
 		if action == "kill before a report" {
 			s.losesBeforeAReport(written)
+			return
+		}
+		if action == "answers in another order" {
+			before := s.reached["approvals given in another order than asked"]
+			s.answersTheLastAskedFirst(paired)
+			if s.reached["approvals given in another order than asked"] == before {
+				s.awaited = append(s.awaited, action)
+				s.note(action+" missed", "the two calls of %s were not both answered", paired.marker)
+			}
 			return
 		}
 		fault := "Runtime"
@@ -1246,6 +1289,7 @@ func (s *scriptStorm) wanted() []string {
 			"kill with a call at the client":    {"client", scriptStormHeldAt()["client"]},
 			"kill with a call at the developer": {"client", scriptStormHeldAt()["developer"]},
 			"kill under a summarized history":   {"summarized", "scripts lost in a Session whose history a summary replaces"},
+			"answers in another order":          {"client", "approvals given in another order than asked"},
 		}[action]
 		kinds[brings[0]] = kinds[brings[0]] || s.reached[brings[1]] == 0
 	}
@@ -1327,7 +1371,7 @@ func (s *scriptStorm) acts(action string) {
 		s.note(action, "the remote MCP server refused every connection for a while, with %d calls open on it", open)
 	case "interrupt and kill", "kill under a wait", "host under a wait", "kill after a yield", "host after a yield",
 		"kill under a review", "kill with a call at the server", "kill with a call at the client", "kill with a call at the developer", "kill under a held write",
-		"kill before a report", "kill under a summarized history":
+		"kill before a report", "kill under a summarized history", "answers in another order":
 		s.awaited = append(s.awaited, action)
 		s.note(action+" awaited", "until a script stands as the fault needs it")
 	case "resume":
@@ -1596,7 +1640,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	for action, count := range map[string]int{"message": 16, "machine": 22, "client": 8, "server": 6, "server away": 1, "cut": 3, "interrupt": 3, "interrupt and kill": 1, "kill": 1, "host": 1, "resume": 2,
 		"tools change": 3, "archive": 2, "drain": 1, "link cut": 1,
 		"kill under a wait": 1, "host under a wait": 1, "kill after a yield": 1, "host after a yield": 1,
-		"kill under a review": 1, "kill with a call at the server": 1, "kill with a call at the client": 1, "kill with a call at the developer": 1, "kill under a held write": 1, "kill before a report": 1, "kill under a summarized history": 1} {
+		"kill under a review": 1, "kill with a call at the server": 1, "kill with a call at the client": 1, "kill with a call at the developer": 1, "kill under a held write": 1, "kill before a report": 1, "answers in another order": 1, "kill under a summarized history": 1} {
 		for range count {
 			plan = append(plan, action)
 		}
