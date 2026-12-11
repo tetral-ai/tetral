@@ -116,6 +116,8 @@ const attempt = async (name, call) => {
 const Nobody = "nobody";
 const SummaryPrompts = ["You MUST summarize the conversation above", "Update the existing checkpoint in the conversation above"];
 const Commands = ["ls", "make", "serve", "serve", "check"];
+const ChildCommandWords = "One child of it runs a command.";
+const ChildCommandSuffix = "-commands";
 
 export function decide(model: Model, body: string, credential: string, remembered: Remembered): Decided {
   let asked: Asked;
@@ -177,6 +179,11 @@ export function decide(model: Model, body: string, credential: string, remembere
     if (random() < 0.5) return { session: session.marker, decision: "finish", answer: { kind: "reply", events: [said], ...usage } };
     return { session: session.marker, decision: "finish after a thought", answer: { kind: "reply", events: [{ type: "reasoning", text: `All of ${mark} is done.` }, said], ...usage } };
   };
+  const told = oneChildsCommand(session, thread, messages, mark, JSON.stringify(asked.system ?? "").match(/comp_[0-9a-f]{16}/g)?.sort()[0] ?? UnknownComputer);
+  if (told === "finish") return finish();
+  if (told !== undefined) {
+    return { session: session.marker, decision: told.label, answer: { kind: "reply", events: [told.event], ...usage } };
+  }
   if (roundsOfTheTurn(messages) >= model.max_tool_rounds) return finish();
   const roll = random() * 100;
   const limited = model.rate_limit_percent ?? 0;
@@ -304,6 +311,27 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
     open, closed, byItsDeveloper, cells, executes, lingering,
     running: [...new Set(running)].filter((process) => !ended.includes(process) && !written.includes(process)),
     ended: [...new Set(ended)],
+  };
+}
+
+function oneChildsCommand(session: ModelSession, thread: string, messages: readonly Spoken[], mark: string, computer: string): Made | "finish" | undefined {
+  if (session.sub_agents !== true || session.scripts === undefined) return undefined;
+  if (thread === MainThread) {
+    const began = messages.findLast((message) => message.role === "user" && blocksOf(message.content).some((block) => block.type !== "tool_result"));
+    if (began === undefined || !blocksOf(began.content).some((block) => block.type === "text" && (block.text?.includes(ChildCommandWords) === true || block.text?.includes(ChildCommandSuffix) === true))) return undefined;
+    if (began !== messages[messages.length - 1] || !blocksOf(began.content).some((block) => block.text?.includes(ChildCommandWords) === true)) return "finish";
+    const task = `kid-${mark.slice(session.marker.length + 1)}${ChildCommandSuffix}`;
+    return {
+      event: { type: "tool_call", name: "spawn_agent", arguments: { task_name: task, prompt: `${threadMark(task)} do a part of the work of ${session.marker}`, fork_turns: "none" } },
+      label: `spawn_agent ${task} as its parent, fork_turns none, the child told to run a command`,
+    };
+  }
+  if (!thread.endsWith(ChildCommandSuffix)) return undefined;
+  if (messages.some((message) => message.role === "assistant")) return "finish";
+  const step = `${mark}-0`;
+  return {
+    event: { type: "tool_call", name: "execute", arguments: { code: `${Attempts}await attempt("${step}", () => tools.exec_command({ cmd: "ls ${step}", computer_id: "${computer}" }));\ntext(said.join("\\n"));` } },
+    label: "execute of the script of the child told to run a command, with no yield time",
   };
 }
 

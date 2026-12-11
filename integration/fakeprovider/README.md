@@ -385,6 +385,16 @@ ten holds a command, an edit, an image and a child together. A child works
 on the machine like any thread and now and then calls `spawn_agent`, which it
 never declared.
 
+In a Session with `sub_agents` and `scripts`, a request of the main thread
+whose last message is the developer's and holds the words
+`One child of it runs a command.` is answered with one `spawn_agent` of the
+child `kid-<messages>-commands`, with `fork_turns` `none`. The first reply of
+that child is an `execute`, with no yield time, of a script whose one step
+runs `ls` on the first computer the request names. Every other reply of that
+child finishes, and so does every reply of the main thread in that turn and
+in a turn the mail of such a child began; the replies of all other turns are
+drawn as ever.
+
 The model opens, messages, interrupts and reopens children only in a turn its
 developer began. A turn that a child's mail or the end of a command began
 lists, waits for and closes children and works on the machine, so that the
