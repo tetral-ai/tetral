@@ -49,11 +49,14 @@ const (
 var scriptStormSeeds = []uint64{20261210, 53, 977}
 
 var (
-	scriptStormStep   = regexp.MustCompile(`attempt\("([^"]+)"`)
-	scriptStormCell   = regexp.MustCompile(`^Script running with cell ID (\d+)`)
-	scriptStormNotice = regexp.MustCompile(`^Script with cell ID (\d+) is no longer running\.`)
-	scriptStormListed = regexp.MustCompile(`(?m)^\d+\. (\S+) (.*): (?:completed|failed)$`)
-	scriptStormQuiet  = regexp.MustCompile(`attempt\("([^"]+)", \(\) => tools\.list_agents\(\{\}\)\)`)
+	scriptStormStep       = regexp.MustCompile(`attempt\("([^"]+)"`)
+	scriptStormCell       = regexp.MustCompile(`^Script running with cell ID (\d+)`)
+	scriptStormNotice     = regexp.MustCompile(`^Script with cell ID (\d+) is no longer running\.`)
+	scriptStormListed     = regexp.MustCompile(`(?m)^\d+\. (\S+) (.*): (completed|failed)$`)
+	scriptStormExits      = []int{0, 3, 7}
+	scriptStormAnswer     = regexp.MustCompile(`(?:out of|answer to|pressed for) (evt_[0-9a-f]{16})`)
+	scriptStormEndedUnrun = regexp.MustCompile(`^(Tool execution outcome is unknown|The tool call was not executed)`)
+	scriptStormQuiet      = regexp.MustCompile(`attempt\("([^"]+)", \(\) => tools\.list_agents\(\{\}\)\)`)
 )
 
 func scriptStormMustReach() []string {
@@ -261,6 +264,7 @@ type scriptStormCall struct {
 	tool, use   string
 	said        string
 	mcp, erred  bool
+	ended       string
 }
 
 type scriptStormCatalog struct {
@@ -283,12 +287,27 @@ type observedScript struct {
 	waits          []observedWait
 	made           []string
 	held           map[string]string
+	calls          []observedCall
 	declared       time.Time
 	results, ended []string
 }
 
+type observedCall struct {
+	use, step, kind, name, server string
+}
+
 func (o *observedScript) alive() bool {
 	return len(o.held) > 0 || strings.Contains(o.code, scriptLingers)
+}
+
+func stepNamed(code, text string) string {
+	longest := ""
+	for _, step := range scriptStormStep.FindAllStringSubmatch(code, -1) {
+		if len(step[1]) > len(longest) && namesTheStep(text, step[1]) {
+			longest = step[1]
+		}
+	}
+	return longest
 }
 
 func namesTheStep(text, step string) bool {
@@ -343,6 +362,8 @@ type scriptStorm struct {
 	awaited  []string
 	link     *hostLink
 	spare    bool
+	reports  []*scriptStormCall
+	answered map[string]bool
 	writes   []scriptStormWrite
 	relisted int
 	versions []scriptStormCatalog
@@ -490,23 +511,116 @@ func (s *scriptStorm) cancelled(call *scriptStormCall) bool {
 
 func (s *scriptStorm) ends(call *scriptStormCall) {
 	s.t.Helper()
+	s.endsWith(call, scriptStormExits[len(s.reports)%len(scriptStormExits)])
+}
+
+func (s *scriptStorm) endsWith(call *scriptStormCall, exitCode int) {
+	s.t.Helper()
 	machine := call.machine
 	connection := machine.machine.ConnectionID
 	switch {
 	case call.mcp && s.random.IntN(5) == 0:
 		call.said, call.erred = "the key is stuck", true
 		machine.reportsMcpCall(enginetest.McpCallErrored(connection, call.instruction.event, -32000, call.said))
+		call.ended = "MCP error -32000: " + call.said
 	case call.mcp:
 		call.said = "pressed for " + call.use
 		machine.reportsMcpCall(enginetest.McpCallSucceeded(connection, call.instruction.event, enginetest.McpCallResult(enginetest.McpTextContent(call.said))))
+		call.ended = call.said
 	case call.tool == "edit":
 		machine.edits(call.instruction)
+		input, _ := call.instruction.payload["input"].(map[string]any)
+		call.ended = fmt.Sprintf("Edited %v\nReplacements: 1\nBytes written: 5", input["path"])
 	case call.tool == "view_image":
 		machine.views(call.instruction, picture(s.t, uint8(len(s.sentOnce))), nil)
+		call.ended = "<image>"
 	default:
 		call.said = "out of " + call.use
-		machine.ends(call.instruction, 0, call.said+"\n", "")
+		stdout, stderr := call.said+"\n", ""
+		call.ended = fmt.Sprintf("Wall time: N seconds\nProcess exited with code %d\nStdout:\n%s", exitCode, stdout)
+		if exitCode != 0 {
+			stderr = "warned of " + call.use + "\n"
+			call.ended += "Stderr:\n" + stderr
+		}
+		ended := commandEnded(call.instruction.payload["task_id"], 0, stdout, stderr)
+		ended["result"].(map[string]any)["exit_code"] = exitCode
+		answers, err := machine.machine.React(enginetest.CaseEnded, call.instruction.event, call.instruction.report(connection, "terminal", 1, ended))
+		if err != nil {
+			s.t.Fatalf("the machine's report of a command that ended: %v", err)
+		}
+		if _, err := answers[0].Acknowledgement(); err != nil {
+			s.t.Fatalf("the machine's report of a command that ended = %d %s: %v", answers[0].Status, answers[0].Body, err)
+		}
 	}
+	s.reports = append(s.reports, call)
+}
+
+func scriptStormResultShown(event map[string]any) string {
+	content, _ := event["content"].([]any)
+	var parts []string
+	for _, item := range content {
+		block, _ := item.(map[string]any)
+		if text, ok := block["text"].(string); ok {
+			parts = append(parts, wallTime.ReplaceAllString(text, "Wall time: N seconds"))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("<%v>", block["type"]))
+	}
+	return strings.Join(parts, "|")
+}
+
+func (s *scriptStorm) theMachinesCallsEndAsItReported(session *scriptStormSession, events []map[string]any) {
+	s.t.Helper()
+	results := map[string]map[string]any{}
+	for _, event := range events {
+		switch event["type"] {
+		case "agent.tool_result":
+			use, _ := event["tool_use_id"].(string)
+			results[use] = event
+		case "agent.mcp_tool_result":
+			use, _ := event["mcp_tool_use_id"].(string)
+			results[use] = event
+		}
+	}
+	for _, call := range s.reports {
+		result := results[call.use]
+		if call.session != session || result == nil {
+			continue
+		}
+		shown, failed := scriptStormResultShown(result), result["is_error"] == true
+		switch {
+		case shown == call.ended && failed == call.erred:
+			s.reached["calls that end as their machine reported them"]++
+		case failed && scriptStormEndedUnrun.MatchString(shown):
+			s.reached["calls a machine reported after they had ended without its report"]++
+		default:
+			s.t.Errorf("the %s call %s of %s ends as %q, an error: %t; its machine reported what reads %q, an error: %t", call.tool, call.use, session.marker, shown, failed, call.ended, call.erred)
+		}
+	}
+}
+
+func (s *scriptStorm) answerOf(session *scriptStormSession, call observedCall) (said string, answered bool, peer string) {
+	s.t.Helper()
+	switch {
+	case call.kind == "agent.custom_tool_use":
+		return "answer to " + call.use, s.answered[call.use], "its client"
+	case call.server == remoteMcpGitHub:
+		for _, record := range s.mcp.calls(remoteMcpGitHub) {
+			arguments, _ := record.Params["arguments"].(map[string]any)
+			if record.Credential == "token-of-"+session.marker && arguments["query"] == call.step && record.Answered && record.Params["name"] != "fail" {
+				return map[any]string{"find": "found", "spare": "spared"}[record.Params["name"]], true, "the remote MCP server"
+			}
+		}
+		return "", false, "the remote MCP server"
+	case call.server == localMcpServer || call.name == "exec_command" || call.name == "edit" || call.name == "view_image":
+		for _, report := range s.reports {
+			if report.use == call.use {
+				return report.said, !report.erred, "its machine"
+			}
+		}
+		return "", false, "its machine"
+	}
+	return "", false, ""
 }
 
 func (s *scriptStorm) atTheServer() []mcpRecord {
@@ -662,6 +776,8 @@ func (s *scriptStorm) scriptsIn(session *scriptStormSession, events []map[string
 				}
 				script.held[id], byInner[id] = where, script
 				script.made = append(script.made, owns)
+				server, _ := event["mcp_server_name"].(string)
+				script.calls = append(script.calls, observedCall{use: id, step: stepNamed(script.code, string(written)), kind: kind, name: name, server: server})
 			}
 		case "session.status_idle":
 			if reason, _ := event["stop_reason"].(map[string]any); reason["type"] != "requires_action" {
@@ -1091,6 +1207,7 @@ func (s *scriptStorm) answers(session *scriptStormSession, event map[string]any,
 		}}})
 		if answer.status == http.StatusOK {
 			s.reached["calls of a script its client answered"]++
+			s.answered[use] = !failed
 		}
 	} else if s.reached["calls of a script its developer denied"] < s.reached["calls of a script its developer allowed"] {
 		words := strings.Repeat("not this edit, the file is another's. ", 40)
@@ -1234,7 +1351,7 @@ func (s *scriptStorm) losesUnderAWrite(call *scriptStormCall, owner string) {
 	s.t.Helper()
 	hold := s.v.controller.hold("SettleMachineCallResult", beforeTheCall, func(request []byte) bool { return bytes.Contains(request, []byte(call.use)) })
 	s.open = slices.DeleteFunc(s.open, func(each *scriptStormCall) bool { return each == call })
-	s.ends(call)
+	s.endsWith(call, 0)
 	hold.await(20 * time.Second)
 	var state, stored string
 	if err := s.c.admin.QueryRow(`SELECT COALESCE(execution_state, ''), COALESCE(result_json, '') FROM session_runtime_tool_results WHERE session_id = $1 AND tool_use_event_id = $2`, call.session.id, call.use).Scan(&state, &stored); err != nil {
@@ -1543,7 +1660,7 @@ func (s *scriptStorm) theHeldWriteEnds(write scriptStormWrite, events []map[stri
 		s.t.Errorf("%s, shows no result", about)
 		return
 	}
-	text := scriptStormResultText(result)
+	text := scriptStormResultShown(result)
 	unknown := strings.Contains(text, "Tool execution outcome is unknown")
 	switch write.state {
 	case "terminal_unconsumed":
@@ -1551,11 +1668,11 @@ func (s *scriptStorm) theHeldWriteEnds(write scriptStormWrite, events []map[stri
 		if unknown || state != "consumed" || consumer != result["id"] || reason != "conversation_tool_result" {
 			s.t.Errorf("%s, ends as %q with its row %s consumed by %q for %q; want the stored result read into the result %v", about, text, state, consumer, reason, result["id"])
 		}
-		if write.call.said == "" || !strings.Contains(text, write.call.said) || !strings.Contains(write.stored, write.call.said) {
-			s.t.Errorf("%s, ends as %q with %s stored for it when its write was held; want both to hold %q, which its machine reported", about, text, write.stored, write.call.said)
+		if !strings.Contains(write.stored, write.call.said) {
+			s.t.Errorf("%s, had %s stored for it when its write was held; want it to hold %q, which its machine reported", about, write.stored, write.call.said)
 		}
-		if failed := result["is_error"] == true; failed != write.call.erred {
-			s.t.Errorf("%s, ends as an error: %t; want %t, as its machine reported it", about, failed, write.call.erred)
+		if failed := result["is_error"] == true; text != write.call.ended || failed != write.call.erred {
+			s.t.Errorf("%s, ends as %q, an error: %t; want %q, an error: %t, as its machine reported it", about, text, failed, write.call.ended, write.call.erred)
 		}
 	case "pending":
 		s.reached["results not stored when their Runtime was killed"]++
@@ -1636,7 +1753,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	link.to(c.address(15))
 	s := &scriptStorm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
 		laptop: c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{})), mcp: v.provider.withRemoteMcp(),
-		released: map[int]bool{}, doomed: map[string]bool{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
+		spare: true, released: map[int]bool{}, doomed: map[string]bool{}, answered: map[string]bool{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
 	s.machines = []*connectedMachine{s.laptop}
 	outcome.reached = s.reached
 	s.link = link
@@ -1706,7 +1823,18 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	slices.Sort(plan)
 	s.random.Shuffle(len(plan), func(i, j int) { plan[i], plan[j] = plan[j], plan[i] })
 	for _, session := range s.sessions {
-		s.sends(session)
+		if session.remote {
+			s.sends(session)
+		}
+	}
+	c.eventually("a Session reads from the remote MCP server a tool list that holds spare", 30*time.Second, func() (bool, string) {
+		lists := s.mcp.lists(remoteMcpGitHub)
+		return slices.Contains(lists, `"" answered=true`), fmt.Sprint(lists)
+	})
+	for _, session := range s.sessions {
+		if !session.remote {
+			s.sends(session)
+		}
 	}
 	for _, action := range plan {
 		s.acts(action)
@@ -1806,6 +1934,21 @@ func (s *scriptStorm) verifies() {
 			s.reached["calls of a script"] += len(scriptStormStep.FindAllString(script.code, -1))
 			if strings.HasPrefix(script.code, `text("broken by `) {
 				s.reached["scripts that did not parse"]++
+			}
+			for _, text := range script.results {
+				for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '|' }) {
+					step, read, returned := strings.Cut(line, " returned ")
+					if !returned {
+						continue
+					}
+					for _, answer := range scriptStormAnswer.FindAllStringSubmatch(read, -1) {
+						if slices.ContainsFunc(script.calls, func(call observedCall) bool { return call.step == step && call.use == answer[1] }) {
+							s.reached["answers a script read from the call they were given to"]++
+						} else {
+							t.Errorf("the script %s of %s wrote %q; the answer given to the call %s is read by its step %s, which did not make that call", script.use, session.marker, line, answer[1], step)
+						}
+					}
+				}
 			}
 			if slices.ContainsFunc(script.ended, func(text string) bool { return strings.Contains(text, "Error: thrown by ") }) {
 				s.reached["scripts that threw"]++
@@ -1923,6 +2066,35 @@ func (s *scriptStorm) verifies() {
 						t.Errorf("%s, made %d calls for its step %s, and the list of its calls holds %d of them:\n%s", about, calls, step, named, told)
 					}
 				}
+				places, nth := scriptStormListed.FindAllStringIndex(list, -1), map[string]int{}
+				for at, entry := range entries {
+					step := stepNamed(now.code, entry[2])
+					var of []observedCall
+					for _, call := range now.calls {
+						if step != "" && call.step == step {
+							of = append(of, call)
+						}
+					}
+					nth[step]++
+					if entry[3] != "completed" || nth[step] > len(of) {
+						continue
+					}
+					body := list[places[at][1]:]
+					if at+1 < len(places) {
+						body = list[places[at][1]:places[at+1][0]]
+					}
+					call := of[nth[step]-1]
+					said, answered, peer := s.answerOf(session, call)
+					switch {
+					case peer == "":
+					case !answered:
+						t.Errorf("%s, lists its call %s %s as completed; %s gave the call %s no answer without an error:\n%s", about, entry[1], entry[2], peer, call.use, told)
+					case !strings.Contains(body, said):
+						t.Errorf("%s, lists its call %s %s as completed with %q; %s answered the call %s with %q:\n%s", about, entry[1], entry[2], body, peer, call.use, said, told)
+					default:
+						s.reached["calls a lost script lists as completed that "+peer+" answered"]++
+					}
+				}
 				quiet := 0
 				for _, entry := range entries {
 					switch {
@@ -2011,16 +2183,17 @@ func (s *scriptStorm) verifies() {
 			}
 			s.theHeldWriteEnds(write, events)
 		}
+		s.theMachinesCallsEndAsItReported(session, events)
 	}
 	if s.reached["tool lists a remote MCP server changed"] > 0 {
 		if lists := s.mcp.lists(remoteMcpGitHub); len(lists) <= s.relisted {
 			t.Errorf("the remote MCP server was asked for its tools %d times before it last said they changed and %d times in all; want them listed again after it", s.relisted, len(lists))
 		}
 	}
-	var held []int64
+	held := map[string][]int64{}
 	for _, record := range s.mcp.record(remoteMcpGitHub) {
 		if spare, known := s.listedSpare(record.Sequence); record.Method == "tools/list" && record.Answered && (spare || !known) {
-			held = append(held, record.At)
+			held[record.Credential] = append(held[record.Credential], record.At)
 		}
 	}
 	lists := map[string]bool{}
@@ -2029,9 +2202,17 @@ func (s *scriptStorm) verifies() {
 			continue
 		}
 		of := arrival.Session + " " + arrival.Thread
-		switch names := strings.Contains(arrival.scriptToolList(t), "tools."+remoteMcpGitHub+".spare"); {
-		case names && !slices.ContainsFunc(held, func(at int64) bool { return at <= arrival.At }):
-			t.Errorf("request %d to the model names tools.%s.spare in the tool list of execute before the server got any request for its tools that it answered with spare", arrival.Sequence, remoteMcpGitHub)
+		listed := arrival.scriptToolList(t)
+		if !slices.ContainsFunc(s.sessions, func(session *scriptStormSession) bool { return session.marker == arrival.Session && session.remote }) {
+			if strings.Contains(listed, "tools."+remoteMcpGitHub+".") {
+				t.Errorf("request %d to the model, of %s, names tools of %s in the tool list of execute; its Session has no remote MCP server:\n%s", arrival.Sequence, of, remoteMcpGitHub, listed)
+			}
+			s.reached["requests to the model of a Session with no remote MCP server"]++
+			continue
+		}
+		switch names := strings.Contains(listed, "tools."+remoteMcpGitHub+".spare"); {
+		case names && !slices.ContainsFunc(held["token-of-"+arrival.Session], func(at int64) bool { return at <= arrival.At }):
+			t.Errorf("request %d to the model, of %s, names tools.%s.spare in the tool list of execute before the server answered any request for its tools under the credential of its Session with spare", arrival.Sequence, of, remoteMcpGitHub)
 		case names:
 			lists[of] = true
 			s.reached["requests to the model that name the now-and-then tool"]++
@@ -2070,6 +2251,9 @@ func (s *scriptStorm) verifies() {
 	for _, call := range s.mcp.calls(remoteMcpGitHub) {
 		arguments, _ := call.Params["arguments"].(map[string]any)
 		asked := fmt.Sprintf("%v %v", call.Params["name"], arguments["query"])
+		if query, _ := arguments["query"].(string); !strings.HasPrefix(query, strings.TrimPrefix(call.Credential, "token-of-")+"-") {
+			t.Errorf("the remote MCP server received the call %s under the credential %q; want the credential of the Session whose script made it", asked, call.Credential)
+		}
 		if started[asked]++; started[asked] == 2 {
 			t.Errorf("the remote MCP server received the call %s more than once", asked)
 		}

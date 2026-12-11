@@ -616,10 +616,12 @@ text(said.join("\n"));`, inSandbox, onDesktop)
 	if waiting, requests := c.callsThatWait(v.key, session), c.instanceRequests(v.key); !reflect.DeepEqual(waiting, uses) || len(requests) != 0 {
 		t.Fatalf("while the developer is asked the Session waits for the calls %q and asks for the machines %v; want the calls %q and no machine", waiting, requests, uses)
 	}
+	var allows []any
 	for _, use := range uses {
-		if answer := c.answerCall(v.key, session, use, "allow", nil); answer.status != http.StatusOK {
-			t.Fatalf("the allow of %s = %d %s", use, answer.status, answer.body)
-		}
+		allows = append(allows, map[string]any{"type": "user.tool_confirmation", "tool_use_id": use, "result": "allow"})
+	}
+	if answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": allows}); answer.status != http.StatusOK {
+		t.Fatalf("the allow of %q in one request = %d %s", uses, answer.status, answer.body)
 	}
 	wake := c.awaitInstanceRequest(v.key)
 	if want := (instanceRequest{id: wake.id, kind: "wake", state: "pending", session: session, computer: inSandbox, instance: first.instance}); wake != want {

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestEachBadScriptEndsAsAResultTheModelReadsAndTheNextScriptRuns(t *testing.T) {
@@ -33,7 +36,8 @@ try { await tools.exec_command({}); } catch (error) { text("no command threw " +
 text("went on");`}
 	hogs := map[string]any{"code": `const hog = []; for (;;) { hog.push("x".repeat(1 << 20) + hog.length); }`}
 	linked := map[string]any{"code": `text("https://example.org/"); throw Error("oops");`}
-	wordy := map[string]any{"code": `text("head" + "x".repeat(530000) + "tail");`, "max_output_tokens": 150000}
+	wordyWrote := []written{{lead: "head", unit: "x", times: 530000, tail: "tail"}}
+	wordy := map[string]any{"code": scriptWriting(wordyWrote), "max_output_tokens": 150000}
 	heavy := map[string]any{"code": fmt.Sprintf(`try { await tools.exec_command({cmd: "echo " + "x".repeat(4200000), computer_id: %q}); } catch (error) { text("heavy threw " + error); }
 text("went on after the heavy call");`, computers[0])}
 	busy := map[string]any{"code": `for (let call = 0; call < 41; call++) { try { await tools.custom.missing({pad: "y".repeat(1000)}); } catch (error) {} }
@@ -55,9 +59,9 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 
 	asked := v.provider.reached("answers", "finished", 60*time.Second).asked(t)
 	c.awaitRest(v.key, session)
-	headings := c.scriptHeadings(v.key, session)
-	if len(headings) != 11 {
-		t.Fatalf("the Session shows the ends of %d scripts; want 11", len(headings))
+	shownEnds, readEnds := c.scriptEnds(v.key, session), scriptEndsRead(t, asked.history)
+	if len(shownEnds) != 11 || len(readEnds) != 11 {
+		t.Fatalf("the Session shows the ends of %d scripts and the model reads %d; want 11 of each", len(shownEnds), len(readEnds))
 	}
 	failed, completed := "Script failed\nWall time N seconds\nOutput:\n", "Script completed\nWall time N seconds\nOutput:\n"
 	unread := "Script error:\nSyntaxError: missing ) after argument list"
@@ -67,7 +71,7 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	noComputer := "computer_id is required: name one of this session's computers."
 	overTheHeap := "Script error:\nScript exceeded the heap limit of 268435456 bytes."
 	oops := "Script error:\nError: oops\n    at exec_main.mjs:1:37"
-	cut := storedWithinItsBound([]string{headings[8], "head" + strings.Repeat("x", 530000) + "tail"}, 0)[1]
+	cut := "head" + strings.Repeat("x", 64) + "…N tokens truncated…" + strings.Repeat("x", 64) + "tail"
 	heavyThrew := "heavy threw The tool input is larger than a call of a script can carry."
 	afterMany := "Script error:\nError: after many calls\n    at exec_main.mjs:3:7"
 	busyTotal := 600000 + len(afterMany)
@@ -79,9 +83,13 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		}
 		refusals = append(refusals, "agent.tool_use custom.missing deny", "agent.tool_result error tool not available")
 	}
-	busyCut := storedWithinItsBound([]string{headings[10], fmt.Sprintf("Warning: truncated output (original token count: %d)\n", (busyTotal+3)/4) + strings.Repeat("z", 300000) +
-		fmt.Sprintf("…%d tokens truncated…", (busyTotal-600000+3)/4) + strings.Repeat("z", 300000-len(afterMany)), afterMany}, len(callList))[1]
-	if got, want := withLongRunsCounted(withoutScriptTimes(asked.history)), withLongRunsCounted([]string{
+	busyCut := fmt.Sprintf("Warning: truncated output (original token count: %d)\n", (busyTotal+3)/4) + strings.Repeat("z", 64) + "…N tokens truncated…" + strings.Repeat("z", 64)
+	for _, ends := range [][][]string{shownEnds, readEnds} {
+		theStoredOutputKeepsWhatFits(t, "the script that writes more than a stored result holds", ends[8], wordyWrote, 150000)
+		theStoredOutputKeepsWhatFits(t, "the script that writes more than its call allows and made 41 calls", ends[10],
+			[]written{{unit: "z", times: 600000}, {lead: afterMany}}, 150000, callList)
+	}
+	if got, want := withCutsUnmeasured(withLongRunsCounted(withoutScriptTimes(asked.history))), withCutsUnmeasured(withLongRunsCounted([]string{
 		"user: try them",
 		callLine("execute", unreadable),
 		resultLine("execute", failed, unread),
@@ -105,10 +113,10 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		resultLine("execute", completed, heavyThrew, "went on after the heavy call"),
 		callLine("execute", busy),
 		resultLine("execute", failed, busyCut, afterMany, callList),
-	}); !reflect.DeepEqual(got, want) {
+	})); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the model reads\n%s\nwant the end of each script as the result of its call\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got, want := withLongRunsCounted(withoutRequestSpans(withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session)))))), withLongRunsCounted(append([]string{
+	if got, want := withCutsUnmeasured(withLongRunsCounted(withoutRequestSpans(withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))))), withCutsUnmeasured(withLongRunsCounted(append([]string{
 		"session.thread_created",
 		"user.message try them",
 		"session.status_running",
@@ -141,7 +149,7 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		"agent.tool_result error "+failed+"|"+busyCut+"|"+afterMany+"|"+callList,
 		"agent.message Recovered.",
 		"session.status_idle end_turn",
-	)...)); !reflect.DeepEqual(got, want) {
+	)...))); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the Session shows\n%s\nwant each script's end and each refused call, and no call for a client to answer\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if waiting := c.count(`SELECT count(*) FROM session_tool_calls WHERE session_id = $1 AND route_capability = 'custom_tool'`, session); waiting != 0 {
@@ -149,90 +157,247 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	}
 	laptop.wasSentNoOtherTool()
 
-	sized := []struct {
-		mark              string
-		letters, pictures int
-	}{{"one", 450560, 0}, {"two", 450561, 0}, {"three", 390000, 4610}, {"four", 450560, 4610}}
-	pictured := func(mark string, letters, pictures int) map[string]any {
-		return map[string]any{"code": fmt.Sprintf(`text(%q + "%s".repeat(%d));
-for (let shown = 0; shown < %d; shown++) image({type: "image", attachment_ref: ""});`, mark+":", mark[:1], letters-len(mark)-1, pictures), "max_output_tokens": 120000}
+	measured := []struct {
+		mark   string
+		wrote  []written
+		budget int
+	}{
+		{"whole", []written{{lead: "whole:", unit: "w", times: 450555}}, 120000},
+		{"amid", []written{{lead: "amid:", unit: "a", times: 249995}, {picture: true}, {unit: "b", times: 249996, tail: "!end"}}, 150000},
+		{"amidcut", []written{{lead: "amidcut:", unit: "c", times: 269992}, {picture: true}, {unit: "d", times: 269996, tail: "!end"}}, 150000},
+		{"after", append([]written{{lead: "after:", unit: "f", times: 450554}}, slices.Repeat([]written{{picture: true}}, 4610)...), 120000},
+		{"single", []written{{lead: "single:", unit: "s", times: 499989, tail: "!end"}}, 100000},
+		{"double", []written{{lead: "double:", unit: "t", times: 799989, tail: "!end"}}, 140000},
+		{"split", []written{{lead: "split:", unit: "g", times: 99994}, {picture: true}, {unit: "h", times: 600000}, {picture: true}, {unit: "i", times: 99996, tail: "!end"}}, 140000},
+		{"wide", []written{{lead: "wide:", unit: "漢", times: 100000}, {picture: true}, {unit: "é", times: 150001, tail: "!end"}}, 150000},
 	}
-	long := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "with long results", "model": modelOf(anthropicModel, 1_000_000), "tools": []any{toolset("always_allow", nil)}}))
-	measured := "measure them"
-	for _, size := range sized {
-		v.provider.expect(providerExpectation{ID: size.mark, Contains: measured, Answer: calls(callOf("execute", pictured(size.mark, size.letters, size.pictures)))})
-		measured = size.mark + ":"
-	}
-	v.provider.expect(providerExpectation{ID: "measured", Contains: measured, Answer: textReply("Measured.")})
-	c.sendMessage(v.key, long, "measure them")
-	read := v.provider.reached("measured", "finished", 120*time.Second).asked(t)
-	c.awaitRest(v.key, long)
-	headings = c.scriptHeadings(v.key, long)
-	if len(headings) != len(sized) {
-		t.Fatalf("the Session of the long results shows the ends of %d scripts; want %d", len(headings), len(sized))
-	}
-	history, shown := []string{"user: measure them"}, []string{"session.thread_created", "user.message measure them", "session.status_running"}
-	for at, size := range sized {
-		declared := []string{headings[at], size.mark + ":" + strings.Repeat(size.mark[:1], size.letters-len(size.mark)-1)}
-		for range size.pictures {
-			declared = append(declared, "[image not found]")
+	wide := c.createAgentAs(v.key, map[string]any{"name": "with long results", "model": modelOf(anthropicModel, 1_000_000), "tools": []any{toolset("always_allow", nil)}})
+	const each = 4
+	var sessions []string
+	for first := 0; first < len(measured); first += each {
+		opening := "measure from " + measured[first].mark
+		said := opening
+		for _, script := range measured[first : first+each] {
+			v.provider.expect(providerExpectation{ID: script.mark, Contains: said, Answer: calls(callOf("execute", map[string]any{"code": scriptWriting(script.wrote), "max_output_tokens": script.budget}))})
+			said = script.mark + ":"
 		}
-		stored := storedWithinItsBound(declared, 0)[1:]
-		history = append(history, callLine("execute", pictured(size.mark, size.letters, size.pictures)), resultLine("execute", append([]string{completed}, stored...)...))
-		shown = append(shown, "agent.tool_use execute allow", "agent.tool_result ok "+completed+"|"+strings.Join(stored, "|"))
+		v.provider.expect(providerExpectation{ID: "measured " + measured[first].mark, Contains: said, Answer: textReply("Measured.")})
+		long := c.createSession(v.key, wide)
+		sessions = append(sessions, long)
+		c.sendMessage(v.key, long, opening)
 	}
-	if got, want := withLongRunsCounted(withoutScriptTimes(read.history)), withLongRunsCounted(history); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the model reads\n%.4000s\nwant each result whole while a stored result holds it, and the one that does not cut around one mark with every picture kept\n%.4000s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	if got, want := withLongRunsCounted(withoutRequestSpans(withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, long)))))), withLongRunsCounted(append(shown, "agent.message Measured.", "session.status_idle end_turn")); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the Session of the long results shows\n%.4000s\nwant\n%.4000s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	for at, long := range sessions {
+		scripts := measured[at*each : at*each+each]
+		read := scriptEndsRead(t, v.provider.reached("measured "+scripts[0].mark, "finished", 120*time.Second).asked(t).history)
+		c.awaitRest(v.key, long)
+		shown := c.scriptEnds(v.key, long)
+		if len(shown) != each || len(read) != each {
+			t.Fatalf("the Session that measures from %s shows the ends of %d scripts and the model reads %d; want %d of each", scripts[0].mark, len(shown), len(read), each)
+		}
+		for index, script := range scripts {
+			theStoredOutputKeepsWhatFits(t, "the Session's event of the script "+script.mark, shown[index], script.wrote, script.budget)
+			theStoredOutputKeepsWhatFits(t, "the model's reading of the script "+script.mark, read[index], script.wrote, script.budget)
+		}
+		if lines := withoutRequestSpans(transcript(c.sessionEvents(v.key, long))); len(lines) < 2 || !reflect.DeepEqual(lines[len(lines)-2:], []string{"agent.message Measured.", "session.status_idle end_turn"}) {
+			t.Fatalf("the Session that measures from %s ends with %.300q; want the answer and its rest", scripts[0].mark, lines[max(len(lines)-2, 0):])
+		}
 	}
 }
 
-func (c *engineChain) scriptHeadings(key, session string) []string {
+type written struct {
+	lead, unit, tail string
+	times            int
+	picture          bool
+}
+
+func (w written) text() string { return w.lead + strings.Repeat(w.unit, w.times) + w.tail }
+
+func scriptWriting(wrote []written) string {
+	var code strings.Builder
+	for _, item := range wrote {
+		if item.picture {
+			code.WriteString(`image({type: "image", attachment_ref: ""});` + "\n")
+			continue
+		}
+		fmt.Fprintf(&code, "text(%q + %q.repeat(%d) + %q);\n", item.lead, item.unit, item.times, item.tail)
+	}
+	return code.String()
+}
+
+func (c *engineChain) scriptEnds(key, session string) [][]string {
 	c.t.Helper()
-	var headings []string
+	var ends [][]string
 	for _, event := range c.sessionEvents(key, session) {
 		content, _ := event["content"].([]any)
 		if event["type"] != "agent.tool_result" || len(content) == 0 {
 			continue
 		}
-		first, _ := content[0].(map[string]any)
-		if heading, _ := first["text"].(string); strings.HasPrefix(heading, "Script ") {
-			headings = append(headings, heading)
+		var parts []string
+		for _, item := range content {
+			block, _ := item.(map[string]any)
+			text, isText := block["text"].(string)
+			if !isText {
+				text = fmt.Sprintf("<%v>", block["type"])
+			}
+			parts = append(parts, text)
+		}
+		if strings.HasPrefix(parts[0], "Script ") {
+			ends = append(ends, parts)
 		}
 	}
-	return headings
+	return ends
 }
 
-func storedWithinItsBound(declared []string, added int) []string {
-	const bound = 512 * 1024
-	cuttable := 0
-	for _, text := range declared {
-		cuttable += len(text)
-	}
-	excess := cuttable + added - bound
-	if excess <= 0 {
-		return declared
-	}
-	mark := func(removed int) string { return fmt.Sprintf("…%d tokens truncated…", (removed+3)/4) }
-	allowed := max(cuttable-excess-len(mark(cuttable)), 0)
-	headEnd, tailStart := allowed/2, cuttable-(allowed-allowed/2)
-	var stored []string
-	offset, marked := 0, false
-	for _, text := range declared {
-		start, end := offset, offset+len(text)
-		offset = end
-		kept := text[:min(max(headEnd, start), end)-start]
-		if !marked && end > headEnd {
-			kept += mark(tailStart - headEnd)
-			marked = true
+func scriptEndsRead(t *testing.T, history []string) [][]string {
+	t.Helper()
+	var ends [][]string
+	for _, line := range history {
+		result, isResult := strings.CutPrefix(line, "user: result of ")
+		_, quoted, _ := strings.Cut(result, " ")
+		if !isResult || !strings.HasPrefix(quoted, `"Script `) {
+			continue
 		}
-		if kept += text[min(max(tailStart, start), end)-start:]; kept != "" {
-			stored = append(stored, kept)
+		var parts []string
+		decoder := json.NewDecoder(strings.NewReader(strings.ReplaceAll(quoted, `" + "`, `" "`)))
+		for decoder.More() {
+			var part string
+			if err := decoder.Decode(&part); err != nil {
+				t.Fatalf("the model reads the end of a script that is no list of texts: %v in %.200q", err, line)
+			}
+			parts = append(parts, part)
+		}
+		ends = append(ends, parts)
+	}
+	return ends
+}
+
+var (
+	cutMarker  = regexp.MustCompile(`…(\d+) tokens truncated…`)
+	cutWarning = regexp.MustCompile(`^Warning: truncated output \(original token count: (\d+)\)\n`)
+)
+
+func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wrote []written, budget int, added ...string) {
+	t.Helper()
+	const bound, missing = 512 * 1024, "[image not found]"
+	tokens := func(byteCount int) int { return (byteCount + 3) / 4 }
+	if len(parts) < 1+len(added) || !slices.Equal(parts[len(parts)-len(added):], added) {
+		t.Fatalf("%s ends with %.300q; want what Agent Controller adds after the script's own items, whole: %.300q", where, parts[max(len(parts)-len(added), 0):], added)
+	}
+	stored := 0
+	for _, part := range parts {
+		stored += len(part)
+	}
+	if stored > bound {
+		t.Fatalf("%s holds %d bytes of text; a stored result holds at most %d", where, stored, bound)
+	}
+	body := parts[1 : len(parts)-len(added)]
+	var original string
+	var pictures []int
+	whole := []string{}
+	for _, item := range wrote {
+		if item.picture {
+			pictures = append(pictures, len(original))
+			whole = append(whole, missing)
+			continue
+		}
+		original += item.text()
+		whole = append(whole, item.text())
+	}
+	room := bound - len(parts[0]) - len(pictures)*len(missing)
+	for _, text := range added {
+		room -= len(text)
+	}
+	if len(original) <= budget*4 && len(original) <= room {
+		if !slices.Equal(body, whole) {
+			t.Fatalf("%s holds %d items of %d bytes; want each of the %d items the script wrote whole and in its place, since its %d bytes fit the call's %d tokens and the stored result", where, len(body), stored, len(whole), len(original), budget)
+		}
+		return
+	}
+	var kept string
+	var notes []int
+	for _, part := range body {
+		if part == missing {
+			notes = append(notes, len(kept))
+			continue
+		}
+		kept += part
+	}
+	warning := cutWarning.FindStringSubmatch(kept)
+	if overBudget := len(original) > budget*4; overBudget != (warning != nil) {
+		t.Fatalf("%s starts %.80q; want the warning of a cut to the call's budget exactly when the script wrote more than %d tokens (it wrote %d bytes)", where, kept, budget, len(original))
+	}
+	if warning != nil {
+		if warning[1] != fmt.Sprint(tokens(len(original))) {
+			t.Fatalf("%s warns of an original of %s tokens; the script wrote %d bytes, which are %d", where, warning[1], len(original), tokens(len(original)))
+		}
+		kept = kept[len(warning[0]):]
+		for index := range notes {
+			notes[index] -= len(warning[0])
 		}
 	}
-	return stored
+	allowed := len(original)
+	if warning != nil {
+		room, allowed = room-len(warning[0]), budget*4
+	}
+	if len(notes) != len(pictures) {
+		t.Fatalf("%s holds %d notes of a missing image; the script showed %d", where, len(notes), len(pictures))
+	}
+	head, mark, tail := theCutKeepsWhatFits(t, where, kept, original, room, allowed)
+	for index, at := range pictures {
+		var places []int
+		switch {
+		case at <= len(head):
+			places = []int{at}
+		case at >= len(original)-len(tail):
+			places = []int{len(head) + len(mark) + at - (len(original) - len(tail))}
+		default:
+			places = []int{len(head), len(head) + len(mark)}
+		}
+		if !slices.Contains(places, notes[index]) {
+			t.Fatalf("%s holds the note of its missing image %d after %d bytes of what is kept; the script showed it after %d bytes of the %d it wrote, of which the first %d and the last %d are kept, so the note stands at %v", where, index+1, notes[index], at, len(original), len(head), len(tail), places)
+		}
+	}
+}
+
+func theCutKeepsWhatFits(t *testing.T, where, kept, original string, room, allowed int) (head, mark, tail string) {
+	t.Helper()
+	marks := cutMarker.FindAllStringIndex(kept, -1)
+	if len(marks) != 1 {
+		t.Fatalf("%s holds %d marks of a cut; want one, which tells of all that is missing", where, len(marks))
+	}
+	head, mark, tail = kept[:marks[0][0]], kept[marks[0][0]:marks[0][1]], kept[marks[0][1]:]
+	if !utf8.ValidString(head) || !utf8.ValidString(tail) || !strings.HasPrefix(original, head) || !strings.HasSuffix(original, tail) || len(head)+len(tail) >= len(original) {
+		t.Fatalf("%s keeps %d bytes before its mark and %d after (%.40q … %.40q); want a start and an end of the %d bytes that were written, each cut between two characters", where, len(head), len(tail), head, tail, len(original))
+	}
+	if omitted := len(original) - len(head) - len(tail); mark != fmt.Sprintf("…%d tokens truncated…", (omitted+3)/4) {
+		t.Fatalf("%s says %s; of the %d bytes that were written it keeps %d and %d, so %d bytes are missing, which are %d tokens", where, mark, len(original), len(head), len(tail), omitted, (omitted+3)/4)
+	}
+	fits := min(room-len(mark), allowed)
+	if keeps := len(head) + len(tail); keeps > fits || keeps < fits-16 {
+		t.Fatalf("%s keeps %d bytes of what was written; want all that fits, %d bytes, less at most a character at each side of the cut", where, keeps, fits)
+	}
+	if apart := len(head) - len(tail); apart > 256 || apart < -256 {
+		t.Fatalf("%s keeps %d bytes before its mark and %d after; want the two halves of what fits", where, len(head), len(tail))
+	}
+	return head, mark, tail
+}
+
+var cutAmounts = regexp.MustCompile(`<\d+×|…\d+ tokens truncated…`)
+
+func withCutsUnmeasured(lines []string) []string {
+	out := make([]string, len(lines))
+	for index, line := range lines {
+		out[index] = line
+		if cutMarker.MatchString(line) || strings.Contains(line, "…N tokens truncated…") {
+			out[index] = cutAmounts.ReplaceAllStringFunc(line, func(amount string) string {
+				if strings.HasPrefix(amount, "<") {
+					return "<×"
+				}
+				return "…N tokens truncated…"
+			})
+		}
+	}
+	return out
 }
 
 func withLongRunsCounted(lines []string) []string {

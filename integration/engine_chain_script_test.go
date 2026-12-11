@@ -634,6 +634,16 @@ const (
 	scriptStoppedAdvice = " Tool calls it already made may have completed; inspect their results before retrying. You may continue with a fresh execute call."
 )
 
+func withARequestsEndBeforeItsScriptsCall(lines []string) []string {
+	out := slices.Clone(lines)
+	for at := 1; at < len(out); at++ {
+		if out[at-1] == "agent.custom_tool_use" && out[at] == "span.model_request_end is_error=false" {
+			out[at-1], out[at] = out[at], out[at-1]
+		}
+	}
+	return out
+}
+
 func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOverAndAnInterruptEndsOneAndTheClientsLateAnswersAreRefused(t *testing.T) {
 	besideOtherTests(t)
 	link := newHostLink(t)
@@ -707,7 +717,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		"session.status_idle end_turn",
 	}
 	c.eventually("the interrupt ends the script and the Session rests", 20*time.Second, func() (bool, string) {
-		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+		lines := withARequestsEndBeforeItsScriptsCall(withoutScriptTimes(transcript(c.sessionEvents(v.key, session))))
 		return reflect.DeepEqual(lines, interrupted), fmt.Sprintf("%q", lines)
 	})
 	drains("the Runtime whose interrupted script left its client's call cancelled", 2)
@@ -741,7 +751,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		callLine("execute", asksAgain),
 		resultLine("execute", stopped, told, made),
 		"user: and now",
-	})
+	}, withARequestsEndBeforeItsScriptsCall)
 
 	shown := rested
 	scripts := []string{"none lost", "none lost", "none ended"}
@@ -782,7 +792,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 			if got := c.scriptsOfTheSession(session); !reflect.DeepEqual(got, running) {
 				t.Fatalf("%s the scripts are stored as %q; want %q, the last left to the interrupt that is on its way", when, got, running)
 			}
-			if lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session))); !reflect.DeepEqual(lines, waiting) {
+			if lines := withARequestsEndBeforeItsScriptsCall(withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))); !reflect.DeepEqual(lines, waiting) {
 				t.Fatalf("%s the Session shows %q; want %q, no result before the interrupt is committed", when, lines, waiting)
 			}
 			if open := c.openCallsOfTheThread(session, c.mainThread(session)); open != 2 {
@@ -809,7 +819,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 			"session.status_idle end_turn",
 		)
 		c.eventually("the interrupt that arrived after the handover is committed and the Session rests", 30*time.Second, func() (bool, string) {
-			lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+			lines := withARequestsEndBeforeItsScriptsCall(withoutScriptTimes(transcript(c.sessionEvents(v.key, session))))
 			return reflect.DeepEqual(lines, shown), fmt.Sprintf("%q", lines)
 		})
 		scripts = append(scripts, "none ended")

@@ -47,6 +47,7 @@ type mcpAnswer struct {
 	JSONBytes int            `json:"json_bytes,omitempty"`
 	Code      int            `json:"code,omitempty"`
 	Message   string         `json:"message,omitempty"`
+	Status    int            `json:"status,omitempty"`
 }
 
 type mcpResult struct {
@@ -71,6 +72,8 @@ type mcpRecord struct {
 	Script          string            `json:"script"`
 	Answered        bool              `json:"answered"`
 	Disconnected    bool              `json:"disconnected"`
+	HTTPStatus      int               `json:"http_status"`
+	Media           []string          `json:"media"`
 }
 
 func (p *fakeProvider) withRemoteMcp() *fakeMcp {
@@ -115,6 +118,11 @@ func (m *fakeMcp) holdList(server, cursor string, tellChanged bool) {
 	m.ok("hold a page of the tool list of the fake MCP server "+server, http.MethodPost, "/"+server+"/lists/hold", map[string]any{"cursor": cursor, "tell_changed": tellChanged}, nil)
 }
 
+func (m *fakeMcp) failLists(server string, status, times int) {
+	m.p.c.t.Helper()
+	m.ok(fmt.Sprintf("answer the next %d tool lists of the fake MCP server %s with the HTTP status %d", times, server, status), http.MethodPost, "/"+server+"/lists/fail", map[string]any{"status": status, "times": times}, nil)
+}
+
 func (m *fakeMcp) releaseLists(server string) int {
 	m.p.c.t.Helper()
 	var answer struct {
@@ -141,6 +149,10 @@ func (m *fakeMcp) lists(server string) []string {
 			continue
 		}
 		cursor, _ := made.Params["cursor"].(string)
+		if made.HTTPStatus != http.StatusOK {
+			lists = append(lists, fmt.Sprintf("%q status=%d", cursor, made.HTTPStatus))
+			continue
+		}
 		lists = append(lists, fmt.Sprintf("%q answered=%t", cursor, made.Answered))
 	}
 	return lists
@@ -211,6 +223,15 @@ func (m *fakeMcp) calls(server string) []mcpRecord {
 		}
 	}
 	return calls
+}
+
+func (m *fakeMcp) received(server string) []string {
+	m.p.c.t.Helper()
+	received := []string{}
+	for _, call := range m.calls(server) {
+		received = append(received, fmt.Sprintf("%v %v", call.Params["name"], call.Params["arguments"]))
+	}
+	return received
 }
 
 func mcpTools(prefix string, count int) []mcpTool {

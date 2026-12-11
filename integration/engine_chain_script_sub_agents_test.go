@@ -350,8 +350,14 @@ text(["` + long.name + ` ended", ended.status, ended.final_message.length, JSON.
 			if err := json.Unmarshal([]byte(ended.Body), &asked); err != nil || len(asked.Input) == 0 || asked.Input[len(asked.Input)-1].Type != "function_call_output" {
 				t.Fatalf("the request after the model waited for the child %s does not end with the result of a call: %v", long.name, err)
 			}
-			if got, want := withLongRunsCounted([]string{quoted(asked.Input[len(asked.Input)-1].Output)}), withLongRunsCounted([]string{quoted(storedWithinItsBound([]string{returned}, 0)[0])}); !reflect.DeepEqual(got, want) {
-				t.Fatalf("the model that waited for the child %s reads\n%q\nwant its mail whole when a stored result holds it, and its head and tail around the mark of the cut when not\n%q", long.name, got, want)
+			read, _ := asked.Input[len(asked.Input)-1].Output.(string)
+			if len(returned) > 512*1024 {
+				if len(read) > 512*1024 {
+					t.Fatalf("the model that waited for the child %s reads %d bytes; a stored result holds at most %d", long.name, len(read), 512*1024)
+				}
+				theCutKeepsWhatFits(t, "the model that waited for the child "+long.name, read, returned, 512*1024, len(returned))
+			} else if got, want := withLongRunsCounted([]string{quoted(read)}), withLongRunsCounted([]string{quoted(returned)}); !reflect.DeepEqual(got, want) {
+				t.Fatalf("the model that waited for the child %s reads\n%q\nwant its mail whole, since a stored result holds it\n%q", long.name, got, want)
 			}
 		} else if said := `"text":` + quoted(fmt.Sprintf("%s ended idle %d %s", long.name, len(long.mail), quoted(long.mail[len(long.mail)-12:]))); !strings.Contains(ended.Body, said) {
 			t.Fatalf("the request after the script that waited for the child %s holds no %s; want the script to read the child's mail whole", long.name, said)

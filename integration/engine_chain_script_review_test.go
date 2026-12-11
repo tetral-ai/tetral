@@ -112,8 +112,8 @@ text("SHOWN-TO-THE-MODEL\n" + said.join("\n"));`
 	if got := timeless(transcript(c.sessionEvents(v.key, session))); !reflect.DeepEqual(got, read) {
 		t.Fatalf("while the reviewer judges the write the Session shows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(read, "\n"))
 	}
-	if got := len(mcp.calls(remoteMcpGitHub)); got != 1 {
-		t.Fatalf("the server received %d calls while the reviewer judged the write; want 1, the read", got)
+	if got, want := mcp.received(remoteMcpGitHub), []string{"read_notes map[]"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the server received the calls %q while the reviewer judged the write; want %q, the read", got, want)
 	}
 	v.provider.release(writing)
 	secondMaterial := append(slices.Clone(firstMaterial), "[1] "+draft, "[2] tool_result: tools.github.write_note Note written.")
@@ -165,12 +165,7 @@ text("SHOWN-TO-THE-MODEL\n" + said.join("\n"));`
 		t.Fatalf("the five calls were judged %q; want %q", evaluations, want)
 	}
 	v.reviewersWereAsked(3)
-	var called []string
-	for _, call := range mcp.calls(remoteMcpGitHub) {
-		name, _ := call.Params["name"].(string)
-		called = append(called, name)
-	}
-	if want := []string{"read_notes", "write_note", "tidy_notes", "write_note"}; !reflect.DeepEqual(called, want) {
+	if called, want := mcp.received(remoteMcpGitHub), []string{"read_notes map[]", "write_note map[text:ship]", "tidy_notes map[]", "write_note map[text:done]"}; !reflect.DeepEqual(called, want) {
 		t.Fatalf("the server received the calls %q; want %q, and never the one the reviewer denied", called, want)
 	}
 }
@@ -361,7 +356,7 @@ func TestAnInterruptWhileTheReviewerJudgesAScriptsCallEndsTheReviewAndTheCallIsN
 		callLine("execute", writes("second")),
 		resultLine("execute", heading, "Note written."),
 	})
-	if got := len(mcp.calls(remoteMcpGitHub)); got != 1 {
-		t.Fatalf("the server received %d calls; want 1, the write that the reviewer allowed", got)
+	if got, want := mcp.received(remoteMcpGitHub), []string{"write_note map[text:second]"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the server received the calls %q; want %q, the write that the reviewer allowed and never the one whose review was cut", got, want)
 	}
 }
