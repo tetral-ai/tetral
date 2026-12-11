@@ -136,6 +136,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 			Scope: request.GetScope(), Thread: threadScope, ToolUseEventID: toolUseEventID,
 			CallStatus: runtimecontrol.ToolCallResolved, Now: now,
 		}
+		declaredItems := 0
 		switch {
 		case denial != nil:
 			if declared != nil || script.data != nil {
@@ -156,7 +157,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 				write.Result, write.Script = rendered.Result, &rendered.Script
 				stagedMCPResult = stagedMCPResultIdentity{ToolUseEventID: toolUseEventID, MCPServerName: tool.MCPServerName, ToolName: tool.ToolName}
 			case declared != nil && declared.IsError && script.data == nil:
-				write.Result = *declared
+				write.Result, declaredItems = *declared, len(declared.Items)
 			default:
 				return status.Error(codes.FailedPrecondition, "mcp tool result is not staged")
 			}
@@ -167,7 +168,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 			if err := runtimecontrol.ResolveResultMediaTx(ctx, tx, request.GetScope(), declared); err != nil {
 				return err
 			}
-			write.Result = *declared
+			write.Result, declaredItems = *declared, len(declared.Items)
 			if script.data != nil {
 				write.Script = &runtimecontrol.ScriptCallResult{Data: script.data, IsError: declared.IsError}
 			}
@@ -177,6 +178,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 				return err
 			}
 		}
+		runtimecontrol.FitDeclaredResultText(&write.Result, declaredItems)
 		written, err := runtimecontrol.WriteToolResultTx(ctx, tx, write)
 		if err != nil {
 			return err

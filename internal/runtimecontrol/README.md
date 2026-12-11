@@ -119,7 +119,15 @@ Every tool result is written by `WriteToolResultTx` (`tool_result.go`) as one
 stored part: `{type:"tool_result", modelToolCallId, output}` with `isError: true`
 on an error. Its `output` is one text or a list of text and media parts, and the
 bound of 512 KiB counts the text alone. A result a Runtime states is checked for
-its shape, for internal text and for that bound. The result of a call whose
+its shape and for internal text, and is never refused for its size:
+`SettleToolResult` fits it to the bound as it will be stored
+(`FitDeclaredResultText`). When the text of the whole result, with what Agent
+Controller adds to a script's, is over the bound, the texts the Runtime stated
+are cut as one text, the first and last halves of what fits kept around one
+`…<n> tokens truncated…` at a character boundary; media parts and the texts
+Agent Controller adds are kept, and a result within the bound is stored as
+stated. The value a script's own call returns to the script (`script.data`)
+is not cut. The result of a call whose
 route is `script` (`execute`, `wait`) is a script's result with or without a
 script state (`DeclaredScriptResult`): its text is the script's own and is
 held to no check for internal text, and a picture reference that is no

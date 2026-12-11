@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -102,7 +104,10 @@ func DeclaredScriptResult(outputJSON string, isError bool) (ToolResult, error) {
 
 func declaredResult(outputJSON string, isError bool, mediaFields []string) (ToolResult, error) {
 	output, err := DecodeRuntimeDeclarationValue(outputJSON)
-	if err != nil || validateResultOutput(output, mediaFields) != nil {
+	if err != nil {
+		return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
+	}
+	if _, err := resultOutputTextBytes(output, mediaFields); err != nil {
 		return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
 	}
 	result := ToolResult{IsError: isError}
@@ -200,45 +205,120 @@ func validateToolResultOutput(output any) error {
 }
 
 func validateResultOutput(output any, mediaFields []string) error {
+	textBytes, err := resultOutputTextBytes(output, mediaFields)
+	if err != nil {
+		return err
+	}
+	if textBytes > RuntimeToolOutputJSONMaxBytes {
+		return fmt.Errorf("tool result output exceeds its bound")
+	}
+	return nil
+}
+
+func FitDeclaredResultText(result *ToolResult, declared int) {
+	declared = min(declared, len(result.Items))
+	total, cuttable := 0, 0
+	for index, item := range result.Items {
+		if item.Media != nil {
+			continue
+		}
+		total += len(item.Text)
+		if index < declared {
+			cuttable += len(item.Text)
+		}
+	}
+	excess := total - RuntimeToolOutputJSONMaxBytes
+	if excess <= 0 || cuttable == 0 {
+		return
+	}
+	marker := func(removed int) string {
+		return "…" + strconv.Itoa(tokenCount(removed)) + " tokens truncated…"
+	}
+	allowed := max(cuttable-excess-len(marker(cuttable)), 0)
+	headEnd, tailStart := allowed/2, cuttable-(allowed-allowed/2)
+	type piece struct {
+		head, tail string
+		holdsCut   bool
+	}
+	pieces := make([]piece, declared)
+	offset, removed, marked := 0, 0, false
+	for index := 0; index < declared; index++ {
+		item := result.Items[index]
+		if item.Media != nil {
+			continue
+		}
+		text := item.Text
+		start, end := offset, offset+len(text)
+		offset = end
+		head := min(max(headEnd, start), end) - start
+		for head > 0 && head < len(text) && !utf8.RuneStart(text[head]) {
+			head--
+		}
+		tail := min(max(tailStart, start), end) - start
+		for tail < len(text) && !utf8.RuneStart(text[tail]) {
+			tail++
+		}
+		tail = max(tail, head)
+		removed += tail - head
+		holdsCut := !marked && end > headEnd
+		marked = marked || holdsCut
+		pieces[index] = piece{head: text[:head], tail: text[tail:], holdsCut: holdsCut}
+	}
+	kept := make([]ResultItem, 0, len(result.Items))
+	for index, item := range result.Items {
+		if index >= declared || item.Media != nil {
+			kept = append(kept, item)
+			continue
+		}
+		text := pieces[index].head
+		if pieces[index].holdsCut {
+			text += marker(removed)
+		}
+		text += pieces[index].tail
+		if text != "" {
+			kept = append(kept, ResultItem{Text: text})
+		}
+	}
+	result.Items = kept
+}
+
+func resultOutputTextBytes(output any, mediaFields []string) (int, error) {
 	textBytes := 0
 	switch typed := output.(type) {
 	case string:
 		textBytes = len(typed)
 	case []any:
 		if len(typed) == 0 {
-			return fmt.Errorf("invalid tool result output")
+			return 0, fmt.Errorf("invalid tool result output")
 		}
 		for _, value := range typed {
 			part, ok := value.(map[string]any)
 			if !ok {
-				return fmt.Errorf("invalid tool result part")
+				return 0, fmt.Errorf("invalid tool result part")
 			}
 			switch part["type"] {
 			case "text":
 				text, ok := part["text"].(string)
 				if !ok || RequireRuntimeObjectFields(part, []string{"type", "text"}, []string{"type", "text"}) != nil {
-					return fmt.Errorf("invalid tool result text")
+					return 0, fmt.Errorf("invalid tool result text")
 				}
 				textBytes += len(text)
 			case "media":
 				reference, named := part["attachmentRef"].(string)
 				if RequireRuntimeObjectFields(part, mediaFields, mediaFields) != nil || !named {
-					return fmt.Errorf("invalid tool result media")
+					return 0, fmt.Errorf("invalid tool result media")
 				}
 				if _, typed := part["mimeType"]; typed && (!RuntimeAlreadyCanonicalIdentifier(part["mimeType"]) || !RuntimeAlreadyCanonicalIdentifier(reference)) {
-					return fmt.Errorf("invalid tool result media")
+					return 0, fmt.Errorf("invalid tool result media")
 				}
 			default:
-				return fmt.Errorf("invalid tool result part")
+				return 0, fmt.Errorf("invalid tool result part")
 			}
 		}
 	default:
-		return fmt.Errorf("invalid tool result output")
+		return 0, fmt.Errorf("invalid tool result output")
 	}
-	if textBytes > RuntimeToolOutputJSONMaxBytes {
-		return fmt.Errorf("tool result output exceeds its bound")
-	}
-	return nil
+	return textBytes, nil
 }
 
 func contextToolResult(part map[string]any) (*agentcontrollerv1.RuntimeContextToolResult, error) {

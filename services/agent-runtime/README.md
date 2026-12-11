@@ -495,11 +495,15 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   bytes a token of the budget: the first and last halves of what is allowed stay,
   the first kept text starts with `Warning: truncated output (original token
   count: <n>)\n` and the cut is marked `…<n> tokens truncated…`; an image
-  counts nothing (`tools/script_result.rs`). Agent Controller stores no
-  result with more than 524,288 bytes of text, and the text it adds to a
-  script's result, the drive sync block and the call list, stays well under
-  the other half, so a script's own text never makes its result one that
-  cannot be stored. The texts are the script's own data: Agent Controller
+  counts nothing (`tools/script_result.rs`). The budget is the Runtime's only
+  bound. Agent Controller, which stores the result, stores no more than
+  524,288 bytes of text: it measures the result as it will be stored, with
+  the status line, the drive sync block and the call list, and when that is
+  over the bound it cuts the texts the Runtime stated around one
+  `…<n> tokens truncated…` and keeps every image, so a result that fits is
+  stored whole and no result is refused for its size. A text the budget
+  already cut and that is still over the bound holds both marks. The texts
+  are the script's own data: Agent Controller
   does not hold them to the diagnostic-text check it applies to the error
   text of another tool's result.
 - **Running.** A result that leaves the script running names its cell. While

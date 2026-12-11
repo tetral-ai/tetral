@@ -55,6 +55,10 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 
 	asked := v.provider.reached("answers", "finished", 60*time.Second).asked(t)
 	c.awaitRest(v.key, session)
+	headings := c.scriptHeadings(v.key, session)
+	if len(headings) != 11 {
+		t.Fatalf("the Session shows the ends of %d scripts; want 11", len(headings))
+	}
 	failed, completed := "Script failed\nWall time N seconds\nOutput:\n", "Script completed\nWall time N seconds\nOutput:\n"
 	unread := "Script error:\nSyntaxError: missing ) after argument list"
 	notAPicture := `TypeError: image expects one object { type: "image", attachment_ref: string }, such as a view_image result`
@@ -63,12 +67,10 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	noComputer := "computer_id is required: name one of this session's computers."
 	overTheHeap := "Script error:\nScript exceeded the heap limit of 268435456 bytes."
 	oops := "Script error:\nError: oops\n    at exec_main.mjs:1:37"
-	cut := "Warning: truncated output (original token count: 132502)\nhead" + strings.Repeat("x", 225276) + "…19862 tokens truncated…" + strings.Repeat("x", 225276) + "tail"
+	cut := storedWithinItsBound([]string{headings[8], "head" + strings.Repeat("x", 530000) + "tail"}, 0)[1]
 	heavyThrew := "heavy threw The tool input is larger than a call of a script can carry."
 	afterMany := "Script error:\nError: after many calls\n    at exec_main.mjs:3:7"
 	busyTotal := 600000 + len(afterMany)
-	busyCut := fmt.Sprintf("Warning: truncated output (original token count: %d)\n", (busyTotal+3)/4) + strings.Repeat("z", 225280) +
-		fmt.Sprintf("…%d tokens truncated…", (busyTotal-450560+3)/4) + strings.Repeat("z", 225280-len(afterMany))
 	callList := "Tool calls made by this script:\n... and 1 earlier calls"
 	var refusals []string
 	for call := 1; call <= 41; call++ {
@@ -77,6 +79,8 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		}
 		refusals = append(refusals, "agent.tool_use custom.missing deny", "agent.tool_result error tool not available")
 	}
+	busyCut := storedWithinItsBound([]string{headings[10], fmt.Sprintf("Warning: truncated output (original token count: %d)\n", (busyTotal+3)/4) + strings.Repeat("z", 300000) +
+		fmt.Sprintf("…%d tokens truncated…", (busyTotal-600000+3)/4) + strings.Repeat("z", 300000-len(afterMany)), afterMany}, len(callList))[1]
 	if got, want := withLongRunsCounted(withoutScriptTimes(asked.history)), withLongRunsCounted([]string{
 		"user: try them",
 		callLine("execute", unreadable),
@@ -144,6 +148,91 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		t.Fatalf("the call of a custom tool that is not declared left %d rows a client could answer; want none", waiting)
 	}
 	laptop.wasSentNoOtherTool()
+
+	sized := []struct {
+		mark              string
+		letters, pictures int
+	}{{"one", 450560, 0}, {"two", 450561, 0}, {"three", 390000, 4610}, {"four", 450560, 4610}}
+	pictured := func(mark string, letters, pictures int) map[string]any {
+		return map[string]any{"code": fmt.Sprintf(`text(%q + "%s".repeat(%d));
+for (let shown = 0; shown < %d; shown++) image({type: "image", attachment_ref: ""});`, mark+":", mark[:1], letters-len(mark)-1, pictures), "max_output_tokens": 120000}
+	}
+	long := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "with long results", "model": modelOf(anthropicModel, 1_000_000), "tools": []any{toolset("always_allow", nil)}}))
+	measured := "measure them"
+	for _, size := range sized {
+		v.provider.expect(providerExpectation{ID: size.mark, Contains: measured, Answer: calls(callOf("execute", pictured(size.mark, size.letters, size.pictures)))})
+		measured = size.mark + ":"
+	}
+	v.provider.expect(providerExpectation{ID: "measured", Contains: measured, Answer: textReply("Measured.")})
+	c.sendMessage(v.key, long, "measure them")
+	read := v.provider.reached("measured", "finished", 120*time.Second).asked(t)
+	c.awaitRest(v.key, long)
+	headings = c.scriptHeadings(v.key, long)
+	if len(headings) != len(sized) {
+		t.Fatalf("the Session of the long results shows the ends of %d scripts; want %d", len(headings), len(sized))
+	}
+	history, shown := []string{"user: measure them"}, []string{"session.thread_created", "user.message measure them", "session.status_running"}
+	for at, size := range sized {
+		declared := []string{headings[at], size.mark + ":" + strings.Repeat(size.mark[:1], size.letters-len(size.mark)-1)}
+		for range size.pictures {
+			declared = append(declared, "[image not found]")
+		}
+		stored := storedWithinItsBound(declared, 0)[1:]
+		history = append(history, callLine("execute", pictured(size.mark, size.letters, size.pictures)), resultLine("execute", append([]string{completed}, stored...)...))
+		shown = append(shown, "agent.tool_use execute allow", "agent.tool_result ok "+completed+"|"+strings.Join(stored, "|"))
+	}
+	if got, want := withLongRunsCounted(withoutScriptTimes(read.history)), withLongRunsCounted(history); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model reads\n%.4000s\nwant each result whole while a stored result holds it, and the one that does not cut around one mark with every picture kept\n%.4000s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := withLongRunsCounted(withoutRequestSpans(withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, long)))))), withLongRunsCounted(append(shown, "agent.message Measured.", "session.status_idle end_turn")); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Session of the long results shows\n%.4000s\nwant\n%.4000s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func (c *engineChain) scriptHeadings(key, session string) []string {
+	c.t.Helper()
+	var headings []string
+	for _, event := range c.sessionEvents(key, session) {
+		content, _ := event["content"].([]any)
+		if event["type"] != "agent.tool_result" || len(content) == 0 {
+			continue
+		}
+		first, _ := content[0].(map[string]any)
+		if heading, _ := first["text"].(string); strings.HasPrefix(heading, "Script ") {
+			headings = append(headings, heading)
+		}
+	}
+	return headings
+}
+
+func storedWithinItsBound(declared []string, added int) []string {
+	const bound = 512 * 1024
+	cuttable := 0
+	for _, text := range declared {
+		cuttable += len(text)
+	}
+	excess := cuttable + added - bound
+	if excess <= 0 {
+		return declared
+	}
+	mark := func(removed int) string { return fmt.Sprintf("…%d tokens truncated…", (removed+3)/4) }
+	allowed := max(cuttable-excess-len(mark(cuttable)), 0)
+	headEnd, tailStart := allowed/2, cuttable-(allowed-allowed/2)
+	var stored []string
+	offset, marked := 0, false
+	for _, text := range declared {
+		start, end := offset, offset+len(text)
+		offset = end
+		kept := text[:min(max(headEnd, start), end)-start]
+		if !marked && end > headEnd {
+			kept += mark(tailStart - headEnd)
+			marked = true
+		}
+		if kept += text[min(max(tailStart, start), end)-start:]; kept != "" {
+			stored = append(stored, kept)
+		}
+	}
+	return stored
 }
 
 func withLongRunsCounted(lines []string) []string {

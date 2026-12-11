@@ -1,6 +1,7 @@
 package runtimeapistore
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -36,9 +37,8 @@ func TestAClientsDenialIsWrittenAsItsResultWholeAndTheSameWordsSuppliedByTheRunt
 		output  string
 		isError bool
 	}{
-		"an error with the words of the client's denial":      {`"` + words + `"`, true},
-		"an error of the denial's type with the words":        {`[{"type":"text","text":"{\"error\":{\"type\":\"tool_denied\",\"message\":\"` + words + `\"}}"}]`, true},
-		"a text of one byte more than a stored result may be": {`"` + strings.Repeat("x", runtimecontrol.RuntimeToolOutputJSONMaxBytes+1) + `"`, false},
+		"an error with the words of the client's denial": {`"` + words + `"`, true},
+		"an error of the denial's type with the words":   {`[{"type":"text","text":"{\"error\":{\"type\":\"tool_denied\",\"message\":\"` + words + `\"}}"}]`, true},
 	} {
 		if answer, err := h.suppliesItsResult(ran, new(supplied.output), supplied.isError); status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("the Runtime's result of %s was answered %v, %v; want InvalidArgument", name, answer, err)
@@ -58,7 +58,17 @@ func TestAClientsDenialIsWrittenAsItsResultWholeAndTheSameWordsSuppliedByTheRunt
 	if rows := h.rowsOf(denied); rows.Call != "resolved deny" || !slices.Equal(rows.Results, []string{"error text:" + words}) {
 		t.Fatalf("the denied call is %+v; want it resolved with the one result of its denial", rows)
 	}
-	if taken, err := h.suppliesItsResult(ran, new(`"no agents"`), false); err != nil || taken.GetCommitted() == nil {
-		t.Fatalf("a result of the Runtime's own that holds neither was answered %v, %v; want it written", taken, err)
+	over := strings.Repeat("x", runtimecontrol.RuntimeToolOutputJSONMaxBytes+1)
+	fit := over[:262129] + "…8 tokens truncated…" + over[:262130]
+	taken, err := h.suppliesItsResult(ran, new(`"`+over+`"`), false)
+	if err != nil {
+		t.Fatalf("a result of the Runtime's own of one byte more than a stored result may be: %v; want it written", err)
+	}
+	if answered := taken.GetCommitted().GetResult().GetOutputJson(); answered != `"`+fit+`"` {
+		t.Fatalf("the result of one byte more than a stored result may be is answered as %d bytes, %.40q to %.40q; want its head and its tail around the mark of what was cut, %d bytes",
+			len(answered), answered, answered[max(len(answered)-40, 0):], len(fit)+2)
+	}
+	if rows := h.rowsOf(ran); rows.Call != "resolved allow" || !slices.Equal(rows.Results, []string{"ok text:" + fit}) {
+		t.Fatalf("the call whose result was one byte more than a stored result may be is %.200q; want it resolved with the one result cut to fit", fmt.Sprint(rows))
 	}
 }

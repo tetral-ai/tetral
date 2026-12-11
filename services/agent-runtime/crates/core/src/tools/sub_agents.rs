@@ -24,9 +24,6 @@ const CLOSED: &str = "closed_for_runtime";
 const FAILED: &str = "failed";
 const TERMINATED: &str = "terminated";
 const FINAL_MESSAGE: &str = "final_message";
-const LARGEST_FINAL_MESSAGE: usize = 523_264;
-const FINAL_MESSAGE_CUT: &str =
-    "\n\n[The rest of this message was left out: it was too long to return from a wait.]";
 const WHOLE_CONVERSATION: &str = "all";
 const NO_TURN: &str = "none";
 
@@ -256,20 +253,9 @@ pub fn waited(child: &Child, end: WaitEnd, final_message: Option<&str>) -> Value
     result.insert("status".to_owned(), json!(&*child.status));
     result.insert("timed_out".to_owned(), json!(end == WaitEnd::TimedOut));
     if let Some(message) = final_message {
-        result.insert(FINAL_MESSAGE.to_owned(), json!(returned(message)));
+        result.insert(FINAL_MESSAGE.to_owned(), json!(message));
     }
     Value::Object(result)
-}
-
-fn returned(message: &str) -> String {
-    if message.len() <= LARGEST_FINAL_MESSAGE {
-        return message.to_owned();
-    }
-    let mut kept = LARGEST_FINAL_MESSAGE - FINAL_MESSAGE_CUT.len();
-    while !message.is_char_boundary(kept) {
-        kept -= 1;
-    }
-    format!("{}{FINAL_MESSAGE_CUT}", &message[..kept])
 }
 
 pub fn interrupted(child: &Child, outcome: TargetOutcome) -> Value {
