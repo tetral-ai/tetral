@@ -1050,13 +1050,23 @@ the list's names, and refuses such a tool `tool not available` before it marks
 the call sent. A list that cannot be read on the way to a call, as one over
 the bound on tools or pages or one whose page the server answered in another
 shape than a tool list, ends the call as `mcp_connection_failed` with
-`The MCP server's tool list could not be read.` and `call_sent` false. So
-does a request for a page of the list that the server refused, with an HTTP
-status of a failure or a JSON-RPC error, on the way to a call
-(`failedAListRead`); any other request the server refused before the call was
-sent, such as the `initialize` of a new connection, ends the call as
-`mcp_connection_failed` with `The MCP server could not be reached.` and
-`call_sent` false. Neither carries the server's own text. It
+`The MCP server's tool list could not be read.` and `call_sent` false. The
+client records the step in which a failure came before the send (`failedAt`
+in `client.ts`): the connection, which is the SDK's connect with its
+`initialize` and its agreement on a protocol version, or a read of the tool
+list, which is the first list of a connection, the list read again for a tool
+the cached one does not hold, and every page of either. A failure of the
+connection that no other rule names, whatever its shape, an HTTP status, a
+JSON-RPC error or an error of the SDK itself such as a protocol version it
+does not support, ends the call as `mcp_connection_failed` with
+`The MCP server could not be reached.` and `call_sent` false. A failure of a
+read of the list ends it as `mcp_connection_failed` with
+`The MCP server's tool list could not be read.` and `call_sent` false, and
+that holds for a JSON-RPC error of invalid params (`-32602`) too: the server
+refused the page's cursor, not the arguments of the tool. Only a `tools/call`
+the server answered with invalid params ends as `mcp_invalid_input` with
+`MCP server rejected the arguments.` and `call_sent` true. None carries the
+server's own text. It
 overrides `callTool()` to send `tools/call` without output-schema validation. Its
 `request()` override for `tools/list` follows every page with
 `super.request()`, reads the answer as a tool list itself, so that a page that
@@ -1150,8 +1160,8 @@ says otherwise.
 
 | `error_kind` | Trigger | Message and `call_sent` |
 | --- | --- | --- |
-| `mcp_invalid_input` | server rejects arguments (JSON-RPC invalid params); a tool still missing after one re-list or one the server lists as requiring a task; a configured server that does not resolve | `MCP server rejected the arguments.` (`call_sent` true), `tool not available`, or the resolution's text |
-| `mcp_connection_failed` | a refused connection, a request the server refused before the call was sent, a connection closed before the answer, a tool list that could not be read before the call, reconnect exhausted / terminal | `The MCP server could not be reached.`, `The MCP connection closed before the tool answered.` (`call_sent` true), `The MCP server's tool list could not be read.` or the client's text |
+| `mcp_invalid_input` | the server answers `tools/call` with JSON-RPC invalid params; a tool still missing after one re-list or one the server lists as requiring a task; a configured server that does not resolve; a claimed input the Connector refuses before it resolves the server or sends anything (`refusedMcpExecutorPayload` in `bounds.ts`): arguments over 65,536 bytes of compact JSON, arguments that are no JSON object, or a server or tool name over its bound | `MCP server rejected the arguments.` (`call_sent` true), `tool not available`, the resolution's text, `Invalid input: arguments is larger than the limit of 65536 bytes.` or `Invalid input: arguments is not a JSON object.`; all but the first with `call_sent` false |
+| `mcp_connection_failed` | a refused connection, a connection whose `initialize` or agreement on a protocol version failed, a connection closed before the answer, a tool list that could not be read before the call, a page of it the server refused among them, reconnect exhausted / terminal | `The MCP server could not be reached.`, `The MCP connection closed before the tool answered.` (`call_sent` true), `The MCP server's tool list could not be read.` or the client's text |
 | `mcp_authentication_failed` | auth retry failed (an existing credential was rejected) | the connector's text |
 | `mcp_credential_required` | zero matching credential to try | `MCP server requires a configured credential.` |
 | `mcp_timeout` | shared preparation/execution allowance or an owning phase ceiling exhausted, or a finite-bound execution caller expired or abandoned its request (including before external dispatch) | the step's text; `call_sent` true when `tools/call` was sent and not answered |
@@ -1160,7 +1170,7 @@ says otherwise.
 | `mcp_in_flight` | live unexpired reservation on claim | `MCP tool result is already in flight.` |
 | `mcp_commit_failed` | post-effect Commit failure after the side effect ran | `MCP tool outcome could not be confirmed.` or `MCP tool result could not be committed.` |
 | `mcp_custody_lost` | Claim or Commit finds that the requesting Runtime binding or process no longer holds custody (stale custody) | `MCP tool execution lost runtime custody.`; the Runtime treats it as stale custody and does not settle the call |
-| `mcp_internal_error` | an unclassified connector-side exception, among them a `tools/call` the server received and answered with an HTTP status of a failure | `internal error`; it carries no `call_sent`, sent or not |
+| `mcp_internal_error` | an unclassified connector-side exception once the call was past its connection and its tool list, among them a `tools/call` the server received and answered with an HTTP status of a failure | `internal error`; it carries no `call_sent`, sent or not |
 
 An `agent_name` no listed Agent has is gRPC `INVALID_ARGUMENT` with
 `agent_name names no agent the session lists`, on both calls.

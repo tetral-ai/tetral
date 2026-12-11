@@ -28,15 +28,17 @@ export function validateRunMcpToolRequest(request: RunMcpToolRequest): Validatio
   return { ok: true };
 }
 
-export function validateMcpExecutorPayload(payload: McpExecutorPayload): ValidationResult {
-  if (
-    invalidBytes(payload.mcpServerName, MaxIdBytes) ||
-    invalidBytes(payload.toolName, MaxIdBytes) ||
-    !validJsonObject(payload.inputJson, MaxMcpToolInputJsonBytes)
-  ) {
-    return invalidRequest();
+export function refusedMcpExecutorPayload(payload: McpExecutorPayload): string | undefined {
+  if (invalidBytes(payload.mcpServerName, MaxIdBytes) || invalidBytes(payload.toolName, MaxIdBytes)) {
+    return "tool not available";
   }
-  return { ok: true };
+  if (new TextEncoder().encode(payload.inputJson).byteLength > MaxMcpToolInputJsonBytes) {
+    return `Invalid input: arguments is larger than the limit of ${MaxMcpToolInputJsonBytes} bytes.`;
+  }
+  if (!validJsonObject(payload.inputJson, MaxMcpToolInputJsonBytes)) {
+    return "Invalid input: arguments is not a JSON object.";
+  }
+  return undefined;
 }
 
 export function validateListMcpToolsRequest(request: ListMcpToolsRequest): ValidationResult {

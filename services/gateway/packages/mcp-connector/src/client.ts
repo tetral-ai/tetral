@@ -1,5 +1,5 @@
 import { getEventListeners } from "node:events";
-import { DiscoverySDKClient, McpDiscoveryError, MCP_DISCOVERY_TIMEOUT_MS, failedAListRead } from "./discovery.js";
+import { DiscoverySDKClient, McpDiscoveryError, MCP_DISCOVERY_TIMEOUT_MS } from "./discovery.js";
 import type { DiscoveryFailureReason } from "./discovery.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -7,7 +7,7 @@ import type { McpExecutionObservation } from "./logger.js";
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import { causeOf, semanticErrorFields } from "@tetral/ts-observability";
 import type { FailureCause } from "@tetral/ts-observability";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServerResolver, ResolvedMcpServer } from "./server-resolver.js";
 import { validateAdapter } from "./adapters/registry.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -164,8 +164,10 @@ export class McpSDKClient implements McpClient {
   async callTool(input: McpIdentity & { readonly sessionThreadId: string; readonly toolName: string; readonly input: Record<string, unknown> }, options?: OperationOptions): Promise<McpCallToolResult> {
     const progress: McpCallProgress = options?.progress ?? { sent: false };
     return await this.perform(input, { ...options, progress }, false, async (ready, signal, timeout) => {
-      let listing = await this.currentListing(ready.entry, signal, timeout);
-      if (!listing.names.has(input.toolName)) listing = await this.relisted(ready.entry, signal, timeout);
+      const listing = await failedAt("list", (async () => {
+        const current = await this.currentListing(ready.entry, signal, timeout);
+        return current.names.has(input.toolName) ? current : await this.relisted(ready.entry, signal, timeout);
+      })());
       if (!listing.names.has(input.toolName) || listing.taskOnly.has(input.toolName)) throw new McpConnectorError("mcp_invalid_input", MCP_TOOL_NOT_AVAILABLE_MESSAGE);
       signal.throwIfAborted();
       progress.sent = true;
@@ -209,7 +211,6 @@ export class McpSDKClient implements McpClient {
     } catch (error) {
       if (isTimeoutError(error) || error instanceof DOMException && error.name === "TimeoutError") throw new McpConnectorError("mcp_timeout", listing ? "MCP tool discovery timed out." : "MCP tool call timed out.");
       if (isAuthFailureError(error)) throw authFailure();
-      if (isInvalidParamsError(error)) throw new McpConnectorError("mcp_invalid_input", "MCP server rejected the arguments.");
       if (error instanceof McpDiscoveryError) {
         try { this.options.logger?.error(mcpDiscoveryPaginationFailureLogRecord(input, error.reason, error.pages, error.toolCount)); } catch { }
         if (!listing) throw new McpConnectorError("mcp_connection_failed", MCP_TOOL_LIST_UNREADABLE_MESSAGE, "terminal", { cause: error });
@@ -219,9 +220,11 @@ export class McpSDKClient implements McpClient {
       }
       const retried = mcpConnectionFailureError(error);
       if (retried !== undefined) throw retried;
-      if (!listing && options?.progress?.sent !== true && (error instanceof StreamableHTTPError || error instanceof McpError)) {
-        throw new McpConnectorError("mcp_connection_failed", failedAListRead(error) ? MCP_TOOL_LIST_UNREADABLE_MESSAGE : MCP_SERVER_UNREACHABLE_MESSAGE, "terminal");
+      const step = listing ? undefined : stepThatFailed(error);
+      if (step !== undefined) {
+        throw new McpConnectorError("mcp_connection_failed", step === "list" ? MCP_TOOL_LIST_UNREADABLE_MESSAGE : MCP_SERVER_UNREACHABLE_MESSAGE, "terminal", { cause: error });
       }
+      if (isInvalidParamsError(error)) throw new McpConnectorError("mcp_invalid_input", "MCP server rejected the arguments.");
       throw error;
     }
   }
@@ -428,12 +431,12 @@ export class McpSDKClient implements McpClient {
         validateAdapter(server.adapter);
         const transport = this.createTransport({url: new URL(server.endpoint), token: credential.token, requestHeaders: server.adapter.requestHeaders, fetch: this.#fetch});
         const connectTimeout = Math.min(this.#connectTimeoutMs, this.remaining(deadline));
-        await this.phase(identity, "connect", () => withPhaseTimeout(signal => this.ownOperation(client.connect(transport, {timeout: connectTimeout, signal})), connectTimeout, "MCP initialization timed out.", signal));
+        await this.phase(identity, "connect", () => withPhaseTimeout(signal => this.ownOperation(failedAt("connect", client.connect(transport, {timeout: connectTimeout, signal}))), connectTimeout, "MCP initialization timed out.", signal));
         this.requireOpeningWaiters(opening);
         phase = "list";
         const seen = this.changesOf(client);
         const readinessTimeout = Math.min(this.options.discoveryTimeoutMs ?? MCP_DISCOVERY_TIMEOUT_MS, this.remaining(deadline));
-        const tools = await this.phase(identity, "readiness", () => withPhaseTimeout(signal => this.ownOperation(client.listTools(undefined, {timeout: readinessTimeout, signal})), readinessTimeout, "MCP readiness timed out.", signal));
+        const tools = await this.phase(identity, "readiness", () => withPhaseTimeout(signal => this.ownOperation(failedAt("list", client.listTools(undefined, {timeout: readinessTimeout, signal}))), readinessTimeout, "MCP readiness timed out.", signal));
         signal.throwIfAborted();
         const serverTitle = client.getServerVersion?.()?.title;
         const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), listing: cachedListing(tools, typeof serverTitle === "string" ? serverTitle : ""), stale: this.changesOf(client) !== seen, closed: false};
@@ -801,6 +804,24 @@ async function withPhaseTimeout<T>(
       clearTimeout(timer);
     }
   }
+}
+
+type StepBeforeTheCall = "connect" | "list";
+
+const stepsThatFailed = new WeakMap<object, StepBeforeTheCall>();
+
+async function failedAt<T>(step: StepBeforeTheCall, exchange: Promise<T>): Promise<T> {
+  try {
+    return await exchange;
+  } catch (error) {
+    const failure = typeof error === "object" && error !== null ? error : new Error(String(error));
+    if (!stepsThatFailed.has(failure)) stepsThatFailed.set(failure, step);
+    throw failure;
+  }
+}
+
+function stepThatFailed(error: unknown): StepBeforeTheCall | undefined {
+  return typeof error === "object" && error !== null ? stepsThatFailed.get(error) : undefined;
 }
 
 function isInvalidParamsError(error: unknown): boolean {

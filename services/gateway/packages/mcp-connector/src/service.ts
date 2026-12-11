@@ -19,7 +19,7 @@ import type {
   RunMcpToolRequest,
   RunMcpToolResponse,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { validateListMcpToolsRequest, validateListMcpToolsResponse, validateMcpExecutorPayload, validateRunMcpToolRequest, validateRunMcpToolResponse } from "./bounds.js";
+import { refusedMcpExecutorPayload, validateListMcpToolsRequest, validateListMcpToolsResponse, validateRunMcpToolRequest, validateRunMcpToolResponse } from "./bounds.js";
 import { McpAgentNotListedError, McpConnectorError, fromEngineDependency, isEngineDependencyError, mcpErrorKind, mcpFailureCause } from "./errors.js";
 import { prepareMcpToolResult } from "./formatter.js";
 import { McpDiscoveryError } from "./discovery.js";
@@ -431,9 +431,10 @@ export class McpConnectorServiceShell {
     const executionRequest = resolvedMcpRequest(request, claimId, claim.executor);
     const progress: McpCallProgress = { sent: false };
     const relinquish = () => fromEngineDependency(() => this.#idempotencyStore.fail(idempotencyKey, { ...idempotencyContext, deadline: undefined }));
-    if (!validateMcpExecutorPayload(claim.executor).ok) {
+    const refused = refusedMcpExecutorPayload(claim.executor);
+    if (refused !== undefined) {
       await relinquish();
-      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_internal_error", MCP_INTERNAL_ERROR_MESSAGE), noExecution, started, new Error("the claimed MCP call metadata was rejected"));
+      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_invalid_input", refused), noExecution, started);
     }
     let result: McpCallToolResult;
     try {

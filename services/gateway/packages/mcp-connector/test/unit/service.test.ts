@@ -513,11 +513,11 @@ expect(await observed).toBeInstanceOf(Error);
   });
 
   test("relinquishes the exact claim on a rejected executor or configured-server resolution and stores nothing", async () => {
-    for (const executor of [
-      { ...durableExecutor(), inputJson: "[]" },
-      { ...durableExecutor(), toolName: "" },
-      { ...durableExecutor(), mcpServerName: "unsupported-installed" },
-    ]) {
+    for (const [executor, told] of [
+      [{ ...durableExecutor(), inputJson: "[]" }, "Invalid input: arguments is not a JSON object."],
+      [{ ...durableExecutor(), toolName: "" }, "tool not available"],
+      [{ ...durableExecutor(), mcpServerName: "unsupported-installed" }, "Configured MCP server is unavailable or unsupported."],
+    ] as const) {
       const store = new RecordingExecutorRejectionStore(executor);
       const client = new RecordingMcpClient();
       const resolutionRejected=executor.mcpServerName==="unsupported-installed";
@@ -529,9 +529,7 @@ expect(await observed).toBeInstanceOf(Error);
         store,
       ).runMcpTool(validRunRequest(), authorizationMetadata());
 
-      expect(response).toEqual(resolutionRejected
-        ? runtimeError(McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT, "Configured MCP server is unavailable or unsupported.")
-        : runtimeError(McpErrorKind.MCP_ERROR_KIND_INTERNAL, "internal error"));
+      expect(response).toEqual(runtimeError(McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT, told));
       expect(client.calls).toEqual(resolutionRejected?["callTool"]:[]);
       expect(store.stores).toEqual([]);
       expect(store.failures.map(context => context.claimId)).toEqual([store.claimContext!.claimId]);

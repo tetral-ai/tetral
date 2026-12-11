@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { McpErrorKind, RunMcpToolStatus } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { MaxIdBytes, MaxMcpToolInputJsonBytes } from "@tetral/gateway-protocol/src/bounds.js";
-import { validateListMcpToolsRequest, validateListMcpToolsResponse, validateMcpExecutorPayload, validateRunMcpToolRequest, validateRunMcpToolResponse } from "../../src/bounds.js";
+import { validateListMcpToolsRequest, validateListMcpToolsResponse, refusedMcpExecutorPayload, validateRunMcpToolRequest, validateRunMcpToolResponse } from "../../src/bounds.js";
 
 const invalid = { ok: false, message: "invalid internal request" } as const;
 
@@ -23,11 +23,11 @@ describe("MCP connector bounds", () => {
     expect(validateRunMcpToolRequest({ ...request, agentName: "a".repeat(MaxIdBytes + 1) })).toEqual(invalid);
     const executor = { mcpServerName: "server-1", toolName: "tool-1", inputJson: jsonObjectAtBytes(MaxMcpToolInputJsonBytes) };
     expect(Buffer.byteLength(executor.inputJson, "utf8")).toBe(MaxMcpToolInputJsonBytes);
-    expect(validateMcpExecutorPayload(executor)).toEqual({ ok: true });
-    expect(validateMcpExecutorPayload({
+    expect(refusedMcpExecutorPayload(executor)).toBeUndefined();
+    expect(refusedMcpExecutorPayload({
       ...executor,
       inputJson: jsonObjectAtBytes(MaxMcpToolInputJsonBytes + 1),
-    })).toEqual(invalid);
+    })).toBe("Invalid input: arguments is larger than the limit of 65536 bytes.");
   });
 
   test("accepts a listing request with or without an agent name", () => {
