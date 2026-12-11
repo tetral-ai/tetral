@@ -349,13 +349,18 @@ fn tool_policy_of(tools: Vec<WireTool>, servers: &[WireServer]) -> Option<ToolPo
             LOCAL_SERVER => McpServerKind::Local,
             _ => return None,
         };
-        if let Some(toolset) = toolsets.remove(&server.name) {
-            policy.mcp.push(McpToolset {
-                server: server.name.as_str().into(),
-                kind,
-                policy: toolset,
-            });
-        }
+        let unconfigured = ToolsetPolicy {
+            default_config: ToolConfig {
+                enabled: Some(false),
+                permission_policy: None,
+            },
+            configs: BTreeMap::new(),
+        };
+        policy.mcp.push(McpToolset {
+            server: server.name.as_str().into(),
+            kind,
+            policy: toolsets.remove(&server.name).unwrap_or(unconfigured),
+        });
     }
     Some(policy)
 }

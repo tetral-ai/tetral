@@ -139,7 +139,17 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
                 context_window_tokens: Some(TokenCount(64_000)),
                 system: Some("Search.".to_owned()),
                 tool_policy: Box::new(ToolPolicy {
-                    mcp: Vec::new(),
+                    mcp: vec![McpToolset {
+                        server: "docs".into(),
+                        kind: McpServerKind::Remote,
+                        policy: ToolsetPolicy {
+                            default_config: ToolConfig {
+                                enabled: Some(false),
+                                permission_policy: None,
+                            },
+                            configs: BTreeMap::new(),
+                        },
+                    }],
                     custom: Vec::new(),
                     builtin: Some(ToolsetPolicy::default()),
                 }),

@@ -515,9 +515,10 @@ two servers that meet, the one whose name is its own namespace keeps it. A
 suffixed namespace that is still a built-in tool's name, `custom` or another
 server's namespace takes one more digit of its digest, and again, until no
 other server holds it, which the digests of distinct names reach long before
-their 64 digits (`namespaces`). Every server of the agent's toolsets takes
-part, so a namespace depends on the declared servers and not on which of
-them leave a tool enabled. A toolset that leaves no tool enabled is offered
+their 64 digits (`namespaces`). Every server the agent declares takes
+part, one with no toolset as a toolset with every tool disabled
+(`session_config.rs`, `tool_policy_of`), so a namespace depends on the
+declared servers and not on which of them leave a tool enabled. A toolset that leaves no tool enabled is offered
 nowhere, neither in the list of `execute` nor by `search` (`offered`), and a
 call of its namespace is still a call of its server, refused as a disabled
 tool.

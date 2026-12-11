@@ -28,6 +28,7 @@ export const MCP_SESSION_IDLE_SECONDS = MCP_SESSION_IDLE_TIMEOUT_MS / 1000;
 export const MCP_RECONNECT_DELAYS_MS = [1000, 4000, 16000] as const;
 export const MCP_RECONNECT_MAX_RETRIES = 3;
 export const MCP_TOOL_NOT_AVAILABLE_MESSAGE = "tool not available";
+export const MCP_TOOL_LIST_UNREADABLE_MESSAGE = "The MCP server's tool list could not be read.";
 export { MCP_DISCOVERY_MAX_PAGES, MCP_DISCOVERY_MAX_TOOLS, MCP_DISCOVERY_MAX_BYTES } from "./discovery.js";
 export { MCP_CONNECT_TIMEOUT_MS, MCP_CREDENTIAL_RESOLUTION_TIMEOUT_MS } from "./phase-budgets.js";
 
@@ -51,7 +52,6 @@ export interface SDKClientLike {
     options?: { readonly timeout?: number; readonly signal?: AbortSignal },
   ): Promise<CallToolResult | CompatibilityCallToolResult>;
   getServerVersion?(): { readonly title?: string | undefined } | undefined;
-  requiresTask?(name: string): boolean;
   close(): Promise<void>;
 }
 
@@ -87,7 +87,7 @@ type PhaseIdentity = McpIdentity & { readonly observers?: () => readonly (() => 
 interface RefreshBudget { operationSpent: boolean; refreshTriggered: boolean; observer?: () => McpExecutionObservation; }
 interface OpeningWaiter { deadline: number; budget: RefreshBudget; reject: (error: unknown) => void; }
 interface ConnectionOpening { baseKey: string; key: string; endpoint: string; controller: AbortController; waiters: Set<OpeningWaiter>; handshakeSpent: boolean; operationSpent: boolean; promise: Promise<{entry: ConnectionEntry; opened: true}>; }
-interface CachedListing { readonly list: McpToolList; readonly names: ReadonlySet<string>; }
+interface CachedListing { readonly list: McpToolList; readonly names: ReadonlySet<string>; readonly taskOnly: ReadonlySet<string>; }
 interface ConnectionEntry {
   readonly endpoint: string;
   readonly baseKey: string;
@@ -164,7 +164,7 @@ export class McpSDKClient implements McpClient {
     return await this.perform(input, options, false, async (ready, signal, timeout) => {
       let listing = await this.currentListing(ready.entry, signal, timeout);
       if (!listing.names.has(input.toolName)) listing = await this.relisted(ready.entry, signal, timeout);
-      if (!listing.names.has(input.toolName) || ready.entry.client.requiresTask?.(input.toolName) === true) throw new McpConnectorError("mcp_invalid_input", MCP_TOOL_NOT_AVAILABLE_MESSAGE);
+      if (!listing.names.has(input.toolName) || listing.taskOnly.has(input.toolName)) throw new McpConnectorError("mcp_invalid_input", MCP_TOOL_NOT_AVAILABLE_MESSAGE);
       signal.throwIfAborted();
       if (options?.progress !== undefined) options.progress.sent = true;
       const result = await this.runConnectionOperation(ready.entry, () => ready.entry.client.callTool({name: input.toolName, arguments: input.input}, undefined, {signal, timeout}), signal, true);
@@ -210,6 +210,7 @@ export class McpSDKClient implements McpClient {
       if (isInvalidParamsError(error)) throw new McpConnectorError("mcp_invalid_input", "MCP server rejected the arguments.");
       if (error instanceof McpDiscoveryError) {
         try { this.options.logger?.error(mcpDiscoveryPaginationFailureLogRecord(input, error.reason, error.pages, error.toolCount)); } catch { }
+        if (!listing) throw new McpConnectorError("mcp_connection_failed", MCP_TOOL_LIST_UNREADABLE_MESSAGE, "terminal", { cause: error });
       }
       if (isTransportError(error)) {
         throw new McpConnectorError("mcp_connection_failed", options?.progress?.sent === true && options.progress.answered !== true ? "The MCP connection closed before the tool answered." : "The MCP server could not be reached.", "terminal", { cause: error });
@@ -308,7 +309,7 @@ export class McpSDKClient implements McpClient {
   private relist(entry: ConnectionEntry, signal: AbortSignal | undefined, timeout: number): Promise<CachedListing> {
     const seen = this.changesOf(entry.client);
     const relisting = this.runConnectionOperation(entry, () => entry.client.listTools(undefined, {timeout, ...(signal === undefined ? {} : {signal})}), signal).then((listed) => {
-      const listing = cachedListing(projectTools(listed), entry.listing.list.serverTitle);
+      const listing = cachedListing(listed, entry.listing.list.serverTitle);
       if (entry.relisting === relisting) {
         entry.listing = listing;
         entry.stale = this.changesOf(entry.client) !== seen;
@@ -428,7 +429,7 @@ export class McpSDKClient implements McpClient {
         const tools = await this.phase(identity, "readiness", () => withPhaseTimeout(signal => this.ownOperation(client.listTools(undefined, {timeout: readinessTimeout, signal})), readinessTimeout, "MCP readiness timed out.", signal));
         signal.throwIfAborted();
         const serverTitle = client.getServerVersion?.()?.title;
-        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), listing: cachedListing(projectTools(tools), typeof serverTitle === "string" ? serverTitle : ""), stale: this.changesOf(client) !== seen, closed: false};
+        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), listing: cachedListing(tools, typeof serverTitle === "string" ? serverTitle : ""), stale: this.changesOf(client) !== seen, closed: false};
         this.#connections.set(key, entry);
         this.#clientEntries.set(client, entry);
         client.onerror = error => this.handleClientError(client, error);
@@ -827,8 +828,13 @@ function remaining(deadline: number, now: number): number {
   if (remaining <= 0) throw Object.assign(new Error("MCP deadline exceeded."), {code: ErrorCode.RequestTimeout});
   return Math.max(1, Math.ceil(remaining));
 }
-function cachedListing(tools: readonly McpClientTool[], serverTitle: string): CachedListing {
-  return {list: {serverTitle, tools}, names: new Set(tools.filter(tool => tool.enabled !== false).map(tool => tool.name))};
+function cachedListing(listed: ListToolsResult, serverTitle: string): CachedListing {
+  const tools = projectTools(listed);
+  return {
+    list: {serverTitle, tools},
+    names: new Set(tools.filter(tool => tool.enabled !== false).map(tool => tool.name)),
+    taskOnly: new Set(listed.tools.filter(tool => tool.execution?.taskSupport === "required").map(tool => tool.name)),
+  };
 }
 function projectTools(listed: ListToolsResult): readonly McpClientTool[] {
   return listed.tools.map(tool => {

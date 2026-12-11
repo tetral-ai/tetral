@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { AnySchema, SchemaOutput } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { safeParse } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import { CallToolResultSchema, ErrorCode, ListToolsResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 export const MCP_DISCOVERY_MAX_PAGES = 100;
 export const MCP_DISCOVERY_MAX_TOOLS = 1024;
@@ -30,23 +30,11 @@ export class DiscoverySDKClient extends Client {
     super(info, options);
   }
 
-  readonly #taskRequiredTools = new Set<string>();
-
   override async listTools(params?: Parameters<Client["listTools"]>[0], options?: RequestOptions): Promise<SchemaOutput<typeof ListToolsResultSchema>> {
-    const listed = await this.request({ method: "tools/list", ...(params === undefined ? {} : { params }) }, ListToolsResultSchema, options);
-    this.#taskRequiredTools.clear();
-    for (const tool of listed.tools) if (tool.execution?.taskSupport === "required") this.#taskRequiredTools.add(tool.name);
-    return listed;
-  }
-
-  requiresTask(name: string): boolean {
-    return this.#taskRequiredTools.has(name);
+    return await this.request({ method: "tools/list", ...(params === undefined ? {} : { params }) }, ListToolsResultSchema, options);
   }
 
   override async callTool(params: Parameters<Client["callTool"]>[0], _resultSchema?: unknown, options?: RequestOptions): Promise<SchemaOutput<typeof CallToolResultSchema>> {
-    if (this.#taskRequiredTools.has(params.name)) {
-      throw new McpError(ErrorCode.InvalidRequest, `Tool "${params.name}" requires task-based execution. Use client.experimental.tasks.callToolStream() instead.`);
-    }
     return await this.request({ method: "tools/call", params }, CallToolResultSchema, options);
   }
 
