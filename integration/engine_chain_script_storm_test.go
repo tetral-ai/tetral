@@ -43,6 +43,8 @@ const (
 	scriptStormRounds     = 5
 	scriptStormWindow     = 32_000
 	scriptStormReported   = 15_000
+	scriptStormChildWords = "One child of it runs a command."
+	scriptStormChildExit  = 17
 	scriptStormCeiling    = 16_000
 	scriptStormLongText   = 6_000
 )
@@ -76,6 +78,7 @@ func scriptStormMustReach() []string {
 		"machines an ephemeral computer was given", "calls of a script sent to the machine of an ephemeral computer",
 		"summaries the model was asked for", "histories a summary replaced", "summaries that kept what a request had shown", "scripts lost in a Session whose history a summary replaces",
 		"summaries asked with the history of the request before them", "summaries asked of a history without its kept part", "summaries asked of nothing but the prompt, all the history being kept",
+		"commands of a child's script that ended with another exit code than 0 and whose report the script and the child's model read",
 		"tool lists a remote MCP server changed", "Runtimes stopped", "links to the script host cut", "approvals given in another order than asked",
 		"children archived while they waited", "calls of a tool a remote MCP server lists now and then",
 		"results stored but not read when their Runtime was killed", "results not stored when their Runtime was killed",
@@ -718,7 +721,7 @@ func (s *scriptStorm) theMachinesCallsEndAsItReported(session *scriptStormSessio
 			s.reached["commands that ended with another exit code than 0 and whose report their script and the model read"]++
 		}
 		if thread != main {
-			s.reached["calls of a child's script that end on the child's thread as their machine reported them"]++
+			s.reached["calls of a child's script a machine reported, each held to the child's thread"]++
 			if readAnotherExit {
 				s.reached["commands of a child's script that ended with another exit code than 0 and whose report the script and the child's model read"]++
 			}
@@ -1603,6 +1606,60 @@ func (s *scriptStorm) firesWhatItAwaited() {
 	}
 }
 
+func (s *scriptStorm) aChildsCommandEndsWithAnotherExitCode() {
+	s.t.Helper()
+	lead := s.sessions[slices.IndexFunc(s.sessions, func(session *scriptStormSession) bool { return session.kind == "lead" })]
+	text := fmt.Sprintf("storm message %d of %s. %s", lead.sent+1, lead.marker, scriptStormChildWords)
+	answer := s.c.call(http.MethodPost, "/v1/sessions/"+lead.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{
+		map[string]any{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": text}}}}})
+	if answer.status != http.StatusOK {
+		s.t.Fatalf("the message %q = %d %s", text, answer.status, answer.body)
+	}
+	lead.sent++
+	s.note("message", "%d of %s, which has one child run a command", lead.sent, lead.marker)
+	decided := func() []string {
+		var decided []string
+		for _, arrival := range s.v.provider.arrivals() {
+			if arrival.Session == lead.marker {
+				decided = append(decided, arrival.Thread+": "+arrival.Decision)
+			}
+		}
+		return decided
+	}
+	var call *scriptStormCall
+	s.c.eventually("the command of the child "+lead.marker+" was told to open reaches the machine", time.Minute, func() (bool, string) {
+		s.takesWhatTheMachineWasSent()
+		for _, open := range s.open {
+			input, _ := open.instruction.payload["input"].(map[string]any)
+			if cmd, _ := input["cmd"].(string); open.session == lead && open.tool == "exec_command" && strings.HasSuffix(cmd, "-commands-1-0") {
+				call = open
+				return true, ""
+			}
+		}
+		return false, fmt.Sprintf("the machine holds %d calls, and the model decided %q", len(s.open), decided())
+	})
+	s.open = slices.DeleteFunc(s.open, func(each *scriptStormCall) bool { return each == call })
+	s.endsWith(call, scriptStormChildExit)
+	s.c.eventually("the next request of that child to the model holds what its script read of the command", time.Minute, func() (bool, string) {
+		for _, arrival := range s.v.provider.arrivals() {
+			if arrival.Session == lead.marker && arrival.Thread != "main" && strings.Contains(arrival.Body, call.stdout[:len(call.stdout)-1]) {
+				return true, ""
+			}
+		}
+		return false, fmt.Sprintf("no request of the child holds it; the model decided %q", decided())
+	})
+	s.c.eventually("the turn of "+lead.marker+" that had a child run a command ends, and the turn its child's end began", time.Minute, func() (bool, string) {
+		left, turns := s.leftOf(lead), 0
+		for _, arrival := range s.v.provider.arrivals() {
+			if arrival.Session == lead.marker && arrival.Thread == "main" && arrival.Finished {
+				turns++
+			}
+		}
+		return left == "" && turns == 3, fmt.Sprintf("%s is left and %d of the 3 requests of the main thread are answered; the model decided %q", left, turns, decided())
+	})
+	s.note("machine", "the command %s of a child of %s ends with the exit code %d, the child's next request to the model holds what its script read, and the Session rests: the model decided %q", call.use, lead.marker, scriptStormChildExit, decided())
+}
+
 func (s *scriptStorm) wanted() []string {
 	s.t.Helper()
 	kinds := map[string]bool{}
@@ -1983,6 +2040,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	}
 	slices.Sort(plan)
 	s.random.Shuffle(len(plan), func(i, j int) { plan[i], plan[j] = plan[j], plan[i] })
+	s.aChildsCommandEndsWithAnotherExitCode()
 	for _, session := range s.sessions {
 		if session.remote {
 			s.sends(session)
@@ -2064,10 +2122,11 @@ func (s *scriptStorm) verifies() {
 		main, names, streams := c.mainThread(session.id), map[string]string{}, map[string][]map[string]any{}
 		for _, thread := range threads {
 			of, _ := thread["id"].(string)
-			names[of], _ = thread["task_name"].(string)
-			if of == main {
-				names[of] = "main"
+			var name string
+			if err := c.admin.QueryRow(`SELECT COALESCE(task_name, 'main') FROM session_threads WHERE session_id = $1 AND id = $2`, session.id, of).Scan(&name); err != nil || name == "" || (name == "main") != (of == main) {
+				t.Fatalf("the name the thread %s of %s is stored with = %q, %v; want main for the main thread alone and its task's name for a child", of, session.marker, name, err)
 			}
+			names[of] = name
 			streams[of] = c.threadEvents(v.key, session.id, of)
 			uses, results := map[string]int{}, map[string]int{}
 			for _, event := range streams[of] {
