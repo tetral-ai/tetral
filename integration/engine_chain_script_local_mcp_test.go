@@ -102,6 +102,7 @@ func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHold
 			map[string]any{"type": "local", "name": localMcpServer},
 			map[string]any{"type": "local", "name": "custom"},
 			map[string]any{"type": "local", "name": "custom_6cdfd2"},
+			map[string]any{"type": "local", "name": "custom_6cdfd27"},
 			map[string]any{"type": "local", "name": "desk"},
 		},
 		"tools": []any{
@@ -130,6 +131,7 @@ func TestAScriptCallsALocalMCPToolOnTheComputerItNamesAndOnlyOnAComputerThatHold
 	}
 	laptop.reportsMcpTools("custom", "", reads("ours"))
 	laptop.reportsMcpTools("custom_6cdfd2", "", reads("theirs"))
+	laptop.reportsMcpTools("custom_6cdfd27", "", reads("what no toolset offers"))
 	laptop.reportsMcpTools("desk", "", reads("the desk"))
 	laptop.reportsMcpTools(localMcpServer, "An older title", typed,
 		mcpTool{Name: "click", Description: "Clicks as it once did.", InputSchema: point()},
@@ -151,8 +153,9 @@ await attempt("unnamed", () => tools.cua.type({text: "hi"}));
 await attempt("elsewhere", () => tools.cua.type({text: "hi", computer_id: "cmp_elsewhere"}));
 await attempt("untooled", () => tools.cua.type({text: "hi", computer_id: tablet}));
 await attempt("missing", () => tools.cua.press({computer_id: laptop}));
-await attempt("ours", () => tools.custom_6cdfd27.read({computer_id: laptop}));
+await attempt("ours", () => tools.custom_6cdfd271.read({computer_id: laptop}));
 await attempt("theirs", () => tools.custom_6cdfd2.read({computer_id: laptop}));
+await attempt("unset", () => tools.custom_6cdfd27.read({computer_id: laptop}));
 await attempt("off", () => tools.desk.read({computer_id: laptop}));
 text(said.join("\n"));
 image(typed.content[1]);
@@ -162,7 +165,7 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 	c.sendMessage(v.key, session, "use the computers")
 
 	first := v.provider.reached("runs", "finished", 30*time.Second)
-	if got, want := first.scriptToolList(t), "cua:\n- tools.cua.click: Clicks a point.\n- tools.cua.type: Types a text.\ncustom:\n- tools.custom_6cdfd27.read: Reads ours.\ncustom_6cdfd2:\n- tools.custom_6cdfd2.read: Reads theirs."; got != want {
+	if got, want := first.scriptToolList(t), "cua:\n- tools.cua.click: Clicks a point.\n- tools.cua.type: Types a text.\ncustom:\n- tools.custom_6cdfd271.read: Reads ours.\ncustom_6cdfd2:\n- tools.custom_6cdfd2.read: Reads theirs."; got != want {
 		t.Fatalf("the model was told of the tools %q; want %q", got, want)
 	}
 	typing, sent := laptop.nextMcpCall(30 * time.Second)
@@ -222,7 +225,7 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 		fmt.Sprintf("tools.cua.type(input: { text: string; computer_id: %s }): Promise<CallToolResult<{ [key: string]: unknown }>>", both),
 	}, "\x00"), `"`, `\"`) + `"]`
 	signatures = strings.ReplaceAll(signatures, "\x00", `","`)
-	spaces := `{"items":[{"description":"Computer Use","path":"tools.cua","tools":2,"type":"namespace"},{"description":"custom_6cdfd2","path":"tools.custom_6cdfd2","tools":1,"type":"namespace"},{"description":"custom","path":"tools.custom_6cdfd27","tools":1,"type":"namespace"}],"remaining":0}`
+	spaces := `{"items":[{"description":"Computer Use","path":"tools.cua","tools":2,"type":"namespace"},{"description":"custom_6cdfd2","path":"tools.custom_6cdfd2","tools":1,"type":"namespace"},{"description":"custom","path":"tools.custom_6cdfd271","tools":1,"type":"namespace"}],"remaining":0}`
 	olderOn, conflict := "tool not available on "+onLaptop, "tools.cua.own cannot be called: its own parameter computer_id conflicts with the computer_id that names the call's computer."
 	unnamed, elsewhere := "computer_id is required: name one of this session's computers.", "Unknown computer_id cmp_elsewhere: it is not one of this session's computers."
 	untooled := "tool not available on " + onTablet
@@ -240,6 +243,7 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 		"missing threw " + olderOn,
 		`ours returned {"content":[{"text":"Read ours.","type":"text"}]}`,
 		`theirs returned {"content":[{"text":"Read theirs.","type":"text"}]}`,
+		"unset threw tool not available",
 		"off threw tool not available",
 	}, "\n")
 	var pictures []string
@@ -280,6 +284,8 @@ image(typed.content[2]);`, onLaptop, onDesktop, onTablet)
 		"agent.mcp_tool_result ok Read ours.",
 		"agent.mcp_tool_use custom_6cdfd2.read allow",
 		"agent.mcp_tool_result ok Read theirs.",
+		"agent.mcp_tool_use custom_6cdfd27.read deny",
+		"agent.mcp_tool_result error tool not available",
 		"agent.mcp_tool_use desk.read deny",
 		"agent.mcp_tool_result error tool not available",
 		"agent.tool_result ok " + heading + "|" + signatures + "|" + spaces + "|" + said + "|<image>|<image>",

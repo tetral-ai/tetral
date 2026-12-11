@@ -26,6 +26,8 @@ func TestEachBadScriptEndsAsAResultTheModelReadsAndTheNextScriptRuns(t *testing.
 try { image({type: "document", attachment_ref: "att_none"}); } catch (error) { text("document threw " + error); }
 text("pictures tried");`}
 	nowhere := map[string]any{"cell_id": "99"}
+	nowhereByLink := map[string]any{"cell_id": "https://example.org/cell"}
+	noPicture := map[string]any{"code": `image({type: "image", attachment_ref: ""}); text("no picture shown");`}
 	misses := map[string]any{"code": `try { await tools.custom.missing({}); } catch (error) { text("missing threw " + error); }
 try { await tools.exec_command({}); } catch (error) { text("no command threw " + error); }
 text("went on");`}
@@ -40,7 +42,9 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	v.provider.expect(providerExpectation{ID: "unreadable", Contains: "try them", Answer: calls(callOf("execute", unreadable))})
 	v.provider.expect(providerExpectation{ID: "pictures", Contains: "SyntaxError", Answer: calls(callOf("execute", pictures))})
 	v.provider.expect(providerExpectation{ID: "nowhere", Contains: "pictures tried", Answer: calls(callOf("wait", nowhere))})
-	v.provider.expect(providerExpectation{ID: "misses", Contains: "No script with cell ID 99", Answer: calls(callOf("execute", misses))})
+	v.provider.expect(providerExpectation{ID: "nowhere by link", Contains: "No script with cell ID 99", Answer: calls(callOf("wait", nowhereByLink))})
+	v.provider.expect(providerExpectation{ID: "no picture", Contains: "No script with cell ID https://example.org/cell", Answer: calls(callOf("execute", noPicture))})
+	v.provider.expect(providerExpectation{ID: "misses", Contains: "no picture shown", Answer: calls(callOf("execute", misses))})
 	v.provider.expect(providerExpectation{ID: "hogs", Contains: "went on", Answer: calls(callOf("execute", hogs))})
 	v.provider.expect(providerExpectation{ID: "linked", Contains: "heap limit", Answer: calls(callOf("execute", linked))})
 	v.provider.expect(providerExpectation{ID: "wordy", Contains: "oops", Answer: calls(callOf("execute", wordy))})
@@ -55,15 +59,16 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	unread := "Script error:\nSyntaxError: missing ) after argument list"
 	notAPicture := `TypeError: image expects one object { type: "image", attachment_ref: string }, such as a view_image result`
 	noCell := "Script error:\nNo script with cell ID 99 is running."
+	noCellByLink := "Script error:\nNo script with cell ID https://example.org/cell is running."
 	noComputer := "computer_id is required: name one of this session's computers."
 	overTheHeap := "Script error:\nScript exceeded the heap limit of 268435456 bytes."
 	oops := "Script error:\nError: oops\n    at exec_main.mjs:1:37"
-	cut := "Warning: truncated output (original token count: 132502)\nhead" + strings.Repeat("x", 131068) + "…66966 tokens truncated…" + strings.Repeat("x", 131068) + "tail"
+	cut := "Warning: truncated output (original token count: 132502)\nhead" + strings.Repeat("x", 225276) + "…19862 tokens truncated…" + strings.Repeat("x", 225276) + "tail"
 	heavyThrew := "heavy threw The tool input is larger than a call of a script can carry."
 	afterMany := "Script error:\nError: after many calls\n    at exec_main.mjs:3:7"
 	busyTotal := 600000 + len(afterMany)
-	busyCut := fmt.Sprintf("Warning: truncated output (original token count: %d)\n", (busyTotal+3)/4) + strings.Repeat("z", 131072) +
-		fmt.Sprintf("…%d tokens truncated…", (busyTotal-262144+3)/4) + strings.Repeat("z", 131072-len(afterMany))
+	busyCut := fmt.Sprintf("Warning: truncated output (original token count: %d)\n", (busyTotal+3)/4) + strings.Repeat("z", 225280) +
+		fmt.Sprintf("…%d tokens truncated…", (busyTotal-450560+3)/4) + strings.Repeat("z", 225280-len(afterMany))
 	callList := "Tool calls made by this script:\n... and 1 earlier calls"
 	var refusals []string
 	for call := 1; call <= 41; call++ {
@@ -80,6 +85,10 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		resultLine("execute", completed, "data threw "+notAPicture, "document threw "+notAPicture, "pictures tried"),
 		callLine("wait", nowhere),
 		resultLine("wait", failed, noCell),
+		callLine("wait", nowhereByLink),
+		resultLine("wait", failed, noCellByLink),
+		callLine("execute", noPicture),
+		resultLine("execute", completed, "[image not found]", "no picture shown"),
 		callLine("execute", misses),
 		resultLine("execute", completed, "missing threw tool not available", "no command threw "+noComputer, "went on"),
 		callLine("execute", hogs),
@@ -105,6 +114,10 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		"agent.tool_result ok " + completed + "|data threw " + notAPicture + "|document threw " + notAPicture + "|pictures tried",
 		"agent.tool_use wait allow",
 		"agent.tool_result error " + failed + "|" + noCell,
+		"agent.tool_use wait allow",
+		"agent.tool_result error " + failed + "|" + noCellByLink,
+		"agent.tool_use execute allow",
+		"agent.tool_result ok " + completed + "|[image not found]|no picture shown",
 		"agent.tool_use execute allow",
 		"agent.tool_use custom.missing deny",
 		"agent.tool_result error tool not available",
@@ -272,7 +285,9 @@ image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
 	wordy := map[string]any{"max_output_tokens": 40, "code": `text("head " + "word ".repeat(2000) + "tail");`}
 	v.provider.expect(providerExpectation{ID: "shows", Contains: "show me", Answer: calls(callOf("execute", shows))})
 	v.provider.expect(providerExpectation{ID: "wordy", Contains: "the document threw", Answer: calls(callOf("execute", wordy))})
-	v.provider.expect(providerExpectation{ID: "answers", Contains: "head word", Answer: textReply("Seen both.")})
+	fits := map[string]any{"max_output_tokens": 100000, "code": `text("fits" + "x".repeat(299996));`}
+	v.provider.expect(providerExpectation{ID: "fits", Contains: "head word", Answer: calls(callOf("execute", fits))})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "fitsxxxx", Answer: textReply("Seen both.")})
 	c.sendMessage(v.key, session, "show me")
 	mine, theirs := picture(t, 200), picture(t, 10)
 	laptop.views(laptop.nextTool(30*time.Second), mine, nil)
@@ -300,6 +315,7 @@ image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
 		`{"content":[{"text":"the page","type":"text"}],"source":"https://example.com/a","title":"A","type":"search_result"}],"is_error":true}`
 	notAPicture := `the document threw TypeError: image expects one object { type: "image", attachment_ref: string }, such as a view_image result`
 	cut := "Warning: truncated output (original token count: 2503)\nhead" + strings.Repeat(" word", 15) + " …2463 tokens truncated…" + strings.Repeat(" word", 15) + " tail"
+	whole := "fits" + strings.Repeat("x", 299996)
 	withoutAttachments := func(lines []string) []string {
 		out := make([]string, len(lines))
 		for i, line := range lines {
@@ -327,6 +343,10 @@ image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
 		"span.model_request_end is_error=false",
 		"agent.tool_result ok " + completed + "|" + cut,
 		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + completed + "|" + whole,
+		"span.model_request_start",
 		"agent.message Seen both.",
 		"span.model_request_end is_error=false",
 		"session.status_idle end_turn",
@@ -337,6 +357,8 @@ image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
 			quoted(notAPicture), quoted("[image not found]"), quoted("[image not found]"), quoted("[image not found]")}, " + "),
 		callLine("execute", wordy),
 		resultLine("execute", completed, cut),
+		callLine("execute", fits),
+		resultLine("execute", completed, whole),
 	}, withoutAttachments)
 	laptop.wasSentNoOtherTool()
 
@@ -380,5 +402,33 @@ image({type: "image", attachment_ref: %q});`, computers[0], elsewhere)}
 	}
 	if expired != 1 {
 		t.Fatalf("the Session lists %d answers of its client after their attachments expired; want the one", expired)
+	}
+
+	unkeyed := apiKey(v.key)
+	unkeyed.Set("Idempotency-Key", "drawn-twice")
+	if twice := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", unkeyed, answerOf("a rough one")); twice.status != http.StatusConflict {
+		t.Fatalf("the same answer under a key of its own after the call was answered = %d %s; want 409", twice.status, twice.body)
+	}
+	var viewed string
+	for _, event := range c.sessionEvents(v.key, session) {
+		if event["type"] == "agent.tool_use" && event["name"] == "view_image" {
+			viewed, _ = event["id"].(string)
+		}
+	}
+	ofAnotherKind := apiKey(v.key)
+	ofAnotherKind.Set("Idempotency-Key", "drawn-for-a-view")
+	if wrong := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", ofAnotherKind, map[string]any{"events": []any{
+		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": viewed, "content": []any{map[string]any{"type": "text", "text": "a rough one"}}},
+	}}); viewed == "" || wrong.status != http.StatusConflict {
+		t.Fatalf("a client's answer that names the view_image call %q = %d %s; want 409", viewed, wrong.status, wrong.body)
+	}
+	if got := stored(); got != "3 2 committed 1" {
+		t.Fatalf("after the two refused answers the Session stores %q; want what it stored before and the two uploads the refused answer staged, left for their collection", got)
+	}
+	if deleted := c.call(http.MethodDelete, "/v1/sessions/"+session, apiKey(v.key), nil); deleted.status != http.StatusOK {
+		t.Fatalf("the deletion of the answered Session = %d %s; want 200", deleted.status, deleted.body)
+	}
+	if after := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", keyed, answerOf("a rough one")); after.status != http.StatusNotFound {
+		t.Fatalf("the first answer under its key after its Session was deleted = %d %s; want 404", after.status, after.body)
 	}
 }

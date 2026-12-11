@@ -490,9 +490,14 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 	kept := []mcpTool{
 		{Name: "get_issue", Description: "Reads an issue.", InputSchema: number},
 		{Name: "close_issue", Description: "Closes an issue.", InputSchema: number, Annotations: &mcpToolAnnotations{ReadOnlyHint: hint(true)}},
+		{Name: "mute_issue", Description: "Mutes an issue.", InputSchema: number},
 		{Name: "lock_issue", Description: "Locks an issue.", InputSchema: number},
 		{Name: "label_issue", Description: "Labels an issue.", InputSchema: number},
 		{Name: "pin_issue", Description: "Pins an issue.", InputSchema: number},
+	}
+	tooMany := make([]mcpTool, 1025)
+	for at := range tooMany {
+		tooMany[at] = mcpTool{Name: fmt.Sprintf("bulk_%04d", at), Description: "One of too many.", InputSchema: number}
 	}
 	mcp.setTools(remoteMcpGitHub, "", append(slices.Clone(kept), mcpTool{Name: "drop_issue", Description: "Drops an issue.", InputSchema: number}))
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "read", Tool: "get_issue", Answer: mcpTextResult("Issue 7 is open.")})
@@ -502,6 +507,7 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 	code := scriptAttempts + `await attempt("read", () => tools.github.get_issue({number: 7}));
 await attempt("seven", () => tools.github.close_issue({number: 7}));
 await attempt("withdrawn", () => tools.github.drop_issue({number: 7}));
+await attempt("unlisted", () => tools.github.mute_issue({number: 7}));
 await attempt("held", () => tools.github.lock_issue({number: 7}));
 await attempt("labelled", () => tools.github.label_issue({number: 7}));
 await attempt("eight", () => tools.github.close_issue({number: 8}));
@@ -552,16 +558,40 @@ text(said.join("\n"));`
 		lists := mcp.lists(remoteMcpGitHub)
 		return len(lists) == listed+1 && lists[listed] == `"" answered=true`, strings.Join(lists, ", ")
 	})
-	allow(2, "agent.mcp_tool_result error tool not available", asks("lock_issue")...)
+	allow(2, "agent.mcp_tool_result error tool not available", asks("mute_issue")...)
 
+	listed = len(mcp.lists(remoteMcpGitHub))
+	mcp.setTools(remoteMcpGitHub, "", tooMany)
+	mcp.listChanged(remoteMcpGitHub)
+	c.eventually("the Connector lists the server again once it offers more tools than a list may hold", 30*time.Second, func() (bool, string) {
+		lists := mcp.lists(remoteMcpGitHub)
+		return len(lists) == listed+1 && lists[listed] == `"" answered=true`, strings.Join(lists, ", ")
+	})
+	mcp.holdList(remoteMcpGitHub, "", false)
+	if answer := c.answerCall(v.key, session, c.mcpToolUses(v.key, session)[3], "allow", nil); answer.status != http.StatusOK {
+		t.Fatalf("the allow of the call whose server lists too many tools = %d %s", answer.status, answer.body)
+	}
+	c.eventually("the allowed call's listing of the server waits on the server", 30*time.Second, func() (bool, string) {
+		lists := mcp.lists(remoteMcpGitHub)
+		return len(lists) == listed+2 && lists[listed+1] == `"" answered=false`, strings.Join(lists, ", ")
+	})
+	mcp.setTools(remoteMcpGitHub, "", kept)
+	if released := mcp.releaseLists(remoteMcpGitHub); released != 1 {
+		t.Fatalf("the server released %d held listings; want the one the allowed call waits for", released)
+	}
+	notRead := "The tool call was not executed: The MCP server's tool list could not be read."
+	allowed = append(append(allowed, "user.tool_confirmation allow", "session.status_running", "agent.mcp_tool_result error "+notRead), asks("lock_issue")...)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+
+	listed = len(mcp.lists(remoteMcpGitHub))
 	mcp.holdList(remoteMcpGitHub, "", false)
 	mcp.listChanged(remoteMcpGitHub)
 	c.eventually("the Connector's listing of the server waits on the server", 30*time.Second, func() (bool, string) {
 		lists := mcp.lists(remoteMcpGitHub)
-		return len(lists) == listed+3 && lists[listed+2] == `"" answered=false`, strings.Join(lists, ", ")
+		return len(lists) == listed+1 && lists[listed] == `"" answered=false`, strings.Join(lists, ", ")
 	})
 	notSent := "The tool call was not executed: MCP tool call timed out."
-	allow(3, "agent.mcp_tool_result error "+notSent)
+	allow(4, "agent.mcp_tool_result error "+notSent)
 	if released := mcp.releaseLists(remoteMcpGitHub); released != 1 {
 		t.Fatalf("the server released %d held listings; want 1", released)
 	}
@@ -589,7 +619,7 @@ text(said.join("\n"));`
 
 	uses = c.mcpToolUses(v.key, session)
 	words := "Leave issue 8 open."
-	if answer := c.answerCall(v.key, session, uses[5], "deny", &words); answer.status != http.StatusOK {
+	if answer := c.answerCall(v.key, session, uses[6], "deny", &words); answer.status != http.StatusOK {
 		t.Fatalf("the denial with words = %d %s", answer.status, answer.body)
 	}
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
@@ -597,6 +627,7 @@ text(said.join("\n"));`
 		`read returned {"content":[{"text":"Issue 7 is open.","type":"text"}]}`,
 		`seven returned {"content":[{"text":"Issue 7 is closed.","type":"text"}]}`,
 		"withdrawn threw tool not available",
+		"unlisted threw " + notRead,
 		"held threw " + notSent,
 		`labelled returned {"content":[{"text":"Issue 7 is labelled.","type":"text"}]}`,
 		"eight threw " + words,
@@ -640,7 +671,7 @@ text("pinned");`
 	settles(pinning...)
 	uses = c.mcpToolUses(v.key, session)
 	both := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.tool_confirmation", "tool_use_id": uses[6], "result": "allow"},
+		map[string]any{"type": "user.tool_confirmation", "tool_use_id": uses[7], "result": "allow"},
 		map[string]any{"type": "user.interrupt"},
 	}})
 	if both.status != http.StatusOK {
@@ -660,6 +691,7 @@ text("pinned");`
 		`github.get_issue allow {"type":"always_allow"}`,
 		`github.close_issue ask {"type":"always_ask"}`,
 		`github.drop_issue ask {"type":"always_ask"}`,
+		`github.mute_issue ask {"type":"always_ask"}`,
 		`github.lock_issue ask {"type":"always_ask"}`,
 		`github.label_issue allow {"evaluated_permission":{"type":"allow"},"type":"auto"}`,
 		`github.close_issue ask {"type":"always_ask"}`,
@@ -672,7 +704,7 @@ text("pinned");`
 		sent = append(sent, fmt.Sprintf("%v %v", call.Params["name"], call.Params["arguments"]))
 	}
 	if want := []string{"get_issue map[number:7]", "close_issue map[number:7]", "label_issue map[number:7]"}; !reflect.DeepEqual(sent, want) {
-		t.Fatalf("the server was called with %q; want %q, the denied call and the three allowed but never sent never reaching it", sent, want)
+		t.Fatalf("the server was called with %q; want %q, the denied call and the four allowed but never sent never reaching it", sent, want)
 	}
 	v.reviewersWereAsked(1)
 }
@@ -684,6 +716,18 @@ func TestARemoteMCPServerIsReachedOverOneConnectionAndItsToolsAreListedAgainWhen
 	mcp, session := v.remoteMcpSession("with a server that changes", []any{mcpToolset(remoteMcpGitHub, "always_allow")}, remoteMcpGitHub)
 	tool := func(name string) mcpTool {
 		return mcpTool{Name: name, Description: "The tool " + name + ".", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}}
+	}
+	asATask := func(name string) mcpTool {
+		tasked := tool(name)
+		tasked.Execution = map[string]any{"taskSupport": "required"}
+		return tasked
+	}
+	listsAre := func(what string, from int, want ...string) {
+		t.Helper()
+		c.eventually(what, 30*time.Second, func() (bool, string) {
+			lists := mcp.lists(remoteMcpGitHub)
+			return len(lists) == from+len(want) && reflect.DeepEqual(lists[from:], want), strings.Join(lists, ", ")
+		})
 	}
 	mcp.setToolPages(remoteMcpGitHub, 1, []mcpTool{tool("first"), tool("gone")})
 	mcp.holdList(remoteMcpGitHub, "1", true)
@@ -703,6 +747,10 @@ text(said.join("\n"));`, "second returned"},
 		{"turn three", scriptAttempts + listed + `await attempt("third", () => tools.github.third({}));
 await attempt("nowhere", () => tools.github.nowhere({}));
 ` + listed + `text(said.join("\n"));`, "nowhere threw"},
+		{"turn four", scriptAttempts + `await attempt("tasked late", () => tools.github.third({}));
+text(said.join("\n"));`, "tasked late threw"},
+		{"turn five", scriptAttempts + `await attempt("tasked", () => tools.github.second({}));
+text(said.join("\n"));`, "tasked threw"},
 	}
 	for at, turn := range turns {
 		v.provider.expect(providerExpectation{ID: turn.message, Contains: turn.message, Answer: calls(scriptOf(turn.code))})
@@ -727,6 +775,23 @@ await attempt("nowhere", () => tools.github.nowhere({}));
 			})
 		case 2:
 			mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first"), tool("second"), tool("third")})
+		case 3:
+			before := len(mcp.lists(remoteMcpGitHub))
+			mcp.holdList(remoteMcpGitHub, "", false)
+			mcp.listChanged(remoteMcpGitHub)
+			listsAre("the Engine's older listing waits on the server", before, `"" answered=false`)
+			mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first"), tool("second"), asATask("third")})
+			mcp.listChanged(remoteMcpGitHub)
+			listsAre("the Engine's newer listing is answered while the older one waits", before, `"" answered=false`, `"" answered=true`)
+			if released := mcp.releaseLists(remoteMcpGitHub); released != 1 {
+				t.Fatalf("the server released %d held listings; want the one older listing", released)
+			}
+			listsAre("the Engine's older listing is answered after the newer one", before, `"" answered=true`, `"" answered=true`)
+		case 4:
+			before := len(mcp.lists(remoteMcpGitHub))
+			mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first"), asATask("second"), asATask("third")})
+			mcp.listChanged(remoteMcpGitHub)
+			listsAre("the Engine lists the server again once a second tool runs only as a task", before, `"" answered=true`)
 		}
 		c.sendMessage(v.key, session, turn.message)
 		if at == 0 {
@@ -760,8 +825,12 @@ await attempt("nowhere", () => tools.github.nowhere({}));
 		heading + `["tools.github.first","tools.github.second"]|` + returned("second"),
 		"agent.mcp_tool_use github.third allow", "agent.mcp_tool_result ok by third", "agent.mcp_tool_use github.nowhere deny", "agent.mcp_tool_result error tool not available",
 		heading + `["tools.github.first","tools.github.second"]|["tools.github.first","tools.github.second","tools.github.third"]|` + returned("third") + "\nnowhere threw tool not available",
+		"agent.mcp_tool_use github.third allow", "agent.mcp_tool_result error tool not available",
+		heading + "tasked late threw tool not available",
+		"agent.mcp_tool_use github.second allow", "agent.mcp_tool_result error tool not available",
+		heading + "tasked threw tool not available",
 	}; !reflect.DeepEqual(shown, want) {
-		t.Fatalf("the three scripts called and read\n%s\nwant\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
+		t.Fatalf("the five scripts called and read\n%s\nwant\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
 	}
 	var received []string
 	for _, made := range mcp.record(remoteMcpGitHub) {
@@ -775,6 +844,8 @@ await attempt("nowhere", () => tools.github.nowhere({}));
 		"POST initialize", "POST notifications/initialized", "GET", "POST tools/list", "POST tools/list", "POST tools/list", "POST tools/call first", "POST tools/call first",
 		"POST tools/list", "POST tools/list", "POST tools/call second",
 		"POST tools/list", "POST tools/call third", "POST tools/list",
+		"POST tools/list", "POST tools/list",
+		"POST tools/list",
 	}
 	for at := range want {
 		want[at] += " in github-session-1"

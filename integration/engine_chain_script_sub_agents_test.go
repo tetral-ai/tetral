@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -290,6 +291,53 @@ text(said.join("\n"));`
 	}
 	if state := c.inputsOfTheThread(session, opened["refused"]); state != "agent_mail dead_lettered" {
 		t.Fatalf("the mail the Runtime refused before its child's turn is stored as %q; want it dead-lettered", state)
+	}
+
+	const leftOut = "\n\n[The rest of this message was left out: it was too long to deliver.]"
+	header := func(sender string) string {
+		return "Message Type: FINAL_ANSWER\nTask name: main\nSender: " + sender + "\nPayload:\n"
+	}
+	for _, long := range []struct {
+		name, answer, mail string
+		summedUpFirst      bool
+	}{
+		{"newlines", "a" + strings.Repeat("\n", 2097000) + "b", header("newlines") + "a" + strings.Repeat("\n", 2096622) + leftOut, true},
+		{"wide", strings.Repeat("x", 2097152), header("wide") + strings.Repeat("x", 2097152-len(header("wide"))-len(leftOut)) + leftOut, false},
+	} {
+		lead := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead of " + long.name, "model": modelOf(vectorModel, 1_050_000), "multiagent": subAgents("enabled")}))
+		waits := `await tools.spawn_agent({task_name: "` + long.name + `", prompt: "[[thread ` + long.name + `]] do the long part", fork_turns: "none"});
+const ended = await tools.wait_agent({task_name: "` + long.name + `", timeout_ms: 120000});
+text(["` + long.name + ` ended", ended.status, ended.final_message.length, ended.final_message.endsWith("\n\n[The rest of this message was left out: it was too long to return from a wait.]")].join(" "));`
+		v.provider.expect(providerExpectation{ID: "opens " + long.name, Thread: "main", Contains: "open the long one of " + long.name, Answer: calls(scriptOf(waits))})
+		v.provider.expect(providerExpectation{ID: "answers " + long.name, Thread: long.name, Answer: textReply(long.answer)})
+		v.provider.expect(providerExpectation{ID: "ends " + long.name, Thread: "main", Contains: "do the long part", Answer: textReply("Done " + long.name + ".")})
+		if long.summedUpFirst {
+			v.provider.expect(providerExpectation{ID: "sums up " + long.name, Thread: "main", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen the long one of " + long.name + ".")})
+		}
+		v.provider.expect(providerExpectation{ID: "notes " + long.name, Contains: "Sender: " + long.name, Answer: textReply("Noted " + long.name + ".")})
+		c.sendMessage(v.key, lead, "open the long one of "+long.name)
+		ended := v.provider.reached("ends "+long.name, "finished", 120*time.Second)
+		noted := v.provider.reached("notes "+long.name, "finished", 120*time.Second)
+		c.awaitRest(v.key, lead)
+
+		if said := `"text":"` + long.name + ` ended idle 523264 true"`; !strings.Contains(ended.Body, said) {
+			t.Fatalf("the request after the script that waited for the child %s, whose answer is too long to return whole, holds no %s", long.name, said)
+		}
+		var mail string
+		if at := strings.LastIndex(noted.Body, `"Message Type: FINAL_ANSWER`); at != -1 {
+			if err := json.NewDecoder(strings.NewReader(noted.Body[at:])).Decode(&mail); err != nil {
+				t.Fatalf("the mail of the child %s in its parent's request is no JSON text: %v", long.name, err)
+			}
+		}
+		if got, want := withLongRunsCounted([]string{mail}), withLongRunsCounted([]string{long.mail}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("the parent reads the answer of its child %s as\n%q\nwant it cut to what one delivery holds and marked\n%q", long.name, got, want)
+		}
+		if rows := strings.SplitN(c.rowsOfTheThread(lead, c.childrenByName(v.key, lead, long.name)[long.name]), " ", 2)[0]; rows != "idle" {
+			t.Fatalf("the child %s whose answer was too long to deliver whole is stored %s; want idle", long.name, rows)
+		}
+		if state := c.inputsOfTheThread(lead, c.mainThread(lead)); state != "messages committed, agent_mail committed" {
+			t.Fatalf("the inputs of the parent of %s are stored as %q; want its message and its child's mail committed", long.name, state)
+		}
 	}
 }
 

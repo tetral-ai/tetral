@@ -206,6 +206,7 @@ lines:
 
 const (
 	controllerMetrics = 11
+	scriptHostMetrics = 16
 	runtimeMetrics    = 41
 )
 

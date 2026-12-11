@@ -22,7 +22,7 @@ func withTheirThread(events []map[string]any) []string {
 
 func TestACallOfAChildsScriptThatAClientAnswersIsShownOnTheSessionWithItsThreadAndItsOtherCallsOnTheChildAlone(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newConversation(t, "TETRAL_RUNTIME_THREAD_IDLE_MS=400", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=100")
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled"), "tools": []any{
@@ -196,6 +196,9 @@ text("never");`, computers[0])
 	})
 	helper := c.childrenByName(v.key, session, "worker", "helper")["helper"]
 	helpersCustom := c.customToolUse(v.key, session, 30*time.Second)
+	if cells := c.measured(scriptHostMetrics, "scripthost_cells_in_progress"); cells != 1 {
+		t.Fatalf("while the helper's script waits the Script Host runs %v scripts; want 1", cells)
+	}
 	if answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/threads/"+helper+"/archive?beta=true", apiKey(v.key), nil); answer.status != http.StatusOK {
 		t.Fatalf("the archive of the helper whose script waits = %d %s; want 200", answer.status, answer.body)
 	}
@@ -206,6 +209,10 @@ text("never");`, computers[0])
 	if got, want := c.scriptsOfTheSession(session), []string{"none ended", "none lost"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the helper's archive the Session's scripts are stored as %q; want %q", got, want)
 	}
+	c.eventually("the Script Host no longer runs the archived helper's script", 30*time.Second, func() (bool, string) {
+		cells := c.measured(scriptHostMetrics, "scripthost_cells_in_progress")
+		return cells == 0, fmt.Sprint(cells)
+	})
 	late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
 		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": helpersCustom["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}},
 	}})

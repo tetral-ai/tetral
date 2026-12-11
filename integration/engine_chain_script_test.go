@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
 var (
@@ -578,10 +580,20 @@ text(JSON.stringify(spaces));
 text(JSON.stringify(exact));
 text(JSON.stringify(limited.items.map((item) => item.path)) + " " + limited.remaining);
 text(JSON.stringify(worded));
-text(first.items[0].path + " " + first.remaining + " " + (typeof eval(first.items[0].path)));`}
+const paid = await eval(first.items[0].path)({order: "A-7"});
+text(first.items[0].path + " " + first.remaining + " " + JSON.stringify(paid));`}
 	v.provider.expect(providerExpectation{ID: "searches", Contains: "look around", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", searches)}}})
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "tools.custom", Answer: textReply("Seen.")})
 	c.sendMessage(v.key, session, "look around")
+	found := c.customToolUse(v.key, session, 30*time.Second)
+	if input, _ := json.Marshal(found["input"]); found["name"] != "refund" || string(input) != `{"order":"A-7"}` {
+		t.Fatalf("the path the search returned asked the client for %v %s; want refund {\"order\":\"A-7\"}", found["name"], input)
+	}
+	if answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
+		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": found["id"], "content": []any{map[string]any{"type": "text", "text": "Paid back."}}},
+	}}); answer.status != http.StatusOK {
+		t.Fatalf("the client's answer of the tool the search found = %d %s; want 200", answer.status, answer.body)
+	}
 
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
 	spaces := `{"items":[{"description":"Custom tools registered by the client.","path":"tools.custom","tools":2,"type":"namespace"}],"remaining":0}`
@@ -593,7 +605,7 @@ text(first.items[0].path + " " + first.remaining + " " + (typeof eval(first.item
 	}
 	worded := `{"items":[{"description":"Pays an order back.","path":"tools.custom.refund",` + signature("refund") + `,"type":"tool"},` +
 		`{"description":"Looks an order up in the shop.","path":"tools.custom.lookup",` + signature("lookup") + `,"type":"tool"}],"remaining":0}`
-	first := "tools.custom.refund 1 function"
+	first := `tools.custom.refund 1 {"content":[{"text":"Paid back.","type":"text"}],"is_error":false}`
 	v.awaitTheScriptTurn(t, session, "answers", []string{
 		"session.thread_created",
 		"user.message look around",
@@ -601,6 +613,10 @@ text(first.items[0].path + " " + first.remaining + " " + (typeof eval(first.item
 		"span.model_request_start",
 		"agent.tool_use execute allow",
 		"span.model_request_end is_error=false",
+		"agent.custom_tool_use",
+		"session.status_idle requires_action",
+		"user.custom_tool_result",
+		"session.status_running",
 		"agent.tool_result ok " + heading + "|" + spaces + "|" + exact + "|" + limited + "|" + worded + "|" + first,
 		"span.model_request_start",
 		"agent.message Seen.",
@@ -622,6 +638,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
+	toRuntime := v.reachTheRuntimeThroughARelay()
 	agent := c.createAgentAs(v.key, map[string]any{"name": "with a custom tool", "model": anthropicModel, "tools": []any{
 		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}},
 		map[string]any{"type": "custom", "name": "lookup", "description": "Looks an order up.", "input_schema": map[string]any{"type": "object"}},
@@ -647,7 +664,9 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 
 	asks := map[string]any{"code": `const found = await tools.custom.lookup({order: "A-7"}); text("never");`}
 	asksAgain := map[string]any{"code": `const found = await tools.custom.lookup({order: "B-8"}); text("never");`}
-	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asks)}}})
+	asksLast := map[string]any{"code": `const found = await tools.custom.lookup({order: "C-9"}); text("never");`}
+	queued := map[string]any{"code": `text("queued behind the first");`}
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asks), callOf("execute", queued)}}})
 	v.provider.expect(providerExpectation{ID: "runs again", Contains: "The script stopped before it finished.", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksAgain)}}})
 	c.sendMessage(v.key, session, "where is it")
 	lost := c.customToolUse(v.key, session, 30*time.Second)
@@ -670,10 +689,12 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		"session.status_running",
 		"span.model_request_start",
 		"agent.tool_use execute allow",
+		"agent.tool_use execute allow",
 		"span.model_request_end is_error=false",
 		"agent.custom_tool_use",
 		"session.status_idle requires_action",
 		"agent.tool_result error " + failed + "|" + toldLost + "|" + madeLost,
+		"agent.tool_result error " + failed + "|" + toldLost,
 		"session.status_running",
 		"span.model_request_start",
 		"agent.tool_use execute allow",
@@ -702,23 +723,66 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 
 	v.provider.expect(providerExpectation{ID: "after", Contains: "and now", Answer: textReply("Stopped then.")})
 	c.sendMessage(v.key, session, "and now")
-	v.awaitTheScriptTurn(t, session, "after", append(slices.Clone(interrupted),
+	rested := append(slices.Clone(interrupted),
 		"user.message and now",
 		"session.status_running",
 		"span.model_request_start",
 		"agent.message Stopped then.",
 		"span.model_request_end is_error=false",
 		"session.status_idle end_turn",
-	), []string{
+	)
+	v.awaitTheScriptTurn(t, session, "after", rested, []string{
 		"user: where is it",
 		callLine("execute", asks),
+		callLine("execute", queued),
 		resultLine("execute", failed, toldLost, madeLost),
+		resultLine("execute", failed, toldLost),
 		callLine("execute", asksAgain),
 		resultLine("execute", stopped, told, made),
 		"user: and now",
 	})
-	if got, want := c.scriptsOfTheSession(session), []string{"none lost", "none ended"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the Session's scripts are stored as %q; want %q", got, want)
+
+	v.provider.expect(providerExpectation{ID: "runs last", Contains: "once more", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksLast)}}})
+	c.sendMessage(v.key, session, "once more")
+	last := c.customToolUse(v.key, session, 30*time.Second)
+	onItsWay := toRuntime.hold("Interrupt", beforeTheCall, func(request []byte) bool {
+		var interrupt agentruntimev1.InterruptRequest
+		return proto.Unmarshal(request, &interrupt) == nil && interrupt.GetSessionId() == session
+	})
+	t.Cleanup(onItsWay.release)
+	c.interrupt(v.key, session)
+	onItsWay.await(30 * time.Second)
+	if rows, want := c.interruptRowsOfTheThread(session, c.mainThread(session)), "none delivering"; len(rows) == 0 || rows[len(rows)-1] != want {
+		t.Fatalf("while the interrupt is on its way to the Runtime the thread holds the interrupts %q; want the last %q", rows, want)
+	}
+	drains("the Runtime whose script's interrupt is still on its way to it", 3)
+	if got, want := c.scriptsOfTheSession(session), []string{"none lost", "none lost", "none ended", "none ended"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the Runtime handed the Session over with an interrupt on its way the scripts are stored as %q; want %q", got, want)
+	}
+	onItsWay.release()
+	madeLast := scriptCallsHeading + `1. custom.lookup {"order":"C-9"}: failed` + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
+	c.eventually("the interrupt that arrived after the handover is committed and the Session rests", 30*time.Second, func() (bool, string) {
+		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+		return reflect.DeepEqual(lines, append(slices.Clone(rested),
+			"user.message once more",
+			"session.status_running",
+			"span.model_request_start",
+			"agent.tool_use execute allow",
+			"span.model_request_end is_error=false",
+			"agent.custom_tool_use",
+			"session.status_idle requires_action",
+			"user.interrupt",
+			"agent.tool_result error "+stopped+"|"+told+"|"+madeLast,
+			"session.status_idle end_turn",
+		)), fmt.Sprintf("%q", lines)
+	})
+	late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{map[string]any{
+		"type": "user.custom_tool_result", "custom_tool_use_id": last["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}}}})
+	if late.status != http.StatusConflict {
+		t.Fatalf("the answer to %v that came after the handover ended its script = %d %s; want 409", last["id"], late.status, late.body)
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 4 {
+		t.Fatalf("the model was asked %d times in all; want 4, neither handover nor interrupt asking it anything more", len(arrivals))
 	}
 }
 
