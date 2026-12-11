@@ -2606,6 +2606,12 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 			now = now[:len(now)-1]
 			shown.summary[arrival.Sequence] = true
 			s.reached["summaries the model was asked for"]++
+			if held, _ := beginsWith(before, now); held && len(now) < len(before) {
+				s.reached["summaries asked of a history without its kept part"]++
+				shown.through[arrival.Sequence] = len(all)
+				asked++
+				continue
+			}
 		}
 		shown.replaced[arrival.Sequence] = len(now) > 0 && strings.HasPrefix(now[0].text, checkpointOpens)
 		goesOn, differs := beginsWith(now, before)
