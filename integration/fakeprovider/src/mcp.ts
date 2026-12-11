@@ -49,6 +49,7 @@ export interface McpRecord {
 interface ListFailure {
   readonly status?: number;
   readonly code?: number;
+  readonly message?: string;
   readonly cursor?: string;
 }
 
@@ -201,7 +202,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       const failing = at.listFailures.findIndex((failure) => failure.cursor === undefined || failure.cursor === cursor);
       if (failing >= 0) {
         const [failure] = at.listFailures.splice(failing, 1);
-        return failure?.code === undefined ? failed(failure?.status ?? 500) : refused(failure.code, "the fake MCP server refuses this page of its tool list");
+        return failure?.code === undefined ? failed(failure?.status ?? 500) : refused(failure.code, failure.message ?? "the fake MCP server refuses this page of its tool list");
       }
       const tellChanged = at.listHolds.get(cursor);
       const from = cursor === "" ? 0 : Number(cursor);
@@ -330,16 +331,18 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       return Response.json({});
     }
     if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "fail") {
-      const given = await request.json() as { readonly status?: unknown; readonly code?: unknown; readonly cursor?: unknown; readonly times?: unknown };
+      const given = await request.json() as { readonly status?: unknown; readonly code?: unknown; readonly message?: unknown; readonly cursor?: unknown; readonly times?: unknown };
       if ((given.status === undefined) === (given.code === undefined)) return Response.json({ error: "a failure is either an HTTP status or the code of a JSON-RPC error" }, { status: 400 });
       if (given.status !== undefined && (!Number.isInteger(given.status) || (given.status as number) < 400 || (given.status as number) > 599)) return Response.json({ error: "status is an HTTP status of a failure" }, { status: 400 });
       if (given.code !== undefined && (!Number.isInteger(given.code) || (given.code as number) >= 0)) return Response.json({ error: "code is the code of a JSON-RPC error, below 0" }, { status: 400 });
+      if (given.message !== undefined && (typeof given.message !== "string" || given.code === undefined)) return Response.json({ error: "message is the text of a JSON-RPC error, given with its code" }, { status: 400 });
       if (given.cursor !== undefined && typeof given.cursor !== "string") return Response.json({ error: "cursor is the text of the page to fail, empty for the first" }, { status: 400 });
       if (!Number.isInteger(given.times) || (given.times as number) < 1) return Response.json({ error: "times is a whole number above 0" }, { status: 400 });
       for (let time = 0; time < (given.times as number); time++) {
         at.listFailures.push({
           ...(given.status === undefined ? {} : { status: given.status as number }),
           ...(given.code === undefined ? {} : { code: given.code as number }),
+          ...(given.message === undefined ? {} : { message: given.message as string }),
           ...(given.cursor === undefined ? {} : { cursor: given.cursor as string }),
         });
       }
