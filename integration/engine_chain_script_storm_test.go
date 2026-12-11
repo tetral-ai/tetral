@@ -1479,7 +1479,24 @@ func (s *scriptStorm) losesUnderAWrite(call *scriptStormCall, owner string) {
 	hold := s.v.controller.hold("SettleMachineCallResult", beforeTheCall, func(request []byte) bool { return bytes.Contains(request, []byte(call.use)) })
 	s.open = slices.DeleteFunc(s.open, func(each *scriptStormCall) bool { return each == call })
 	s.endsWith(call, 0)
-	hold.await(20 * time.Second)
+	var ended string
+	s.c.eventually("the Runtime asks for what the machine reported of the call "+call.use+", or the call ends without that", 20*time.Second, func() (bool, string) {
+		select {
+		case <-hold.arrived:
+			return true, ""
+		default:
+		}
+		if err := s.c.admin.QueryRow(`SELECT COALESCE((SELECT result_event_id FROM session_tool_calls WHERE session_id = $1 AND tool_use_event_id = $2), '')`, call.session.id, call.use).Scan(&ended); err != nil {
+			s.t.Fatalf("the result of the call %s whose write is held: %v", call.use, err)
+		}
+		return ended != "", "no call of SettleMachineCallResult reached its hold and the call has no result"
+	})
+	if ended != "" {
+		hold.release()
+		s.awaited = append(s.awaited, "kill under a held write")
+		s.note("kill under a held write missed", "the call %s of %s ended as %s though its Runtime never asked for what its machine reported: its script %s was lost before; the fault waits for another call", call.use, call.session.marker, ended, owner)
+		return
+	}
 	var state, stored string
 	if err := s.c.admin.QueryRow(`SELECT COALESCE(execution_state, ''), COALESCE(result_json, '') FROM session_runtime_tool_results WHERE session_id = $1 AND tool_use_event_id = $2`, call.session.id, call.use).Scan(&state, &stored); err != nil {
 		s.t.Fatalf("the result row of the call %s whose write is held: %v", call.use, err)
