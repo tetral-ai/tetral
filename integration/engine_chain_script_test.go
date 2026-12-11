@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
@@ -194,7 +195,7 @@ func (c *engineChain) customToolUse(key, session string, within time.Duration) m
 
 func TestAScriptCallsACustomToolTheClientAnswersAndReadsAnAnswerOfThreeMillionEncodedBytesAsItsDataAfterAnAnswerTooLargeToDeliverIsRefusedWithNothingWritten(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentAs(v.key, map[string]any{"name": "with a custom tool", "model": anthropicModel, "tools": []any{
@@ -202,82 +203,133 @@ func TestAScriptCallsACustomToolTheClientAnswersAndReadsAnAnswerOfThreeMillionEn
 		map[string]any{"type": "custom", "name": "lookup", "description": "Looks an order up.",
 			"input_schema": map[string]any{"type": "object", "properties": map[string]any{"order": map[string]any{"type": "string"}}, "required": []any{"order"}}},
 	}})
-	session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	for _, turn := range []struct {
+		order, tail        string
+		callBeforeItsReply bool
+	}{{"A-7", "shipped", true}, {"B-8", "arrived", false}} {
+		session, _ := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+		shows := func(what string, want []string) {
+			t.Helper()
+			c.eventually(what, 30*time.Second, func() (bool, string) {
+				lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+				return reflect.DeepEqual(lines, want), fmt.Sprint(lines)
+			})
+		}
+		code := fmt.Sprintf(`const found = await tools.custom.lookup({order: %q}); const told = found.content[0].text; text(told.length + " " + told.slice(-7) + " " + found.is_error);`, turn.order)
+		runs, answers, message := "runs "+turn.order, "answers "+turn.order, "where is "+turn.order
+		reply := providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}
+		if turn.callBeforeItsReply {
+			reply.PauseAfterToolCalls = 1
+		}
+		v.provider.expect(providerExpectation{ID: runs, Route: "anthropic-messages", Contains: message, Answer: reply})
+		v.provider.expect(providerExpectation{ID: answers, Contains: turn.tail, Answer: textReply("It " + turn.tail + ".")})
+		declaration := v.controller.hold("WriteEvent", beforeTheCall, func(request []byte) bool {
+			var write agentcontrollerv1.WriteEventRequest
+			return proto.Unmarshal(request, &write) == nil && write.GetScope().GetSessionId() == session &&
+				write.GetToolDeclaration().GetEventKind() == agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_CUSTOM
+		})
+		c.sendMessage(v.key, session, message)
 
-	code := `const found = await tools.custom.lookup({order: "A-7"}); const told = found.content[0].text; text(told.length + " " + told.slice(-7) + " " + found.is_error);`
-	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}})
-	v.provider.expect(providerExpectation{ID: "answers", Contains: "shipped", Answer: textReply("It shipped.")})
-	c.sendMessage(v.key, session, "where is it")
-
-	asked := c.customToolUse(v.key, session, 30*time.Second)
-	escaped := strings.Repeat("\x01", sessionevent.EventTextByteLimit)
-	written := c.writesOfTheSession(session)
-	for _, event := range []map[string]any{
-		{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": escaped}}},
-		{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": escaped}}},
-	} {
-		refused := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{event}})
-		var body struct {
-			Error struct {
-				Type    string `json:"type"`
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		want := "the content of a " + event["type"].(string) + " is too large once encoded as JSON; shorten its text"
-		if json.Unmarshal(refused.body, &body) != nil || refused.status != http.StatusBadRequest || body.Error.Type != "invalid_request_error" || body.Error.Message != want {
-			t.Fatalf("a %s of %d bytes of text that JSON escapes sixfold = %d %.300s; want 400 invalid_request_error %q", event["type"], len(escaped), refused.status, refused.body, want)
-		}
-		if now := c.writesOfTheSession(session); now != written {
-			t.Fatalf("after the refused %s the Session holds %s; want what it held before, %s", event["type"], now, written)
-		}
-	}
-	told := strings.Repeat("\x01", 500000) + "shipped"
-	if encoded, _ := json.Marshal(told); len(encoded) < 3000000 {
-		t.Fatalf("the answer is %d bytes once encoded; want at least 3000000", len(encoded))
-	}
-	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": told}}},
-	}})
-	if answer.status != http.StatusOK {
-		t.Fatalf("the client's answer of the custom tool = %d %s; want 200", answer.status, answer.body)
-	}
-	arrival := v.provider.reached("answers", "finished", 30*time.Second).asked(t)
-	heading, read := "Script completed\nWall time N seconds\nOutput:\n", "500007 shipped false"
-	c.eventually("the turn that ran the script rests idle", 20*time.Second, func() (bool, string) {
-		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
-		return reflect.DeepEqual(lines, []string{
+		lines := []string{
 			"session.thread_created",
-			"user.message where is it",
+			"user.message " + message,
 			"session.status_running",
 			"span.model_request_start",
 			"agent.tool_use execute allow",
-			"span.model_request_end is_error=false",
-			"agent.custom_tool_use",
-			"session.status_idle requires_action",
+		}
+		declaration.await(30 * time.Second)
+		if turn.callBeforeItsReply {
+			declaration.release()
+			lines = append(lines, "agent.custom_tool_use")
+			shows("the Session shows the call of the script "+turn.order+" while the reply that ran the script is still open", lines)
+			v.provider.release(runs)
+			lines = append(lines, "span.model_request_end is_error=false")
+		} else {
+			lines = append(lines, "span.model_request_end is_error=false")
+			shows("the Session shows the end of the request that ran the script "+turn.order+" while the script's call is held", lines)
+			declaration.release()
+			lines = append(lines, "agent.custom_tool_use")
+		}
+		lines = append(lines, "session.status_idle requires_action")
+		asked := c.customToolUse(v.key, session, 30*time.Second)
+		shows("the Session waits for its client after the call of the script "+turn.order, lines)
+
+		escaped := strings.Repeat("\x01", sessionevent.EventTextByteLimit)
+		written := c.writesOfTheSession(session)
+		for _, event := range []map[string]any{
+			{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": escaped}}},
+			{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": escaped}}},
+		} {
+			refused := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{event}})
+			var body struct {
+				Error struct {
+					Type    string `json:"type"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			want := "the content of a " + event["type"].(string) + " is too large once encoded as JSON; shorten its text"
+			if json.Unmarshal(refused.body, &body) != nil || refused.status != http.StatusBadRequest || body.Error.Type != "invalid_request_error" || body.Error.Message != want {
+				t.Fatalf("a %s of %d bytes of text that JSON escapes sixfold = %d %.300s; want 400 invalid_request_error %q", event["type"], len(escaped), refused.status, refused.body, want)
+			}
+			if now := c.writesOfTheSession(session); now != written {
+				t.Fatalf("after the refused %s the Session holds %s; want what it held before, %s", event["type"], now, written)
+			}
+		}
+		told := strings.Repeat("\x01", 500000) + turn.tail
+		if encoded, _ := json.Marshal(told); len(encoded) < 3000000 {
+			t.Fatalf("the answer is %d bytes once encoded; want at least 3000000", len(encoded))
+		}
+		answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
+			map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": told}}},
+		}})
+		if answer.status != http.StatusOK {
+			t.Fatalf("the client's answer of the custom tool = %d %.300s; want 200", answer.status, answer.body)
+		}
+		arrival := v.provider.reached(answers, "finished", 30*time.Second).asked(t)
+		heading, read := "Script completed\nWall time N seconds\nOutput:\n", "500007 "+turn.tail+" false"
+		shows("the turn that ran the script "+turn.order+" rests idle", append(slices.Clone(lines),
 			"user.custom_tool_result",
 			"session.status_running",
-			"agent.tool_result ok " + heading + "|" + read,
+			"agent.tool_result ok "+heading+"|"+read,
 			"span.model_request_start",
-			"agent.message It shipped.",
+			"agent.message It "+turn.tail+".",
 			"span.model_request_end is_error=false",
 			"session.status_idle end_turn",
-		}), fmt.Sprint(lines)
-	})
-	if got, want := map[string]any{"name": asked["name"], "input": asked["input"]}, map[string]any{"name": "lookup", "input": map[string]any{"order": "A-7"}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the client was asked to run %v; want %v", got, want)
-	}
-	call, _ := json.Marshal(map[string]any{"code": code})
-	quotedHeading, _ := json.Marshal(heading)
-	quotedRead, _ := json.Marshal(read)
-	if got, want := withoutScriptTimes(arrival.history), []string{
-		"user: where is it",
-		"assistant: calls execute " + string(call),
-		"user: result of execute " + string(quotedHeading) + " + " + string(quotedRead),
-	}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the model was asked again with the history %q; want %q, with no entry of the custom tool or of its answer", got, want)
-	}
-	if want := []string{"execute", "wait"}; !reflect.DeepEqual(arrival.tools, want) {
-		t.Fatalf("the model was offered the tools %q; want %q, the custom tool being called from a script alone", arrival.tools, want)
+		))
+		var declared, answered []string
+		for _, event := range c.sessionEvents(v.key, session) {
+			switch event["type"] {
+			case "agent.custom_tool_use":
+				declared = append(declared, fmt.Sprint(event["id"]))
+			case "user.custom_tool_result":
+				content, _ := event["content"].([]any)
+				block, _ := content[0].(map[string]any)
+				answer, _ := block["text"].(string)
+				answered = append(answered, fmt.Sprintf("%v with %d parts, the first the client's text: %t", event["custom_tool_use_id"], len(content), answer == told))
+			}
+		}
+		if want := []string{fmt.Sprint(asked["id"])}; !reflect.DeepEqual(declared, want) {
+			t.Fatalf("the Session declares the calls %q of its client; want the one call %q of the script %s", declared, want, turn.order)
+		}
+		if want := []string{fmt.Sprintf("%v with 1 parts, the first the client's text: true", asked["id"])}; !reflect.DeepEqual(answered, want) {
+			t.Fatalf("the Session shows the answers %q of its client; want %q, the one answer of the call of the script %s", answered, want, turn.order)
+		}
+		if got, want := map[string]any{"name": asked["name"], "input": asked["input"]}, map[string]any{"name": "lookup", "input": map[string]any{"order": turn.order}}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("the client was asked to run %v; want %v", got, want)
+		}
+		call, _ := json.Marshal(map[string]any{"code": code})
+		quotedHeading, _ := json.Marshal(heading)
+		quotedRead, _ := json.Marshal(read)
+		if got, want := withoutScriptTimes(arrival.history), []string{
+			"user: " + message,
+			"assistant: calls execute " + string(call),
+			"user: result of execute " + string(quotedHeading) + " + " + string(quotedRead),
+		}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("the model was asked again with the history %q; want %q, with no entry of the custom tool or of its answer", got, want)
+		}
+		if want := []string{"execute", "wait"}; !reflect.DeepEqual(arrival.tools, want) {
+			t.Fatalf("the model was offered the tools %q; want %q, the custom tool being called from a script alone", arrival.tools, want)
+		}
 	}
 }
 
@@ -626,7 +678,7 @@ text(first.items[0].path + " " + first.remaining + " " + JSON.stringify(paid));`
 		"user: look around",
 		callLine("execute", searches),
 		resultLine("execute", heading, spaces, exact, limited, worded, first),
-	})
+	}, withARequestsEndBeforeItsScriptsCall)
 }
 
 const (

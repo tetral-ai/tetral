@@ -50,6 +50,7 @@ func (v *conversation) remoteMcpSession(name string, toolsets []any, servers ...
 func (v *conversation) remoteMcpSessionOf(name string, model any, toolsets []any, servers ...string) (mcp *fakeMcp, session string) {
 	v.c.t.Helper()
 	mcp = v.provider.withRemoteMcp()
+	mcp.credentials = map[string][2]string{}
 	vaults := []string{}
 	mcpServers := []any{}
 	for _, server := range servers {
@@ -57,7 +58,8 @@ func (v *conversation) remoteMcpSessionOf(name string, model any, toolsets []any
 		if server == remoteMcpSlack {
 			endpoint = remoteMcpSlackURL
 		}
-		vault, _ := v.c.remoteMcpVault(v.key, endpoint, "token-of-"+server)
+		vault, credential := v.c.remoteMcpVault(v.key, endpoint, "token-of-"+server)
+		mcp.credentials[server] = [2]string{vault, credential}
 		vaults = append(vaults, vault)
 		mcpServers = append(mcpServers, map[string]any{"type": "url", "name": server, "url": endpoint})
 	}
@@ -495,6 +497,9 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 		{Name: "lock_issue", Description: "Locks an issue.", InputSchema: number},
 		{Name: "star_issue", Description: "Stars an issue.", InputSchema: number},
 		{Name: "flag_issue", Description: "Flags an issue.", InputSchema: number},
+		{Name: "note_issue", Description: "Notes an issue.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"number": map[string]any{"type": "integer"}, "pad": map[string]any{"type": "string"}}}},
+		{Name: "rate_issue", Description: "Rates an issue.", InputSchema: number},
+		{Name: "tag_issue", Description: "Tags an issue.", InputSchema: number},
 		{Name: "label_issue", Description: "Labels an issue.", InputSchema: number},
 		{Name: "pin_issue", Description: "Pins an issue.", InputSchema: number},
 	}
@@ -507,6 +512,11 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "closed", Tool: "close_issue", Answer: mcpTextResult("Issue 7 is closed.")})
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "labelled", Tool: "label_issue", Answer: mcpTextResult("Issue 7 is labelled.")})
 	mcp.script(remoteMcpGitHub, mcpResult{ID: "flagged", Tool: "flag_issue", Answer: mcpAnswer{Kind: "status", Status: http.StatusInternalServerError}})
+	mcp.script(remoteMcpGitHub, mcpResult{ID: "noted", Tool: "note_issue", Answer: mcpTextResult("Issue 7 is noted.")})
+	mcp.script(remoteMcpGitHub, mcpResult{ID: "rated", Tool: "rate_issue", Answer: mcpAnswer{Kind: "error", Code: -32602, Message: "the fake MCP server takes no such rating"}})
+	mcp.script(remoteMcpGitHub, mcpResult{ID: "tagged", Tool: "tag_issue", Answer: mcpTextResult("Issue 7 is tagged.")})
+	const inputBound = 65536
+	fits := inputBound - len(`{"number":7,"pad":""}`)
 
 	code := scriptAttempts + `await attempt("read", () => tools.github.get_issue({number: 7}));
 await attempt("seven", () => tools.github.close_issue({number: 7}));
@@ -516,6 +526,12 @@ await attempt("misdescribed", () => tools.github.watch_issue({number: 7}));
 await attempt("held", () => tools.github.lock_issue({number: 7}));
 await attempt("unlistable", () => tools.github.star_issue({number: 7}));
 await attempt("unanswered", () => tools.github.flag_issue({number: 7}));
+await attempt("fits", () => tools.github.note_issue({number: 7, pad: "a".repeat(` + fmt.Sprint(fits) + `)}));
+await attempt("oversized", () => tools.github.note_issue({number: 7, pad: "a".repeat(` + fmt.Sprint(fits+1) + `)}));
+await attempt("refused", () => tools.github.rate_issue({number: 8}));
+await attempt("unpaged", () => tools.github.rate_issue({number: 7}));
+await attempt("reconnected", () => tools.github.tag_issue({number: 7}));
+await attempt("mismatched", () => tools.github.tag_issue({number: 8}));
 await attempt("labelled", () => tools.github.label_issue({number: 7}));
 await attempt("eight", () => tools.github.close_issue({number: 8}));
 text(said.join("\n"));`
@@ -549,6 +565,19 @@ text(said.join("\n"));`
 		uses := c.mcpToolUses(v.key, session)
 		if answer := c.answerCall(v.key, session, uses[at], "allow", nil); answer.status != http.StatusOK {
 			t.Fatalf("the allow of call %d = %d %s", at, answer.status, answer.body)
+		}
+		var ended []map[string]any
+		c.eventually(fmt.Sprintf("the allowed call %d has a result", at), 30*time.Second, func() (bool, string) {
+			ended = nil
+			for _, event := range c.sessionEvents(v.key, session) {
+				if event["type"] == "agent.mcp_tool_result" && event["mcp_tool_use_id"] == uses[at] {
+					ended = append(ended, event)
+				}
+			}
+			return len(ended) != 0, "it has none"
+		})
+		if got := timeless(transcript(ended)); !reflect.DeepEqual(got, []string{result}) {
+			t.Fatalf("the allowed call %d, %s, ends as %q; want %q", at, uses[at], got, result)
 		}
 		allowed = append(append(allowed, "user.tool_confirmation allow", "session.status_running", result), next...)
 		c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
@@ -642,9 +671,68 @@ text(said.join("\n"));`
 		t.Fatalf("the server answered the listings %s and received %d calls of star_issue; want the allowed call to have listed the server once more, been answered with the status of a failure, and never been sent", got, callsOf("star_issue"))
 	}
 	unconfirmed := "The MCP tool outcome could not be confirmed. Check the external service before retrying."
-	allow(7, "agent.mcp_tool_result error "+unconfirmed)
+	allow(7, "agent.mcp_tool_result error "+unconfirmed, asks("note_issue")...)
 	if flagged := mcp.reached(remoteMcpGitHub, "flagged", "finished", 30*time.Second); flagged.HTTPStatus != http.StatusInternalServerError || callsOf("flag_issue") != 1 {
 		t.Fatalf("the server answered the call of flag_issue with the status %d and received %d calls of it; want the one call it received answered with 500", flagged.HTTPStatus, callsOf("flag_issue"))
+	}
+
+	inputsOf := func(tool string) []string {
+		inputs := []string{}
+		for _, call := range mcp.calls(remoteMcpGitHub) {
+			if call.Params["name"] == tool {
+				input, err := json.Marshal(call.Params["arguments"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				inputs = append(inputs, fmt.Sprintf("%d bytes under %s", len(input), call.Credential))
+			}
+		}
+		return inputs
+	}
+	allow(8, "agent.mcp_tool_result ok Issue 7 is noted.", asks("note_issue")...)
+	tooLarge := fmt.Sprintf("Invalid input: arguments is larger than the limit of %d bytes.", inputBound)
+	allow(9, "agent.mcp_tool_result error "+tooLarge, asks("rate_issue")...)
+	if got, want := inputsOf("note_issue"), []string{fmt.Sprintf("%d bytes under token-of-github", inputBound)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the server received the calls of note_issue with the inputs %q; want %q, the one of exactly the bound and never the one a byte over it", got, want)
+	}
+
+	rejected := "MCP server rejected the arguments."
+	allow(10, "agent.mcp_tool_result error "+rejected, asks("rate_issue")...)
+	if rated := mcp.reached(remoteMcpGitHub, "rated", "finished", 30*time.Second); rated.RPCError != -32602 || callsOf("rate_issue") != 1 {
+		t.Fatalf("the server answered the call of rate_issue with the JSON-RPC error %d and received %d calls of it; want the one call it received refused as invalid parameters", rated.RPCError, callsOf("rate_issue"))
+	}
+	listed = len(mcp.lists(remoteMcpGitHub))
+	mcp.setToolPages(remoteMcpGitHub, 5, kept)
+	mcp.refuseListPage(remoteMcpGitHub, "5", -32602, 2)
+	mcp.listChanged(remoteMcpGitHub)
+	c.eventually("the Connector lists the server again and its second page is refused as invalid parameters", 30*time.Second, func() (bool, string) {
+		return listsOf(listed) == `"" answered=true, "5" error=-32602`, listsOf(listed)
+	})
+	allow(11, "agent.mcp_tool_result error "+notRead, asks("tag_issue")...)
+	if got := listsOf(listed); !strings.HasPrefix(got, `"" answered=true, "5" error=-32602, "" answered=true, "5" error=-32602`) || callsOf("rate_issue") != 1 {
+		t.Fatalf("the server answered the listings %s and received %d calls of rate_issue; want the allowed call to have listed the server once more, had its second page refused, and never been sent", got, callsOf("rate_issue"))
+	}
+	mcp.setTools(remoteMcpGitHub, "", kept)
+
+	opened := len(mcp.handshakes(remoteMcpGitHub))
+	mcp.replaceCredential(v.key, remoteMcpGitHub, "second-token-of-github")
+	allow(12, "agent.mcp_tool_result ok Issue 7 is tagged.", asks("tag_issue")...)
+	spoken := mcp.record(remoteMcpGitHub)[0].AnsweredVersion
+	if got, want := mcp.handshakes(remoteMcpGitHub)[opened:], []string{"second-token-of-github " + spoken}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with its credential replaced while its call waited, the server was greeted as %q; want %q, one handshake under the new credential", got, want)
+	}
+	if got, want := inputsOf("tag_issue"), []string{"12 bytes under second-token-of-github"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the server received the calls of tag_issue as %q; want %q", got, want)
+	}
+	mcp.replaceCredential(v.key, remoteMcpGitHub, "third-token-of-github")
+	mcp.failHandshakes(remoteMcpGitHub, "1999-01-01", 1)
+	unreachable := "The tool call was not executed: The MCP server could not be reached."
+	allow(13, "agent.mcp_tool_result error "+unreachable)
+	if got, want := mcp.handshakes(remoteMcpGitHub)[opened+1], "third-token-of-github 1999-01-01"; got != want {
+		t.Fatalf("with its credential replaced again and its handshake answered in a version no client speaks, the server was greeted as %q; want %q", got, want)
+	}
+	if got, want := inputsOf("tag_issue"), []string{"12 bytes under second-token-of-github"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the handshake that failed the server holds the calls of tag_issue %q; want %q, the second never sent", got, want)
 	}
 
 	draft := draftOf(code)
@@ -658,8 +746,11 @@ text(said.join("\n"));`
 		"[1] tool_result: tools.github.get_issue Issue 7 is open.",
 		"[2] tool_result: tools.github.close_issue Issue 7 is closed.",
 		"[3] tool_result: tools.github.flag_issue " + unconfirmed,
+		"[4] tool_result: tools.github.note_issue Issue 7 is noted.",
+		"[5] tool_result: tools.github.rate_issue " + rejected,
+		"[6] tool_result: tools.github.tag_issue Issue 7 is tagged.",
 	}; !reflect.DeepEqual(results, want) {
-		t.Fatalf("the reviewer of the label is given the results %q; want %q: the calls that ran, the one the server received and did not answer, and none of the calls that were allowed but never sent", results, want)
+		t.Fatalf("the reviewer of the label is given the results %q; want %q: the calls that ran, the two the server received and did not answer or refused, and none of the calls that were allowed but never sent", results, want)
 	}
 	if !strings.Contains(v.reviewAsked(labelling), draft) {
 		t.Fatalf("the reviewer of the label is not given the script")
@@ -671,7 +762,7 @@ text(said.join("\n"));`
 
 	uses = c.mcpToolUses(v.key, session)
 	words := "Leave issue 8 open."
-	if answer := c.answerCall(v.key, session, uses[9], "deny", &words); answer.status != http.StatusOK {
+	if answer := c.answerCall(v.key, session, uses[15], "deny", &words); answer.status != http.StatusOK {
 		t.Fatalf("the denial with words = %d %s", answer.status, answer.body)
 	}
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
@@ -684,6 +775,12 @@ text(said.join("\n"));`
 		"held threw " + notSent,
 		"unlistable threw " + notRead,
 		"unanswered threw " + unconfirmed,
+		`fits returned {"content":[{"text":"Issue 7 is noted.","type":"text"}]}`,
+		"oversized threw " + tooLarge,
+		"refused threw " + rejected,
+		"unpaged threw " + notRead,
+		`reconnected returned {"content":[{"text":"Issue 7 is tagged.","type":"text"}]}`,
+		"mismatched threw " + unreachable,
 		`labelled returned {"content":[{"text":"Issue 7 is labelled.","type":"text"}]}`,
 		"eight threw " + words,
 	}, "\n")
@@ -726,7 +823,7 @@ text("pinned");`
 	settles(pinning...)
 	uses = c.mcpToolUses(v.key, session)
 	both := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.tool_confirmation", "tool_use_id": uses[10], "result": "allow"},
+		map[string]any{"type": "user.tool_confirmation", "tool_use_id": uses[16], "result": "allow"},
 		map[string]any{"type": "user.interrupt"},
 	}})
 	if both.status != http.StatusOK {
@@ -751,14 +848,34 @@ text("pinned");`
 		`github.lock_issue ask {"type":"always_ask"}`,
 		`github.star_issue ask {"type":"always_ask"}`,
 		`github.flag_issue ask {"type":"always_ask"}`,
+		`github.note_issue ask {"type":"always_ask"}`,
+		`github.note_issue ask {"type":"always_ask"}`,
+		`github.rate_issue ask {"type":"always_ask"}`,
+		`github.rate_issue ask {"type":"always_ask"}`,
+		`github.tag_issue ask {"type":"always_ask"}`,
+		`github.tag_issue ask {"type":"always_ask"}`,
 		`github.label_issue allow {"evaluated_permission":{"type":"allow"},"type":"auto"}`,
 		`github.close_issue ask {"type":"always_ask"}`,
 		`github.pin_issue ask {"type":"always_ask"}`,
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the calls of the server were judged as %q; want %q", got, want)
 	}
-	if sent, want := mcp.received(remoteMcpGitHub), []string{"get_issue map[number:7]", "close_issue map[number:7]", "flag_issue map[number:7]", "label_issue map[number:7]"}; !reflect.DeepEqual(sent, want) {
-		t.Fatalf("the server was called with %q; want %q, the denied call and the six allowed but never sent never reaching it", sent, want)
+	if sent, want := mcp.received(remoteMcpGitHub), []string{"get_issue map[number:7]", "close_issue map[number:7]", "flag_issue map[number:7]",
+		fmt.Sprintf("note_issue map[number:7 pad:%d bytes]", fits), "rate_issue map[number:8]", "tag_issue map[number:7]", "label_issue map[number:7]"}; !reflect.DeepEqual(sent, want) {
+		t.Fatalf("the server was called with %q; want %q, the denied call and the nine allowed but never sent never reaching it", sent, want)
+	}
+	answered := map[string]string{}
+	for _, event := range c.sessionEvents(v.key, session) {
+		if event["type"] == "agent.mcp_tool_result" {
+			answered[fmt.Sprint(event["mcp_tool_use_id"])] = strings.SplitN(transcript([]map[string]any{event})[0], " ", 3)[2]
+		}
+	}
+	uses = c.mcpToolUses(v.key, session)
+	for at, want := range []string{"Issue 7 is open.", "Issue 7 is closed.", "tool not available", notRead, notRead, notSent, notRead, unconfirmed,
+		"Issue 7 is noted.", tooLarge, rejected, notRead, "Issue 7 is tagged.", unreachable, "Issue 7 is labelled.", words, "Tool execution was cancelled; the call took no effect."} {
+		if got := answered[uses[at]]; got != want {
+			t.Fatalf("the call %d, %s, was told %q; want %q", at, uses[at], got, want)
+		}
 	}
 	v.reviewersWereAsked(1)
 }

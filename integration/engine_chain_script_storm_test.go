@@ -81,6 +81,8 @@ func scriptStormMustReach() []string {
 		"yielded scripts the first request after the loss of their host told of", "lost scripts whose end lists each call they made",
 		"lost scripts that made no call and whose end lists none",
 		"requests to the model that name the now-and-then tool",
+		"commands that ended with another exit code than 0 and whose report their script and the model read",
+		"calls a machine reported after the storm saw their result",
 	}
 }
 
@@ -258,13 +260,18 @@ func (l *hostLink) cut() int {
 }
 
 type scriptStormCall struct {
-	instruction toolInstruction
-	session     *scriptStormSession
-	machine     *connectedMachine
-	tool, use   string
-	said        string
-	mcp, erred  bool
-	ended       string
+	instruction  toolInstruction
+	session      *scriptStormSession
+	machine      *connectedMachine
+	tool, use    string
+	said         string
+	mcp, erred   bool
+	ended        string
+	command      bool
+	exit         int
+	stdout       string
+	stderr       string
+	resultBefore string
 }
 
 type scriptStormCatalog struct {
@@ -338,35 +345,37 @@ type lostScript struct {
 }
 
 type scriptStorm struct {
-	t        *testing.T
-	v        *conversation
-	c        *engineChain
-	seed     uint64
-	random   *rand.Rand
-	laptop   *connectedMachine
-	machines []*connectedMachine
-	mcp      *fakeMcp
-	released map[int]bool
-	doomed   map[string]bool
-	cuts     []*heldCall
-	host     *scriptHost
-	sessions []*scriptStormSession
-	open     []*scriptStormCall
-	sentOnce map[string]string
-	lines    []string
-	hits     map[string]int
-	reached  map[string]int
-	broken   []string
-	lost     []lostScript
-	faults   int
-	awaited  []string
-	link     *hostLink
-	spare    bool
-	reports  []*scriptStormCall
-	answered map[string]bool
-	writes   []scriptStormWrite
-	relisted int
-	versions []scriptStormCatalog
+	t          *testing.T
+	v          *conversation
+	c          *engineChain
+	seed       uint64
+	random     *rand.Rand
+	laptop     *connectedMachine
+	machines   []*connectedMachine
+	mcp        *fakeMcp
+	released   map[int]bool
+	doomed     map[string]bool
+	cuts       []*heldCall
+	host       *scriptHost
+	sessions   []*scriptStormSession
+	open       []*scriptStormCall
+	sentOnce   map[string]string
+	lines      []string
+	hits       map[string]int
+	reached    map[string]int
+	broken     []string
+	lost       []lostScript
+	faults     int
+	awaited    []string
+	link       *hostLink
+	spare      bool
+	reports    []*scriptStormCall
+	unreported []*scriptStormCall
+	wrote      map[string]string
+	answered   map[string]bool
+	writes     []scriptStormWrite
+	relisted   int
+	versions   []scriptStormCatalog
 }
 
 func (s *scriptStorm) note(action, format string, args ...any) {
@@ -518,6 +527,9 @@ func (s *scriptStorm) endsWith(call *scriptStormCall, exitCode int) {
 	s.t.Helper()
 	machine := call.machine
 	connection := machine.machine.ConnectionID
+	if err := s.c.admin.QueryRow(`SELECT COALESCE((SELECT result_event_id FROM session_tool_calls WHERE session_id = $1 AND tool_use_event_id = $2), '')`, call.session.id, call.use).Scan(&call.resultBefore); err != nil {
+		s.t.Fatalf("the result the call %s has before its machine reports it: %v", call.use, err)
+	}
 	switch {
 	case call.mcp && s.random.IntN(5) == 0:
 		call.said, call.erred = "the key is stuck", true
@@ -542,6 +554,7 @@ func (s *scriptStorm) endsWith(call *scriptStormCall, exitCode int) {
 			stderr = "warned of " + call.use + "\n"
 			call.ended += "Stderr:\n" + stderr
 		}
+		call.command, call.exit, call.stdout, call.stderr = true, exitCode, stdout, stderr
 		ended := commandEnded(call.instruction.payload["task_id"], 0, stdout, stderr)
 		ended["result"].(map[string]any)["exit_code"] = exitCode
 		answers, err := machine.machine.React(enginetest.CaseEnded, call.instruction.event, call.instruction.report(connection, "terminal", 1, ended))
@@ -569,32 +582,79 @@ func scriptStormResultShown(event map[string]any) string {
 	return strings.Join(parts, "|")
 }
 
-func (s *scriptStorm) theMachinesCallsEndAsItReported(session *scriptStormSession, events []map[string]any) {
+func (s *scriptStorm) theMachinesCallsEndAsItReported(session *scriptStormSession, events []map[string]any, arrivals []providerArrival) {
 	s.t.Helper()
-	results := map[string]map[string]any{}
+	results := map[string][]map[string]any{}
 	for _, event := range events {
 		switch event["type"] {
 		case "agent.tool_result":
 			use, _ := event["tool_use_id"].(string)
-			results[use] = event
+			results[use] = append(results[use], event)
 		case "agent.mcp_tool_result":
 			use, _ := event["mcp_tool_use_id"].(string)
-			results[use] = event
+			results[use] = append(results[use], event)
 		}
 	}
 	for _, call := range s.reports {
-		result := results[call.use]
-		if call.session != session || result == nil {
+		if call.session != session || len(results[call.use]) == 0 {
 			continue
 		}
+		about := fmt.Sprintf("the %s call %s of %s", call.tool, call.use, session.marker)
+		if len(results[call.use]) != 1 {
+			s.t.Errorf("%s shows %d results; want one", about, len(results[call.use]))
+			continue
+		}
+		result := results[call.use][0]
 		shown, failed := scriptStormResultShown(result), result["is_error"] == true
+		asReported := shown == call.ended && failed == call.erred
+		line, request := s.wrote[call.use], 0
+		if line != "" {
+			var quoted strings.Builder
+			encoder := json.NewEncoder(&quoted)
+			encoder.SetEscapeHTML(false)
+			_ = encoder.Encode(line)
+			held := strings.Trim(strings.TrimSpace(quoted.String()), `"`)
+			for _, arrival := range arrivals {
+				if arrival.Session == session.marker && arrival.Role != "reviewer" && strings.Contains(arrival.Body, held) {
+					request = arrival.Sequence
+					break
+				}
+			}
+		}
 		switch {
-		case shown == call.ended && failed == call.erred:
+		case call.resultBefore != "":
+			if result["id"] != call.resultBefore || !failed || !scriptStormEndedUnrun.MatchString(shown) || line != "" {
+				s.t.Errorf("%s had the result %s before its machine was let report it, and ends as the result %v %q, an error: %t, with its script writing %q; want that one result, an error that tells of no report, and a script that read none", about, call.resultBefore, result["id"], shown, failed, line)
+				continue
+			}
+			s.reached["calls a machine reported after the storm saw their result"]++
+		case request != 0:
+			if call.command {
+				var read struct {
+					ExitCode *int   `json:"exit_code"`
+					Stdout   string `json:"stdout"`
+					Stderr   string `json:"stderr"`
+				}
+				_, data, _ := strings.Cut(line, " returned ")
+				if err := json.Unmarshal([]byte(data), &read); err != nil || read.ExitCode == nil || *read.ExitCode != call.exit || read.Stdout != call.stdout || read.Stderr != call.stderr {
+					s.t.Errorf("%s was read by its script as %q, which request %d to the model holds; its machine reported the exit code %d, the stdout %q and the stderr %q", about, line, request, call.exit, call.stdout, call.stderr)
+					continue
+				}
+			}
+			if !asReported {
+				s.t.Errorf("%s ends as %q, an error: %t; its machine was let report it while it had no result, its script read that report as %q and request %d to the model holds it, so want what its machine reported, %q, an error: %t", about, shown, failed, line, request, call.ended, call.erred)
+				continue
+			}
+			s.reached["calls whose machine's report their script and the model read"]++
+			if call.command && call.exit != 0 {
+				s.reached["commands that ended with another exit code than 0 and whose report their script and the model read"]++
+			}
+		case asReported:
 			s.reached["calls that end as their machine reported them"]++
 		case failed && scriptStormEndedUnrun.MatchString(shown):
-			s.reached["calls a machine reported after they had ended without its report"]++
+			s.reached["calls that ended without their machine's report in an order the storm did not see"]++
 		default:
-			s.t.Errorf("the %s call %s of %s ends as %q, an error: %t; its machine reported what reads %q, an error: %t", call.tool, call.use, session.marker, shown, failed, call.ended, call.erred)
+			s.t.Errorf("%s ends as %q, an error: %t; its machine reported what reads %q, an error: %t", about, shown, failed, call.ended, call.erred)
 		}
 	}
 }
@@ -614,7 +674,7 @@ func (s *scriptStorm) answerOf(session *scriptStormSession, call observedCall) (
 		return "", false, "the remote MCP server"
 	case call.server == localMcpServer || call.name == "exec_command" || call.name == "edit" || call.name == "view_image":
 		for _, report := range s.reports {
-			if report.use == call.use {
+			if report.use == call.use && report.resultBefore == "" {
 				return report.said, !report.erred, "its machine"
 			}
 		}
@@ -1370,9 +1430,22 @@ func (s *scriptStorm) losesBeforeAReport(call *scriptStormCall) {
 		s.t.Fatalf("the result row of the call %s its machine never reports: %v", call.use, err)
 	}
 	s.writes = append(s.writes, scriptStormWrite{call: call, state: state})
-	s.note("kill before a report", "the result row of the call %s of %s is %q when its Runtime is killed, and its machine never reports it", call.use, call.session.marker, state)
+	s.note("kill before a report", "the result row of the call %s of %s is %q when its Runtime is killed, and its machine reports it only after the storm rests", call.use, call.session.marker, state)
 	s.loses("kill before a report", "Runtime", false)
 	s.open = slices.DeleteFunc(s.open, func(each *scriptStormCall) bool { return each == call })
+	s.unreported = append(s.unreported, call)
+}
+
+func (s *scriptStorm) reportsWhatEndedUnreported() {
+	s.t.Helper()
+	for _, call := range s.unreported {
+		s.endsWith(call, 7)
+		if call.resultBefore == "" {
+			s.t.Errorf("the call %s of %s, which its machine did not report before its Runtime was killed, has no result when every Session rests", call.use, call.session.marker)
+		}
+		s.note("machine", "%s of %s, which ended as %s, is reported by its machine", call.tool, call.session.marker, call.resultBefore)
+	}
+	s.unreported = nil
 }
 
 func (s *scriptStorm) firesWhatItAwaited() {
@@ -1753,7 +1826,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	link.to(c.address(15))
 	s := &scriptStorm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
 		laptop: c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{})), mcp: v.provider.withRemoteMcp(),
-		spare: true, released: map[int]bool{}, doomed: map[string]bool{}, answered: map[string]bool{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
+		spare: true, released: map[int]bool{}, doomed: map[string]bool{}, answered: map[string]bool{}, wrote: map[string]string{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
 	s.machines = []*connectedMachine{s.laptop}
 	outcome.reached = s.reached
 	s.link = link
@@ -1864,6 +1937,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	}
 	s.note("quiet", "the storm ends; what waits is answered and what runs is ended")
 	c.eventually("every Session of the storm rests with nothing left", 2*time.Minute, s.rests)
+	s.reportsWhatEndedUnreported()
 	for _, session := range s.sessions {
 		if !s.sends(session) {
 			t.Fatalf("%s rests and took no message", session.marker)
@@ -1944,6 +2018,7 @@ func (s *scriptStorm) verifies() {
 					for _, answer := range scriptStormAnswer.FindAllStringSubmatch(read, -1) {
 						if slices.ContainsFunc(script.calls, func(call observedCall) bool { return call.step == step && call.use == answer[1] }) {
 							s.reached["answers a script read from the call they were given to"]++
+							s.wrote[answer[1]] = line
 						} else {
 							t.Errorf("the script %s of %s wrote %q; the answer given to the call %s is read by its step %s, which did not make that call", script.use, session.marker, line, answer[1], step)
 						}
@@ -2183,7 +2258,7 @@ func (s *scriptStorm) verifies() {
 			}
 			s.theHeldWriteEnds(write, events)
 		}
-		s.theMachinesCallsEndAsItReported(session, events)
+		s.theMachinesCallsEndAsItReported(session, events, state.Arrivals)
 	}
 	if s.reached["tool lists a remote MCP server changed"] > 0 {
 		if lists := s.mcp.lists(remoteMcpGitHub); len(lists) <= s.relisted {

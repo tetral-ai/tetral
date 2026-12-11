@@ -20,7 +20,8 @@ const (
 )
 
 type fakeMcp struct {
-	p *fakeProvider
+	p           *fakeProvider
+	credentials map[string][2]string
 }
 
 type mcpToolAnnotations struct {
@@ -73,6 +74,8 @@ type mcpRecord struct {
 	Answered        bool              `json:"answered"`
 	Disconnected    bool              `json:"disconnected"`
 	HTTPStatus      int               `json:"http_status"`
+	RPCError        int               `json:"rpc_error"`
+	AnsweredVersion string            `json:"answered_version"`
 	Media           []string          `json:"media"`
 }
 
@@ -123,6 +126,27 @@ func (m *fakeMcp) failLists(server string, status, times int) {
 	m.ok(fmt.Sprintf("answer the next %d tool lists of the fake MCP server %s with the HTTP status %d", times, server, status), http.MethodPost, "/"+server+"/lists/fail", map[string]any{"status": status, "times": times}, nil)
 }
 
+func (m *fakeMcp) refuseListPage(server, cursor string, code, times int) {
+	m.p.c.t.Helper()
+	m.ok(fmt.Sprintf("answer the next %d reads of the page %q of the tool list of the fake MCP server %s with the JSON-RPC error %d", times, cursor, server, code), http.MethodPost, "/"+server+"/lists/fail", map[string]any{"code": code, "cursor": cursor, "times": times}, nil)
+}
+
+func (m *fakeMcp) failHandshakes(server, version string, times int) {
+	m.p.c.t.Helper()
+	m.ok(fmt.Sprintf("answer the next %d handshakes of the fake MCP server %s with the protocol version %s", times, server, version), http.MethodPost, "/"+server+"/handshakes/fail", map[string]any{"version": version, "times": times}, nil)
+}
+
+func (m *fakeMcp) handshakes(server string) []string {
+	m.p.c.t.Helper()
+	handshakes := []string{}
+	for _, made := range m.record(server) {
+		if made.Method == "initialize" {
+			handshakes = append(handshakes, made.Credential+" "+made.AnsweredVersion)
+		}
+	}
+	return handshakes
+}
+
 func (m *fakeMcp) releaseLists(server string) int {
 	m.p.c.t.Helper()
 	var answer struct {
@@ -151,6 +175,10 @@ func (m *fakeMcp) lists(server string) []string {
 		cursor, _ := made.Params["cursor"].(string)
 		if made.HTTPStatus != http.StatusOK {
 			lists = append(lists, fmt.Sprintf("%q status=%d", cursor, made.HTTPStatus))
+			continue
+		}
+		if made.RPCError != 0 {
+			lists = append(lists, fmt.Sprintf("%q error=%d", cursor, made.RPCError))
 			continue
 		}
 		lists = append(lists, fmt.Sprintf("%q answered=%t", cursor, made.Answered))
@@ -229,9 +257,32 @@ func (m *fakeMcp) received(server string) []string {
 	m.p.c.t.Helper()
 	received := []string{}
 	for _, call := range m.calls(server) {
-		received = append(received, fmt.Sprintf("%v %v", call.Params["name"], call.Params["arguments"]))
+		input := call.Params["arguments"]
+		if given, isObject := input.(map[string]any); isObject {
+			shown := map[string]any{}
+			for name, value := range given {
+				if text, isText := value.(string); isText && len(text) > 256 {
+					value = fmt.Sprintf("%d bytes", len(text))
+				}
+				shown[name] = value
+			}
+			input = shown
+		}
+		received = append(received, fmt.Sprintf("%v %v", call.Params["name"], input))
 	}
 	return received
+}
+
+func (m *fakeMcp) replaceCredential(key, server, token string) {
+	m.p.c.t.Helper()
+	held := m.credentials[server]
+	answer := m.p.c.call(http.MethodPost, "/v1/vaults/"+held[0]+"/credentials/"+held[1], apiKey(key), map[string]any{
+		"auth": map[string]any{"type": "static_bearer", "token": token},
+	})
+	if strings.Contains(string(answer.body), token) {
+		m.p.c.t.Fatalf("replacing the remote MCP credential answered with its token: %s", answer.body)
+	}
+	objectOf(m.p.c.t, "replace the credential of the remote MCP server "+server, answer, http.StatusOK)
 }
 
 func mcpTools(prefix string, count int) []mcpTool {

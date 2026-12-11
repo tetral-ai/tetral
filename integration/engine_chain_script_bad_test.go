@@ -157,6 +157,7 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	}
 	laptop.wasSentNoOtherTool()
 
+	const shapedLikeAMark, crowding = "…7 tokens truncated…", 30832
 	measured := []struct {
 		mark   string
 		wrote  []written
@@ -170,6 +171,14 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		{"double", []written{{lead: "double:", unit: "t", times: 799989, tail: "!end"}}, 140000},
 		{"split", []written{{lead: "split:", unit: "g", times: 99994}, {picture: true}, {unit: "h", times: 600000}, {picture: true}, {unit: "i", times: 99996, tail: "!end"}}, 140000},
 		{"wide", []written{{lead: "wide:", unit: "漢", times: 100000}, {picture: true}, {unit: "é", times: 150001, tail: "!end"}}, 150000},
+		{"fixA", []written{{lead: "fixA:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: 3}}, 350},
+		{"fixB", []written{{lead: "fixB:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: 3}}, 30},
+		{"fixC", []written{{lead: "fixC:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: crowding}}, 350},
+		{"fixD", []written{{lead: "fixD:" + shapedLikeAMark, unit: "k", times: 1367, tail: "!end"}, {picture: true, times: crowding}}, 30},
+		{"widA", []written{{lead: "widA:", unit: "漢", times: 300}, {picture: true, times: 3}, {unit: "é", times: 250, tail: "!end"}}, 353},
+		{"widB", []written{{lead: "widB:", unit: "漢", times: 300}, {picture: true, times: 3}, {unit: "é", times: 250, tail: "!end"}}, 30},
+		{"widC", []written{{picture: true, times: 3}, {lead: "widC:", unit: "漢", times: 300}, {unit: "é", times: 250, tail: "!end"}}, 30},
+		{"widD", []written{{lead: "widD:", unit: "漢", times: 300}, {picture: true, times: crowding}, {unit: "é", times: 250, tail: "!end"}}, 30},
 	}
 	wide := c.createAgentAs(v.key, map[string]any{"name": "with long results", "model": modelOf(anthropicModel, 1_000_000), "tools": []any{toolset("always_allow", nil)}})
 	const each = 4
@@ -216,7 +225,7 @@ func scriptWriting(wrote []written) string {
 	var code strings.Builder
 	for _, item := range wrote {
 		if item.picture {
-			code.WriteString(`image({type: "image", attachment_ref: ""});` + "\n")
+			fmt.Fprintf(&code, "for (let shown = 0; shown < %d; shown++) image({type: \"image\", attachment_ref: \"\"});\n", max(item.times, 1))
 			continue
 		}
 		fmt.Fprintf(&code, "text(%q + %q.repeat(%d) + %q);\n", item.lead, item.unit, item.times, item.tail)
@@ -276,19 +285,27 @@ var (
 	cutWarning = regexp.MustCompile(`^Warning: truncated output \(original token count: (\d+)\)\n`)
 )
 
-func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wrote []written, budget int, added ...string) {
+var scriptStatusItem = regexp.MustCompile(`^Script (completed|failed|terminated|running with cell ID \S+)\nWall time \d+\.\d seconds\nOutput:\n$`)
+
+func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wrote []written, budget int, added ...string) bool {
 	t.Helper()
 	const bound, missing = 512 * 1024, "[image not found]"
 	tokens := func(byteCount int) int { return (byteCount + 3) / 4 }
 	if len(parts) < 1+len(added) || !slices.Equal(parts[len(parts)-len(added):], added) {
-		t.Fatalf("%s ends with %.300q; want what Agent Controller adds after the script's own items, whole: %.300q", where, parts[max(len(parts)-len(added), 0):], added)
+		t.Errorf("%s ends with %.300q; want what Agent Controller adds after the script's own items, whole: %.300q", where, parts[max(len(parts)-len(added), 0):], added)
+		return false
+	}
+	if !scriptStatusItem.MatchString(parts[0]) {
+		t.Errorf("%s starts with the item %.120q; want the script's status, its wall time and the line that opens its output, whole", where, parts[0])
+		return false
 	}
 	stored := 0
 	for _, part := range parts {
 		stored += len(part)
 	}
 	if stored > bound {
-		t.Fatalf("%s holds %d bytes of text; a stored result holds at most %d", where, stored, bound)
+		t.Errorf("%s holds %d bytes of text; a stored result holds at most %d", where, stored, bound)
+		return false
 	}
 	body := parts[1 : len(parts)-len(added)]
 	var original string
@@ -296,8 +313,10 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 	whole := []string{}
 	for _, item := range wrote {
 		if item.picture {
-			pictures = append(pictures, len(original))
-			whole = append(whole, missing)
+			for range max(item.times, 1) {
+				pictures = append(pictures, len(original))
+				whole = append(whole, missing)
+			}
 			continue
 		}
 		original += item.text()
@@ -309,9 +328,10 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 	}
 	if len(original) <= budget*4 && len(original) <= room {
 		if !slices.Equal(body, whole) {
-			t.Fatalf("%s holds %d items of %d bytes; want each of the %d items the script wrote whole and in its place, since its %d bytes fit the call's %d tokens and the stored result", where, len(body), stored, len(whole), len(original), budget)
+			t.Errorf("%s holds %d items of %d bytes; want each of the %d items the script wrote whole and in its place, since its %d bytes fit the call's %d tokens and the stored result", where, len(body), stored, len(whole), len(original), budget)
+			return false
 		}
-		return
+		return true
 	}
 	var kept string
 	var notes []int
@@ -323,26 +343,34 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 		kept += part
 	}
 	warning := cutWarning.FindStringSubmatch(kept)
-	if overBudget := len(original) > budget*4; overBudget != (warning != nil) {
-		t.Fatalf("%s starts %.80q; want the warning of a cut to the call's budget exactly when the script wrote more than %d tokens (it wrote %d bytes)", where, kept, budget, len(original))
-	}
-	if warning != nil {
-		if warning[1] != fmt.Sprint(tokens(len(original))) {
-			t.Fatalf("%s warns of an original of %s tokens; the script wrote %d bytes, which are %d", where, warning[1], len(original), tokens(len(original)))
-		}
-		kept = kept[len(warning[0]):]
-		for index := range notes {
-			notes[index] -= len(warning[0])
-		}
+	switch overBudget := len(original) > budget*4; {
+	case overBudget && warning == nil:
+		t.Errorf("%s starts its output with %.80q; the script wrote %d bytes, more than its call's %d tokens, so want the warning of that cut first and whole", where, kept, len(original), budget)
+		return false
+	case !overBudget && warning != nil:
+		t.Errorf("%s warns of a cut to its call's budget; the script wrote %d bytes, within its call's %d tokens, so want the mark of the stored result's cut alone", where, len(original), budget)
+		return false
 	}
 	allowed := len(original)
 	if warning != nil {
+		if warning[1] != fmt.Sprint(tokens(len(original))) {
+			t.Errorf("%s warns of an original of %s tokens; the script wrote %d bytes, which are %d", where, warning[1], len(original), tokens(len(original)))
+			return false
+		}
+		kept = kept[len(warning[0]):]
+		for index := range notes {
+			notes[index] = max(notes[index]-len(warning[0]), 0)
+		}
 		room, allowed = room-len(warning[0]), budget*4
 	}
 	if len(notes) != len(pictures) {
-		t.Fatalf("%s holds %d notes of a missing image; the script showed %d", where, len(notes), len(pictures))
+		t.Errorf("%s holds %d notes of a missing image; the script showed %d", where, len(notes), len(pictures))
+		return false
 	}
-	head, mark, tail := theCutKeepsWhatFits(t, where, kept, original, room, allowed)
+	head, mark, tail, cut := theCutKeepsWhatFits(t, where, kept, original, room, allowed)
+	if !cut {
+		return false
+	}
 	for index, at := range pictures {
 		var places []int
 		switch {
@@ -354,32 +382,44 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 			places = []int{len(head), len(head) + len(mark)}
 		}
 		if !slices.Contains(places, notes[index]) {
-			t.Fatalf("%s holds the note of its missing image %d after %d bytes of what is kept; the script showed it after %d bytes of the %d it wrote, of which the first %d and the last %d are kept, so the note stands at %v", where, index+1, notes[index], at, len(original), len(head), len(tail), places)
+			t.Errorf("%s holds the note of its missing image %d after %d bytes of what is kept; the script showed it after %d bytes of the %d it wrote, of which the first %d and the last %d are kept, so the note stands at %v", where, index+1, notes[index], at, len(original), len(head), len(tail), places)
+			return false
 		}
 	}
+	return true
 }
 
-func theCutKeepsWhatFits(t *testing.T, where, kept, original string, room, allowed int) (head, mark, tail string) {
+func theCutKeepsWhatFits(t *testing.T, where, kept, original string, room, allowed int) (head, mark, tail string, cut bool) {
 	t.Helper()
-	marks := cutMarker.FindAllStringIndex(kept, -1)
+	var marks [][]int
+	for _, at := range cutMarker.FindAllStringIndex(kept, -1) {
+		if len(kept)-(at[1]-at[0]) < len(original) && strings.HasPrefix(original, kept[:at[0]]) && strings.HasSuffix(original, kept[at[1]:]) {
+			marks = append(marks, at)
+		}
+	}
 	if len(marks) != 1 {
-		t.Fatalf("%s holds %d marks of a cut; want one, which tells of all that is missing", where, len(marks))
+		t.Errorf("%s holds %d marks of a cut that stand between a start and an end of the %d bytes that were written (%.60q … %.60q); want one, which tells of all that is missing", where, len(marks), len(original), kept, kept[max(len(kept)-60, 0):])
+		return "", "", "", false
 	}
 	head, mark, tail = kept[:marks[0][0]], kept[marks[0][0]:marks[0][1]], kept[marks[0][1]:]
-	if !utf8.ValidString(head) || !utf8.ValidString(tail) || !strings.HasPrefix(original, head) || !strings.HasSuffix(original, tail) || len(head)+len(tail) >= len(original) {
-		t.Fatalf("%s keeps %d bytes before its mark and %d after (%.40q … %.40q); want a start and an end of the %d bytes that were written, each cut between two characters", where, len(head), len(tail), head, tail, len(original))
+	if !utf8.ValidString(head) || !utf8.ValidString(tail) {
+		t.Errorf("%s keeps %d bytes before its mark and %d after (%.40q … %.40q); want each cut between two characters", where, len(head), len(tail), head, tail)
+		return "", "", "", false
 	}
 	if omitted := len(original) - len(head) - len(tail); mark != fmt.Sprintf("…%d tokens truncated…", (omitted+3)/4) {
-		t.Fatalf("%s says %s; of the %d bytes that were written it keeps %d and %d, so %d bytes are missing, which are %d tokens", where, mark, len(original), len(head), len(tail), omitted, (omitted+3)/4)
+		t.Errorf("%s says %s; of the %d bytes that were written it keeps %d and %d, so %d bytes are missing, which are %d tokens", where, mark, len(original), len(head), len(tail), omitted, (omitted+3)/4)
+		return "", "", "", false
 	}
 	fits := min(room-len(mark), allowed)
 	if keeps := len(head) + len(tail); keeps > fits || keeps < fits-16 {
-		t.Fatalf("%s keeps %d bytes of what was written; want all that fits, %d bytes, less at most a character at each side of the cut", where, keeps, fits)
+		t.Errorf("%s keeps %d bytes of what was written; want all that fits, %d bytes, less at most a character at each side of the cut", where, keeps, fits)
+		return "", "", "", false
 	}
 	if apart := len(head) - len(tail); apart > 256 || apart < -256 {
-		t.Fatalf("%s keeps %d bytes before its mark and %d after; want the two halves of what fits", where, len(head), len(tail))
+		t.Errorf("%s keeps %d bytes before its mark and %d after; want the two halves of what fits", where, len(head), len(tail))
+		return "", "", "", false
 	}
-	return head, mark, tail
+	return head, mark, tail, true
 }
 
 var cutAmounts = regexp.MustCompile(`<\d+×|…\d+ tokens truncated…`)

@@ -355,7 +355,9 @@ text(["` + long.name + ` ended", ended.status, ended.final_message.length, JSON.
 				if len(read) > 512*1024 {
 					t.Fatalf("the model that waited for the child %s reads %d bytes; a stored result holds at most %d", long.name, len(read), 512*1024)
 				}
-				theCutKeepsWhatFits(t, "the model that waited for the child "+long.name, read, returned, 512*1024, len(returned))
+				if _, _, _, cut := theCutKeepsWhatFits(t, "the model that waited for the child "+long.name, read, returned, 512*1024, len(returned)); !cut {
+					t.FailNow()
+				}
 			} else if got, want := withLongRunsCounted([]string{quoted(read)}), withLongRunsCounted([]string{quoted(returned)}); !reflect.DeepEqual(got, want) {
 				t.Fatalf("the model that waited for the child %s reads\n%q\nwant its mail whole, since a stored result holds it\n%q", long.name, got, want)
 			}
