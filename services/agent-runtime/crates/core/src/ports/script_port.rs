@@ -321,6 +321,13 @@ pub struct ScriptResult {
 pub enum LossCause {
     TurnEnd,
     Lost,
+    HandOver,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredScripts {
+    Running(Vec<ScriptExecutionId>),
+    Stale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,4 +453,9 @@ pub trait ScriptPort: Clone + Send + Sync + 'static {
         scope: &ThreadScope,
         call: &EventId,
     ) -> impl Future<Output = Result<RemoteResult, RuntimeFailure>> + Send;
+
+    fn running_scripts(
+        &self,
+        scope: &ThreadScope,
+    ) -> impl Future<Output = Result<StoredScripts, RuntimeFailure>> + Send;
 }

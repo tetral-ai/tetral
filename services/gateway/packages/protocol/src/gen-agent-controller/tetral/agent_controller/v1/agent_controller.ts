@@ -487,6 +487,7 @@ export enum ScriptLossCause {
   SCRIPT_LOSS_CAUSE_UNSPECIFIED = 0,
   SCRIPT_LOSS_CAUSE_TURN_END = 1,
   SCRIPT_LOSS_CAUSE_LOST = 2,
+  SCRIPT_LOSS_CAUSE_HANDOFF = 3,
   UNRECOGNIZED = -1,
 }
 
@@ -501,6 +502,9 @@ export function scriptLossCauseFromJSON(object: any): ScriptLossCause {
     case 2:
     case "SCRIPT_LOSS_CAUSE_LOST":
       return ScriptLossCause.SCRIPT_LOSS_CAUSE_LOST;
+    case 3:
+    case "SCRIPT_LOSS_CAUSE_HANDOFF":
+      return ScriptLossCause.SCRIPT_LOSS_CAUSE_HANDOFF;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -516,6 +520,8 @@ export function scriptLossCauseToJSON(object: ScriptLossCause): string {
       return "SCRIPT_LOSS_CAUSE_TURN_END";
     case ScriptLossCause.SCRIPT_LOSS_CAUSE_LOST:
       return "SCRIPT_LOSS_CAUSE_LOST";
+    case ScriptLossCause.SCRIPT_LOSS_CAUSE_HANDOFF:
+      return "SCRIPT_LOSS_CAUSE_HANDOFF";
     case ScriptLossCause.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -2056,6 +2062,22 @@ export interface LostScriptLeftToInterrupt {
 }
 
 export interface LostScriptStale {
+}
+
+export interface ReadRunningScriptsRequest {
+  scope: RuntimeScope | undefined;
+}
+
+export interface ReadRunningScriptsResponse {
+  running?: RunningScripts | undefined;
+  stale?: RunningScriptsStale | undefined;
+}
+
+export interface RunningScripts {
+  executionIds: string[];
+}
+
+export interface RunningScriptsStale {
 }
 
 function createBaseRuntimeContextDelta(): RuntimeContextDelta {
@@ -28199,6 +28221,253 @@ export const LostScriptStale: MessageFns<LostScriptStale> = {
   },
 };
 
+function createBaseReadRunningScriptsRequest(): ReadRunningScriptsRequest {
+  return { scope: undefined };
+}
+
+export const ReadRunningScriptsRequest: MessageFns<ReadRunningScriptsRequest> = {
+  encode(message: ReadRunningScriptsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadRunningScriptsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReadRunningScriptsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReadRunningScriptsRequest {
+    return { scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined };
+  },
+
+  toJSON(message: ReadRunningScriptsRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadRunningScriptsRequest>, I>>(base?: I): ReadRunningScriptsRequest {
+    return ReadRunningScriptsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadRunningScriptsRequest>, I>>(object: I): ReadRunningScriptsRequest {
+    const message = createBaseReadRunningScriptsRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseReadRunningScriptsResponse(): ReadRunningScriptsResponse {
+  return { running: undefined, stale: undefined };
+}
+
+export const ReadRunningScriptsResponse: MessageFns<ReadRunningScriptsResponse> = {
+  encode(message: ReadRunningScriptsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.running !== undefined) {
+      RunningScripts.encode(message.running, writer.uint32(10).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      RunningScriptsStale.encode(message.stale, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadRunningScriptsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReadRunningScriptsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.running = RunningScripts.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.stale = RunningScriptsStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReadRunningScriptsResponse {
+    return {
+      running: isSet(object.running) ? RunningScripts.fromJSON(object.running) : undefined,
+      stale: isSet(object.stale) ? RunningScriptsStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: ReadRunningScriptsResponse): unknown {
+    const obj: any = {};
+    if (message.running !== undefined) {
+      obj.running = RunningScripts.toJSON(message.running);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = RunningScriptsStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadRunningScriptsResponse>, I>>(base?: I): ReadRunningScriptsResponse {
+    return ReadRunningScriptsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadRunningScriptsResponse>, I>>(object: I): ReadRunningScriptsResponse {
+    const message = createBaseReadRunningScriptsResponse();
+    message.running = (object.running !== undefined && object.running !== null)
+      ? RunningScripts.fromPartial(object.running)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? RunningScriptsStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseRunningScripts(): RunningScripts {
+  return { executionIds: [] };
+}
+
+export const RunningScripts: MessageFns<RunningScripts> = {
+  encode(message: RunningScripts, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.executionIds) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RunningScripts {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRunningScripts();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.executionIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RunningScripts {
+    return {
+      executionIds: globalThis.Array.isArray(object?.executionIds)
+        ? object.executionIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.execution_ids)
+        ? object.execution_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: RunningScripts): unknown {
+    const obj: any = {};
+    if (message.executionIds?.length) {
+      obj.executionIds = message.executionIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RunningScripts>, I>>(base?: I): RunningScripts {
+    return RunningScripts.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RunningScripts>, I>>(object: I): RunningScripts {
+    const message = createBaseRunningScripts();
+    message.executionIds = object.executionIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseRunningScriptsStale(): RunningScriptsStale {
+  return {};
+}
+
+export const RunningScriptsStale: MessageFns<RunningScriptsStale> = {
+  encode(_: RunningScriptsStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RunningScriptsStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRunningScriptsStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): RunningScriptsStale {
+    return {};
+  },
+
+  toJSON(_: RunningScriptsStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RunningScriptsStale>, I>>(base?: I): RunningScriptsStale {
+    return RunningScriptsStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RunningScriptsStale>, I>>(_: I): RunningScriptsStale {
+    const message = createBaseRunningScriptsStale();
+    return message;
+  },
+};
+
 export type AgentControllerServiceService = typeof AgentControllerServiceService;
 export const AgentControllerServiceService = {
   registerRuntimeProcess: {
@@ -28738,6 +29007,17 @@ export const AgentControllerServiceService = {
       Buffer.from(SettleLostScriptResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SettleLostScriptResponse => SettleLostScriptResponse.decode(value),
   },
+  readRunningScripts: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/ReadRunningScripts" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ReadRunningScriptsRequest): Buffer =>
+      Buffer.from(ReadRunningScriptsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReadRunningScriptsRequest => ReadRunningScriptsRequest.decode(value),
+    responseSerialize: (value: ReadRunningScriptsResponse): Buffer =>
+      Buffer.from(ReadRunningScriptsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ReadRunningScriptsResponse => ReadRunningScriptsResponse.decode(value),
+  },
 } as const;
 
 export interface AgentControllerServiceServer extends UntypedServiceImplementation {
@@ -28798,6 +29078,7 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   listLocalMcpTools: handleUnaryCall<ListLocalMcpToolsRequest, ListLocalMcpToolsResponse>;
   readMcpToolResult: handleUnaryCall<ReadMcpToolResultRequest, ReadMcpToolResultResponse>;
   settleLostScript: handleUnaryCall<SettleLostScriptRequest, SettleLostScriptResponse>;
+  readRunningScripts: handleUnaryCall<ReadRunningScriptsRequest, ReadRunningScriptsResponse>;
 }
 
 export interface AgentControllerServiceClient extends Client {
@@ -29520,6 +29801,21 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SettleLostScriptResponse) => void,
+  ): ClientUnaryCall;
+  readRunningScripts(
+    request: ReadRunningScriptsRequest,
+    callback: (error: ServiceError | null, response: ReadRunningScriptsResponse) => void,
+  ): ClientUnaryCall;
+  readRunningScripts(
+    request: ReadRunningScriptsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ReadRunningScriptsResponse) => void,
+  ): ClientUnaryCall;
+  readRunningScripts(
+    request: ReadRunningScriptsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ReadRunningScriptsResponse) => void,
   ): ClientUnaryCall;
 }
 

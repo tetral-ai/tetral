@@ -4,7 +4,7 @@ use crate::ids::{CellId, TokenCount};
 use crate::ports::script_port::{CellEnd, OutputItem, ResultItem};
 
 const BYTES_PER_TOKEN: usize = 4;
-const LARGEST_TEXT: usize = 262_144;
+const LARGEST_TEXT: usize = 450_560;
 const COULD_NOT_START: &str =
     "The script could not be started and did not run. You may retry with a fresh execute call.";
 

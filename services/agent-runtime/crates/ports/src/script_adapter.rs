@@ -13,16 +13,16 @@ use tetral_runtime_core::ports::script_port::{
     Completion, DriveSync, DriveSyncEntry, ExecuteStart, Executed, Hints, HostEvent, ListFailure,
     ListRead, ListedTool, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
     RemoteRun, ReportedAt, ResultItem, Returned, Run, ScriptResult, ScriptState, ServerList,
-    SessionEnded, SessionLimits, SettledCall, StoredResult, Waited,
+    SessionEnded, SessionLimits, SettledCall, StoredResult, StoredScripts, Waited,
 };
 use tetral_runtime_core::ports::turn_port::{ChildRoute, Permission, WriteAnswer, WriteResult};
 use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_kernel::{QueueSender, Spawner};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
-    list_local_mcp_tools_response, read_mcp_tool_result_response, script_call_outcome,
-    script_result_state, settle_lost_script_response, settle_machine_call_result_response,
-    settle_tool_result_response, write_event_response,
+    list_local_mcp_tools_response, read_mcp_tool_result_response, read_running_scripts_response,
+    script_call_outcome, script_result_state, settle_lost_script_response,
+    settle_machine_call_result_response, settle_tool_result_response, write_event_response,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -30,8 +30,8 @@ use time::format_description::well_known::Rfc3339;
 use crate::agent_controller_adapter::AgentControllerAdapter;
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
-    ListLocalMcpTools, ReadMcpToolResult, RefreshRuntimeBindingToken, SettleLostScript,
-    SettleMachineCallResult, SettleToolResult, WriteEvent,
+    ListLocalMcpTools, ReadMcpToolResult, ReadRunningScripts, RefreshRuntimeBindingToken,
+    SettleLostScript, SettleMachineCallResult, SettleToolResult, WriteEvent,
 };
 use crate::scope_wire::wire_scope;
 use crate::tool_results::stored_tool_result;
@@ -464,6 +464,7 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
             cause: match cause {
                 LossCause::TurnEnd => agent_controller::ScriptLossCause::TurnEnd,
                 LossCause::Lost => agent_controller::ScriptLossCause::Lost,
+                LossCause::HandOver => agent_controller::ScriptLossCause::Handoff,
             }
             .into(),
         };
@@ -576,6 +577,26 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
             Some(read_mcp_tool_result_response::Outcome::Stored(_)) => Ok(RemoteResult::Held),
             Some(read_mcp_tool_result_response::Outcome::None(_)) => Ok(RemoteResult::None),
             Some(read_mcp_tool_result_response::Outcome::Stale(_)) => Ok(RemoteResult::Stale),
+            None => Err(MALFORMED),
+        }
+    }
+
+    async fn running_scripts(&self, scope: &ThreadScope) -> Result<StoredScripts, RuntimeFailure> {
+        let request = agent_controller::ReadRunningScriptsRequest {
+            scope: Some(wire_scope(scope)),
+        };
+        let answered = self.calls.call::<ReadRunningScripts>(request, None).await?;
+        match answered.outcome {
+            Some(read_running_scripts_response::Outcome::Running(running)) => {
+                Ok(StoredScripts::Running(
+                    running
+                        .execution_ids
+                        .into_iter()
+                        .map(ScriptExecutionId)
+                        .collect(),
+                ))
+            }
+            Some(read_running_scripts_response::Outcome::Stale(_)) => Ok(StoredScripts::Stale),
             None => Err(MALFORMED),
         }
     }

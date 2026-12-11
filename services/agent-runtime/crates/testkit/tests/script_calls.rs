@@ -609,7 +609,8 @@ fn a_custom_tool_call_of_a_script_stays_open_for_its_client_through_a_day_with_n
         for _ in 0..DAY.as_secs() / STRETCH.as_secs() {
             turns.serving(tokio::time::sleep(STRETCH)).await;
         }
-        let written_in_the_day = turns.methods[before_the_day..].to_vec();
+        let mut asked_in_the_day = turns.methods[before_the_day..].to_vec();
+        asked_in_the_day.dedup();
         let host_in_the_day = host_calls(&mut fake);
 
         let event = turns.stored.script_calls()[0].event.clone();
@@ -649,7 +650,7 @@ fn a_custom_tool_call_of_a_script_stays_open_for_its_client_through_a_day_with_n
             (
                 script_calls(&turns),
                 host_before_the_day,
-                written_in_the_day,
+                asked_in_the_day,
                 host_in_the_day,
                 resolved,
                 completed_with,
@@ -662,7 +663,7 @@ fn a_custom_tool_call_of_a_script_stays_open_for_its_client_through_a_day_with_n
                     r#"{"what":"deploy"}"#.to_owned(),
                 )],
                 Vec::<&str>::new(),
-                Vec::<&str>::new(),
+                vec!["ReadRunningScripts"],
                 Vec::<&str>::new(),
                 Ok(()),
                 completion_request(

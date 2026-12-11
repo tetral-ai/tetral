@@ -39,19 +39,11 @@ func (s *PostgreSQLStore) SettleToolResult(
 	var declared *runtimecontrol.ToolResult
 	var canonicalOutput any
 	if settlement.OutputJson != nil {
-		declare := runtimecontrol.DeclaredToolResult
-		if script.state != nil {
-			declare = runtimecontrol.DeclaredScriptResult
-		}
-		result, err := declare(settlement.GetOutputJson(), settlement.GetIsError())
-		if err != nil {
-			return nil, err
-		}
 		canonical, err := runtimecontrol.CanonicalRunToolJSON(settlement.GetOutputJson())
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
 		}
-		declared, canonicalOutput = &result, json.RawMessage(canonical)
+		canonicalOutput = json.RawMessage(canonical)
 	}
 	requestJSON, err := json.Marshal(map[string]any{
 		"operation_kind":    runtimeAPIOpSettleToolResult,
@@ -109,6 +101,18 @@ func (s *PostgreSQLStore) SettleToolResult(
 		if (script.state != nil && (scriptCall || tool.RouteCapability != runtimecontrol.RouteScript)) || (script.data != nil && !scriptCall) ||
 			tool.RouteCapability == runtimecontrol.RouteCustomTool {
 			return status.Error(codes.FailedPrecondition, "Tool settlement does not fit the call")
+		}
+		if settlement.OutputJson != nil {
+			declare := runtimecontrol.DeclaredToolResult
+			if tool.RouteCapability == runtimecontrol.RouteScript {
+				declare = runtimecontrol.DeclaredScriptResult
+			}
+			result, err := declare(settlement.GetOutputJson(), settlement.GetIsError())
+			if err != nil {
+				evidence.Kind = "schema"
+				return err
+			}
+			declared = &result
 		}
 		if machine, found, err := readRuntimeToolResultTx(ctx, tx, request.GetScope(), toolUseEventID); err != nil {
 			return err

@@ -204,6 +204,16 @@ func RunningScriptsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrol
 	return executionIDs, rows.Err()
 }
 
+func ReadRunningScriptsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]string, error) {
+	executionIDs := []string{}
+	err := tx.QueryRow(ctx,
+		`SELECT COALESCE(array_agg(execution_id ORDER BY created_at, execution_id), '{}') FROM session_scripts
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND status = 'running'`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	).Scan(pgtype.NewMap().SQLScanner(&executionIDs))
+	return executionIDs, err
+}
+
 func ThreadInterruptAcceptedTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (bool, error) {
 	var accepted bool
 	err := tx.QueryRow(ctx,

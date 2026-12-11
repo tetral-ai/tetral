@@ -53,6 +53,7 @@ service AgentControllerService {
   rpc ListLocalMcpTools(ListLocalMcpToolsRequest) returns (ListLocalMcpToolsResponse);
   rpc ReadMcpToolResult(ReadMcpToolResultRequest) returns (ReadMcpToolResultResponse);
   rpc SettleLostScript(SettleLostScriptRequest) returns (SettleLostScriptResponse);
+  rpc ReadRunningScripts(ReadRunningScriptsRequest) returns (ReadRunningScriptsResponse);
 }
 
 enum ChildLifecycleDisposition {
@@ -1679,6 +1680,7 @@ enum ScriptLossCause {
   SCRIPT_LOSS_CAUSE_UNSPECIFIED = 0;
   SCRIPT_LOSS_CAUSE_TURN_END = 1;
   SCRIPT_LOSS_CAUSE_LOST = 2;
+  SCRIPT_LOSS_CAUSE_HANDOFF = 3;
 }
 
 message SettleLostScriptRequest {
@@ -1702,3 +1704,20 @@ message LostScriptSettled {
 
 message LostScriptLeftToInterrupt {}
 message LostScriptStale {}
+
+message ReadRunningScriptsRequest {
+  RuntimeScope scope = 1;
+}
+
+message ReadRunningScriptsResponse {
+  oneof outcome {
+    RunningScripts running = 1;
+    RunningScriptsStale stale = 2;
+  }
+}
+
+message RunningScripts {
+  repeated string execution_ids = 1;
+}
+
+message RunningScriptsStale {}

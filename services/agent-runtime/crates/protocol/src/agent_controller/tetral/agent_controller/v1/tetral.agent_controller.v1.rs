@@ -2656,6 +2656,34 @@ pub struct LostScriptLeftToInterrupt {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LostScriptStale {
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadRunningScriptsRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadRunningScriptsResponse {
+    #[prost(oneof="read_running_scripts_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<read_running_scripts_response::Outcome>,
+}
+/// Nested message and enum types in `ReadRunningScriptsResponse`.
+pub mod read_running_scripts_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Running(super::RunningScripts),
+        #[prost(message, tag="2")]
+        Stale(super::RunningScriptsStale),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RunningScripts {
+    #[prost(string, repeated, tag="1")]
+    pub execution_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RunningScriptsStale {
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum ChildLifecycleDisposition {
@@ -2988,6 +3016,7 @@ pub enum ScriptLossCause {
     Unspecified = 0,
     TurnEnd = 1,
     Lost = 2,
+    Handoff = 3,
 }
 impl ScriptLossCause {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2999,6 +3028,7 @@ impl ScriptLossCause {
             Self::Unspecified => "SCRIPT_LOSS_CAUSE_UNSPECIFIED",
             Self::TurnEnd => "SCRIPT_LOSS_CAUSE_TURN_END",
             Self::Lost => "SCRIPT_LOSS_CAUSE_LOST",
+            Self::Handoff => "SCRIPT_LOSS_CAUSE_HANDOFF",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -3007,6 +3037,7 @@ impl ScriptLossCause {
             "SCRIPT_LOSS_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
             "SCRIPT_LOSS_CAUSE_TURN_END" => Some(Self::TurnEnd),
             "SCRIPT_LOSS_CAUSE_LOST" => Some(Self::Lost),
+            "SCRIPT_LOSS_CAUSE_HANDOFF" => Some(Self::Handoff),
             _ => None,
         }
     }

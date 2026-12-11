@@ -37,6 +37,7 @@ agent_controller_methods! {
     AwaitToolCall: AwaitToolCallRequest => AwaitToolCallResponse;
     SettleMachineCallResult: SettleMachineCallResultRequest => SettleMachineCallResultResponse;
     SettleLostScript: SettleLostScriptRequest => SettleLostScriptResponse;
+    ReadRunningScripts: ReadRunningScriptsRequest => ReadRunningScriptsResponse;
     ReadMcpToolResult: ReadMcpToolResultRequest => ReadMcpToolResultResponse;
     ListLocalMcpTools: ListLocalMcpToolsRequest => ListLocalMcpToolsResponse;
     CommitRuntimeTermination: CommitRuntimeTerminationRequest => CommitRuntimeTerminationResponse;

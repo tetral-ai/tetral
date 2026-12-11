@@ -23,7 +23,7 @@ use crate::ports::script_port::{
     CellWait, Completed, Completion, DriveSync, ExecuteStart, Executed, Hints, HostCall, HostEvent,
     ListFailure, ListRead, LocalReport, LossCause, LostScript, OwnCallResult, RemoteResult,
     RemoteRun, Returned, Run, RunFailure, SEARCH_NAME, SEARCH_NAMESPACE, ScriptMark, ScriptResult,
-    ScriptState, ServerList, SessionEnded, SessionLimits, Waited,
+    ScriptState, ServerList, SessionEnded, SessionLimits, StoredScripts, Waited,
 };
 use crate::ports::sub_agent_port::Written;
 use crate::ports::turn_port::{ChildRoute, Permission};
@@ -360,6 +360,14 @@ impl Scripts {
             };
             waiting.runnable_since = since;
         }
+    }
+
+    pub(super) fn held(&self) -> Vec<ScriptExecutionId> {
+        self.running
+            .iter()
+            .map(|script| script.execution.clone())
+            .chain(self.declared.values().cloned())
+            .collect()
     }
 
     pub(super) fn owed_notice(&self) -> Option<NoticeKey> {
@@ -1023,29 +1031,48 @@ where
     M: ModelPort,
     R: ReviewerPort,
 {
-    if thread.scripts.running.is_empty() {
+    let executions = thread.scripts.held();
+    if executions.is_empty() {
         return Ok(());
     }
-    let executions: Vec<ScriptExecutionId> = thread
-        .scripts
-        .running
-        .iter()
-        .map(|script| script.execution.clone())
-        .collect();
-    thread.scripts.declared.clear();
-    let session = thread.scripts.session.take();
-    thread.scripts.forget_all();
-    if let Some(session) = session {
-        let closing = desk.calls.close(&desk.scope, &session.id);
-        through(thread, commands, &desk.signal, closing).await;
-    }
+    closed(desk, thread, commands).await;
     for execution in executions {
-        closed_out(desk, thread, commands, &execution, LossCause::Lost).await?;
+        closed_out(desk, thread, commands, &execution, LossCause::HandOver).await?;
     }
     Ok(())
 }
 
-pub(super) async fn interrupted<B, M, R>(
+pub(super) async fn checked<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let held = thread.scripts.held();
+    if held.is_empty() {
+        return Ok(());
+    }
+    let reading = desk.calls.running_scripts(&desk.scope);
+    match through(thread, commands, &desk.signal, reading).await {
+        Ok(StoredScripts::Running(stored)) => {
+            if held.iter().all(|execution| stored.contains(execution)) {
+                return Ok(());
+            }
+            closed(desk, thread, commands).await;
+            Err(Halt::Leaves(ThreadExit::Reload))
+        }
+        Ok(StoredScripts::Stale) | Err(RuntimeFailure::CustodyLost) => {
+            Err(Halt::Leaves(ThreadExit::CustodyLost))
+        }
+        Err(_) => Ok(()),
+    }
+}
+
+pub(super) async fn closed<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -548,6 +549,10 @@ func AppendDeclaredCompletionMailForSourceTx(
 		return "", nil
 	}
 	deliveryID := completionDeliveryID(scope.GetSessionThreadId(), sourceID)
+	text, err = completionMailWithinItsBounds(scope.GetWorkspaceId(), scope.GetSessionId(), deliveryID, text)
+	if err != nil {
+		return "", err
+	}
 	messageJSON, err := PublicAgentMailMessageJSON(text)
 	if err != nil {
 		return "", err
@@ -583,6 +588,50 @@ func AppendDeclaredCompletionMailForSourceTx(
 		return "", err
 	}
 	return eventID, nil
+}
+
+const completionMailCutNote = "\n\n[The rest of this message was left out: it was too long to deliver.]"
+
+func agentMailIsWithinItsBounds(workspaceID, sessionID, deliveryID, text string) (bool, error) {
+	if len(text) > AgentMailContentMaxBytes {
+		return false, nil
+	}
+	messageJSON, err := PublicAgentMailMessageJSON(text)
+	if err != nil {
+		return false, err
+	}
+	contentJSON, err := InputContentJSON(json.RawMessage(messageJSON))
+	if err != nil {
+		return false, err
+	}
+	return AdmittedAgentMailFitsOneDelivery(workspaceID, sessionID, deliveryID, len(contentJSON)), nil
+}
+
+func completionMailWithinItsBounds(workspaceID, sessionID, deliveryID, text string) (string, error) {
+	fits, err := agentMailIsWithinItsBounds(workspaceID, sessionID, deliveryID, text)
+	if err != nil || fits {
+		return text, err
+	}
+	kept := func(bytes int) string {
+		for bytes > 0 && bytes < len(text) && !utf8.RuneStart(text[bytes]) {
+			bytes--
+		}
+		return text[:bytes] + completionMailCutNote
+	}
+	low, high := 0, min(len(text), AgentMailContentMaxBytes-len(completionMailCutNote))
+	for low < high {
+		middle := low + (high-low+1)/2
+		fits, err := agentMailIsWithinItsBounds(workspaceID, sessionID, deliveryID, kept(middle))
+		if err != nil {
+			return "", err
+		}
+		if fits {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	return kept(low), nil
 }
 
 const (

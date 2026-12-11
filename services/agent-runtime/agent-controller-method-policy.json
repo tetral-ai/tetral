@@ -288,5 +288,11 @@
     "path": "/tetral.agent_controller.v1.AgentControllerService/SettleLostScript",
     "timeoutMs": 3000,
     "kind": "fixed"
+  },
+  {
+    "method": "ReadRunningScripts",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ReadRunningScripts",
+    "timeoutMs": 3000,
+    "kind": "fixed"
   }
 ]

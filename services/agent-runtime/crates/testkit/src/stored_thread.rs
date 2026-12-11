@@ -10,9 +10,9 @@ use tetral_runtime_protocol::tetral::agent_controller::v1::{
     await_tool_call_response, cancel_tool_call_response, commit_inputs_committed,
     commit_inputs_response, commit_runtime_termination_response,
     commit_task_notification_result_response, finish_idle_response, read_drive_settings_response,
-    script_call_outcome, settle_lost_script_response, settle_machine_call_result_response,
-    settle_tool_result_response, store_thread_prompt_response, write_event_response,
-    write_request_end_committed, write_request_end_response,
+    read_running_scripts_response, script_call_outcome, settle_lost_script_response,
+    settle_machine_call_result_response, settle_tool_result_response, store_thread_prompt_response,
+    write_event_response, write_request_end_committed, write_request_end_response,
 };
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 
@@ -1393,6 +1393,24 @@ impl StoredThread {
         voided
     }
 
+    fn read_running_scripts(&mut self, held: HeldCall) {
+        let execution_ids = self
+            .calls
+            .iter()
+            .filter(|call| call.result.is_none())
+            .filter_map(|call| {
+                agent_controller::RuntimeToolDeclaration::decode(call.declaration.as_slice())
+                    .ok()
+                    .and_then(|declaration| declaration.script_execution_id)
+            })
+            .collect();
+        let _ = held.answer(&agent_controller::ReadRunningScriptsResponse {
+            outcome: Some(read_running_scripts_response::Outcome::Running(
+                agent_controller::RunningScripts { execution_ids },
+            )),
+        });
+    }
+
     fn settle_lost_script(&mut self, held: HeldCall) {
         let asked = held.request::<agent_controller::SettleLostScriptRequest>();
         let execute = self.calls.iter().position(|call| {
@@ -1809,6 +1827,7 @@ impl StoredThread {
             "AwaitToolCall" => return self.await_call(held),
             "SettleMachineCallResult" => return self.settle_machine_call(held),
             "SettleLostScript" => return self.settle_lost_script(held),
+            "ReadRunningScripts" => return self.read_running_scripts(held),
             "CommitTaskNotificationResult" => return self.commit_notification(held),
             method if CHILD_METHODS.contains(&method) => return self.answer_about_children(held),
             method if SUMMARY_METHODS.contains(&method) => {

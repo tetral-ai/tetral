@@ -17,12 +17,14 @@ const scriptNoticeKeyPrefix = "script:"
 func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentcontrollerv1.SettleLostScriptRequest) (*agentcontrollerv1.SettleLostScriptResponse, error) {
 	scope := request.GetScope()
 	executionID := request.GetExecutionId()
-	cause := ""
+	cause, handsOver := "", false
 	switch request.GetCause() {
 	case agentcontrollerv1.ScriptLossCause_SCRIPT_LOSS_CAUSE_TURN_END:
 		cause = runtimecontrol.ScriptCauseTurnEnd
 	case agentcontrollerv1.ScriptLossCause_SCRIPT_LOSS_CAUSE_LOST:
 		cause = runtimecontrol.ScriptCauseLost
+	case agentcontrollerv1.ScriptLossCause_SCRIPT_LOSS_CAUSE_HANDOFF:
+		cause, handsOver = runtimecontrol.ScriptCauseLost, true
 	}
 	if executionID == "" || cause == "" {
 		return nil, status.Error(codes.InvalidArgument, "lost script settlement is incomplete")
@@ -56,9 +58,12 @@ func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentco
 			if err != nil {
 				return err
 			}
-			if interrupted {
+			if interrupted && !handsOver {
 				response.Outcome = &agentcontrollerv1.SettleLostScriptResponse_LeftToInterrupt{LeftToInterrupt: &agentcontrollerv1.LostScriptLeftToInterrupt{}}
 				return nil
+			}
+			if interrupted {
+				cause = runtimecontrol.ScriptCauseInterrupt
 			}
 		}
 		if _, err := runtimecontrol.CloseScriptTx(ctx, tx, scope, threadScope, executionID, cause, now); err != nil {
@@ -74,6 +79,22 @@ func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentco
 		return nil, err
 	}
 	return response, nil
+}
+
+func (s *PostgreSQLStore) ReadRunningScripts(ctx context.Context, request *agentcontrollerv1.ReadRunningScriptsRequest) (*agentcontrollerv1.ReadRunningScriptsResponse, error) {
+	scope := request.GetScope()
+	var executionIDs []string
+	if err := s.withScopeReadOnlyTx(ctx, scope, "runtimeapi.read_running_scripts", func(tx *dbconnect.Tx) error {
+		if err := verifyRuntimeScopeReadOnlyTx(ctx, tx, scope); err != nil {
+			return err
+		}
+		var err error
+		executionIDs, err = runtimecontrol.ReadRunningScriptsTx(ctx, tx, scope)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return &agentcontrollerv1.ReadRunningScriptsResponse{Outcome: &agentcontrollerv1.ReadRunningScriptsResponse_Running{Running: &agentcontrollerv1.RunningScripts{ExecutionIds: executionIDs}}}, nil
 }
 
 func lostScriptSettledTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) (*agentcontrollerv1.LostScriptSettled, error) {

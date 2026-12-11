@@ -115,6 +115,10 @@ func declaredResult(outputJSON string, isError bool, mediaFields []string) (Tool
 			if part["type"] == "media" {
 				attachmentID, _ := part["attachmentRef"].(string)
 				mediaType, _ := part["mimeType"].(string)
+				if !RuntimeAlreadyCanonicalIdentifier(attachmentID) {
+					result.Items = append(result.Items, ResultItem{Text: ImageNotFoundText})
+					continue
+				}
 				result.Items = append(result.Items, ResultItem{Media: &ResultMedia{AttachmentID: attachmentID, MediaType: mediaType}})
 				continue
 			}
@@ -217,10 +221,11 @@ func validateResultOutput(output any, mediaFields []string) error {
 				}
 				textBytes += len(text)
 			case "media":
-				if RequireRuntimeObjectFields(part, mediaFields, mediaFields) != nil || !RuntimeAlreadyCanonicalIdentifier(part["attachmentRef"]) {
+				reference, named := part["attachmentRef"].(string)
+				if RequireRuntimeObjectFields(part, mediaFields, mediaFields) != nil || !named {
 					return fmt.Errorf("invalid tool result media")
 				}
-				if _, typed := part["mimeType"]; typed && !RuntimeAlreadyCanonicalIdentifier(part["mimeType"]) {
+				if _, typed := part["mimeType"]; typed && (!RuntimeAlreadyCanonicalIdentifier(part["mimeType"]) || !RuntimeAlreadyCanonicalIdentifier(reference)) {
 					return fmt.Errorf("invalid tool result media")
 				}
 			default:

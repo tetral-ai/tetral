@@ -1676,6 +1676,39 @@ pub mod agent_controller_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn read_running_scripts(
+            &mut self,
+            request: impl tonic::IntoRequest<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadRunningScriptsRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadRunningScriptsResponse,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/tetral.agent_controller.v1.AgentControllerService/ReadRunningScripts",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "tetral.agent_controller.v1.AgentControllerService",
+                        "ReadRunningScripts",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -2216,6 +2249,17 @@ pub mod agent_controller_service_server {
         ) -> std::result::Result<
             tonic::Response<
                 ::tetral_runtime_protocol::tetral::agent_controller::v1::SettleLostScriptResponse,
+            >,
+            tonic::Status,
+        >;
+        async fn read_running_scripts(
+            &self,
+            request: tonic::Request<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadRunningScriptsRequest,
+            >,
+        ) -> std::result::Result<
+            tonic::Response<
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadRunningScriptsResponse,
             >,
             tonic::Status,
         >;
@@ -4806,6 +4850,58 @@ pub mod agent_controller_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = SettleLostScriptSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/tetral.agent_controller.v1.AgentControllerService/ReadRunningScripts" => {
+                    #[allow(non_camel_case_types)]
+                    struct ReadRunningScriptsSvc<T: AgentControllerService>(pub Arc<T>);
+                    impl<
+                        T: AgentControllerService,
+                    > tonic::server::UnaryService<
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadRunningScriptsRequest,
+                    > for ReadRunningScriptsSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadRunningScriptsResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::ReadRunningScriptsRequest,
+                            >,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentControllerService>::read_running_scripts(
+                                        &inner,
+                                        request,
+                                    )
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ReadRunningScriptsSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

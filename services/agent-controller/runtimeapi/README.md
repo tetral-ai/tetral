@@ -714,11 +714,12 @@ inputs of the open run).
   connection string, a URL, a temporary path, among others). A script's
   result is held to no such check: its texts are what the script wrote and
   threw, data of the model's own, and its error mark only says the script
-  failed. The result of a script (`execute` or `wait` with `script_state`)
+  failed. The result of a script (a call of the route `script`, `execute` or
+  `wait`, with or without `script_state`)
   declares a picture as `{type:"media", attachmentRef}` alone: the settlement
   takes the media type and the size from the Session's stored attachment
-  (`ResolveResultMediaTx`), and writes a reference that names no stored
-  picture of this Session as the text `[image not found]`. A call that an
+  (`ResolveResultMediaTx`), and writes a reference that is no identifier or
+  names no stored picture of this Session as the text `[image not found]`. A call that an
   interrupt, the turn's end or an archive closes
   holds an error result whose text says either that the call took no effect or
   that it may have run. The settlement answer returns the stored result, and the

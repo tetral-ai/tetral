@@ -325,11 +325,20 @@ answers its commands and takes no turn; only the stop of its Scope ends the
 wait early, as when its Session is cleaned up or the process passes its
 drain deadline.
 
-Before it rests for a hand-over, a thread settles each script still running
-as `lost` (`scripts.rs`, `drained`; `SettleLostScript`) and closes its script
-session, so the release finds no script and no call of one open. An interrupt
-the thread holds and has not committed takes its turn first, and its commit
-ends the script with the cause `interrupt`.
+Before it rests for a hand-over, a thread closes its script session and
+settles each script it holds, the ones that run and the ones declared and not
+yet started (`Scripts::held`), with the cause `LossCause::HandOver`
+(`scripts.rs`, `drained`; `SettleLostScript`), so the release finds no script
+and no call of one open. Agent Controller closes such a script as `lost`, or
+as `interrupt` when the thread's interrupt is accepted and not yet committed.
+
+A thread that is idle past its time with an open call does not leave memory.
+When it holds a script, its next pass reads the scripts Agent Controller
+stores as running (`scripts.rs`, `checked`; `ScriptPort::running_scripts`):
+if one it holds is not among them, as after the archive of its thread, it
+closes its script session and leaves with `ThreadExit::Reload`; a stale
+answer or a lost custody is a lost custody, and any other failure leaves the
+thread as it was until the next sweep.
 
 A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`),
 chosen by the `MachineKind` of its computer's row (`machine_table.rs`): the
@@ -469,7 +478,7 @@ at work: until that turn ends, the wait's timeout, or an interrupt.
 | --- | --- |
 | `spawn_agent` | Agent Controller's stored result; an error when the name is taken or the limit of open children is reached |
 | `send_message` | Agent Controller's stored result; an error when no child has the name, the child is being closed, or its status takes no mail |
-| `wait_agent` | `task_name`, `session_thread_id`, `status`, `timed_out` and, for a child that is not at work and has sent mail, `final_message:` with the mail on the lines after it; the one sentence `Sub-agent <task_name> failed: its model request failed, and its task is not done.` for a child whose status is `failed` or whose latest mail tells a failed run; no mail for a terminated child. A wait reads the children again each time a child of the session ends a turn and each time a thread of the session accepts agent mail: Agent Controller sends the parent mail in the transaction that ends a child on its own, as when the child's mail is refused, and that mail wakes the wait |
+| `wait_agent` | `task_name`, `session_thread_id`, `status`, `timed_out` and, for a child that is not at work and has sent mail, `final_message:` with the mail on the lines after it, cut at a character boundary to 523,264 bytes with `[The rest of this message was left out: it was too long to return from a wait.]` after an empty line when it is longer, so the result stays within Agent Controller's 512 KiB of result text; the one sentence `Sub-agent <task_name> failed: its model request failed, and its task is not done.` for a child whose status is `failed` or whose latest mail tells a failed run; no mail for a terminated child. A wait reads the children again each time a child of the session ends a turn and each time a thread of the session accepts agent mail: Agent Controller sends the parent mail in the transaction that ends a child on its own, as when the child's mail is refused, and that mail wakes the wait |
 | `interrupt_agent` | `interrupted`, and `status` for a child that stays `failed` or `terminated` |
 | `close_agent`, `resume_agent` | `status` |
 | `list_agents` | `agents`, each with `task_name`, `session_thread_id`, `status` and `agent`, as JSON indented by two spaces |

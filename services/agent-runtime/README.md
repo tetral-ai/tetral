@@ -492,8 +492,9 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   counted from the start of the call; the texts and images the script gave
   follow in their order, empty texts left out, and a failed script's last
   text is `Script error:\n<message>`. The texts after the first are cut to 4
-  bytes a token of the budget, and never to more than 262,144 bytes whatever
-  the budget: the first and last halves of what is allowed stay,
+  bytes a token of the budget, and never to more than 450,560 bytes whatever
+  the budget, which leaves room under Agent Controller's 512 KiB of result
+  text for the status line and the list of the script's calls: the first and last halves of what is allowed stay,
   the first kept text starts with `Warning: truncated output (original token
   count: <n>)\n` and the cut is marked `…<n> tokens truncated…`; an image
   counts nothing (`tools/script_result.rs`). Agent Controller stores no
@@ -541,6 +542,8 @@ What ends a script, and what the model then reads:
 | the end of its turn (`end_turn`, `retries_exhausted`) while it runs | asks the host to terminate its cell, forgets it and calls `SettleLostScript` with the turn's end; the settlement returns the stored results of the script's `execute` and `wait`s, and on any the thread leaves memory and is read again before its turn closes | the notice, in the thread's next model request |
 | an interrupt of the thread | closes the thread's host session, which ends all of the thread's scripts and drops what `store()` saved; Agent Controller's commit of the interrupt closes each running script with the cause `interrupt`, and its receipt carries the thread's notices | the notices, in the thread's next model request |
 | the loss of the host session | records `script.session_ended`, forgets every script of the thread and calls `SettleLostScript` with the cause `lost` for each; the next `execute` opens a new session | the notice, before the thread's next model request |
+| a hand-over of the thread | closes the host session and calls `SettleLostScript` with the cause `handoff` for each script that runs and each one declared and not yet started | the notice, or the words of the thread's interrupt when one is held and not committed, in the thread's next model request |
+| a close made without the Runtime, as the archive of the thread | at its idle sweep a thread that holds a script and has an open call reads `ReadRunningScripts`; when a script it holds is no longer stored `running` it closes its host session and leaves memory to be read again | what the close stored |
 | the thread leaves memory, or the Runtime process is lost | keeps nothing: a script lives in the Runtime's memory and in the host only | the load of the thread closes each script still `running` with the cause `lost` and returns the thread's notices, which the thread tells before its next model request; the loss repair of a lost Runtime closes them the same way; neither closes a script of a thread whose interrupt is held and not committed |
 
 The host session is lost when its streams end, when a call to the host fails
@@ -832,7 +835,10 @@ freshness. Session capacity defaults to 256.
 Runtime sweeps its threads from memory and checks its bindings with Agent
 Controller, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
 (default 1,800,000) how long a thread with nothing pending stays after its
-last activity; a swept thread is loaded again by its next input. A row that a
+last activity; a swept thread is loaded again by its next input. A thread
+that is idle that long with an open call of a script stays, and checks with
+Agent Controller that its scripts still run (`ReadRunningScripts`), so the
+cell of a script closed without it is ended within that time. A row that a
 load brought and no delivery has yet handed to the thread is not pending in
 it; what a review left on its reviewer thread is pending in the reviewed
 thread until it is settled.

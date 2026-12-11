@@ -414,6 +414,7 @@ where
         first_turn: setup.first_turn,
         interrupt: None,
         recovered: None,
+        checks_its_scripts: false,
         yielding: None,
         activity: Activity::Resting,
         held_since,
@@ -460,6 +461,7 @@ pub(super) struct Resident {
     first_turn: FirstTurn,
     pub(super) interrupt: Option<DeliveredInterrupt>,
     recovered: Option<RecoveryId>,
+    checks_its_scripts: bool,
     yielding: Option<Vec<QueueSender<()>>>,
     pub(super) activity: Activity,
     pub(super) held_since: BTreeMap<EventId, Instant>,
@@ -508,6 +510,15 @@ where
 {
     let exit = loop {
         let interrupted_first = thread.interrupt.is_some() && thread.has_a_turn_to_take();
+        if thread.checks_its_scripts {
+            thread.checks_its_scripts = false;
+            thread.last_activity = now();
+            if let Err(halt) = scripts::checked(&desk, &mut thread, &mut commands).await
+                && let RunEnd::Leaves(exit) = halted(&desk, &mut thread, &mut commands, halt).await
+            {
+                break exit;
+            }
+        }
         if thread.yields() && !interrupted_first {
             if let Err(halt) = scripts::drained(&desk, &mut thread, &mut commands).await
                 && let RunEnd::Leaves(exit) = halted(&desk, &mut thread, &mut commands, halt).await
@@ -823,11 +834,15 @@ impl Resident {
             ThreadCommand::LeaveIfIdle { idle, reply } => {
                 let departure = match self.occupancy() {
                     Occupancy::Free
-                        if self.stored.calls.open().is_empty()
-                            && !self.cleanups.owed()
+                        if !self.cleanups.owed()
                             && now().duration_since(self.last_activity) >= idle =>
                     {
-                        Departure::Left
+                        if self.stored.calls.open().is_empty() {
+                            Departure::Left
+                        } else {
+                            self.checks_its_scripts = !self.scripts.held().is_empty();
+                            Departure::Stayed
+                        }
                     }
                     Occupancy::Free | Occupancy::Busy => Departure::Stayed,
                 };

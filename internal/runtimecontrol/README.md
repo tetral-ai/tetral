@@ -119,7 +119,12 @@ Every tool result is written by `WriteToolResultTx` (`tool_result.go`) as one
 stored part: `{type:"tool_result", modelToolCallId, output}` with `isError: true`
 on an error. Its `output` is one text or a list of text and media parts, and the
 bound of 512 KiB counts the text alone. A result a Runtime states is checked for
-its shape, for internal text and for that bound. A client's denial is bounded
+its shape, for internal text and for that bound. The result of a call whose
+route is `script` (`execute`, `wait`) is a script's result with or without a
+script state (`DeclaredScriptResult`): its text is the script's own and is
+held to no check for internal text, and a picture reference that is no
+identifier is written as the text `[image not found]`, like one that names no
+stored picture. A client's denial is bounded
 where the API accepts it (`DenyMessageWithinBound`, 512 KiB of
 `{"error": {"type": "tool_denied", "message": …}}` in stored JSON); the write of
 a call whose row holds the client's decision `deny` writes the stored
@@ -153,7 +158,14 @@ the envelope identity into the mailbox row's `mail_delivery_id`,
 from the child's `session_threads` row (`parent_thread_id`,
 `source_tool_use_event_id`). Envelope lookup, received-event lookup and
 agent-mail finalization filter on those columns and never cast a mail payload
-to JSONB, because mail text may hold U+0000.
+to JSONB, because mail text may hold U+0000. A completion's mail that one
+delivery cannot hold, by its 2 MiB of text or by the size of its command once
+encoded, is cut to its longest beginning that fits both, at a character
+boundary, and ends with
+`[The rest of this message was left out: it was too long to deliver.]` after
+an empty line (`completionMailWithinItsBounds`), so a child's own end is
+never refused for the length of its answer. The mail of a spawn or a send
+over either bound is refused as before.
 
 Assistant context of a model request is a parts-mode message: a small header
 in `session_messages` and immutable `session_message_parts` rows.
@@ -715,11 +727,16 @@ the append of a notice for a script that owes none is refused
 | Caller | Cause | When |
 | --- | --- | --- |
 | `runtimeapistore` `SettleToolResult` (`CloseScriptTx`) | `ended` | the Runtime writes the result of the script's `execute` or `wait` that names it ended |
-| `runtimeapistore` `SettleLostScript` (`CloseScriptTx`) | `turn_end` or `lost` | the Runtime ends a turn while the script runs, or lost its host session; a `lost` script of a thread whose interrupt is not committed is answered as left to the interrupt |
+| `runtimeapistore` `SettleLostScript` (`CloseScriptTx`) | `turn_end`, `lost` or, for a hand-over, `lost` or `interrupt` | the Runtime ends a turn while the script runs, lost its host session, or rests for a hand-over; a `lost` script of a thread whose interrupt is not committed is answered as left to the interrupt, and a hand-over (`SCRIPT_LOSS_CAUSE_HANDOFF`) closes the script in either case, with the cause `interrupt` when such an interrupt is held and `lost` otherwise, so a release finds no script running |
 | `runtimeapistore` commit of an interrupt (`settleInterruptedThreadToolsTx`, `CloseThreadScriptsTx`) | `interrupt` | the Runtime commits the thread's interrupt; the receipt carries the thread's notices |
 | `runtimeapistore` `LoadContext` (`closeLoadedThreadScriptsTx`, `CloseLostThreadScriptsTx`) | `lost` | a load of a thread with a running script; the load returns the thread's notices |
 | `deliverystore` `settleUnboundIdleInterruptTx` (`CloseThreadScriptsTx`) | `interrupt` | `delivery` commits an interrupt of a thread with no open run in a Session with no binding |
 | `deliverystore` `endExhaustedAnswerTx` (`CloseThreadScriptsTx`) | `lost` | a `tool_confirmation` or `custom_tool_result` row that answers a script's call and that no run took has used up its tries |
+
+`ReadRunningScripts` (`ReadRunningScriptsTx`) answers the execution identities
+of the thread's scripts stored `running` and writes nothing. A Runtime that
+holds a script in memory reads it to learn that the script was closed without
+it, as by the archive of its thread.
 | `repairLostBindingTx` (`loss_repair.go`, `CloseLostThreadScriptsTx`) | `lost` | the retirement repair of a lost Runtime, for each thread of a Session that is not archived |
 | `WriteReleaseThreadStepsTx` (`release.go`, `closeReleasedScriptsTx`, `CloseThreadScriptsTx`) | `lost` | the idle release, and the retirement repair of an archived Session |
 | `SettleRuntimeTerminationTx` (`request.go`; `settleRuntimeTerminationDurableFactsTx` and `closeRuntimeTerminatedSessionSiblingsTx` in `termination.go`, `CloseThreadScriptsTx`) | `lost` | a runtime termination of the thread, and of each other thread of the Session when the main thread terminates |
