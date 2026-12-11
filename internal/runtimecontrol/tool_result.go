@@ -297,9 +297,6 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 		}
 		written += len(texts[index])
 	}
-	if written == 0 {
-		return
-	}
 	kept := 0
 	for _, item := range result.Items {
 		if item.Media == nil && !item.Stated {
@@ -318,12 +315,9 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 	tailKept := min(written-gap, allowed-headEnd)
 	headEnd = min(gap, allowed-tailKept)
 	tailStart := written - tailKept
-	type piece struct {
-		head, tail string
-		holdsCut   bool
-	}
+	type piece struct{ head, tail string }
 	pieces := make([]piece, len(result.Items))
-	offset, removed, marked := 0, earlierRemoved, false
+	offset, removed, marks, last := 0, earlierRemoved, -1, -1
 	for index, item := range result.Items {
 		if item.Media != nil || !item.Stated {
 			continue
@@ -341,9 +335,17 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 		}
 		tail = max(tail, head)
 		removed += tail - head
-		holdsCut := !marked && end > headEnd
-		marked = marked || holdsCut
-		pieces[index] = piece{head: text[:head], tail: text[tail:], holdsCut: holdsCut}
+		if marks < 0 && end > headEnd {
+			marks = index
+		}
+		last = index
+		pieces[index] = piece{head: text[:head], tail: text[tail:]}
+	}
+	if removed == 0 {
+		return
+	}
+	if marks < 0 {
+		marks = last
 	}
 	fitted := make([]ResultItem, 0, len(result.Items))
 	for index, item := range result.Items {
@@ -355,7 +357,7 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 		if index == first {
 			text = warning + text
 		}
-		if pieces[index].holdsCut {
+		if index == marks {
 			text += truncationMarker(removed)
 		}
 		text += pieces[index].tail

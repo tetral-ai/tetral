@@ -144,7 +144,13 @@ both cuts, so `<n>` is the bytes of the output missing between the kept head
 and the kept tail divided by 4, rounded up. What fits is the bound less the
 texts that are kept whole, the warning and the mark; a warning that does not
 fit whole beside those texts and the mark is left out, and the mark alone
-tells of the cut. The value a
+tells of the cut. The first cut may have kept nothing of the output before
+its mark, after it, or at all, when the call's budget is smaller than a
+character at that end: the mark then stands after whatever head is kept, in
+the last text of the output when no text reaches past that head, and a
+result with no byte of the output left is stored as its mark, so what the
+first cut left out is told whenever the mark fits beside the texts kept
+whole. The value a
 script's own call returns to the script (`script.data`) is not cut. The result of a call whose
 route is `script` (`execute`, `wait`) is a script's result with or without a
 script state (`DeclaredScriptResult`): its text is the script's own and is
