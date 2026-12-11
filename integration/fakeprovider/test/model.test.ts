@@ -454,7 +454,7 @@ test("a Session told with scripts is answered with execute and wait alone: a scr
   expect(calls.every((call) => call[1] === call[2] && (call[3] === "comp_00000000000000aa" || call[3] === "comp_00000000000000bb"))).toBe(true);
   expect(new Set(calls.map((call) => call[1])).size).toBe(calls.length);
   expect(codes.join("\n")).not.toMatch(/\{mark\}|\{computer\}/);
-  for (const text of ["tools.custom.missing({ of: \"session-one-", "tools.exec_command({})", "image(\"data:image/png;base64,AAAA\")", "store(\"kept\", \"session-one-", "load(\"kept\")", "throw new Error(\"thrown by session-one-",
+  for (const text of ["tools.custom.missing({ of: \"session-one-", "tools.exec_command({ cmd: \"ls session-one-", "image(\"data:image/png;base64,AAAA\")", "store(\"kept\", \"session-one-", "load(\"kept\")", "throw new Error(\"thrown by session-one-",
     "yield_control();", "setTimeout(done, 600000)", "text(\"so far session-one-", "text(said.join(\"\\n\"));"]) {
     expect(codes.some((code) => code.includes(text))).toBe(true);
   }

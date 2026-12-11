@@ -368,7 +368,7 @@ function callsOfAScripter(speaker: Speaker, mark: string, calls: readonly string
       lines.push(`await Promise.all([${both.join(", ")}]);`);
     } else if (kind < 0.64 && calls.length > 0) lines.push(`await attempt("${step}", () => ${pick(calls).replaceAll("{mark}", step).replaceAll("{computer}", computer)});`);
     else if (kind < 0.72) lines.push(`await attempt("${step}", () => tools.custom.missing({ of: "${step}" }));`);
-    else if (kind < 0.78) lines.push(`await attempt("${step}", () => tools.exec_command({}));`);
+    else if (kind < 0.78) lines.push(`await attempt("${step}", () => tools.exec_command({ cmd: "ls ${step}" }));`);
     else if (kind < 0.84) lines.push(`await attempt("${step}", async () => image("data:image/png;base64,AAAA"));`);
     else if (kind < 0.9) lines.push(`store("kept", "${step}");`);
     else if (kind < 0.95) lines.push(`await attempt("${step}", async () => load("kept"));`);
