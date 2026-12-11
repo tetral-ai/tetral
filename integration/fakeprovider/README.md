@@ -203,6 +203,7 @@ A test drives them under `/_control/mcp`:
 | `GET /_control/mcp/addresses` | `{"https://api.githubcopilot.com/mcp/": "http://127.0.0.1:<port>", "https://mcp.slack.com/mcp": "http://127.0.0.1:<port>"}`, the text of `mcp-addresses` |
 | `PUT /_control/mcp/<server>/tools` | `{"tools": [...], "server_title": "...", "page_size": n}` sets the tools as they are, in MCP's own shape (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `execution`), the server title, none when left out, and the tools of one `tools/list` page, all when left out. No notification is sent, so a tool added this way stays unseen by a client that holds a list |
 | `POST /_control/mcp/<server>/lists/hold` | `{"cursor": "...", "tell_changed": true|false}` holds the next `tools/list` of that cursor, empty for the first page, until a release; released, it answers the page as it was when asked, first telling on that response's own stream that the tools changed when `tell_changed` is true. Its record shows `answered` false while it is held |
+| `POST /_control/mcp/<server>/lists/fail` | `{"status": n, "times": k}` answers each of the next `k` `tools/list` with that HTTP status of a failure and no JSON-RPC message; such a request's record shows the status as `http_status`, and a failure no `tools/list` took is unmet at the end |
 | `POST /_control/mcp/<server>/lists/release` | answers every held `tools/list`, forgets the holds not yet taken, and answers `{"released": n}`; with `?oldest=true` it answers only the one held longest and keeps the rest |
 | `POST /_control/mcp/<server>/list-changed` | sends `notifications/tools/list_changed` on every open notification stream and answers `{"streams": n}`; 409 when none is open |
 | `GET /_control/mcp/<server>/streams?at_least=<n>&within_ms=<ms>` | waits until at least `n` notification streams are open and answers `{"open": k}`; 408 at the limit |
@@ -226,6 +227,8 @@ its arrival route reports the last call it took. The answer is one of:
 - `{"kind": "result", "result": {...}}`: the `CallToolResult` sent as it is
   (`content`, `structuredContent`, `isError`, `_meta`);
 - `{"kind": "error", "code": n, "message": "..."}`: a JSON-RPC error;
+- `{"kind": "status", "status": n}`: the call is received and answered with
+  that HTTP status of a failure and no JSON-RPC message;
 - `{"kind": "close"}`: the call is accepted and its connection closed
   without an answer.
 
@@ -245,7 +248,11 @@ and the reason.
 A record holds `sequence`, `at` (milliseconds), `http_method`, `method` (the
 JSON-RPC method, empty for a `GET` or `DELETE`), `session`,
 `protocol_version`, `credential` (the bearer token), `asked_url`, `headers`,
-`params`, `script` (the result a call took), `answered` and `disconnected`.
+`params`, `script` (the result a call took), `answered`, `disconnected`,
+`http_status`, 200 unless the request was answered with a status alone, and
+`media`: for each part of a call's result that carries bytes, in the order of
+the result, its media type and `sha256:` with the digest of the bytes the
+server sent.
 
 The fake MCP servers are as strict as the fake provider: a `tools/call` with
 no result left for its tool is answered with a JSON-RPC error and recorded as

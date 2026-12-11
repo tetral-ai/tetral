@@ -86,7 +86,7 @@ test("an SDK client over the loopback lists the tools set, with titles, schemas,
   expect(requests[0]?.headers["x-mcp-toolsets"]).toBe("default,actions");
 });
 
-test("scripted results come back whole: text, images and a PDF of exact sizes, isError, and a result of an exact JSON size", async () => {
+test("scripted results come back whole: text, images and a PDF of exact sizes with their digests recorded, isError, and a result of an exact JSON size", async () => {
   await script("github", { id: "text", tool: "search", answer: { kind: "result", result: { content: [{ type: "text", text: "found" }], structuredContent: { hits: 1 } } } });
   await script("github", { id: "media", tool: "search", answer: { kind: "result", result: { content: [
     { type: "image", mimeType: "image/png", generate: { width: 3, height: 5 } },
@@ -102,6 +102,10 @@ test("scripted results come back whole: text, images and a PDF of exact sizes, i
   const header = (data: string) => { const bytes = Buffer.from(data, "base64"); return [bytes.subarray(1, 4).toString(), bytes.readUInt32BE(16), bytes.readUInt32BE(20), bytes.length]; };
   expect([header(first.data).slice(0, 3), header(second.data), Buffer.from(pdf.resource.blob, "base64").length, Buffer.from(pdf.resource.blob, "base64").subarray(0, 5).toString(), pdf.resource.uri]).toEqual([
     ["PNG", 3, 5], ["PNG", 8001, 2, 4096], 1000, "%PDF-", "file:///report.pdf",
+  ]);
+  const digest = (encoded: string) => `sha256:${new Bun.CryptoHasher("sha256").update(Buffer.from(encoded, "base64")).digest("hex")}`;
+  expect((await record("github")).filter((made) => made.script === "media").map((made) => made.media)).toEqual([
+    [`image/png ${digest(first.data)}`, `image/png ${digest(second.data)}`, `application/pdf ${digest(pdf.resource.blob)}`],
   ]);
   expect(await call("github", "search")).toEqual({ content: [{ type: "text", text: "denied" }], isError: true });
   const sized = await call("github", "search");
@@ -140,6 +144,25 @@ test("a call closed without an answer was sent, a call never answered times out,
   expect(await send("POST", "/slack/accept")).toEqual({ address: addresses[McpEndpoints.slack] });
   await script("slack", { id: "again", tool: "post", answer: { kind: "result", result: { content: [{ type: "text", text: "back" }] } } });
   expect(await call("slack", "post")).toEqual({ content: [{ type: "text", text: "back" }] });
+});
+
+test("a call and a list answered with an HTTP status alone are recorded with it, and the list answers again once its failures are taken", async () => {
+  await script("github", { id: "broken", tool: "search", answer: { kind: "status", status: 500 } });
+  const broken: McpCallProgress = { sent: false };
+  await expect(call("github", "search", { progress: broken })).rejects.toMatchObject({ code: 500 });
+  expect(broken).toEqual({ sent: true });
+  expect((await record("github")).filter((made) => made.method === "tools/call").map((made) => [made.script, made.answered, made.http_status])).toEqual([["broken", true, 500]]);
+
+  await send("POST", "/slack/lists/fail", { status: 500, times: 1 });
+  const unlisted: McpCallProgress = { sent: false };
+  await expect(call("slack", "post", { progress: unlisted })).rejects.toMatchObject({ code: "mcp_connection_failed", message: "The MCP server's tool list could not be read." });
+  expect(unlisted).toEqual({ sent: false });
+  expect((await record("slack")).filter((made) => made.method === "tools/list" || made.method === "tools/call").map((made) => [made.method, made.http_status])).toEqual([["tools/list", 500]]);
+  await script("slack", { id: "again", tool: "post", answer: { kind: "result", result: { content: [{ type: "text", text: "listed" }] } } });
+  expect(await call("slack", "post")).toEqual({ content: [{ type: "text", text: "listed" }] });
+  expect((await control("/github/lists/fail", { method: "POST", body: JSON.stringify({ status: 200, times: 1 }) })).status).toBe(400);
+  await send("POST", "/github/lists/fail", { status: 503, times: 2 });
+  expect((await fake.state()).unmet).toEqual(["mcp github a tools/list to answer with 503", "mcp github a tools/list to answer with 503"]);
 });
 
 test("a tool added without a notification stays unseen until list_changed, which the client re-lists on", async () => {

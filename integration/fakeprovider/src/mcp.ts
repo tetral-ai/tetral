@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 
 import { AskedURLHeader } from "./asked-url.ts";
@@ -12,6 +13,7 @@ export const McpEndpoints: Readonly<Record<McpServerName, string>> = Object.free
 export type McpAnswer =
   | { readonly kind: "result"; readonly result: Record<string, unknown>; readonly json_bytes?: number }
   | { readonly kind: "error"; readonly code: number; readonly message: string }
+  | { readonly kind: "status"; readonly status: number }
   | { readonly kind: "close" };
 
 export interface McpScript {
@@ -38,6 +40,8 @@ export interface McpRecord {
   script: string;
   answered: boolean;
   disconnected: boolean;
+  http_status: number;
+  media: string[];
 }
 
 export interface FakeMcp {
@@ -64,6 +68,7 @@ interface Listener {
   title: string | undefined;
   sessions: number;
   readonly listHolds: Map<string, boolean>;
+  readonly listFailures: number[];
   readonly heldLists: Set<() => void>;
   readonly streams: Set<ReadableStreamDefaultController<Uint8Array>>;
   readonly scripted: Scripted[];
@@ -106,6 +111,8 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
         script: "",
         answered: false,
         disconnected: false,
+        http_status: 200,
+        media: [],
       };
       at.records.push(made);
       notify();
@@ -167,7 +174,15 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       } });
     }
     if (method === "ping") return json({ jsonrpc: "2.0", id: message.id, result: {} });
+    const failed = (status: number): Response => {
+      arrived.answered = true;
+      arrived.http_status = status;
+      notify();
+      return new Response("the fake MCP server answers this request with its HTTP status alone", { status });
+    };
     if (method === "tools/list") {
+      const failure = at.listFailures.shift();
+      if (failure !== undefined) return failed(failure);
       const cursor = typeof message.params?.cursor === "string" ? message.params.cursor : "";
       const tellChanged = at.listHolds.get(cursor);
       const from = cursor === "" ? 0 : Number(cursor);
@@ -225,6 +240,8 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       return new Response(new ReadableStream({ start(controller) { queueMicrotask(() => controller.error(new Error("the fake MCP server closed the call without an answer"))); } }), { headers: { "content-type": "application/json", "mcp-session-id": session } });
     }
     if (answer.kind === "error") return json({ jsonrpc: "2.0", id: message.id, error: { code: answer.code, message: answer.message } });
+    if (answer.kind === "status") return failed(answer.status);
+    arrived.media = mediaOf(answer.result);
     return json({ jsonrpc: "2.0", id: message.id, result: answer.result });
   };
 
@@ -291,6 +308,13 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       if (typeof given.cursor !== "string") return Response.json({ error: "cursor is the text of the page to hold, empty for the first" }, { status: 400 });
       if (given.tell_changed !== undefined && typeof given.tell_changed !== "boolean") return Response.json({ error: "tell_changed is true or false" }, { status: 400 });
       at.listHolds.set(given.cursor, given.tell_changed === true);
+      return Response.json({});
+    }
+    if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "fail") {
+      const given = await request.json() as { readonly status?: unknown; readonly times?: unknown };
+      if (!Number.isInteger(given.status) || (given.status as number) < 400 || (given.status as number) > 599) return Response.json({ error: "status is an HTTP status of a failure" }, { status: 400 });
+      if (!Number.isInteger(given.times) || (given.times as number) < 1) return Response.json({ error: "times is a whole number above 0" }, { status: 400 });
+      for (let time = 0; time < (given.times as number); time++) at.listFailures.push(given.status as number);
       return Response.json({});
     }
     if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "release") {
@@ -371,7 +395,10 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
 
   return {
     addresses,
-    unmet: () => (["github", "slack"] as const).flatMap((name) => listeners[name].scripted.filter((entry) => entry.record === undefined && entry.script.every !== true).map((entry) => `mcp ${name} ${entry.script.id}`)),
+    unmet: () => (["github", "slack"] as const).flatMap((name) => [
+      ...listeners[name].scripted.filter((entry) => entry.record === undefined && entry.script.every !== true).map((entry) => `mcp ${name} ${entry.script.id}`),
+      ...listeners[name].listFailures.map((status) => `mcp ${name} a tools/list to answer with ${status}`),
+    ]),
     control,
     close: async () => {
       for (const at of [listeners.github, listeners.slack]) {
@@ -386,7 +413,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
 }
 
 function listener(name: McpServerName): Listener {
-  return { name, port: 0, server: undefined, tools: [], pageSize: undefined, title: undefined, sessions: 0, listHolds: new Map(), heldLists: new Set(), streams: new Set(), scripted: [], records: [], waiting: new Map(), released: new Set() };
+  return { name, port: 0, server: undefined, tools: [], pageSize: undefined, title: undefined, sessions: 0, listHolds: new Map(), listFailures: [], heldLists: new Set(), streams: new Set(), scripted: [], records: [], waiting: new Map(), released: new Set() };
 }
 
 function addressOf(at: Listener): string {
@@ -403,11 +430,15 @@ type Generator = { readonly bytes?: unknown; readonly width?: unknown; readonly 
 export function expanded(answer: McpAnswer): McpAnswer {
   if (answer === null || typeof answer !== "object") throw new Error("a result needs an answer");
   if (answer.kind === "close") return answer;
+  if (answer.kind === "status") {
+    if (!Number.isInteger(answer.status) || answer.status < 400 || answer.status > 599) throw new Error("a status answer has an HTTP status of a failure");
+    return answer;
+  }
   if (answer.kind === "error") {
     if (!Number.isInteger(answer.code) || typeof answer.message !== "string") throw new Error("an error answer has a whole-number code and a message");
     return answer;
   }
-  if (answer.kind !== "result" || answer.result === null || typeof answer.result !== "object") throw new Error("an answer is a result, an error or a close");
+  if (answer.kind !== "result" || answer.result === null || typeof answer.result !== "object") throw new Error("an answer is a result, an error, a status or a close");
   const result = structuredClone(answer.result) as Record<string, unknown>;
   const content = Array.isArray(result.content) ? result.content as Record<string, unknown>[] : [];
   for (const block of content) {
@@ -432,6 +463,19 @@ export function expanded(answer: McpAnswer): McpAnswer {
     text.text = String(text.text ?? "") + "a".repeat(need);
   }
   return { kind: "result", result };
+}
+
+function mediaOf(result: Record<string, unknown>): string[] {
+  const content = Array.isArray(result.content) ? result.content as Record<string, unknown>[] : [];
+  const media: string[] = [];
+  for (const block of content) {
+    if (block === null || typeof block !== "object") continue;
+    const carrier = block.type === "resource" && typeof block.resource === "object" && block.resource !== null ? block.resource as Record<string, unknown> : block;
+    const encoded = carrier === block ? carrier.data : carrier.blob;
+    if (typeof encoded !== "string") continue;
+    media.push(`${String(carrier.mimeType ?? "")} sha256:${createHash("sha256").update(Buffer.from(encoded, "base64")).digest("hex")}`);
+  }
+  return media;
 }
 
 export function measuredJsonBytes(result: Record<string, unknown>): number {
