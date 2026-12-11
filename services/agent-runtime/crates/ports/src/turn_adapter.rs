@@ -808,6 +808,7 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
             }),
             script_state: None,
             script_drive_sync: None,
+            script_output_cut: None,
         };
         self.durable::<SettleToolResult, _>(owner, request, general, |response| {
             match response.outcome {

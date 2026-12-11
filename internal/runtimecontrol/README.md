@@ -121,13 +121,22 @@ on an error. Its `output` is one text or a list of text and media parts, and the
 bound of 512 KiB counts the text alone. A result a Runtime states is checked for
 its shape and for internal text, and is never refused for its size:
 `SettleToolResult` fits it to the bound as it will be stored
-(`FitDeclaredResultText`). When the text of the whole result, with what Agent
-Controller adds to a script's, is over the bound, the texts the Runtime stated
-are cut as one text, the first and last halves of what fits kept around one
-`…<n> tokens truncated…` at a character boundary; media parts and the texts
-Agent Controller adds are kept, and a result within the bound is stored as
-stated. The value a script's own call returns to the script (`script.data`)
-is not cut. The result of a call whose
+(`FitStatedResultText`). A text the Runtime stated is marked as such
+(`ResultItem.Stated`), and only such a text is ever cut: a media part and a
+text Agent Controller writes, the `[image not found]` that stands in place of
+a picture reference, the drive sync block and the call list of a script, are
+kept whole and in their place. When the text of the whole result is over the
+bound, the texts the Runtime stated are cut as one text, the first and last
+halves of what fits kept around one `…<n> tokens truncated…` at a character
+boundary, and a result within the bound is stored as stated. A script's
+result that the Runtime already cut to the call's budget comes with that cut
+as facts (`ScriptOutputCut`: the stated text that holds the mark, the mark's
+offset in it and the bytes it stands for); `SettleToolResult` refuses a cut
+whose mark is not where it is stated to be (`StatedCut.Marks`). The second cut
+is then made around that mark, and the one mark that stays counts every byte
+left out of the script's output by both cuts, so `<n>` is the bytes missing
+between the kept head and the kept tail divided by 4, rounded up. The value a
+script's own call returns to the script (`script.data`) is not cut. The result of a call whose
 route is `script` (`execute`, `wait`) is a script's result with or without a
 script state (`DeclaredScriptResult`): its text is the script's own and is
 held to no check for internal text, and a picture reference that is no

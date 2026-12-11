@@ -352,6 +352,7 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
             script_state: None,
             script_drive_sync: None,
             script_data_json,
+            script_output_cut: None,
         };
         self.durable::<SettleToolResult, _>(owner, request, general, |response| {
             let outcome = |wire| call_outcome(wire).ok_or_else(TurnWriteError::of_malformed_answer);
@@ -430,6 +431,11 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
                     }),
                 script_drive_sync: result.drive_sync.map(wire_drive_sync),
                 script_data_json: None,
+                script_output_cut: result.cut.map(|cut| agent_controller::ScriptOutputCut {
+                    item: u32::try_from(cut.item).unwrap_or(u32::MAX),
+                    marker_offset: cut.marker_at.0,
+                    removed_bytes: cut.removed.0,
+                }),
             };
         self.durable::<SettleToolResult, _>(owner, request, general, |response| {
             let part = |wire: Option<agent_controller::RuntimeContextToolResult>| {

@@ -38,8 +38,9 @@ type ResultMedia struct {
 }
 
 type ResultItem struct {
-	Text  string
-	Media *ResultMedia
+	Text   string
+	Media  *ResultMedia
+	Stated bool
 }
 
 type ToolResult struct {
@@ -113,7 +114,7 @@ func declaredResult(outputJSON string, isError bool, mediaFields []string) (Tool
 	result := ToolResult{IsError: isError}
 	switch typed := output.(type) {
 	case string:
-		result.Items = []ResultItem{{Text: typed}}
+		result.Items = []ResultItem{{Text: typed, Stated: true}}
 	case []any:
 		for _, value := range typed {
 			part := value.(map[string]any)
@@ -131,7 +132,7 @@ func declaredResult(outputJSON string, isError bool, mediaFields []string) (Tool
 			if !isText {
 				return ToolResult{}, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
 			}
-			result.Items = append(result.Items, ResultItem{Text: text})
+			result.Items = append(result.Items, ResultItem{Text: text, Stated: true})
 		}
 	}
 	return result, nil
@@ -215,39 +216,69 @@ func validateResultOutput(output any, mediaFields []string) error {
 	return nil
 }
 
-func FitDeclaredResultText(result *ToolResult, declared int) {
-	declared = min(declared, len(result.Items))
-	total, cuttable := 0, 0
+type StatedCut struct {
+	Item         int
+	MarkerOffset int
+	RemovedBytes int
+}
+
+func truncationMarker(removedBytes int) string {
+	return "…" + strconv.Itoa(tokenCount(removedBytes)) + " tokens truncated…"
+}
+
+func (c StatedCut) Marks(result ToolResult) bool {
+	if c.Item < 0 || c.Item >= len(result.Items) || c.MarkerOffset < 0 || c.RemovedBytes <= 0 {
+		return false
+	}
+	item := result.Items[c.Item]
+	return item.Stated && c.MarkerOffset <= len(item.Text) && strings.HasPrefix(item.Text[c.MarkerOffset:], truncationMarker(c.RemovedBytes))
+}
+
+func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
+	total, stated, gap, earlierRemoved := 0, 0, -1, 0
+	texts := make([]string, len(result.Items))
 	for index, item := range result.Items {
 		if item.Media != nil {
 			continue
 		}
 		total += len(item.Text)
-		if index < declared {
-			cuttable += len(item.Text)
+		if !item.Stated {
+			continue
 		}
+		texts[index] = item.Text
+		if earlier != nil && earlier.Item == index {
+			marker := truncationMarker(earlier.RemovedBytes)
+			texts[index] = item.Text[:earlier.MarkerOffset] + item.Text[earlier.MarkerOffset+len(marker):]
+			gap, earlierRemoved = stated+earlier.MarkerOffset, earlier.RemovedBytes
+		}
+		stated += len(texts[index])
 	}
-	excess := total - RuntimeToolOutputJSONMaxBytes
-	if excess <= 0 || cuttable == 0 {
+	if total <= RuntimeToolOutputJSONMaxBytes || stated == 0 {
 		return
 	}
-	marker := func(removed int) string {
-		return "…" + strconv.Itoa(tokenCount(removed)) + " tokens truncated…"
+	added := total - stated
+	if gap >= 0 {
+		added -= len(truncationMarker(earlierRemoved))
 	}
-	allowed := max(cuttable-excess-len(marker(cuttable)), 0)
-	headEnd, tailStart := allowed/2, cuttable-(allowed-allowed/2)
+	allowed := min(max(RuntimeToolOutputJSONMaxBytes-added-len(truncationMarker(earlierRemoved+stated)), 0), stated)
+	if gap < 0 {
+		gap = allowed / 2
+	}
+	headEnd := min(gap, allowed/2)
+	tailKept := min(stated-gap, allowed-headEnd)
+	headEnd = min(gap, allowed-tailKept)
+	tailStart := stated - tailKept
 	type piece struct {
 		head, tail string
 		holdsCut   bool
 	}
-	pieces := make([]piece, declared)
-	offset, removed, marked := 0, 0, false
-	for index := 0; index < declared; index++ {
-		item := result.Items[index]
-		if item.Media != nil {
+	pieces := make([]piece, len(result.Items))
+	offset, removed, marked := 0, earlierRemoved, false
+	for index, item := range result.Items {
+		if item.Media != nil || !item.Stated {
 			continue
 		}
-		text := item.Text
+		text := texts[index]
 		start, end := offset, offset+len(text)
 		offset = end
 		head := min(max(headEnd, start), end) - start
@@ -266,17 +297,17 @@ func FitDeclaredResultText(result *ToolResult, declared int) {
 	}
 	kept := make([]ResultItem, 0, len(result.Items))
 	for index, item := range result.Items {
-		if index >= declared || item.Media != nil {
+		if item.Media != nil || !item.Stated {
 			kept = append(kept, item)
 			continue
 		}
 		text := pieces[index].head
 		if pieces[index].holdsCut {
-			text += marker(removed)
+			text += truncationMarker(removed)
 		}
 		text += pieces[index].tail
 		if text != "" {
-			kept = append(kept, ResultItem{Text: text})
+			kept = append(kept, ResultItem{Text: text, Stated: true})
 		}
 	}
 	result.Items = kept

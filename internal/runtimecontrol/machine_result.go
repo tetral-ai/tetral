@@ -413,7 +413,7 @@ func headAndTail(text string, share int) string {
 	for tail < len(text) && !utf8.RuneStart(text[tail]) {
 		tail++
 	}
-	return text[:head] + "…" + strconv.Itoa(tokenCount(tail-head)) + " tokens truncated…" + text[tail:]
+	return text[:head] + truncationMarker(tail-head) + text[tail:]
 }
 
 func integerOf(value any) (int64, error) {

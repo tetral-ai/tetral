@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use crate::ids::{CellId, TokenCount};
-use crate::ports::script_port::{CellEnd, OutputItem, ResultItem};
+use crate::ids::{ByteCount, CellId, TokenCount};
+use crate::ports::script_port::{CellEnd, OutputCut, OutputItem, ResultItem};
 
 const BYTES_PER_TOKEN: usize = 4;
 const COULD_NOT_START: &str =
@@ -56,6 +56,13 @@ pub fn failed_with(message: &str, wall: Duration) -> Vec<ResultItem> {
         Some(message),
         TokenCount(i64::MAX),
     )
+    .items
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub items: Vec<ResultItem>,
+    pub cut: Option<OutputCut>,
 }
 
 pub fn rendered(
@@ -64,7 +71,7 @@ pub fn rendered(
     items: Vec<OutputItem>,
     error: Option<&str>,
     budget: TokenCount,
-) -> Vec<ResultItem> {
+) -> Rendered {
     let mut written: Vec<ResultItem> = items
         .into_iter()
         .filter_map(|item| match item {
@@ -84,11 +91,16 @@ pub fn rendered(
         )
         .into(),
     )];
-    result.extend(cut(written, budget));
-    result
+    let (kept, cut) = cut(written, budget);
+    let cut = cut.map(|cut| OutputCut {
+        item: cut.item + result.len(),
+        ..cut
+    });
+    result.extend(kept);
+    Rendered { items: result, cut }
 }
 
-fn cut(items: Vec<ResultItem>, budget: TokenCount) -> Vec<ResultItem> {
+fn cut(items: Vec<ResultItem>, budget: TokenCount) -> (Vec<ResultItem>, Option<OutputCut>) {
     let total: usize = items
         .iter()
         .map(|item| match item {
@@ -100,7 +112,7 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> Vec<ResultItem> {
         .unwrap_or(usize::MAX)
         .saturating_mul(BYTES_PER_TOKEN);
     if total <= allowed {
-        return items;
+        return (items, None);
     }
     let original = total.div_ceil(BYTES_PER_TOKEN);
     let head_end = allowed / 2;
@@ -138,6 +150,7 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> Vec<ResultItem> {
     let marker = format!("…{} tokens truncated…", removed.div_ceil(BYTES_PER_TOKEN));
     let mut pieces = pieces.into_iter().peekable();
     let mut warned = false;
+    let mut stated = None;
     for (index, item) in items.into_iter().enumerate() {
         match item {
             ResultItem::Image(reference) => kept.push(ResultItem::Image(reference)),
@@ -156,6 +169,11 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> Vec<ResultItem> {
                 }
                 text.push_str(&head);
                 if holds_the_cut {
+                    stated = Some(OutputCut {
+                        item: kept.len(),
+                        marker_at: bytes(text.len()),
+                        removed: bytes(removed),
+                    });
                     text.push_str(&marker);
                 }
                 text.push_str(&tail);
@@ -165,5 +183,9 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> Vec<ResultItem> {
             }
         }
     }
-    kept
+    (kept, stated)
+}
+
+fn bytes(count: usize) -> ByteCount {
+    ByteCount(u64::try_from(count).unwrap_or(u64::MAX))
 }

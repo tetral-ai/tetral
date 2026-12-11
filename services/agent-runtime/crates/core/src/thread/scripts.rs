@@ -585,6 +585,7 @@ where
             call: event.clone(),
             script: execution.and_then(ended_mark),
             items: failed_with(NOT_EXECUTED, Duration::ZERO),
+            cut: None,
             is_error: true,
             drive_sync: None,
         };
@@ -626,6 +627,7 @@ where
                 call: event.clone(),
                 script: None,
                 items: not_running(&cell, now().duration_since(sent)),
+                cut: None,
                 is_error: true,
                 drive_sync: None,
             };
@@ -661,6 +663,7 @@ where
             call: event.clone(),
             script: None,
             items: failed_with(NOT_EXECUTED, Duration::ZERO),
+            cut: None,
             is_error: true,
             drive_sync: None,
         };
@@ -677,6 +680,7 @@ where
             call: event.clone(),
             script: ended_mark(execution),
             items: not_started(now().duration_since(sent)),
+            cut: None,
             is_error: true,
             drive_sync: None,
         };
@@ -877,6 +881,7 @@ where
                 call: reported.call,
                 script: ended_mark(reported.execution.clone()),
                 items: failed_with(SCRIPT_TOO_LARGE, wall),
+                cut: None,
                 is_error: true,
                 drive_sync: None,
             };
@@ -899,6 +904,7 @@ where
         return Ok(());
     };
     script.cell = Some(cell.clone());
+    let stated = rendered(&status, wall, items, error.as_deref(), reported.budget);
     let mut result = ScriptResult {
         call: reported.call,
         script: Some(ScriptMark {
@@ -909,7 +915,8 @@ where
                 ScriptState::Ended
             },
         }),
-        items: rendered(&status, wall, items, error.as_deref(), reported.budget),
+        items: stated.items,
+        cut: stated.cut,
         is_error: matches!(end, CellEnd::Failed(_)),
         drive_sync: None,
     };

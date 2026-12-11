@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -112,6 +113,10 @@ func (s *PostgreSQLStore) SettleToolResult(
 				evidence.Kind = "schema"
 				return err
 			}
+			if script.cut != nil && !script.cut.Marks(result) {
+				evidence.Kind = "schema"
+				return status.Error(codes.InvalidArgument, "script result is invalid")
+			}
 			declared = &result
 		}
 		if machine, found, err := readRuntimeToolResultTx(ctx, tx, request.GetScope(), toolUseEventID); err != nil {
@@ -136,7 +141,6 @@ func (s *PostgreSQLStore) SettleToolResult(
 			Scope: request.GetScope(), Thread: threadScope, ToolUseEventID: toolUseEventID,
 			CallStatus: runtimecontrol.ToolCallResolved, Now: now,
 		}
-		declaredItems := 0
 		switch {
 		case denial != nil:
 			if declared != nil || script.data != nil {
@@ -157,7 +161,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 				write.Result, write.Script = rendered.Result, &rendered.Script
 				stagedMCPResult = stagedMCPResultIdentity{ToolUseEventID: toolUseEventID, MCPServerName: tool.MCPServerName, ToolName: tool.ToolName}
 			case declared != nil && declared.IsError && script.data == nil:
-				write.Result, declaredItems = *declared, len(declared.Items)
+				write.Result = *declared
 			default:
 				return status.Error(codes.FailedPrecondition, "mcp tool result is not staged")
 			}
@@ -168,7 +172,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 			if err := runtimecontrol.ResolveResultMediaTx(ctx, tx, request.GetScope(), declared); err != nil {
 				return err
 			}
-			write.Result, declaredItems = *declared, len(declared.Items)
+			write.Result = *declared
 			if script.data != nil {
 				write.Script = &runtimecontrol.ScriptCallResult{Data: script.data, IsError: declared.IsError}
 			}
@@ -178,7 +182,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 				return err
 			}
 		}
-		runtimecontrol.FitDeclaredResultText(&write.Result, declaredItems)
+		runtimecontrol.FitStatedResultText(&write.Result, script.cut)
 		written, err := runtimecontrol.WriteToolResultTx(ctx, tx, write)
 		if err != nil {
 			return err
@@ -244,6 +248,7 @@ type scriptSettlement struct {
 	state     *agentcontrollerv1.ScriptResultState
 	driveSync *runtimecontrol.ScriptDriveSync
 	data      json.RawMessage
+	cut       *runtimecontrol.StatedCut
 }
 
 func declaredScriptSettlement(request *agentcontrollerv1.SettleToolResultRequest) (scriptSettlement, error) {
@@ -257,6 +262,12 @@ func declaredScriptSettlement(request *agentcontrollerv1.SettleToolResultRequest
 	}
 	if (script.driveSync != nil && script.state == nil) || (script.state != nil && request.GetSettlement().OutputJson == nil) {
 		return scriptSettlement{}, invalid
+	}
+	if cut := request.GetScriptOutputCut(); cut != nil {
+		if script.state == nil || cut.GetItem() > math.MaxInt32 || cut.GetMarkerOffset() > math.MaxInt32 || cut.GetRemovedBytes() > math.MaxInt32 {
+			return scriptSettlement{}, invalid
+		}
+		script.cut = &runtimecontrol.StatedCut{Item: int(cut.GetItem()), MarkerOffset: int(cut.GetMarkerOffset()), RemovedBytes: int(cut.GetRemovedBytes())}
 	}
 	if request.ScriptDataJson != nil {
 		canonical, err := runtimecontrol.CanonicalRunToolJSON(request.GetScriptDataJson())
@@ -274,6 +285,9 @@ func (s scriptSettlement) digest() any {
 		return nil
 	}
 	digest := map[string]any{"data": s.data, "drive_sync": s.driveSync}
+	if s.cut != nil {
+		digest["cut"] = []int{s.cut.Item, s.cut.MarkerOffset, s.cut.RemovedBytes}
+	}
 	if s.state != nil {
 		digest["execution_id"] = s.state.GetScriptExecutionId()
 		digest["cell_id"] = s.state.GetRunning().GetCellId()

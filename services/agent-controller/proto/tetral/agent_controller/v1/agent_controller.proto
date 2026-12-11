@@ -284,6 +284,12 @@ message ScriptDriveSync {
   optional int64 not_synced_total = 8;
 }
 
+message ScriptOutputCut {
+  uint32 item = 1;
+  uint64 marker_offset = 2;
+  uint64 removed_bytes = 3;
+}
+
 message ScriptCallOutcome {
   oneof outcome {
     string data_json = 1;
@@ -809,6 +815,7 @@ message SettleToolResultRequest {
   ScriptResultState script_state = 4;
   ScriptDriveSync script_drive_sync = 5;
   optional string script_data_json = 6;
+  ScriptOutputCut script_output_cut = 7;
 }
 
 message SettleToolResultResponse {

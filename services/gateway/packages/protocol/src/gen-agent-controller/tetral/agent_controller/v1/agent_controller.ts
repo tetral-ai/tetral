@@ -704,6 +704,12 @@ export interface ScriptDriveSync {
   notSyncedTotal?: number | undefined;
 }
 
+export interface ScriptOutputCut {
+  item: number;
+  markerOffset: number;
+  removedBytes: number;
+}
+
 export interface ScriptCallOutcome {
   dataJson?: string | undefined;
   thrown?: string | undefined;
@@ -1175,6 +1181,7 @@ export interface SettleToolResultRequest {
   scriptState: ScriptResultState | undefined;
   scriptDriveSync: ScriptDriveSync | undefined;
   scriptDataJson?: string | undefined;
+  scriptOutputCut: ScriptOutputCut | undefined;
 }
 
 export interface SettleToolResultResponse {
@@ -5365,6 +5372,106 @@ export const ScriptDriveSync: MessageFns<ScriptDriveSync> = {
     message.unmountedTotal = object.unmountedTotal ?? undefined;
     message.rejectedTotal = object.rejectedTotal ?? undefined;
     message.notSyncedTotal = object.notSyncedTotal ?? undefined;
+    return message;
+  },
+};
+
+function createBaseScriptOutputCut(): ScriptOutputCut {
+  return { item: 0, markerOffset: 0, removedBytes: 0 };
+}
+
+export const ScriptOutputCut: MessageFns<ScriptOutputCut> = {
+  encode(message: ScriptOutputCut, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.item !== 0) {
+      writer.uint32(8).uint32(message.item);
+    }
+    if (message.markerOffset !== 0) {
+      writer.uint32(16).uint64(message.markerOffset);
+    }
+    if (message.removedBytes !== 0) {
+      writer.uint32(24).uint64(message.removedBytes);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptOutputCut {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptOutputCut();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.item = reader.uint32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.markerOffset = longToNumber(reader.uint64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.removedBytes = longToNumber(reader.uint64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptOutputCut {
+    return {
+      item: isSet(object.item) ? globalThis.Number(object.item) : 0,
+      markerOffset: isSet(object.markerOffset)
+        ? globalThis.Number(object.markerOffset)
+        : isSet(object.marker_offset)
+        ? globalThis.Number(object.marker_offset)
+        : 0,
+      removedBytes: isSet(object.removedBytes)
+        ? globalThis.Number(object.removedBytes)
+        : isSet(object.removed_bytes)
+        ? globalThis.Number(object.removed_bytes)
+        : 0,
+    };
+  },
+
+  toJSON(message: ScriptOutputCut): unknown {
+    const obj: any = {};
+    if (message.item !== 0) {
+      obj.item = Math.round(message.item);
+    }
+    if (message.markerOffset !== 0) {
+      obj.markerOffset = Math.round(message.markerOffset);
+    }
+    if (message.removedBytes !== 0) {
+      obj.removedBytes = Math.round(message.removedBytes);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptOutputCut>, I>>(base?: I): ScriptOutputCut {
+    return ScriptOutputCut.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptOutputCut>, I>>(object: I): ScriptOutputCut {
+    const message = createBaseScriptOutputCut();
+    message.item = object.item ?? 0;
+    message.markerOffset = object.markerOffset ?? 0;
+    message.removedBytes = object.removedBytes ?? 0;
     return message;
   },
 };
@@ -13321,6 +13428,7 @@ function createBaseSettleToolResultRequest(): SettleToolResultRequest {
     scriptState: undefined,
     scriptDriveSync: undefined,
     scriptDataJson: undefined,
+    scriptOutputCut: undefined,
   };
 }
 
@@ -13340,6 +13448,9 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     }
     if (message.scriptDataJson !== undefined) {
       writer.uint32(50).string(message.scriptDataJson);
+    }
+    if (message.scriptOutputCut !== undefined) {
+      ScriptOutputCut.encode(message.scriptOutputCut, writer.uint32(58).fork()).join();
     }
     return writer;
   },
@@ -13391,6 +13502,14 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
           message.scriptDataJson = reader.string();
           continue;
         }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.scriptOutputCut = ScriptOutputCut.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -13419,6 +13538,11 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
         : isSet(object.script_data_json)
         ? globalThis.String(object.script_data_json)
         : undefined,
+      scriptOutputCut: isSet(object.scriptOutputCut)
+        ? ScriptOutputCut.fromJSON(object.scriptOutputCut)
+        : isSet(object.script_output_cut)
+        ? ScriptOutputCut.fromJSON(object.script_output_cut)
+        : undefined,
     };
   },
 
@@ -13438,6 +13562,9 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
     }
     if (message.scriptDataJson !== undefined) {
       obj.scriptDataJson = message.scriptDataJson;
+    }
+    if (message.scriptOutputCut !== undefined) {
+      obj.scriptOutputCut = ScriptOutputCut.toJSON(message.scriptOutputCut);
     }
     return obj;
   },
@@ -13460,6 +13587,9 @@ export const SettleToolResultRequest: MessageFns<SettleToolResultRequest> = {
       ? ScriptDriveSync.fromPartial(object.scriptDriveSync)
       : undefined;
     message.scriptDataJson = object.scriptDataJson ?? undefined;
+    message.scriptOutputCut = (object.scriptOutputCut !== undefined && object.scriptOutputCut !== null)
+      ? ScriptOutputCut.fromPartial(object.scriptOutputCut)
+      : undefined;
     return message;
   },
 };

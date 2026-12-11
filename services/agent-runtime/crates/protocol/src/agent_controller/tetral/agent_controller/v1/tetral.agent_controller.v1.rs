@@ -311,6 +311,15 @@ pub struct ScriptDriveSync {
     #[prost(int64, optional, tag="8")]
     pub not_synced_total: ::core::option::Option<i64>,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptOutputCut {
+    #[prost(uint32, tag="1")]
+    pub item: u32,
+    #[prost(uint64, tag="2")]
+    pub marker_offset: u64,
+    #[prost(uint64, tag="3")]
+    pub removed_bytes: u64,
+}
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ScriptCallOutcome {
     #[prost(message, optional, tag="3")]
@@ -1114,6 +1123,8 @@ pub struct SettleToolResultRequest {
     pub script_drive_sync: ::core::option::Option<ScriptDriveSync>,
     #[prost(string, optional, tag="6")]
     pub script_data_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(message, optional, tag="7")]
+    pub script_output_cut: ::core::option::Option<ScriptOutputCut>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SettleToolResultResponse {

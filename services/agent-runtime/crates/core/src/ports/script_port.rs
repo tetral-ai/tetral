@@ -308,11 +308,19 @@ pub enum ResultItem {
     Image(Arc<str>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputCut {
+    pub item: usize,
+    pub marker_at: ByteCount,
+    pub removed: ByteCount,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptResult {
     pub call: EventId,
     pub script: Option<ScriptMark>,
     pub items: Vec<ResultItem>,
+    pub cut: Option<OutputCut>,
     pub is_error: bool,
     pub drive_sync: Option<DriveSync>,
 }
