@@ -286,6 +286,30 @@ func ScriptOwnResultsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	return results, script.Notice, true, nil
 }
 
+func ScriptOpenOwnCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID string) ([]string, error) {
+	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
+	if err != nil || !found {
+		return nil, err
+	}
+	var open []string
+	var executeSettled bool
+	if err := tx.QueryRow(ctx,
+		`SELECT result_event_id IS NOT NULL FROM session_tool_calls
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), script.ExecuteToolUseEventID,
+	).Scan(&executeSettled); err != nil {
+		return nil, err
+	}
+	if !executeSettled {
+		open = append(open, script.ExecuteToolUseEventID)
+	}
+	if script.CellID == "" {
+		return open, nil
+	}
+	waits, err := scriptWaitCallsTx(ctx, tx, scope, script, false)
+	return append(open, waits...), err
+}
+
 func ScriptOwnsResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, executionID, toolUseEventID string) (bool, error) {
 	script, found, err := lockScriptTx(ctx, tx, scope, executionID)
 	if err != nil || !found {

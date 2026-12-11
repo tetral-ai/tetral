@@ -371,6 +371,7 @@ where
         setup.code_mode,
         setup.script_pressure,
         std::mem::take(&mut stored.script_notices),
+        std::mem::take(&mut stored.scripts_left_to_interrupt),
     );
     let desk = Desk {
         scope: setup.scope,
@@ -743,6 +744,7 @@ impl Resident {
             && self.stored.facts.stop == Some(IdleStop::RequiresAction)
             && self.stored.calls.awaiting_answer().is_empty()
             && self.scripts.awaiting_the_client().is_empty()
+            && !self.scripts.await_their_interrupt()
     }
 
     fn has_a_turn_to_take(&self) -> bool {

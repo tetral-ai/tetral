@@ -133,7 +133,7 @@ the tools of a remote MCP server.
 | `declare_call` | `WriteEvent` of `agent.tool_use`, `agent.custom_tool_use` or, when the call names a server, `agent.mcp_tool_use` with `mcp_server_name`; the route of a remote MCP call is `mcp_execute` | the write's result with the event |
 | `write_call_result` | `SettleToolResult`; a denial and a result that Agent Controller holds are sent with no output, a thrown text as an error output, and data with the text that its event shows | the write's result with the call's outcome |
 | `write_script_result` | `SettleToolResult` with the script's state and its merged drive sync; a text is `{type:"text", text}` and a picture `{type:"media", attachmentRef}` with no media type, which Agent Controller takes from the stored attachment | the stored result, in which a reference that names no stored picture of the Session is a text |
-| `settle_lost_script` | `SettleLostScript` with the cause, the turn's end, a loss or a hand-over | the results it wrote and whether a notice is owed; left to the thread's interrupt; or stale |
+| `settle_lost_script` | `SettleLostScript` with the cause, the turn's end or a loss | the results it wrote and whether a notice is owed; left to the thread's interrupt; or stale |
 | `running_scripts` | `ReadRunningScripts` | the executions of the thread stored as running, or stale; an answer with neither is malformed |
 | `settle_call` | `SettleMachineCallResult` | the call's outcome, the model session of a command that still runs, and `Run::DidNotRun` when the outcome says `not_run`; or stale |
 | `list_remote` | the Connector's `ListMcpTools` with the server, the thread's agent when it is a listed agent, and `refresh` for a list read again | the server's title and tools, or the kind of the failure |

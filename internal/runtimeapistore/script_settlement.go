@@ -17,14 +17,12 @@ const scriptNoticeKeyPrefix = "script:"
 func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentcontrollerv1.SettleLostScriptRequest) (*agentcontrollerv1.SettleLostScriptResponse, error) {
 	scope := request.GetScope()
 	executionID := request.GetExecutionId()
-	cause, handsOver := "", false
+	cause := ""
 	switch request.GetCause() {
 	case agentcontrollerv1.ScriptLossCause_SCRIPT_LOSS_CAUSE_TURN_END:
 		cause = runtimecontrol.ScriptCauseTurnEnd
 	case agentcontrollerv1.ScriptLossCause_SCRIPT_LOSS_CAUSE_LOST:
 		cause = runtimecontrol.ScriptCauseLost
-	case agentcontrollerv1.ScriptLossCause_SCRIPT_LOSS_CAUSE_HANDOFF:
-		cause, handsOver = runtimecontrol.ScriptCauseLost, true
 	}
 	if executionID == "" || cause == "" {
 		return nil, status.Error(codes.InvalidArgument, "lost script settlement is incomplete")
@@ -58,12 +56,9 @@ func (s *PostgreSQLStore) SettleLostScript(ctx context.Context, request *agentco
 			if err != nil {
 				return err
 			}
-			if interrupted && !handsOver {
+			if interrupted {
 				response.Outcome = &agentcontrollerv1.SettleLostScriptResponse_LeftToInterrupt{LeftToInterrupt: &agentcontrollerv1.LostScriptLeftToInterrupt{}}
 				return nil
-			}
-			if interrupted {
-				cause = runtimecontrol.ScriptCauseInterrupt
 			}
 		}
 		if _, err := runtimecontrol.CloseScriptTx(ctx, tx, scope, threadScope, executionID, cause, now); err != nil {
@@ -130,6 +125,22 @@ func closeLoadedThreadScriptsTx(ctx context.Context, tx *dbconnect.Tx, scope *ag
 	}
 	_, err = runtimecontrol.CloseLostThreadScriptsTx(ctx, tx, scope, threadScope, now)
 	return err
+}
+
+func scriptsLeftToInterruptTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]*agentcontrollerv1.ScriptLeftToInterrupt, error) {
+	executionIDs, err := runtimecontrol.RunningScriptsTx(ctx, tx, scope)
+	if err != nil {
+		return nil, err
+	}
+	left := make([]*agentcontrollerv1.ScriptLeftToInterrupt, 0, len(executionIDs))
+	for _, executionID := range executionIDs {
+		open, err := runtimecontrol.ScriptOpenOwnCallsTx(ctx, tx, scope, executionID)
+		if err != nil {
+			return nil, err
+		}
+		left = append(left, &agentcontrollerv1.ScriptLeftToInterrupt{ExecutionId: executionID, OpenCallEventIds: open})
+	}
+	return left, nil
 }
 
 func scriptNoticesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]*agentcontrollerv1.ScriptNotice, error) {

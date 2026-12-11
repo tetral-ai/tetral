@@ -321,7 +321,6 @@ pub struct ScriptResult {
 pub enum LossCause {
     TurnEnd,
     Lost,
-    HandOver,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

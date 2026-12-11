@@ -464,7 +464,6 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
             cause: match cause {
                 LossCause::TurnEnd => agent_controller::ScriptLossCause::TurnEnd,
                 LossCause::Lost => agent_controller::ScriptLossCause::Lost,
-                LossCause::HandOver => agent_controller::ScriptLossCause::Handoff,
             }
             .into(),
         };

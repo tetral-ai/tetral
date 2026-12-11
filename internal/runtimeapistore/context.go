@@ -82,6 +82,9 @@ func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrol
 		if response.Thread.ScriptNotices, err = scriptNoticesTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
+		if response.Thread.ScriptsLeftToInterrupt, err = scriptsLeftToInterruptTx(ctx, tx, request.GetScope()); err != nil {
+			return err
+		}
 		phase = "binding_token"
 		response.RuntimeBindingToken, err = s.runtimeBindingToken(request.GetScope())
 		if err != nil {

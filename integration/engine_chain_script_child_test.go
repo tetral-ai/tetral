@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +23,11 @@ func withTheirThread(events []map[string]any) []string {
 
 func TestACallOfAChildsScriptThatAClientAnswersIsShownOnTheSessionWithItsThreadAndItsOtherCallsOnTheChildAlone(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t, "TETRAL_RUNTIME_THREAD_IDLE_MS=400", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=100")
+	link := newHostLink(t)
+	v := newRelayedConversation(t, "TETRAL_RUNTIME_THREAD_IDLE_MS=400", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=100",
+		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String())
 	c := v.c
+	link.to(c.address(15))
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled"), "tools": []any{
 		toolset("always_allow", map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}),
@@ -183,52 +187,112 @@ text("child read " + found.content[0].text);`, computers[0])
 	}
 	laptop.wasSentNoOtherTool()
 
-	helping := fmt.Sprintf(`await Promise.all([tools.custom.lookup({order: "B-8"}), tools.edit({path: "b.txt", old_string: "x", new_string: "y", computer_id: %q})]);
-text("never");`, computers[0])
-	v.provider.expect(providerExpectation{ID: "splits again", Thread: "main", Contains: "split again", Answer: calls(spawn("helper", map[string]any{"fork_turns": "none"}))})
-	v.provider.expect(providerExpectation{ID: "helps", Thread: "helper", Answer: calls(scriptOf(helping))})
-	v.provider.expect(providerExpectation{ID: "waits again", Thread: "main", Contains: "do the part of helper", Answer: textReply("Waiting again.")})
-	c.sendMessage(v.key, session, "split again")
-	v.provider.reached("waits again", "finished", 60*time.Second)
-	c.eventually("the helper's script waits for its client and for the developer while the main thread rests", 30*time.Second, func() (bool, string) {
-		waiting := c.callsThatWait(v.key, session)
-		return len(waiting) == 2, fmt.Sprint(waiting)
-	})
-	helper := c.childrenByName(v.key, session, "worker", "helper")["helper"]
-	helpersCustom := c.customToolUse(v.key, session, 30*time.Second)
-	if cells := c.measured(scriptHostMetrics, "scripthost_cells_in_progress"); cells != 1 {
-		t.Fatalf("while the helper's script waits the Script Host runs %v scripts; want 1", cells)
+	stored := []string{"none ended"}
+	var archivedChildren []string
+	for _, archived := range []struct {
+		child, split, order, next, reply string
+		linkLostFirst                    bool
+	}{
+		{child: "helper", split: "split again", order: "B-8", next: "and now", reply: "Fine."},
+		{child: "second", split: "split once more", order: "C-9", next: "and then", reply: "Fine again.", linkLostFirst: true},
+	} {
+		helping := fmt.Sprintf(`await Promise.all([tools.custom.lookup({order: %q}), tools.edit({path: "b.txt", old_string: "x", new_string: "y", computer_id: %q})]);
+text("never");`, archived.order, computers[0])
+		v.provider.expect(providerExpectation{ID: "splits for " + archived.child, Thread: "main", Contains: archived.split, Answer: calls(spawn(archived.child, map[string]any{"fork_turns": "none"}))})
+		v.provider.expect(providerExpectation{ID: "helps as " + archived.child, Thread: archived.child, Answer: calls(scriptOf(helping))})
+		v.provider.expect(providerExpectation{ID: "waits for " + archived.child, Thread: "main", Contains: "do the part of " + archived.child, Answer: textReply("Waiting again.")})
+		c.sendMessage(v.key, session, archived.split)
+		v.provider.reached("waits for "+archived.child, "finished", 60*time.Second)
+		c.eventually("the script of "+archived.child+" waits for its client and for the developer while the main thread rests", 30*time.Second, func() (bool, string) {
+			waiting := c.callsThatWait(v.key, session)
+			return len(waiting) == 2, fmt.Sprint(waiting)
+		})
+		custom := c.customToolUse(v.key, session, 30*time.Second)
+		child, _ := custom["session_thread_id"].(string)
+		childPath := "/v1/sessions/" + session + "/threads/" + child
+		if input, _ := custom["input"].(map[string]any); child == "" || child == worker || input["order"] != archived.order {
+			t.Fatalf("the Session's last call to its client is %v; want the lookup of %s on the thread of %s", custom, archived.order, archived.child)
+		}
+		if cells := c.measured(scriptHostMetrics, "scripthost_cells_in_progress"); cells != 1 {
+			t.Fatalf("while the script of %s waits the Script Host runs %v scripts; want 1", archived.child, cells)
+		}
+		sweeps := len(v.controller.callsOf("ReadRunningScripts"))
+		var settlement *heldCall
+		if archived.linkLostFirst {
+			settlement = v.controller.hold("SettleLostScript", beforeTheCall, nil)
+			if cut := link.cut(); cut != 1 {
+				t.Fatalf("the Runtime of %s held %d links to the Script Host to cut; want 1", archived.child, cut)
+			}
+			settlement.await(30 * time.Second)
+		}
+		if answer := c.call(http.MethodPost, childPath+"/archive?beta=true", apiKey(v.key), nil); answer.status != http.StatusOK {
+			t.Fatalf("the archive of %s whose script waits = %d %s; want 200", archived.child, answer.status, answer.body)
+		}
+		if archived.linkLostFirst {
+			if read := len(v.controller.callsOf("ReadRunningScripts")) - sweeps; read != 0 {
+				t.Fatalf("the Runtime read the running scripts %d times between the loss of its link and the archive of %s; want it to hear of the loss first", read, archived.child)
+			}
+			settlement.release()
+		}
+		c.awaitRest(v.key, session)
+		if open := c.openCallsOfTheThread(session, child); open != 0 {
+			t.Fatalf("after its archive %s holds %d calls with no result; want none", archived.child, open)
+		}
+		stored = append(stored, "none lost")
+		if got := c.scriptsOfTheSession(session); !reflect.DeepEqual(got, stored) {
+			t.Fatalf("after the archive of %s the Session's scripts are stored as %q; want %q", archived.child, got, stored)
+		}
+		c.eventually("the Script Host no longer runs the script of the archived "+archived.child, 30*time.Second, func() (bool, string) {
+			cells := c.measured(scriptHostMetrics, "scripthost_cells_in_progress")
+			return cells == 0, fmt.Sprint(cells)
+		})
+		if !archived.linkLostFirst {
+			c.eventually("the Runtime reads that the script of the archived "+archived.child+" no longer runs", 30*time.Second, func() (bool, string) {
+				read := v.controller.callsOf("ReadRunningScripts")
+				return len(read) > sweeps && read[len(read)-1].ended, fmt.Sprint(len(read) - sweeps)
+			})
+			link.cut()
+		}
+		late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
+			map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": custom["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}},
+		}})
+		if late.status != http.StatusConflict {
+			t.Fatalf("the client's answer to the call of the archived %s = %d %s; want 409", archived.child, late.status, late.body)
+		}
+		v.provider.expect(providerExpectation{ID: "after the archive of " + archived.child, Thread: "main", Contains: archived.next, Answer: textReply(archived.reply)})
+		next := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
+			map[string]any{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": archived.next}}},
+		}})
+		if next.status != http.StatusOK {
+			t.Fatalf("the next message to the main thread after the archive of %s = %d %s; want 200", archived.child, next.status, next.body)
+		}
+		v.provider.reached("after the archive of "+archived.child, "finished", 30*time.Second)
+		c.awaitRest(v.key, session)
+		laptop.wasSentNoOtherTool()
+		archivedChildren = append(archivedChildren, childPath)
 	}
-	if answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/threads/"+helper+"/archive?beta=true", apiKey(v.key), nil); answer.status != http.StatusOK {
-		t.Fatalf("the archive of the helper whose script waits = %d %s; want 200", answer.status, answer.body)
+	for _, childPath := range archivedChildren {
+		took := map[string]int{}
+		lines := timeless(transcript(c.eventsAt(v.key, childPath+"/events")))
+		for _, line := range lines {
+			took[strings.SplitN(line, " ", 2)[0]]++
+		}
+		if took["session.thread_status_running"] != 1 || took["span.model_request_start"] != 1 || took["agent.message"] != 0 || took["agent.thread_message_sent"] != 0 ||
+			lines[len(lines)-1] != "session.thread_status_idle" {
+			t.Fatalf("the archived thread %s shows %q; want the one run that started its script and nothing after its archive", childPath, lines)
+		}
 	}
-	c.awaitRest(v.key, session)
-	if open := c.openCallsOfTheThread(session, helper); open != 0 {
-		t.Fatalf("after its archive the helper holds %d calls with no result; want none", open)
+	var requests []string
+	for _, arrival := range v.provider.arrivals() {
+		requests = append(requests, arrival.Thread+" "+arrival.Expectation)
 	}
-	if got, want := c.scriptsOfTheSession(session), []string{"none ended", "none lost"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("after the helper's archive the Session's scripts are stored as %q; want %q", got, want)
+	slices.Sort(requests)
+	if want := []string{
+		"helper helps as helper", "main after the archive of helper", "main after the archive of second", "main notes", "main splits", "main splits for helper", "main splits for second",
+		"main waits", "main waits for helper", "main waits for second", "second helps as second", "worker runs", "worker works",
+	}; !reflect.DeepEqual(requests, want) {
+		t.Fatalf("the model was asked %q; want %q, no archived child and no parent of one asking it anything more", requests, want)
 	}
-	c.eventually("the Script Host no longer runs the archived helper's script", 30*time.Second, func() (bool, string) {
-		cells := c.measured(scriptHostMetrics, "scripthost_cells_in_progress")
-		return cells == 0, fmt.Sprint(cells)
-	})
-	late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": helpersCustom["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}},
-	}})
-	if late.status != http.StatusConflict {
-		t.Fatalf("the client's answer to the archived helper's call = %d %s; want 409", late.status, late.body)
-	}
-	v.provider.expect(providerExpectation{ID: "after the archive", Thread: "main", Contains: "and now", Answer: textReply("Fine.")})
-	next := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.message", "content": []any{map[string]any{"type": "text", "text": "and now"}}},
-	}})
-	if next.status != http.StatusOK {
-		t.Fatalf("the next message to the main thread after the helper's archive = %d %s; want 200", next.status, next.body)
-	}
-	v.provider.reached("after the archive", "finished", 30*time.Second)
-	c.awaitRest(v.key, session)
-	laptop.wasSentNoOtherTool()
 }
 
 func (c *engineChain) openCallsOfTheThread(session, thread string) int {

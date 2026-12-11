@@ -487,7 +487,6 @@ export enum ScriptLossCause {
   SCRIPT_LOSS_CAUSE_UNSPECIFIED = 0,
   SCRIPT_LOSS_CAUSE_TURN_END = 1,
   SCRIPT_LOSS_CAUSE_LOST = 2,
-  SCRIPT_LOSS_CAUSE_HANDOFF = 3,
   UNRECOGNIZED = -1,
 }
 
@@ -502,9 +501,6 @@ export function scriptLossCauseFromJSON(object: any): ScriptLossCause {
     case 2:
     case "SCRIPT_LOSS_CAUSE_LOST":
       return ScriptLossCause.SCRIPT_LOSS_CAUSE_LOST;
-    case 3:
-    case "SCRIPT_LOSS_CAUSE_HANDOFF":
-      return ScriptLossCause.SCRIPT_LOSS_CAUSE_HANDOFF;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -520,8 +516,6 @@ export function scriptLossCauseToJSON(object: ScriptLossCause): string {
       return "SCRIPT_LOSS_CAUSE_TURN_END";
     case ScriptLossCause.SCRIPT_LOSS_CAUSE_LOST:
       return "SCRIPT_LOSS_CAUSE_LOST";
-    case ScriptLossCause.SCRIPT_LOSS_CAUSE_HANDOFF:
-      return "SCRIPT_LOSS_CAUSE_HANDOFF";
     case ScriptLossCause.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -676,6 +670,12 @@ export interface LoadedThread {
   inline?: InlineAgent | undefined;
   backgroundSummaryFailures: number;
   scriptNotices: ScriptNotice[];
+  scriptsLeftToInterrupt: ScriptLeftToInterrupt[];
+}
+
+export interface ScriptLeftToInterrupt {
+  executionId: string;
+  openCallEventIds: string[];
 }
 
 export interface ScriptNotice {
@@ -4383,6 +4383,7 @@ function createBaseLoadedThread(): LoadedThread {
     inline: undefined,
     backgroundSummaryFailures: 0,
     scriptNotices: [],
+    scriptsLeftToInterrupt: [],
   };
 }
 
@@ -4447,6 +4448,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     }
     for (const v of message.scriptNotices) {
       ScriptNotice.encode(v!, writer.uint32(170).fork()).join();
+    }
+    for (const v of message.scriptsLeftToInterrupt) {
+      ScriptLeftToInterrupt.encode(v!, writer.uint32(178).fork()).join();
     }
     return writer;
   },
@@ -4618,6 +4622,14 @@ export const LoadedThread: MessageFns<LoadedThread> = {
           message.scriptNotices.push(ScriptNotice.decode(reader, reader.uint32()));
           continue;
         }
+        case 22: {
+          if (tag !== 178) {
+            break;
+          }
+
+          message.scriptsLeftToInterrupt.push(ScriptLeftToInterrupt.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4709,6 +4721,11 @@ export const LoadedThread: MessageFns<LoadedThread> = {
         : globalThis.Array.isArray(object?.script_notices)
         ? object.script_notices.map((e: any) => ScriptNotice.fromJSON(e))
         : [],
+      scriptsLeftToInterrupt: globalThis.Array.isArray(object?.scriptsLeftToInterrupt)
+        ? object.scriptsLeftToInterrupt.map((e: any) => ScriptLeftToInterrupt.fromJSON(e))
+        : globalThis.Array.isArray(object?.scripts_left_to_interrupt)
+        ? object.scripts_left_to_interrupt.map((e: any) => ScriptLeftToInterrupt.fromJSON(e))
+        : [],
     };
   },
 
@@ -4774,6 +4791,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     if (message.scriptNotices?.length) {
       obj.scriptNotices = message.scriptNotices.map((e) => ScriptNotice.toJSON(e));
     }
+    if (message.scriptsLeftToInterrupt?.length) {
+      obj.scriptsLeftToInterrupt = message.scriptsLeftToInterrupt.map((e) => ScriptLeftToInterrupt.toJSON(e));
+    }
     return obj;
   },
 
@@ -4812,6 +4832,92 @@ export const LoadedThread: MessageFns<LoadedThread> = {
       : undefined;
     message.backgroundSummaryFailures = object.backgroundSummaryFailures ?? 0;
     message.scriptNotices = object.scriptNotices?.map((e) => ScriptNotice.fromPartial(e)) || [];
+    message.scriptsLeftToInterrupt = object.scriptsLeftToInterrupt?.map((e) => ScriptLeftToInterrupt.fromPartial(e)) ||
+      [];
+    return message;
+  },
+};
+
+function createBaseScriptLeftToInterrupt(): ScriptLeftToInterrupt {
+  return { executionId: "", openCallEventIds: [] };
+}
+
+export const ScriptLeftToInterrupt: MessageFns<ScriptLeftToInterrupt> = {
+  encode(message: ScriptLeftToInterrupt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.executionId !== "") {
+      writer.uint32(10).string(message.executionId);
+    }
+    for (const v of message.openCallEventIds) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScriptLeftToInterrupt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScriptLeftToInterrupt();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.executionId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.openCallEventIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScriptLeftToInterrupt {
+    return {
+      executionId: isSet(object.executionId)
+        ? globalThis.String(object.executionId)
+        : isSet(object.execution_id)
+        ? globalThis.String(object.execution_id)
+        : "",
+      openCallEventIds: globalThis.Array.isArray(object?.openCallEventIds)
+        ? object.openCallEventIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.open_call_event_ids)
+        ? object.open_call_event_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ScriptLeftToInterrupt): unknown {
+    const obj: any = {};
+    if (message.executionId !== "") {
+      obj.executionId = message.executionId;
+    }
+    if (message.openCallEventIds?.length) {
+      obj.openCallEventIds = message.openCallEventIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScriptLeftToInterrupt>, I>>(base?: I): ScriptLeftToInterrupt {
+    return ScriptLeftToInterrupt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScriptLeftToInterrupt>, I>>(object: I): ScriptLeftToInterrupt {
+    const message = createBaseScriptLeftToInterrupt();
+    message.executionId = object.executionId ?? "";
+    message.openCallEventIds = object.openCallEventIds?.map((e) => e) || [];
     return message;
   },
 };

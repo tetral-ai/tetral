@@ -149,4 +149,11 @@ pub struct ThreadSnapshot {
     pub calls: CallTable,
     pub developer_messages: LoadedMessages,
     pub script_notices: Vec<ScriptExecutionId>,
+    pub scripts_left_to_interrupt: Vec<ScriptLeftToInterrupt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptLeftToInterrupt {
+    pub execution: ScriptExecutionId,
+    pub open_calls: Vec<EventId>,
 }

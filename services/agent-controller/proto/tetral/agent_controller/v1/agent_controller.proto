@@ -250,6 +250,12 @@ message LoadedThread {
   }
   int32 background_summary_failures = 20;
   repeated ScriptNotice script_notices = 21;
+  repeated ScriptLeftToInterrupt scripts_left_to_interrupt = 22;
+}
+
+message ScriptLeftToInterrupt {
+  string execution_id = 1;
+  repeated string open_call_event_ids = 2;
 }
 
 message ScriptNotice {
@@ -1680,7 +1686,6 @@ enum ScriptLossCause {
   SCRIPT_LOSS_CAUSE_UNSPECIFIED = 0;
   SCRIPT_LOSS_CAUSE_TURN_END = 1;
   SCRIPT_LOSS_CAUSE_LOST = 2;
-  SCRIPT_LOSS_CAUSE_HANDOFF = 3;
 }
 
 message SettleLostScriptRequest {

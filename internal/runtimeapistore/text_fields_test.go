@@ -344,6 +344,8 @@ var runtimeAPITextFields = map[string]string{
 	"McpToolResultStored.result_json":                              "content:record",
 	"SettleLostScriptRequest.execution_id":                         "identifier",
 	"RunningScripts.execution_ids":                                 "identifier",
+	"ScriptLeftToInterrupt.execution_id":                           "identifier",
+	"ScriptLeftToInterrupt.open_call_event_ids":                    "identifier",
 	"LostScriptSettled.notice":                                     "content:model",
 }
 

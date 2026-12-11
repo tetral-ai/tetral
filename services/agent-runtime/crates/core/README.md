@@ -326,11 +326,24 @@ wait early, as when its Session is cleaned up or the process passes its
 drain deadline.
 
 Before it rests for a hand-over, a thread closes its script session and
-settles each script it holds, the ones that run and the ones declared and not
-yet started (`Scripts::held`), with the cause `LossCause::HandOver`
-(`scripts.rs`, `drained`; `SettleLostScript`), so the release finds no script
-and no call of one open. Agent Controller closes such a script as `lost`, or
-as `interrupt` when the thread's interrupt is accepted and not yet committed.
+settles each script it holds, the ones that run, the ones declared and not
+yet started and the ones a load named as left to an interrupt
+(`Scripts::held`), with the cause `LossCause::Lost` (`scripts.rs`, `drained`;
+`SettleLostScript`). A hand-over is no cause of its own: Agent Controller
+closes such a script as `lost`, and leaves it `running` when the thread's
+interrupt is accepted and not yet committed, for that interrupt's commit to
+close.
+
+A script that Agent Controller leaves to an interrupt stays the thread's to
+account for. When the settlement of a lost script is answered that way, and
+when a thread that takes no turn loses its script session, the thread leaves
+with `ThreadExit::Reload` (`lost`), so what is stored decides what it does
+next: an archived thread opens no run. The load names each script still
+stored `running` with its open calls
+(`ThreadSnapshot::scripts_left_to_interrupt`), and the thread holds them
+(`Scripts::left_to_interrupt`): their calls count as open (`in_flight`), so
+the thread stays in memory, and no turn continues from an answer of its
+client until the interrupt is committed (`continuation_is_due`).
 
 A thread that is idle past its time with an open call does not leave memory.
 When it holds a script, its next pass reads the scripts Agent Controller

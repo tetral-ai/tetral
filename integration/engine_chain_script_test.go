@@ -636,8 +636,10 @@ const (
 
 func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOverAndAnInterruptEndsOneAndTheClientsLateAnswersAreRefused(t *testing.T) {
 	besideOtherTests(t)
-	v := newRelayedConversation(t)
+	link := newHostLink(t)
+	v := newRelayedConversation(t, "TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String())
 	c := v.c
+	link.to(c.address(15))
 	toRuntime := v.reachTheRuntimeThroughARelay()
 	agent := c.createAgentAs(v.key, map[string]any{"name": "with a custom tool", "model": anthropicModel, "tools": []any{
 		map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"enabled": false}},
@@ -664,7 +666,6 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 
 	asks := map[string]any{"code": `const found = await tools.custom.lookup({order: "A-7"}); text("never");`}
 	asksAgain := map[string]any{"code": `const found = await tools.custom.lookup({order: "B-8"}); text("never");`}
-	asksLast := map[string]any{"code": `const found = await tools.custom.lookup({order: "C-9"}); text("never");`}
 	queued := map[string]any{"code": `text("queued behind the first");`}
 	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asks), callOf("execute", queued)}}})
 	v.provider.expect(providerExpectation{ID: "runs again", Contains: "The script stopped before it finished.", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksAgain)}}})
@@ -742,29 +743,31 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		"user: and now",
 	})
 
-	v.provider.expect(providerExpectation{ID: "runs last", Contains: "once more", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksLast)}}})
-	c.sendMessage(v.key, session, "once more")
-	last := c.customToolUse(v.key, session, 30*time.Second)
-	onItsWay := toRuntime.hold("Interrupt", beforeTheCall, func(request []byte) bool {
-		var interrupt agentruntimev1.InterruptRequest
-		return proto.Unmarshal(request, &interrupt) == nil && interrupt.GetSessionId() == session
-	})
-	t.Cleanup(onItsWay.release)
-	c.interrupt(v.key, session)
-	onItsWay.await(30 * time.Second)
-	if rows, want := c.interruptRowsOfTheThread(session, c.mainThread(session)), "none delivering"; len(rows) == 0 || rows[len(rows)-1] != want {
-		t.Fatalf("while the interrupt is on its way to the Runtime the thread holds the interrupts %q; want the last %q", rows, want)
-	}
-	drains("the Runtime whose script's interrupt is still on its way to it", 3)
-	if got, want := c.scriptsOfTheSession(session), []string{"none lost", "none lost", "none ended", "none ended"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("after the Runtime handed the Session over with an interrupt on its way the scripts are stored as %q; want %q", got, want)
-	}
-	onItsWay.release()
-	madeLast := scriptCallsHeading + `1. custom.lookup {"order":"C-9"}: failed` + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
-	c.eventually("the interrupt that arrived after the handover is committed and the Session rests", 30*time.Second, func() (bool, string) {
-		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
-		return reflect.DeepEqual(lines, append(slices.Clone(rested),
-			"user.message once more",
+	shown := rested
+	scripts := []string{"none lost", "none lost", "none ended"}
+	for at, left := range []struct {
+		message, order, what string
+		linkLostFirst        bool
+	}{
+		{message: "once more", order: "C-9", what: "the Runtime whose script's interrupt is still on its way to it"},
+		{message: "one last time", order: "D-0", what: "the Runtime that lost its Script Host while its script's interrupt was on its way to it", linkLostFirst: true},
+	} {
+		asksIt := map[string]any{"code": fmt.Sprintf(`const found = await tools.custom.lookup({order: %q}); text("never");`, left.order)}
+		v.provider.expect(providerExpectation{ID: "runs " + left.order, Contains: left.message, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksIt)}}})
+		c.sendMessage(v.key, session, left.message)
+		last := c.customToolUse(v.key, session, 30*time.Second)
+		onItsWay := toRuntime.hold("Interrupt", beforeTheCall, func(request []byte) bool {
+			var interrupt agentruntimev1.InterruptRequest
+			return proto.Unmarshal(request, &interrupt) == nil && interrupt.GetSessionId() == session
+		})
+		t.Cleanup(onItsWay.release)
+		c.interrupt(v.key, session)
+		onItsWay.await(30 * time.Second)
+		if rows, want := c.interruptRowsOfTheThread(session, c.mainThread(session)), "none delivering"; len(rows) == 0 || rows[len(rows)-1] != want {
+			t.Fatalf("while the interrupt is on its way to the Runtime the thread holds the interrupts %q; want the last %q", rows, want)
+		}
+		waiting := append(slices.Clone(shown),
+			"user.message "+left.message,
 			"session.status_running",
 			"span.model_request_start",
 			"agent.tool_use execute allow",
@@ -772,18 +775,60 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 			"agent.custom_tool_use",
 			"session.status_idle requires_action",
 			"user.interrupt",
-			"agent.tool_result error "+stopped+"|"+told+"|"+madeLast,
+		)
+		running := append(slices.Clone(scripts), "none running")
+		leftToTheInterrupt := func(when string) {
+			t.Helper()
+			if got := c.scriptsOfTheSession(session); !reflect.DeepEqual(got, running) {
+				t.Fatalf("%s the scripts are stored as %q; want %q, the last left to the interrupt that is on its way", when, got, running)
+			}
+			if lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session))); !reflect.DeepEqual(lines, waiting) {
+				t.Fatalf("%s the Session shows %q; want %q, no result before the interrupt is committed", when, lines, waiting)
+			}
+			if open := c.openCallsOfTheThread(session, c.mainThread(session)); open != 2 {
+				t.Fatalf("%s the thread holds %d calls with no result; want 2, the script and its call to the client", when, open)
+			}
+		}
+		if left.linkLostFirst {
+			asked := len(v.controller.callsOf("SettleLostScript"))
+			if cut := link.cut(); cut != 1 {
+				t.Fatalf("the Runtime held %d links to the Script Host to cut; want 1", cut)
+			}
+			c.eventually("the Runtime that lost its Script Host asks for the settlement of its script", 30*time.Second, func() (bool, string) {
+				settlements := v.controller.callsOf("SettleLostScript")
+				return len(settlements) == asked+1 && settlements[asked].ended, fmt.Sprint(len(settlements) - asked)
+			})
+			leftToTheInterrupt("after the Runtime lost its Script Host with an interrupt on its way")
+		}
+		drains(left.what, 3+at)
+		leftToTheInterrupt("after the Runtime handed the Session over with an interrupt on its way")
+		onItsWay.release()
+		made := scriptCallsHeading + fmt.Sprintf(`1. custom.lookup {"order":%q}: failed`, left.order) + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
+		shown = append(slices.Clone(waiting),
+			"agent.tool_result error "+stopped+"|"+told+"|"+made,
 			"session.status_idle end_turn",
-		)), fmt.Sprintf("%q", lines)
+		)
+		c.eventually("the interrupt that arrived after the handover is committed and the Session rests", 30*time.Second, func() (bool, string) {
+			lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+			return reflect.DeepEqual(lines, shown), fmt.Sprintf("%q", lines)
+		})
+		scripts = append(scripts, "none ended")
+		if got := c.scriptsOfTheSession(session); !reflect.DeepEqual(got, scripts) {
+			t.Fatalf("after the interrupt that arrived after the handover the scripts are stored as %q; want %q", got, scripts)
+		}
+		late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{map[string]any{
+			"type": "user.custom_tool_result", "custom_tool_use_id": last["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}}}})
+		if late.status != http.StatusConflict {
+			t.Fatalf("the answer to %v that came after the handover ended its script = %d %s; want 409", last["id"], late.status, late.body)
+		}
+		if arrivals := v.provider.arrivals(); len(arrivals) != 4+at {
+			t.Fatalf("the model was asked %d times in all; want %d, neither handover nor interrupt asking it anything more", len(arrivals), 4+at)
+		}
+	}
+	c.eventually("the Script Host runs no script once every interrupt is committed", 30*time.Second, func() (bool, string) {
+		cells := c.measured(scriptHostMetrics, "scripthost_cells_in_progress")
+		return cells == 0, fmt.Sprint(cells)
 	})
-	late := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{map[string]any{
-		"type": "user.custom_tool_result", "custom_tool_use_id": last["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}}}})
-	if late.status != http.StatusConflict {
-		t.Fatalf("the answer to %v that came after the handover ended its script = %d %s; want 409", last["id"], late.status, late.body)
-	}
-	if arrivals := v.provider.arrivals(); len(arrivals) != 4 {
-		t.Fatalf("the model was asked %d times in all; want 4, neither handover nor interrupt asking it anything more", len(arrivals))
-	}
 }
 
 func TestScriptsTheModelLeavesRunningAreStoppedWhenTheirTurnEndsAndTheModelIsToldOfEachBeforeTheNextMessage(t *testing.T) {

@@ -101,6 +101,8 @@ var errRuntimeInputNotDeliverable = status.Error(codes.FailedPrecondition, "runt
 
 var ErrRuntimeInputVoided = ScopeSupersededError(status.Error(codes.FailedPrecondition, "runtime input was voided"))
 
+var ErrThreadArchived = ScopeSupersededError(status.Error(codes.FailedPrecondition, "thread is archived"))
+
 func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string, runtimeInputIDs []string, now time.Time) error {
 	if runID == "" {
 		return status.Error(codes.InvalidArgument, "run id is required")
@@ -138,16 +140,33 @@ func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroll
 		    SET status = 'running', run_id = $4, run_interrupted = FALSE, run_interrupted_by = NULL, retry_at = NULL,
 		        last_active_at = $5, updated_at = $5
 		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3
-		    AND status NOT IN ('closed_for_runtime', 'terminated', 'failed')`,
+		    AND status NOT IN ('closed_for_runtime', 'terminated', 'failed')
+		    AND archived_at IS NULL
+		    AND NOT EXISTS (SELECT 1 FROM sessions
+		                     WHERE sessions.workspace_id = session_threads.workspace_id AND sessions.id = session_threads.session_id
+		                       AND sessions.lifecycle_state = 'archived')`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runID, now,
 	)
 	if err != nil {
 		return err
 	}
-	if !RowsAffected(result) {
-		return status.Error(codes.FailedPrecondition, "thread does not accept new Runtime events")
+	if RowsAffected(result) {
+		return nil
 	}
-	return nil
+	var archived bool
+	if err := tx.QueryRow(ctx,
+		`SELECT thread.archived_at IS NOT NULL OR session.lifecycle_state = 'archived'
+		   FROM session_threads thread
+		   JOIN sessions session ON session.workspace_id = thread.workspace_id AND session.id = thread.session_id
+		  WHERE thread.workspace_id = $1 AND thread.session_id = $2 AND thread.id = $3`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	).Scan(&archived); err != nil && !dbconnect.IsNoRows(err) {
+		return err
+	}
+	if archived {
+		return ErrThreadArchived
+	}
+	return status.Error(codes.FailedPrecondition, "thread does not accept new Runtime events")
 }
 
 func uniqueStrings(values []string) []string {

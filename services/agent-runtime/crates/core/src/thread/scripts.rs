@@ -38,7 +38,7 @@ use crate::scope::ThreadScope;
 use crate::session_config::{McpServerKind, PermissionPolicy};
 use crate::thread::inputs::ClientAnswer;
 use crate::thread::reviews::{Reviews, Subject, Verdict, developer_messages};
-use crate::thread::snapshot::ThreadAgent;
+use crate::thread::snapshot::{ScriptLeftToInterrupt, ThreadAgent};
 use crate::thread::sub_agent_calls::{ChildCall, ChildDesk, ChildWritten, write_about_a_child};
 use crate::thread::task::{Resident, ThreadExit, through};
 use crate::thread::tool_calls::{
@@ -250,6 +250,7 @@ pub(super) struct Scripts {
     held: Vec<Held>,
     unconfirmed: Vec<Unconfirmed>,
     notices: Vec<ScriptExecutionId>,
+    left_to_interrupt: Vec<ScriptLeftToInterrupt>,
 }
 
 impl Scripts {
@@ -258,6 +259,7 @@ impl Scripts {
         settings: CodeMode,
         pressure: ToolPressure,
         notices: Vec<ScriptExecutionId>,
+        left_to_interrupt: Vec<ScriptLeftToInterrupt>,
     ) -> Scripts {
         let (reporter, news) = bounded_queue(DEFAULT_QUEUE_BOUND);
         Scripts {
@@ -277,6 +279,7 @@ impl Scripts {
             held: Vec::new(),
             unconfirmed: Vec::new(),
             notices,
+            left_to_interrupt,
         }
     }
 
@@ -326,7 +329,16 @@ impl Scripts {
                 Phase::First { call } | Phase::Waited { call } => Some(call.clone()),
                 Phase::Yielded => None,
             })
+            .chain(
+                self.left_to_interrupt
+                    .iter()
+                    .flat_map(|left| left.open_calls.iter().cloned()),
+            )
             .collect()
+    }
+
+    pub(super) fn await_their_interrupt(&self) -> bool {
+        !self.left_to_interrupt.is_empty()
     }
 
     pub(super) fn have_a_call_running(&self) -> bool {
@@ -367,6 +379,11 @@ impl Scripts {
             .iter()
             .map(|script| script.execution.clone())
             .chain(self.declared.values().cloned())
+            .chain(
+                self.left_to_interrupt
+                    .iter()
+                    .map(|left| left.execution.clone()),
+            )
             .collect()
     }
 
@@ -935,16 +952,29 @@ where
         .map(|script| script.execution.clone())
         .collect();
     thread.scripts.forget_all();
+    let mut reads_its_thread_again = work.is_none() && !executions.is_empty();
     for execution in executions {
-        let closed = closed_out(desk, thread, commands, &execution, LossCause::Lost).await?;
-        for (call, part) in closed {
-            give_result(thread, &desk.pressure, &call, part)?;
-            if let Some(work) = work.as_deref_mut() {
-                work.release(&call);
+        match closed_out(desk, thread, commands, &execution, LossCause::Lost).await? {
+            ClosedOut::Settled(closed) => {
+                for (call, part) in closed {
+                    give_result(thread, &desk.pressure, &call, part)?;
+                    if let Some(work) = work.as_deref_mut() {
+                        work.release(&call);
+                    }
+                }
             }
+            ClosedOut::LeftToItsInterrupt => reads_its_thread_again = true,
         }
     }
+    if reads_its_thread_again {
+        return Err(Halt::Leaves(ThreadExit::Reload));
+    }
     Ok(())
+}
+
+enum ClosedOut {
+    Settled(Vec<(EventId, ContextPart)>),
+    LeftToItsInterrupt,
 }
 
 async fn closed_out<B, M, R>(
@@ -953,7 +983,7 @@ async fn closed_out<B, M, R>(
     commands: &mut Commands,
     execution: &ScriptExecutionId,
     cause: LossCause,
-) -> Result<Vec<(EventId, ContextPart)>, Halt>
+) -> Result<ClosedOut, Halt>
 where
     B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
     M: ModelPort,
@@ -975,12 +1005,14 @@ where
             if owes_a_notice {
                 thread.scripts.notices.push(execution.clone());
             }
-            Ok(results
-                .into_iter()
-                .map(|result| (result.call, result.part))
-                .collect())
+            Ok(ClosedOut::Settled(
+                results
+                    .into_iter()
+                    .map(|result| (result.call, result.part))
+                    .collect(),
+            ))
         }
-        Ok(LostScript::LeftToItsInterrupt) => Ok(Vec::new()),
+        Ok(LostScript::LeftToItsInterrupt) => Ok(ClosedOut::LeftToItsInterrupt),
         Ok(LostScript::Stale) | Err(RuntimeFailure::CustodyLost) => {
             Err(Halt::Leaves(ThreadExit::CustodyLost))
         }
@@ -1011,9 +1043,12 @@ where
             }));
         }
         thread.scripts.forget(&execution);
-        settled_calls += closed_out(desk, thread, commands, &execution, LossCause::TurnEnd)
-            .await?
-            .len();
+        match closed_out(desk, thread, commands, &execution, LossCause::TurnEnd).await? {
+            ClosedOut::Settled(closed) => settled_calls += closed.len(),
+            ClosedOut::LeftToItsInterrupt => {
+                panic!("a script whose turn ends is closed by that end and left to no interrupt")
+            }
+        }
     }
     if settled_calls > 0 {
         return Err(Halt::Leaves(ThreadExit::Reload));
@@ -1037,7 +1072,7 @@ where
     }
     closed(desk, thread, commands).await;
     for execution in executions {
-        closed_out(desk, thread, commands, &execution, LossCause::HandOver).await?;
+        closed_out(desk, thread, commands, &execution, LossCause::Lost).await?;
     }
     Ok(())
 }
@@ -1082,6 +1117,7 @@ pub(super) async fn closed<B, M, R>(
     R: ReviewerPort,
 {
     thread.scripts.declared.clear();
+    thread.scripts.left_to_interrupt.clear();
     let session = thread.scripts.session.take();
     thread.scripts.forget_all();
     if let Some(session) = session {

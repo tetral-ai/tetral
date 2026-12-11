@@ -222,7 +222,7 @@ by `internal/sessioneventwrite`.
 | Table | Transition | Writer | Callers |
 |---|---|---|---|
 | `session_threads` | child created `idle` | `InsertChildThreadTx` | Agent Controller |
-| `session_threads` | `idle`/`rescheduling` → `running` with a run | `OpenThreadRunTx` | Agent Controller |
+| `session_threads` | `idle`/`rescheduling` → `running` with a run, never on an archived thread or in an archived Session (`ErrThreadArchived`, a superseded scope) | `OpenThreadRunTx` | Agent Controller |
 | `session_threads` | run → `idle` with a stop reason | `WriteThreadIdleTx`, `WriteThreadIdleRowTx` | Agent Controller |
 | `session_threads` | `running` → `rescheduling`, attempt counted | `CountRetryAttemptTx` | Agent Controller |
 | `session_threads` | `rescheduling` → `running` | `ResumeRescheduledThreadTx` | runtimecontrol |
@@ -648,7 +648,13 @@ of a thread for one cause, oldest first. `CloseLostThreadScriptsTx` closes
 them for `lost`, unless the thread has an `interrupt_control` row `queued`,
 `delivering` or `accepted` (`ThreadInterruptAcceptedTx`): a lost script of a
 thread whose interrupt is not yet committed is left to that interrupt, whose
-commit closes it for `interrupt`. `SettleLostScript` leaves it the same way.
+commit closes it for `interrupt`. `SettleLostScript` leaves it the same way,
+whatever made the Runtime lose the script, a hand-over included. A load
+answers the scripts it left `running` with the calls of each that have no
+result, its `execute` and its `wait`s (`scriptsLeftToInterruptTx`,
+`ScriptOpenOwnCallsTx`), and the checkpoint of a release does not count the
+calls of such a script as open (`checkpointThreadsTx`), so the Session is
+handed over with the interrupt still owed.
 
 A call of the script is closed by its state, in the first row that fits; only
 the cancel of a machine-bound call depends on the cause:
@@ -727,9 +733,9 @@ the append of a notice for a script that owes none is refused
 | Caller | Cause | When |
 | --- | --- | --- |
 | `runtimeapistore` `SettleToolResult` (`CloseScriptTx`) | `ended` | the Runtime writes the result of the script's `execute` or `wait` that names it ended |
-| `runtimeapistore` `SettleLostScript` (`CloseScriptTx`) | `turn_end`, `lost` or, for a hand-over, `lost` or `interrupt` | the Runtime ends a turn while the script runs, lost its host session, or rests for a hand-over; a `lost` script of a thread whose interrupt is not committed is answered as left to the interrupt, and a hand-over (`SCRIPT_LOSS_CAUSE_HANDOFF`) closes the script in either case, with the cause `interrupt` when such an interrupt is held and `lost` otherwise, so a release finds no script running |
+| `runtimeapistore` `SettleLostScript` (`CloseScriptTx`) | `turn_end` or `lost` | the Runtime ends a turn while the script runs, lost its host session, or rests for a hand-over; a `lost` script of a thread whose interrupt is not committed is answered as left to the interrupt and stays `running` |
 | `runtimeapistore` commit of an interrupt (`settleInterruptedThreadToolsTx`, `CloseThreadScriptsTx`) | `interrupt` | the Runtime commits the thread's interrupt; the receipt carries the thread's notices |
-| `runtimeapistore` `LoadContext` (`closeLoadedThreadScriptsTx`, `CloseLostThreadScriptsTx`) | `lost` | a load of a thread with a running script; the load returns the thread's notices |
+| `runtimeapistore` `LoadContext` (`closeLoadedThreadScriptsTx`, `CloseLostThreadScriptsTx`) | `lost` | a load of a thread with a running script; the load returns the thread's notices and the scripts it left to an interrupt |
 | `deliverystore` `settleUnboundIdleInterruptTx` (`CloseThreadScriptsTx`) | `interrupt` | `delivery` commits an interrupt of a thread with no open run in a Session with no binding |
 | `deliverystore` `endExhaustedAnswerTx` (`CloseThreadScriptsTx`) | `lost` | a `tool_confirmation` or `custom_tool_result` row that answers a script's call and that no run took has used up its tries |
 

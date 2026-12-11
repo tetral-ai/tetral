@@ -541,6 +541,7 @@ fn loaded_thread(value: &Value) -> agent_controller::LoadedThread {
     let mut fields = Fields::of(object(value));
     let thread = agent_controller::LoadedThread {
         script_notices: Vec::new(),
+        scripts_left_to_interrupt: Vec::new(),
         session_thread_id: fields.string("session_thread_id"),
         role: fields.string("role"),
         visibility: fields.string("visibility"),

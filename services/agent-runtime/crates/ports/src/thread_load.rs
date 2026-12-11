@@ -34,8 +34,8 @@ use tetral_runtime_core::thread::inputs::{
 };
 use tetral_runtime_core::thread::snapshot::{
     CompletedRequest, EndedRequest, IdleStop, OpenRequest, OpenRun, RequestFacts,
-    RequestOutcomeKind, RunStanding, StoredSummary, SummaryFacts, ThreadAgent, ThreadFacts,
-    ThreadRole, ThreadSnapshot, ThreadStatus,
+    RequestOutcomeKind, RunStanding, ScriptLeftToInterrupt, StoredSummary, SummaryFacts,
+    ThreadAgent, ThreadFacts, ThreadRole, ThreadSnapshot, ThreadStatus,
 };
 use tetral_runtime_core::tools::calls::{CallTable, Decision, OpenCall, Standing};
 use tetral_runtime_core::tools::catalog::{Tool, ToolSpec};
@@ -133,6 +133,18 @@ pub fn thread_snapshot(
             .script_notices
             .iter()
             .map(|notice| ScriptExecutionId(notice.execution_id.clone()))
+            .collect(),
+        scripts_left_to_interrupt: thread
+            .scripts_left_to_interrupt
+            .iter()
+            .map(|left| ScriptLeftToInterrupt {
+                execution: ScriptExecutionId(left.execution_id.clone()),
+                open_calls: left
+                    .open_call_event_ids
+                    .iter()
+                    .map(|call| EventId(call.clone()))
+                    .collect(),
+            })
             .collect(),
     })
 }

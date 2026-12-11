@@ -247,6 +247,8 @@ pub struct LoadedThread {
     pub background_summary_failures: i32,
     #[prost(message, repeated, tag="21")]
     pub script_notices: ::prost::alloc::vec::Vec<ScriptNotice>,
+    #[prost(message, repeated, tag="22")]
+    pub scripts_left_to_interrupt: ::prost::alloc::vec::Vec<ScriptLeftToInterrupt>,
     #[prost(oneof="loaded_thread::Agent", tags="17, 18, 19")]
     pub agent: ::core::option::Option<loaded_thread::Agent>,
 }
@@ -261,6 +263,13 @@ pub mod loaded_thread {
         #[prost(message, tag="19")]
         Inline(super::InlineAgent),
     }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScriptLeftToInterrupt {
+    #[prost(string, tag="1")]
+    pub execution_id: ::prost::alloc::string::String,
+    #[prost(string, repeated, tag="2")]
+    pub open_call_event_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ScriptNotice {
@@ -3016,7 +3025,6 @@ pub enum ScriptLossCause {
     Unspecified = 0,
     TurnEnd = 1,
     Lost = 2,
-    Handoff = 3,
 }
 impl ScriptLossCause {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -3028,7 +3036,6 @@ impl ScriptLossCause {
             Self::Unspecified => "SCRIPT_LOSS_CAUSE_UNSPECIFIED",
             Self::TurnEnd => "SCRIPT_LOSS_CAUSE_TURN_END",
             Self::Lost => "SCRIPT_LOSS_CAUSE_LOST",
-            Self::Handoff => "SCRIPT_LOSS_CAUSE_HANDOFF",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -3037,7 +3044,6 @@ impl ScriptLossCause {
             "SCRIPT_LOSS_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
             "SCRIPT_LOSS_CAUSE_TURN_END" => Some(Self::TurnEnd),
             "SCRIPT_LOSS_CAUSE_LOST" => Some(Self::Lost),
-            "SCRIPT_LOSS_CAUSE_HANDOFF" => Some(Self::Handoff),
             _ => None,
         }
     }
