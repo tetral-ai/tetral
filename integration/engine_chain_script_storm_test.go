@@ -52,7 +52,8 @@ var (
 	scriptStormStep   = regexp.MustCompile(`attempt\("([^"]+)"`)
 	scriptStormCell   = regexp.MustCompile(`^Script running with cell ID (\d+)`)
 	scriptStormNotice = regexp.MustCompile(`^Script with cell ID (\d+) is no longer running\.`)
-	scriptStormListed = regexp.MustCompile(`(?m)^\d+\. \S+ (.*): (?:completed|failed)$`)
+	scriptStormListed = regexp.MustCompile(`(?m)^\d+\. (\S+) (.*): (?:completed|failed)$`)
+	scriptStormQuiet  = regexp.MustCompile(`attempt\("([^"]+)", \(\) => tools\.list_agents\(\{\}\)\)`)
 )
 
 func scriptStormMustReach() []string {
@@ -1908,13 +1909,13 @@ func (s *scriptStorm) verifies() {
 			if _, list, listed := strings.Cut(told, scriptCallsHeading); place != 0 {
 				entries := scriptStormListed.FindAllStringSubmatch(list, -1)
 				made := map[string]int{}
-				for _, step := range now.made[max(len(now.made)-40, 0):] {
+				for _, step := range now.made {
 					made[step]++
 				}
 				for step, calls := range made {
 					named := 0
 					for _, entry := range entries {
-						if namesTheStep(entry[1], step) {
+						if namesTheStep(entry[2], step) {
 							named++
 						}
 					}
@@ -1922,11 +1923,40 @@ func (s *scriptStorm) verifies() {
 						t.Errorf("%s, made %d calls for its step %s, and the list of its calls holds %d of them:\n%s", about, calls, step, named, told)
 					}
 				}
+				quiet := 0
+				for _, entry := range entries {
+					switch {
+					case slices.ContainsFunc(now.made, func(step string) bool { return namesTheStep(entry[2], step) }):
+					case entry[1] == "list_agents" && entry[2] == "{}":
+						quiet++
+					default:
+						t.Errorf("%s, was ended with a list that holds %s %s, a call the Session does not show it made:\n%s", about, entry[1], entry[2], told)
+					}
+				}
+				owed, could, reached := 0, 0, -1
+				lines := strings.Split(now.code, "\n")
+				for at, line := range lines {
+					for _, step := range scriptStormStep.FindAllStringSubmatch(line, -1) {
+						if made[step[1]] > 0 {
+							reached = at
+						}
+					}
+				}
+				for at, line := range lines {
+					asks := len(scriptStormQuiet.FindAllString(line, -1))
+					could += asks
+					if at < reached {
+						owed += asks
+					}
+				}
 				switch {
-				case len(entries) != min(len(now.made), 40):
-					t.Errorf("%s, made %d calls and was ended with a list of %d:\n%s", about, len(now.made), len(entries), told)
+				case quiet < owed || quiet > could:
+					t.Errorf("%s, was ended with a list that holds %d calls of list_agents; its code makes %d before the last call the Session shows and %d in all:\n%s", about, quiet, owed, could, told)
 				case listed:
 					s.reached["lost scripts whose end lists each call they made"]++
+					if quiet > 0 {
+						s.reached["lost scripts whose end lists a call that carries no mark"]++
+					}
 				default:
 					s.reached["lost scripts that made no call and whose end lists none"]++
 				}
