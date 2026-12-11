@@ -64,7 +64,7 @@ export function validateRunMcpToolResponse(response: RunMcpToolResponse): Valida
     response.errorKind === undefined ||
     response.errorKind === McpErrorKind.MCP_ERROR_KIND_UNSPECIFIED ||
     McpErrorKind[response.errorKind] === undefined ||
-    (response.callSent && response.errorKind !== McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED && response.errorKind !== McpErrorKind.MCP_ERROR_KIND_TIMEOUT && response.errorKind !== McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT && response.errorKind !== McpErrorKind.MCP_ERROR_KIND_INTERNAL)
+    (response.callSent && response.errorKind !== McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED && response.errorKind !== McpErrorKind.MCP_ERROR_KIND_TIMEOUT && response.errorKind !== McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT)
   ) {
     return invalidRequest();
   }

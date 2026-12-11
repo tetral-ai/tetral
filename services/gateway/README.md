@@ -883,8 +883,11 @@ an older uncertain attempt.
 committed result, also when the server answered `isError: true`, so the model
 reads the server's own error and can repair its call. Every other outcome is
 `RUNTIME_ERROR` with `error_kind` and `error_message`. `call_sent` is true only
-on `CONNECTION_FAILED`, `TIMEOUT`, `INVALID_INPUT` or `INTERNAL` whose failure came after
-`tools/call` was sent and before its answer was read; the client records each
+on `CONNECTION_FAILED`, `TIMEOUT` or `INVALID_INPUT` whose failure came after
+`tools/call` was sent and before its answer was read, and no other kind
+carries it (`bounds.ts`): an `INTERNAL` answer says nothing of the send, and
+the Runtime tells the model that the outcome could not be confirmed. The
+client records each
 call's step, so an overall timeout answers with the step it interrupted, and an
 `INVALID_INPUT` refused before the send, such as `tool not available`, answers
 `call_sent` false. Errors are never
@@ -1047,7 +1050,13 @@ the list's names, and refuses such a tool `tool not available` before it marks
 the call sent. A list that cannot be read on the way to a call, as one over
 the bound on tools or pages or one whose page the server answered in another
 shape than a tool list, ends the call as `mcp_connection_failed` with
-`The MCP server's tool list could not be read.` and `call_sent` false. It
+`The MCP server's tool list could not be read.` and `call_sent` false. So
+does a request for a page of the list that the server refused, with an HTTP
+status of a failure or a JSON-RPC error, on the way to a call
+(`failedAListRead`); any other request the server refused before the call was
+sent, such as the `initialize` of a new connection, ends the call as
+`mcp_connection_failed` with `The MCP server could not be reached.` and
+`call_sent` false. Neither carries the server's own text. It
 overrides `callTool()` to send `tools/call` without output-schema validation. Its
 `request()` override for `tools/list` follows every page with
 `super.request()`, reads the answer as a tool list itself, so that a page that
@@ -1142,7 +1151,7 @@ says otherwise.
 | `error_kind` | Trigger | Message and `call_sent` |
 | --- | --- | --- |
 | `mcp_invalid_input` | server rejects arguments (JSON-RPC invalid params); a tool still missing after one re-list or one the server lists as requiring a task; a configured server that does not resolve | `MCP server rejected the arguments.` (`call_sent` true), `tool not available`, or the resolution's text |
-| `mcp_connection_failed` | a refused connection, a connection closed before the answer, a tool list that could not be read before the call, reconnect exhausted / terminal | `The MCP server could not be reached.`, `The MCP connection closed before the tool answered.` (`call_sent` true), `The MCP server's tool list could not be read.` or the client's text |
+| `mcp_connection_failed` | a refused connection, a request the server refused before the call was sent, a connection closed before the answer, a tool list that could not be read before the call, reconnect exhausted / terminal | `The MCP server could not be reached.`, `The MCP connection closed before the tool answered.` (`call_sent` true), `The MCP server's tool list could not be read.` or the client's text |
 | `mcp_authentication_failed` | auth retry failed (an existing credential was rejected) | the connector's text |
 | `mcp_credential_required` | zero matching credential to try | `MCP server requires a configured credential.` |
 | `mcp_timeout` | shared preparation/execution allowance or an owning phase ceiling exhausted, or a finite-bound execution caller expired or abandoned its request (including before external dispatch) | the step's text; `call_sent` true when `tools/call` was sent and not answered |
@@ -1151,7 +1160,7 @@ says otherwise.
 | `mcp_in_flight` | live unexpired reservation on claim | `MCP tool result is already in flight.` |
 | `mcp_commit_failed` | post-effect Commit failure after the side effect ran | `MCP tool outcome could not be confirmed.` or `MCP tool result could not be committed.` |
 | `mcp_custody_lost` | Claim or Commit finds that the requesting Runtime binding or process no longer holds custody (stale custody) | `MCP tool execution lost runtime custody.`; the Runtime treats it as stale custody and does not settle the call |
-| `mcp_internal_error` | an unclassified connector-side exception | `internal error`; `call_sent` true when `tools/call` was sent and not answered |
+| `mcp_internal_error` | an unclassified connector-side exception, among them a `tools/call` the server received and answered with an HTTP status of a failure | `internal error`; it carries no `call_sent`, sent or not |
 
 An `agent_name` no listed Agent has is gRPC `INVALID_ARGUMENT` with
 `agent_name names no agent the session lists`, on both calls.

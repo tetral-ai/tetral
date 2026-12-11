@@ -460,7 +460,7 @@ export class McpConnectorServiceShell {
         const response = runtimeError(error.code, error.message, callSent);
         return this.finishRunMcpTool(executionRequest, response, noExecution, started, error.cause);
       }
-      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_internal_error", MCP_INTERNAL_ERROR_MESSAGE, callSent), noExecution, started, isEngineDependencyError(error) ? error : undefined);
+      return this.finishRunMcpTool(executionRequest, runtimeError("mcp_internal_error", MCP_INTERNAL_ERROR_MESSAGE), noExecution, started, isEngineDependencyError(error) ? error : undefined);
     }
     const prepared = prepareMcpToolResult(result);
     if (!prepared.ok) {
@@ -574,7 +574,7 @@ function runtimeError(code: McpConnectorErrorCode, message: string, callSent = f
     status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR,
     errorKind,
     errorMessage: message,
-    callSent: callSent && (errorKind === McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED || errorKind === McpErrorKind.MCP_ERROR_KIND_TIMEOUT || errorKind === McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT || errorKind === McpErrorKind.MCP_ERROR_KIND_INTERNAL),
+    callSent: callSent && (errorKind === McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED || errorKind === McpErrorKind.MCP_ERROR_KIND_TIMEOUT || errorKind === McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT),
   };
 }
 

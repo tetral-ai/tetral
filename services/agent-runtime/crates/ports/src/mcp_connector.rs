@@ -141,14 +141,9 @@ fn run_of(answered: gateway::RunMcpToolResponse) -> RemoteRun {
         Some(gateway::McpErrorKind::InFlight) => RunFailure::InFlight,
         Some(gateway::McpErrorKind::ClaimConflict) => RunFailure::ClaimConflict,
         Some(gateway::McpErrorKind::ResultTooLarge) => RunFailure::ResultTooLarge,
-        Some(gateway::McpErrorKind::Internal) => {
-            if answered.call_sent {
-                RunFailure::Unconfirmed
-            } else {
-                RunFailure::BeforeTheCall
-            }
+        Some(gateway::McpErrorKind::Internal | gateway::McpErrorKind::Unspecified) | None => {
+            RunFailure::Unconfirmed
         }
-        Some(gateway::McpErrorKind::Unspecified) | None => RunFailure::Unconfirmed,
     };
     RemoteRun::Failed {
         failure,
@@ -281,5 +276,73 @@ impl McpConnector {
             },
             Err(_) => RemoteRun::Unanswered,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(kind: Option<i32>, call_sent: bool) -> RemoteRun {
+        run_of(gateway::RunMcpToolResponse {
+            status: gateway::RunMcpToolStatus::RuntimeError as i32,
+            error_kind: kind,
+            result_json: None,
+            error_message: "the message".to_owned(),
+            call_sent,
+        })
+    }
+
+    #[test]
+    fn each_kind_the_connector_answers_tells_whether_the_call_may_have_run() {
+        let kinds = [
+            None,
+            Some(gateway::McpErrorKind::Unspecified as i32),
+            Some(1),
+            Some(gateway::McpErrorKind::Internal as i32),
+            Some(gateway::McpErrorKind::ConnectionFailed as i32),
+            Some(gateway::McpErrorKind::Timeout as i32),
+            Some(gateway::McpErrorKind::InvalidInput as i32),
+            Some(gateway::McpErrorKind::AuthenticationFailed as i32),
+            Some(gateway::McpErrorKind::CredentialRequired as i32),
+            Some(gateway::McpErrorKind::CommitFailed as i32),
+            Some(gateway::McpErrorKind::InFlight as i32),
+            Some(gateway::McpErrorKind::ClaimConflict as i32),
+            Some(gateway::McpErrorKind::ResultTooLarge as i32),
+        ];
+        let told: Vec<(RemoteRun, RemoteRun)> = kinds
+            .into_iter()
+            .map(|kind| (failed(kind, false), failed(kind, true)))
+            .collect();
+        let of = |failure| RemoteRun::Failed {
+            failure,
+            message: "the message".into(),
+        };
+        let both = |failure| (of(failure), of(failure));
+        assert_eq!(
+            told,
+            [
+                both(RunFailure::Unconfirmed),
+                both(RunFailure::Unconfirmed),
+                both(RunFailure::Unconfirmed),
+                both(RunFailure::Unconfirmed),
+                (of(RunFailure::BeforeTheCall), of(RunFailure::AfterTheCall)),
+                (of(RunFailure::BeforeTheCall), of(RunFailure::AfterTheCall)),
+                (
+                    of(RunFailure::InputRefusedBeforeTheCall),
+                    of(RunFailure::InvalidInput)
+                ),
+                both(RunFailure::Authorization),
+                both(RunFailure::Authorization),
+                both(RunFailure::CommitFailed),
+                both(RunFailure::InFlight),
+                both(RunFailure::ClaimConflict),
+                both(RunFailure::ResultTooLarge),
+            ]
+        );
+        assert_eq!(
+            failed(Some(gateway::McpErrorKind::CustodyLost as i32), false),
+            RemoteRun::CustodyLost
+        );
     }
 }

@@ -1,5 +1,5 @@
 import { getEventListeners } from "node:events";
-import { DiscoverySDKClient, McpDiscoveryError, MCP_DISCOVERY_TIMEOUT_MS } from "./discovery.js";
+import { DiscoverySDKClient, McpDiscoveryError, MCP_DISCOVERY_TIMEOUT_MS, failedAListRead } from "./discovery.js";
 import type { DiscoveryFailureReason } from "./discovery.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -7,7 +7,7 @@ import type { McpExecutionObservation } from "./logger.js";
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import { causeOf, semanticErrorFields } from "@tetral/ts-observability";
 import type { FailureCause } from "@tetral/ts-observability";
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServerResolver, ResolvedMcpServer } from "./server-resolver.js";
 import { validateAdapter } from "./adapters/registry.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -29,6 +29,7 @@ export const MCP_RECONNECT_DELAYS_MS = [1000, 4000, 16000] as const;
 export const MCP_RECONNECT_MAX_RETRIES = 3;
 export const MCP_TOOL_NOT_AVAILABLE_MESSAGE = "tool not available";
 export const MCP_TOOL_LIST_UNREADABLE_MESSAGE = "The MCP server's tool list could not be read.";
+export const MCP_SERVER_UNREACHABLE_MESSAGE = "The MCP server could not be reached.";
 export { MCP_DISCOVERY_MAX_PAGES, MCP_DISCOVERY_MAX_TOOLS, MCP_DISCOVERY_MAX_BYTES } from "./discovery.js";
 export { MCP_CONNECT_TIMEOUT_MS, MCP_CREDENTIAL_RESOLUTION_TIMEOUT_MS } from "./phase-budgets.js";
 
@@ -161,14 +162,15 @@ export class McpSDKClient implements McpClient {
   }
 
   async callTool(input: McpIdentity & { readonly sessionThreadId: string; readonly toolName: string; readonly input: Record<string, unknown> }, options?: OperationOptions): Promise<McpCallToolResult> {
-    return await this.perform(input, options, false, async (ready, signal, timeout) => {
+    const progress: McpCallProgress = options?.progress ?? { sent: false };
+    return await this.perform(input, { ...options, progress }, false, async (ready, signal, timeout) => {
       let listing = await this.currentListing(ready.entry, signal, timeout);
       if (!listing.names.has(input.toolName)) listing = await this.relisted(ready.entry, signal, timeout);
       if (!listing.names.has(input.toolName) || listing.taskOnly.has(input.toolName)) throw new McpConnectorError("mcp_invalid_input", MCP_TOOL_NOT_AVAILABLE_MESSAGE);
       signal.throwIfAborted();
-      if (options?.progress !== undefined) options.progress.sent = true;
+      progress.sent = true;
       const result = await this.runConnectionOperation(ready.entry, () => ready.entry.client.callTool({name: input.toolName, arguments: input.input}, undefined, {signal, timeout}), signal, true);
-      if (options?.progress !== undefined) options.progress.answered = true;
+      progress.answered = true;
       return "toolResult" in result ? {content: [], structuredContent: result.toolResult} : result;
     }) as McpCallToolResult;
   }
@@ -213,9 +215,14 @@ export class McpSDKClient implements McpClient {
         if (!listing) throw new McpConnectorError("mcp_connection_failed", MCP_TOOL_LIST_UNREADABLE_MESSAGE, "terminal", { cause: error });
       }
       if (isTransportError(error)) {
-        throw new McpConnectorError("mcp_connection_failed", options?.progress?.sent === true && options.progress.answered !== true ? "The MCP connection closed before the tool answered." : "The MCP server could not be reached.", "terminal", { cause: error });
+        throw new McpConnectorError("mcp_connection_failed", options?.progress?.sent === true && options.progress.answered !== true ? "The MCP connection closed before the tool answered." : MCP_SERVER_UNREACHABLE_MESSAGE, "terminal", { cause: error });
       }
-      throw mcpConnectionFailureError(error) ?? error;
+      const retried = mcpConnectionFailureError(error);
+      if (retried !== undefined) throw retried;
+      if (!listing && options?.progress?.sent !== true && (error instanceof StreamableHTTPError || error instanceof McpError)) {
+        throw new McpConnectorError("mcp_connection_failed", failedAListRead(error) ? MCP_TOOL_LIST_UNREADABLE_MESSAGE : MCP_SERVER_UNREACHABLE_MESSAGE, "terminal");
+      }
+      throw error;
     }
   }
 

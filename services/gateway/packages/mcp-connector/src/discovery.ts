@@ -19,6 +19,12 @@ export class McpDiscoveryError extends Error {
   }
 }
 
+const failedListReads = new WeakSet<object>();
+
+export function failedAListRead(error: unknown): boolean {
+  return typeof error === "object" && error !== null && failedListReads.has(error);
+}
+
 export interface DiscoveryLimits {
   readonly maxPages?: number;
   readonly maxTools?: number;
@@ -51,7 +57,10 @@ export class DiscoverySDKClient extends Client {
       options?.signal?.throwIfAborted();
       if (page > (this.limits.maxPages ?? MCP_DISCOVERY_MAX_PAGES)) throw new McpDiscoveryError("page_bound", page - 1, tools.length);
       if (Date.now() >= deadline) throw new DOMException("MCP discovery deadline exceeded", "TimeoutError");
-      const answered = await super.request(request, ResultSchema, { ...options, timeout: Math.max(1, deadline - Date.now()) });
+      const answered = await super.request(request, ResultSchema, { ...options, timeout: Math.max(1, deadline - Date.now()) }).catch((error: unknown) => {
+        if (typeof error === "object" && error !== null) failedListReads.add(error);
+        throw error;
+      });
       options?.signal?.throwIfAborted();
       const read = safeParse(ListToolsResultSchema, answered);
       if (!read.success) throw new McpDiscoveryError("invalid_response", page, tools.length);

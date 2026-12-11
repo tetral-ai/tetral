@@ -46,12 +46,13 @@ describe("MCP connector bounds", () => {
     expect(validateRunMcpToolResponse({ ...completed, callSent: true })).toEqual(invalid);
   });
 
-  test("accepts call_sent only on connection failures, timeouts, invalid input and internal errors", () => {
+  test("accepts call_sent only on connection failures, timeouts and invalid input", () => {
     const failed = { status: RunMcpToolStatus.RUN_MCP_TOOL_STATUS_RUNTIME_ERROR, errorMessage: "failed", callSent: true };
     expect(validateRunMcpToolResponse({ ...failed, errorKind: McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED })).toEqual({ ok: true });
     expect(validateRunMcpToolResponse({ ...failed, errorKind: McpErrorKind.MCP_ERROR_KIND_TIMEOUT })).toEqual({ ok: true });
     expect(validateRunMcpToolResponse({ ...failed, errorKind: McpErrorKind.MCP_ERROR_KIND_INVALID_INPUT })).toEqual({ ok: true });
-    expect(validateRunMcpToolResponse({ ...failed, errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL })).toEqual({ ok: true });
+    expect(validateRunMcpToolResponse({ ...failed, errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL })).toEqual(invalid);
+    expect(validateRunMcpToolResponse({ ...failed, callSent: false, errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL })).toEqual({ ok: true });
     expect(validateRunMcpToolResponse({ ...failed, errorKind: McpErrorKind.MCP_ERROR_KIND_RESULT_TOO_LARGE })).toEqual(invalid);
     expect(validateRunMcpToolResponse({ ...failed, callSent: false, errorKind: McpErrorKind.MCP_ERROR_KIND_RESULT_TOO_LARGE })).toEqual({ ok: true });
     expect(validateRunMcpToolResponse({ ...failed, callSent: false, errorKind: undefined })).toEqual(invalid);
