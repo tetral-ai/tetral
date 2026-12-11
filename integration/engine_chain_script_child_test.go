@@ -38,7 +38,8 @@ func TestACallOfAChildsScriptThatAClientAnswersIsShownOnTheSessionWithItsThreadA
 	beforeTheFeed := eventIDs(c.sessionEvents(v.key, session))
 	feed := c.follow(v.key, session)
 
-	code := fmt.Sprintf(`await tools.exec_command({cmd: "ls", computer_id: %[1]q});
+	code := fmt.Sprintf(`const listed = await tools.exec_command({cmd: "ls b.txt a.txt", computer_id: %[1]q});
+text("ls returned " + JSON.stringify(listed));
 const found = await tools.custom.lookup({order: "A-7"});
 await tools.edit({path: "a.txt", old_string: "x", new_string: "y", computer_id: %[1]q});
 text("child read " + found.content[0].text);`, computers[0])
@@ -54,7 +55,11 @@ text("child read " + found.content[0].text);`, computers[0])
 	beforeTheChilds := eventIDs(c.eventsAt(v.key, workerPath+"/events"))
 	onTheChild := c.followStream(v.key, workerPath+"/stream?beta=true")
 	v.provider.release("runs")
-	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+	listing := laptop.nextTool(30 * time.Second)
+	listed := &scriptStormCall{tool: "exec_command", command: true, exit: 2, stdout: "a.txt\n", stderr: "ls: cannot access 'b.txt'\n"}
+	listed.use, _ = listing.payload["tool_use_event_id"].(string)
+	listed.ended = theCommandsEndReads(listed.exit, listed.stdout, listed.stderr)
+	laptop.exits(listing, listed.exit, listed.stdout, listed.stderr)
 	asked := c.customToolUse(v.key, session, 30*time.Second)
 	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
 		map[string]any{"type": "user.custom_tool_result", "custom_tool_use_id": asked["id"], "content": []any{map[string]any{"type": "text", "text": "shipped"}}},
@@ -79,6 +84,24 @@ text("child read " + found.content[0].text);`, computers[0])
 	c.awaitRest(v.key, session)
 
 	onTheSession, onTheThread := c.sessionEvents(v.key, session), c.eventsAt(v.key, workerPath+"/events")
+	var wrote string
+	for _, event := range onTheThread {
+		if event["type"] != "agent.tool_result" {
+			continue
+		}
+		content, _ := event["content"].([]any)
+		for _, item := range content {
+			block, _ := item.(map[string]any)
+			if text, _ := block["text"].(string); strings.HasPrefix(text, "ls returned ") {
+				wrote = text
+			}
+		}
+	}
+	about := "the exec_command call " + listed.use + " of the script of the child " + worker
+	how, wrong := listed.endsAsItsMachineReported(about, false, onTheThread, onTheSession, wrote, []providerArrival{v.provider.reached("works", "finished", 30*time.Second)})
+	if wrong != "" || how != machineReportWasRead {
+		t.Fatalf("%s is told as one of the %q, and wrong in: %s; want the one result of the child's thread to hold what the machine reported, the script to have read it and the child's next request to the model to hold what the script wrote of it, %q", about, how, wrong, wrote)
+	}
 	mark := " @" + worker
 	var ofTheChild []string
 	for _, line := range withTheirThread(onTheSession) {
@@ -109,7 +132,7 @@ text("child read " + found.content[0].text);`, computers[0])
 		"agent.tool_use execute allow",
 		"span.model_request_end is_error=false",
 		"agent.tool_use exec_command allow",
-		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
+		"agent.tool_result ok " + listed.ended,
 		"agent.custom_tool_use",
 		"session.thread_status_idle",
 		"user.custom_tool_result",
@@ -119,7 +142,7 @@ text("child read " + found.content[0].text);`, computers[0])
 		"user.tool_confirmation allow",
 		"session.thread_status_running",
 		"agent.tool_result ok Edited a.txt\nReplacements: 1\nBytes written: 5",
-		"agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|child read shipped",
+		"agent.tool_result ok Script completed\nWall time N seconds\nOutput:\n|ls returned {\"exit_code\":2,\"stderr\":\"ls: cannot access 'b.txt'\\n\",\"stdout\":\"a.txt\\n\",wall_time_seconds:N}|child read shipped",
 		"span.model_request_start",
 		"agent.message Done by worker.",
 		"span.model_request_end is_error=false",

@@ -157,7 +157,7 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 	}
 	laptop.wasSentNoOtherTool()
 
-	const shapedLikeAMark, crowding = "…7 tokens truncated…", 30832
+	const shapedLikeAMark, crowding, snug, tight = "…7 tokens truncated…", 30832, 30833, 30834
 	measured := []struct {
 		mark   string
 		wrote  []written
@@ -179,11 +179,19 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		{"widB", []written{{lead: "widB:", unit: "漢", times: 300}, {picture: true, times: 3}, {unit: "é", times: 250, tail: "!end"}}, 30},
 		{"widC", []written{{picture: true, times: 3}, {lead: "widC:", unit: "漢", times: 300}, {unit: "é", times: 250, tail: "!end"}}, 30},
 		{"widD", []written{{lead: "widD:", unit: "漢", times: 300}, {picture: true, times: crowding}, {unit: "é", times: 250, tail: "!end"}}, 30},
+		{"tipA", []written{{lead: "tipA:", unit: "k", times: 1200, tail: "!end"}, {picture: true, times: snug}}, 1},
+		{"tipB", []written{{lead: "tipB:", unit: "k", times: 1200, tail: "漢"}, {picture: true, times: tight}}, 1},
+		{"tipC", []written{{lead: "漢tipC:", unit: "k", times: 1200, tail: "!end"}, {picture: true, times: tight}}, 1},
+		{"tipD", []written{{lead: "漢tipD:", unit: "k", times: 1200, tail: "漢"}, {picture: true, times: tight}}, 1},
 	}
 	wide := c.createAgentAs(v.key, map[string]any{"name": "with long results", "model": modelOf(anthropicModel, 1_000_000), "tools": []any{toolset("always_allow", nil)}})
-	const each = 4
 	var sessions []string
-	for first := 0; first < len(measured); first += each {
+	var from []int
+	for first, each := 0, 4; first < len(measured); first += each {
+		if measured[first].budget == 1 {
+			each = 1
+		}
+		from = append(from, first)
 		opening := "measure from " + measured[first].mark
 		said := opening
 		for _, script := range measured[first : first+each] {
@@ -196,7 +204,30 @@ throw Error("after many calls");`, "max_output_tokens": 150000}
 		c.sendMessage(v.key, long, opening)
 	}
 	for at, long := range sessions {
-		scripts := measured[at*each : at*each+each]
+		scripts := measured[from[at]:]
+		if at+1 < len(from) {
+			scripts = measured[from[at]:from[at+1]]
+		}
+		each := len(scripts)
+		var status string
+		c.eventually("the Session that measures from "+scripts[0].mark+" is answered after its last script or ends", 120*time.Second, func() (bool, string) {
+			status, _ = objectOf(t, "read the Session", c.call(http.MethodGet, "/v1/sessions/"+long, apiKey(v.key), nil), http.StatusOK)["status"].(string)
+			if status == "terminated" {
+				return true, status
+			}
+			state, err := v.provider.stateWithoutBodies()
+			if err != nil {
+				return false, err.Error()
+			}
+			return slices.ContainsFunc(state.Arrivals, func(arrival providerArrival) bool {
+				return arrival.Expectation == "measured "+scripts[0].mark && arrival.Finished
+			}), status
+		})
+		if status == "terminated" {
+			lines := withoutRequestSpans(transcript(c.sessionEvents(v.key, long)))
+			t.Errorf("the Session that measures from %s ends with %.600q after the ends of %d of its %d scripts; want each script's result settled and the turn at its end", scripts[0].mark, lines[max(len(lines)-3, 0):], len(c.scriptEnds(v.key, long)), each)
+			continue
+		}
 		read := scriptEndsRead(t, v.provider.reached("measured "+scripts[0].mark, "finished", 120*time.Second).asked(t).history)
 		c.awaitRest(v.key, long)
 		shown := c.scriptEnds(v.key, long)
@@ -343,9 +374,10 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 		kept += part
 	}
 	warning := cutWarning.FindStringSubmatch(kept)
+	warned := fmt.Sprintf("Warning: truncated output (original token count: %d)\n", tokens(len(original)))
 	switch overBudget := len(original) > budget*4; {
-	case overBudget && warning == nil:
-		t.Errorf("%s starts its output with %.80q; the script wrote %d bytes, more than its call's %d tokens, so want the warning of that cut first and whole", where, kept, len(original), budget)
+	case overBudget && warning == nil && room >= len(warned)+len(fmt.Sprintf("…%d tokens truncated…", tokens(len(original)))):
+		t.Errorf("%s starts its output with %.80q; the script wrote %d bytes, more than its call's %d tokens, and beside the texts kept whole %d bytes are left, enough for the warning of that cut and a mark, so want the warning first and whole", where, kept, len(original), budget, room)
 		return false
 	case !overBudget && warning != nil:
 		t.Errorf("%s warns of a cut to its call's budget; the script wrote %d bytes, within its call's %d tokens, so want the mark of the stored result's cut alone", where, len(original), budget)
@@ -361,7 +393,10 @@ func theStoredOutputKeepsWhatFits(t *testing.T, where string, parts []string, wr
 		for index := range notes {
 			notes[index] = max(notes[index]-len(warning[0]), 0)
 		}
-		room, allowed = room-len(warning[0]), budget*4
+		room = room - len(warning[0])
+	}
+	if len(original) > budget*4 {
+		allowed = budget * 4
 	}
 	if len(notes) != len(pictures) {
 		t.Errorf("%s holds %d notes of a missing image; the script showed %d", where, len(notes), len(pictures))

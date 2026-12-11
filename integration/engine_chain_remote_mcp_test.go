@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -126,9 +127,13 @@ func (m *fakeMcp) failLists(server string, status, times int) {
 	m.ok(fmt.Sprintf("answer the next %d tool lists of the fake MCP server %s with the HTTP status %d", times, server, status), http.MethodPost, "/"+server+"/lists/fail", map[string]any{"status": status, "times": times}, nil)
 }
 
-func (m *fakeMcp) refuseListPage(server, cursor string, code, times int) {
+func (m *fakeMcp) refuseListPage(server, cursor string, code int, message string, times int) {
 	m.p.c.t.Helper()
-	m.ok(fmt.Sprintf("answer the next %d reads of the page %q of the tool list of the fake MCP server %s with the JSON-RPC error %d", times, cursor, server, code), http.MethodPost, "/"+server+"/lists/fail", map[string]any{"code": code, "cursor": cursor, "times": times}, nil)
+	failure := map[string]any{"code": code, "cursor": cursor, "times": times}
+	if message != "" {
+		failure["message"] = message
+	}
+	m.ok(fmt.Sprintf("answer the next %d reads of the page %q of the tool list of the fake MCP server %s with the JSON-RPC error %d", times, cursor, server, code), http.MethodPost, "/"+server+"/lists/fail", failure, nil)
 }
 
 func (m *fakeMcp) failHandshakes(server, version string, times int) {
@@ -262,7 +267,7 @@ func (m *fakeMcp) received(server string) []string {
 			shown := map[string]any{}
 			for name, value := range given {
 				if text, isText := value.(string); isText && len(text) > 256 {
-					value = fmt.Sprintf("%d bytes", len(text))
+					value = longText(text)
 				}
 				shown[name] = value
 			}
@@ -271,6 +276,10 @@ func (m *fakeMcp) received(server string) []string {
 		received = append(received, fmt.Sprintf("%v %v", call.Params["name"], input))
 	}
 	return received
+}
+
+func longText(text string) string {
+	return fmt.Sprintf("%d bytes of the digest %x", len(text), sha256.Sum256([]byte(text)))
 }
 
 func (m *fakeMcp) replaceCredential(key, server, token string) {

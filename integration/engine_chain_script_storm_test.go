@@ -43,6 +43,7 @@ const (
 	scriptStormRounds     = 5
 	scriptStormWindow     = 32_000
 	scriptStormReported   = 15_000
+	scriptStormCeiling    = 16_000
 	scriptStormLongText   = 6_000
 )
 
@@ -74,6 +75,7 @@ func scriptStormMustReach() []string {
 		"requests for the end of a call that were lost",
 		"machines an ephemeral computer was given", "calls of a script sent to the machine of an ephemeral computer",
 		"summaries the model was asked for", "histories a summary replaced", "summaries that kept what a request had shown", "scripts lost in a Session whose history a summary replaces",
+		"summaries asked with the history of the request before them", "summaries asked of a history without its kept part", "summaries asked of nothing but the prompt, all the history being kept",
 		"tool lists a remote MCP server changed", "Runtimes stopped", "links to the script host cut", "approvals given in another order than asked",
 		"children archived while they waited", "calls of a tool a remote MCP server lists now and then",
 		"results stored but not read when their Runtime was killed", "results not stored when their Runtime was killed",
@@ -549,23 +551,27 @@ func (s *scriptStorm) endsWith(call *scriptStormCall, exitCode int) {
 	default:
 		call.said = "out of " + call.use
 		stdout, stderr := call.said+"\n", ""
-		call.ended = fmt.Sprintf("Wall time: N seconds\nProcess exited with code %d\nStdout:\n%s", exitCode, stdout)
 		if exitCode != 0 {
 			stderr = "warned of " + call.use + "\n"
-			call.ended += "Stderr:\n" + stderr
 		}
+		call.ended = theCommandsEndReads(exitCode, stdout, stderr)
 		call.command, call.exit, call.stdout, call.stderr = true, exitCode, stdout, stderr
-		ended := commandEnded(call.instruction.payload["task_id"], 0, stdout, stderr)
-		ended["result"].(map[string]any)["exit_code"] = exitCode
-		answers, err := machine.machine.React(enginetest.CaseEnded, call.instruction.event, call.instruction.report(connection, "terminal", 1, ended))
-		if err != nil {
-			s.t.Fatalf("the machine's report of a command that ended: %v", err)
-		}
-		if _, err := answers[0].Acknowledgement(); err != nil {
-			s.t.Fatalf("the machine's report of a command that ended = %d %s: %v", answers[0].Status, answers[0].Body, err)
-		}
+		machine.exits(call.instruction, exitCode, stdout, stderr)
 	}
 	s.reports = append(s.reports, call)
+}
+
+func (m *connectedMachine) exits(instruction toolInstruction, exitCode int, stdout, stderr string) {
+	m.c.t.Helper()
+	ended := commandEnded(instruction.payload["task_id"], 0, stdout, stderr)
+	ended["result"].(map[string]any)["exit_code"] = exitCode
+	answers, err := m.machine.React(enginetest.CaseEnded, instruction.event, instruction.report(m.machine.ConnectionID, "terminal", 1, ended))
+	if err != nil {
+		m.c.t.Fatalf("the machine's report of a command that ended: %v", err)
+	}
+	if _, err := answers[0].Acknowledgement(); err != nil {
+		m.c.t.Fatalf("the machine's report of a command that ended = %d %s: %v", answers[0].Status, answers[0].Body, err)
+	}
 }
 
 func scriptStormResultShown(event map[string]any) string {
@@ -582,79 +588,140 @@ func scriptStormResultShown(event map[string]any) string {
 	return strings.Join(parts, "|")
 }
 
-func (s *scriptStorm) theMachinesCallsEndAsItReported(session *scriptStormSession, events []map[string]any, arrivals []providerArrival) {
+func theCommandsEndReads(exitCode int, stdout, stderr string) string {
+	ended := fmt.Sprintf("Wall time: N seconds\nProcess exited with code %d\nStdout:\n%s", exitCode, stdout)
+	if stderr != "" {
+		ended += "Stderr:\n" + stderr
+	}
+	return ended
+}
+
+const (
+	machineReportedLate   = "calls a machine reported after the storm saw their result"
+	machineReportWasRead  = "calls whose machine's report their script and the model read"
+	machineReportWasTaken = "calls whose machine's report their script read and no request to the model held"
+	machineReportIsShown  = "calls that end as their machine reported them"
+	machineReportOvertook = "calls that ended without their machine's report in an order the storm did not see"
+)
+
+func (call *scriptStormCall) endsAsItsMachineReported(about string, ofTheMainThread bool, ofItsThread, ofTheSession []map[string]any, line string, requests []providerArrival) (how, wrong string) {
+	of := func(events []map[string]any) []map[string]any {
+		var results []map[string]any
+		for _, event := range events {
+			if (event["type"] == "agent.tool_result" && event["tool_use_id"] == call.use) || (event["type"] == "agent.mcp_tool_result" && event["mcp_tool_use_id"] == call.use) {
+				results = append(results, event)
+			}
+		}
+		return results
+	}
+	own, shared := of(ofItsThread), of(ofTheSession)
+	if len(own) != 1 {
+		return "", fmt.Sprintf("%s shows %d results on its thread; want one", about, len(own))
+	}
+	result := own[0]
+	if len(shared) > 1 || (len(shared) == 1 && shared[0]["id"] != result["id"]) || (ofTheMainThread && len(shared) == 0) {
+		return "", fmt.Sprintf("%s has the result %v on its thread and %d results on its Session; want that one result there once, or of a child's call not at all", about, result["id"], len(shared))
+	}
+	shown, failed := scriptStormResultShown(result), result["is_error"] == true
+	asReported := shown == call.ended && failed == call.erred
+	request := 0
+	if line != "" {
+		var quoted strings.Builder
+		encoder := json.NewEncoder(&quoted)
+		encoder.SetEscapeHTML(false)
+		_ = encoder.Encode(line)
+		held := strings.Trim(strings.TrimSpace(quoted.String()), `"`)
+		for _, arrival := range requests {
+			if strings.Contains(arrival.Body, held) {
+				request = arrival.Sequence
+				break
+			}
+		}
+	}
+	switch {
+	case call.resultBefore != "":
+		if result["id"] != call.resultBefore || !failed || !scriptStormEndedUnrun.MatchString(shown) || line != "" {
+			return "", fmt.Sprintf("%s had the result %s before its machine was let report it, and ends as the result %v %q, an error: %t, with its script writing %q; want that one result, an error that tells of no report, and a script that read none", about, call.resultBefore, result["id"], shown, failed, line)
+		}
+		return machineReportedLate, ""
+	case line != "":
+		if call.command {
+			var read struct {
+				ExitCode *int   `json:"exit_code"`
+				Stdout   string `json:"stdout"`
+				Stderr   string `json:"stderr"`
+			}
+			_, data, _ := strings.Cut(line, " returned ")
+			if err := json.Unmarshal([]byte(data), &read); err != nil || read.ExitCode == nil || *read.ExitCode != call.exit || read.Stdout != call.stdout || read.Stderr != call.stderr {
+				return "", fmt.Sprintf("%s was read by its script as %q, which request %d of its thread to the model holds (0: none); its machine reported the exit code %d, the stdout %q and the stderr %q", about, line, request, call.exit, call.stdout, call.stderr)
+			}
+		}
+		if !asReported {
+			return "", fmt.Sprintf("%s ends on its thread as %q, an error: %t; its machine was let report it while it had no result, its script read that report as %q and request %d of its thread to the model holds it (0: none), so want what its machine reported, %q, an error: %t", about, shown, failed, line, request, call.ended, call.erred)
+		}
+		if request == 0 {
+			return machineReportWasTaken, ""
+		}
+		return machineReportWasRead, ""
+	case asReported:
+		return machineReportIsShown, ""
+	case failed && scriptStormEndedUnrun.MatchString(shown):
+		return machineReportOvertook, ""
+	}
+	return "", fmt.Sprintf("%s ends on its thread as %q, an error: %t; its machine reported what reads %q, an error: %t", about, shown, failed, call.ended, call.erred)
+}
+
+func (s *scriptStorm) theMachinesCallsEndAsItReported(session *scriptStormSession, main string, names map[string]string, streams map[string][]map[string]any, events []map[string]any, arrivals []providerArrival) {
 	s.t.Helper()
-	results := map[string][]map[string]any{}
-	for _, event := range events {
-		switch event["type"] {
-		case "agent.tool_result":
-			use, _ := event["tool_use_id"].(string)
-			results[use] = append(results[use], event)
-		case "agent.mcp_tool_result":
-			use, _ := event["mcp_tool_use_id"].(string)
-			results[use] = append(results[use], event)
+	owner := map[string]string{}
+	for thread, shown := range streams {
+		for _, event := range shown {
+			if event["type"] == "agent.tool_use" || event["type"] == "agent.mcp_tool_use" {
+				id, _ := event["id"].(string)
+				owner[id] = thread
+			}
 		}
 	}
 	for _, call := range s.reports {
-		if call.session != session || len(results[call.use]) == 0 {
+		if call.session != session {
 			continue
 		}
-		about := fmt.Sprintf("the %s call %s of %s", call.tool, call.use, session.marker)
-		if len(results[call.use]) != 1 {
-			s.t.Errorf("%s shows %d results; want one", about, len(results[call.use]))
+		thread, shown := owner[call.use]
+		if !shown {
+			var stored, role, visibility string
+			if err := s.c.admin.QueryRow(`SELECT thread.id, thread.role, thread.visibility FROM session_tool_calls call JOIN session_threads thread ON thread.session_id = call.session_id AND thread.id = call.session_thread_id
+				WHERE call.session_id = $1 AND call.tool_use_event_id = $2`, session.id, call.use).Scan(&stored, &role, &visibility); err != nil {
+				s.t.Fatalf("the thread of the call %s of %s: %v", call.use, session.marker, err)
+			}
+			if !session.reviewed || role != "approval_reviewer" || visibility != "internal" {
+				s.t.Errorf("the %s call %s of %s, which its machine reported, is stored as a call of the thread %s, %s and %s, and is the call of none of the %d threads the Session lists", call.tool, call.use, session.marker, stored, role, visibility, len(streams))
+				continue
+			}
+			s.reached["commands a reviewer ran on its own thread, which no stream shows"]++
 			continue
 		}
-		result := results[call.use][0]
-		shown, failed := scriptStormResultShown(result), result["is_error"] == true
-		asReported := shown == call.ended && failed == call.erred
-		line, request := s.wrote[call.use], 0
-		if line != "" {
-			var quoted strings.Builder
-			encoder := json.NewEncoder(&quoted)
-			encoder.SetEscapeHTML(false)
-			_ = encoder.Encode(line)
-			held := strings.Trim(strings.TrimSpace(quoted.String()), `"`)
-			for _, arrival := range arrivals {
-				if arrival.Session == session.marker && arrival.Role != "reviewer" && strings.Contains(arrival.Body, held) {
-					request = arrival.Sequence
-					break
-				}
+		var requests []providerArrival
+		for _, arrival := range arrivals {
+			if arrival.Session == session.marker && arrival.Thread == names[thread] && arrival.Role != "reviewer" {
+				requests = append(requests, arrival)
 			}
 		}
-		switch {
-		case call.resultBefore != "":
-			if result["id"] != call.resultBefore || !failed || !scriptStormEndedUnrun.MatchString(shown) || line != "" {
-				s.t.Errorf("%s had the result %s before its machine was let report it, and ends as the result %v %q, an error: %t, with its script writing %q; want that one result, an error that tells of no report, and a script that read none", about, call.resultBefore, result["id"], shown, failed, line)
-				continue
+		about := fmt.Sprintf("the %s call %s of the thread %s of %s", call.tool, call.use, names[thread], session.marker)
+		how, wrong := call.endsAsItsMachineReported(about, thread == main, streams[thread], events, s.wrote[call.use], requests)
+		if wrong != "" {
+			s.t.Error(wrong)
+			continue
+		}
+		s.reached[how]++
+		readAnotherExit := how == machineReportWasRead && call.command && call.exit != 0
+		if readAnotherExit {
+			s.reached["commands that ended with another exit code than 0 and whose report their script and the model read"]++
+		}
+		if thread != main {
+			s.reached["calls of a child's script that end on the child's thread as their machine reported them"]++
+			if readAnotherExit {
+				s.reached["commands of a child's script that ended with another exit code than 0 and whose report the script and the child's model read"]++
 			}
-			s.reached["calls a machine reported after the storm saw their result"]++
-		case request != 0:
-			if call.command {
-				var read struct {
-					ExitCode *int   `json:"exit_code"`
-					Stdout   string `json:"stdout"`
-					Stderr   string `json:"stderr"`
-				}
-				_, data, _ := strings.Cut(line, " returned ")
-				if err := json.Unmarshal([]byte(data), &read); err != nil || read.ExitCode == nil || *read.ExitCode != call.exit || read.Stdout != call.stdout || read.Stderr != call.stderr {
-					s.t.Errorf("%s was read by its script as %q, which request %d to the model holds; its machine reported the exit code %d, the stdout %q and the stderr %q", about, line, request, call.exit, call.stdout, call.stderr)
-					continue
-				}
-			}
-			if !asReported {
-				s.t.Errorf("%s ends as %q, an error: %t; its machine was let report it while it had no result, its script read that report as %q and request %d to the model holds it, so want what its machine reported, %q, an error: %t", about, shown, failed, line, request, call.ended, call.erred)
-				continue
-			}
-			s.reached["calls whose machine's report their script and the model read"]++
-			if call.command && call.exit != 0 {
-				s.reached["commands that ended with another exit code than 0 and whose report their script and the model read"]++
-			}
-		case asReported:
-			s.reached["calls that end as their machine reported them"]++
-		case failed && scriptStormEndedUnrun.MatchString(shown):
-			s.reached["calls that ended without their machine's report in an order the storm did not see"]++
-		default:
-			s.t.Errorf("%s ends as %q, an error: %t; its machine reported what reads %q, an error: %t", about, shown, failed, call.ended, call.erred)
 		}
 	}
 }
@@ -1863,7 +1930,11 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		}
 		if session.summarized {
 			shape.agent["model"] = modelOf(anthropicModel, scriptStormWindow)
-			entry["usage"] = map[string]any{"input_tokens": scriptStormReported, "output_tokens": 20}
+			reported := scriptStormReported
+			if shape.kind == "servers" {
+				reported = scriptStormCeiling
+			}
+			entry["usage"] = map[string]any{"input_tokens": reported, "output_tokens": 20}
 		}
 		if session.ephemeral {
 			on = map[string]any{}
@@ -1973,10 +2044,16 @@ func (s *scriptStorm) verifies() {
 		}
 		threads := c.threads(v.key, session.id)
 		s.reached["children a script opened"] += len(threads) - 1
+		main, names, streams := c.mainThread(session.id), map[string]string{}, map[string][]map[string]any{}
 		for _, thread := range threads {
 			of, _ := thread["id"].(string)
+			names[of], _ = thread["task_name"].(string)
+			if of == main {
+				names[of] = "main"
+			}
+			streams[of] = c.threadEvents(v.key, session.id, of)
 			uses, results := map[string]int{}, map[string]int{}
-			for _, event := range c.threadEvents(v.key, session.id, of) {
+			for _, event := range streams[of] {
 				id, _ := event["id"].(string)
 				switch event["type"] {
 				case "agent.tool_use", "agent.mcp_tool_use":
@@ -2002,13 +2079,7 @@ func (s *scriptStorm) verifies() {
 		}
 		scripts := s.scriptsIn(session, events)
 		byCode := map[string]*observedScript{}
-		for _, script := range scripts {
-			byCode[script.code] = script
-			s.reached["scripts the model ran"]++
-			s.reached["calls of a script"] += len(scriptStormStep.FindAllString(script.code, -1))
-			if strings.HasPrefix(script.code, `text("broken by `) {
-				s.reached["scripts that did not parse"]++
-			}
+		reads := func(script *observedScript) {
 			for _, text := range script.results {
 				for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '|' }) {
 					step, read, returned := strings.Cut(line, " returned ")
@@ -2025,6 +2096,23 @@ func (s *scriptStorm) verifies() {
 					}
 				}
 			}
+		}
+		for of, shown := range streams {
+			if of == main {
+				continue
+			}
+			for _, script := range s.scriptsIn(session, shown) {
+				reads(script)
+			}
+		}
+		for _, script := range scripts {
+			byCode[script.code] = script
+			s.reached["scripts the model ran"]++
+			s.reached["calls of a script"] += len(scriptStormStep.FindAllString(script.code, -1))
+			if strings.HasPrefix(script.code, `text("broken by `) {
+				s.reached["scripts that did not parse"]++
+			}
+			reads(script)
 			if slices.ContainsFunc(script.ended, func(text string) bool { return strings.Contains(text, "Error: thrown by ") }) {
 				s.reached["scripts that threw"]++
 			}
@@ -2258,7 +2346,7 @@ func (s *scriptStorm) verifies() {
 			}
 			s.theHeldWriteEnds(write, events)
 		}
-		s.theMachinesCallsEndAsItReported(session, events, state.Arrivals)
+		s.theMachinesCallsEndAsItReported(session, main, names, streams, events, state.Arrivals)
 	}
 	if s.reached["tool lists a remote MCP server changed"] > 0 {
 		if lists := s.mcp.lists(remoteMcpGitHub); len(lists) <= s.relisted {
@@ -2597,6 +2685,8 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 	shown := scriptStormShown{through: map[int]int{}, replaced: map[int]bool{}, summary: map[int]bool{}}
 	var all, before []spokenBlock
 	asked := 0
+	var own []providerArrival
+	var histories [][]spokenBlock
 	for _, arrival := range arrivals {
 		if arrival.Session != session.marker || arrival.Thread != thread || arrival.Role == "reviewer" {
 			continue
@@ -2605,15 +2695,85 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 		if len(now) > 0 && asksForASummary(now[len(now)-1]) {
 			now = now[:len(now)-1]
 			shown.summary[arrival.Sequence] = true
+		}
+		own, histories = append(own, arrival), append(histories, now)
+	}
+	replaces := func(history []spokenBlock) bool {
+		return len(history) > 0 && strings.HasPrefix(history[0].text, checkpointOpens)
+	}
+	for at, arrival := range own {
+		now := histories[at]
+		if shown.summary[arrival.Sequence] {
 			s.reached["summaries the model was asked for"]++
-			if held, _ := beginsWith(before, now); held && len(now) < len(before) {
-				s.reached["summaries asked of a history without its kept part"]++
+			after := at + 1
+			for after < len(own) && shown.summary[own[after].Sequence] {
+				after++
+			}
+			goesOn, _ := beginsWith(now, before)
+			switch {
+			case after < len(own) && !replaces(histories[after]):
+				beside, pair := own[after].Sequence, histories[after]
+				if slices.EqualFunc(now, before, func(block, earlier spokenBlock) bool { return block.whole == earlier.whole }) && at > 0 {
+					beside, pair = own[at-1].Sequence, before
+				}
+				differs := 0
+				for differs < len(now) && differs < len(pair) && now[differs].whole == pair[differs].whole {
+					differs++
+				}
+				if differs < len(now) || differs < len(pair) {
+					holds, held := "nothing", "nothing"
+					if differs < len(now) {
+						holds = now[differs].whole
+					}
+					if differs < len(pair) {
+						held = pair[differs].whole
+					}
+					s.t.Errorf("request %d of the thread %s of %s asks for a summary while its thread goes on without one, so it was asked beside request %d and is owed that request's history: at place %d it holds %s where that request holds %s", arrival.Sequence, thread, session.marker, beside, differs+1, holds, held)
+					shown.through[arrival.Sequence] = len(all)
+					continue
+				}
+				s.reached["summaries asked beside a request with that request's history"]++
+			case !goesOn:
 				shown.through[arrival.Sequence] = len(all)
+				if cut, differs := beginsWith(before, now); !cut {
+					s.t.Errorf("request %d of the thread %s of %s asks for a summary and holds at place %d of its history %s; the request before it held %s there", arrival.Sequence, thread, session.marker, differs+1, now[differs].whole, before[differs].whole)
+					continue
+				}
+				if after == len(own) {
+					s.reached["summaries asked of a shortened history that no request followed"]++
+					asked++
+					continue
+				}
+				kept, place, lost := keptIn(histories[after][0].text), 0, false
+				for _, block := range before[len(now):] {
+					if block.same == "" {
+						continue
+					}
+					if place >= len(kept) || kept[place].same != block.same {
+						keeps := "nothing"
+						if place < len(kept) {
+							keeps = kept[place].same
+						}
+						s.t.Errorf("request %d of the thread %s of %s asks for a summary without %s, which the request before it held; the summary that replaces the history in request %d keeps %s at place %d of its recent part: a request for a summary may leave out only what is kept beside the summary", arrival.Sequence, thread, session.marker, block.whole, own[after].Sequence, keeps, place+1)
+						lost = true
+						break
+					}
+					place++
+				}
+				if lost {
+					continue
+				}
+				s.reached["summaries asked of a history without its kept part"]++
+				if len(now) == 0 {
+					s.reached["summaries asked of nothing but the prompt, all the history being kept"]++
+				}
 				asked++
 				continue
+			case len(now) == len(before) && at > 0:
+				s.reached["summaries asked with the history of the request before them"]++
 			}
 		}
-		shown.replaced[arrival.Sequence] = len(now) > 0 && strings.HasPrefix(now[0].text, checkpointOpens)
+		shown.replaced[arrival.Sequence] = replaces(now)
 		goesOn, differs := beginsWith(now, before)
 		fresh := now[min(len(before), len(now)):]
 		if !goesOn {
