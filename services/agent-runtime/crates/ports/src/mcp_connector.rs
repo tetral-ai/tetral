@@ -141,9 +141,14 @@ fn run_of(answered: gateway::RunMcpToolResponse) -> RemoteRun {
         Some(gateway::McpErrorKind::InFlight) => RunFailure::InFlight,
         Some(gateway::McpErrorKind::ClaimConflict) => RunFailure::ClaimConflict,
         Some(gateway::McpErrorKind::ResultTooLarge) => RunFailure::ResultTooLarge,
-        Some(gateway::McpErrorKind::Internal | gateway::McpErrorKind::Unspecified) | None => {
-            RunFailure::Unconfirmed
+        Some(gateway::McpErrorKind::Internal) => {
+            if answered.call_sent {
+                RunFailure::Unconfirmed
+            } else {
+                RunFailure::BeforeTheCall
+            }
         }
+        Some(gateway::McpErrorKind::Unspecified) | None => RunFailure::Unconfirmed,
     };
     RemoteRun::Failed {
         failure,

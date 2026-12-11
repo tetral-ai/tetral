@@ -124,6 +124,15 @@ func (m *fakeMcp) releaseLists(server string) int {
 	return answer.Released
 }
 
+func (m *fakeMcp) releaseOldestList(server string) int {
+	m.p.c.t.Helper()
+	var answer struct {
+		Released int `json:"released"`
+	}
+	m.ok("release the oldest held tool list of the fake MCP server "+server, http.MethodPost, "/"+server+"/lists/release?oldest=true", nil, &answer)
+	return answer.Released
+}
+
 func (m *fakeMcp) lists(server string) []string {
 	m.p.c.t.Helper()
 	var lists []string

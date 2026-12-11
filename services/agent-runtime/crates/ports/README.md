@@ -150,9 +150,11 @@ is read by its trailing metadata `tetral-mcp-failure-kind`:
 `UNAUTHENTICATED` and `FAILED_PRECONDITION` are a refusal, which writes
 `tool.mcp_fault`; every other status and a passed limit are no answer. A
 failure the Connector reports in its answer is read by its `error_kind` and,
-for a connection failure, a timeout or an invalid input, by `call_sent`: an
-invalid input refused before the send, such as `tool not available`, did not
-run.
+for a connection failure, a timeout, an invalid input or an internal error,
+by `call_sent`: an invalid input refused before the send, such as `tool not
+available`, did not run, and neither did a call an internal error stopped
+before the send, while an internal error after the send leaves the outcome
+unconfirmed.
 
 ## Gateway
 

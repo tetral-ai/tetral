@@ -491,6 +491,7 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 		{Name: "get_issue", Description: "Reads an issue.", InputSchema: number},
 		{Name: "close_issue", Description: "Closes an issue.", InputSchema: number, Annotations: &mcpToolAnnotations{ReadOnlyHint: hint(true)}},
 		{Name: "mute_issue", Description: "Mutes an issue.", InputSchema: number},
+		{Name: "watch_issue", Description: "Watches an issue.", InputSchema: number},
 		{Name: "lock_issue", Description: "Locks an issue.", InputSchema: number},
 		{Name: "label_issue", Description: "Labels an issue.", InputSchema: number},
 		{Name: "pin_issue", Description: "Pins an issue.", InputSchema: number},
@@ -508,6 +509,7 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 await attempt("seven", () => tools.github.close_issue({number: 7}));
 await attempt("withdrawn", () => tools.github.drop_issue({number: 7}));
 await attempt("unlisted", () => tools.github.mute_issue({number: 7}));
+await attempt("misdescribed", () => tools.github.watch_issue({number: 7}));
 await attempt("held", () => tools.github.lock_issue({number: 7}));
 await attempt("labelled", () => tools.github.label_issue({number: 7}));
 await attempt("eight", () => tools.github.close_issue({number: 8}));
@@ -580,6 +582,28 @@ text(said.join("\n"));`
 		t.Fatalf("the server released %d held listings; want the one the allowed call waits for", released)
 	}
 	notRead := "The tool call was not executed: The MCP server's tool list could not be read."
+	allowed = append(append(allowed, "user.tool_confirmation allow", "session.status_running", "agent.mcp_tool_result error "+notRead), asks("watch_issue")...)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+
+	listed = len(mcp.lists(remoteMcpGitHub))
+	mcp.setTools(remoteMcpGitHub, "", append(slices.Clone(kept), mcpTool{Name: "odd_issue", Description: "Describes its input as no object.", InputSchema: "none"}))
+	mcp.listChanged(remoteMcpGitHub)
+	c.eventually("the Connector lists the server again once it lists a tool whose input is no object", 30*time.Second, func() (bool, string) {
+		lists := mcp.lists(remoteMcpGitHub)
+		return len(lists) == listed+1 && lists[listed] == `"" answered=true`, strings.Join(lists, ", ")
+	})
+	mcp.holdList(remoteMcpGitHub, "", false)
+	if answer := c.answerCall(v.key, session, c.mcpToolUses(v.key, session)[4], "allow", nil); answer.status != http.StatusOK {
+		t.Fatalf("the allow of the call whose server lists a tool whose input is no object = %d %s", answer.status, answer.body)
+	}
+	c.eventually("the allowed call's listing of the server waits on the server", 30*time.Second, func() (bool, string) {
+		lists := mcp.lists(remoteMcpGitHub)
+		return len(lists) == listed+2 && lists[listed+1] == `"" answered=false`, strings.Join(lists, ", ")
+	})
+	mcp.setTools(remoteMcpGitHub, "", kept)
+	if released := mcp.releaseLists(remoteMcpGitHub); released != 1 {
+		t.Fatalf("the server released %d held listings; want the one the allowed call waits for", released)
+	}
 	allowed = append(append(allowed, "user.tool_confirmation allow", "session.status_running", "agent.mcp_tool_result error "+notRead), asks("lock_issue")...)
 	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
 
@@ -591,7 +615,7 @@ text(said.join("\n"));`
 		return len(lists) == listed+1 && lists[listed] == `"" answered=false`, strings.Join(lists, ", ")
 	})
 	notSent := "The tool call was not executed: MCP tool call timed out."
-	allow(4, "agent.mcp_tool_result error "+notSent)
+	allow(5, "agent.mcp_tool_result error "+notSent)
 	if released := mcp.releaseLists(remoteMcpGitHub); released != 1 {
 		t.Fatalf("the server released %d held listings; want 1", released)
 	}
@@ -619,7 +643,7 @@ text(said.join("\n"));`
 
 	uses = c.mcpToolUses(v.key, session)
 	words := "Leave issue 8 open."
-	if answer := c.answerCall(v.key, session, uses[6], "deny", &words); answer.status != http.StatusOK {
+	if answer := c.answerCall(v.key, session, uses[7], "deny", &words); answer.status != http.StatusOK {
 		t.Fatalf("the denial with words = %d %s", answer.status, answer.body)
 	}
 	heading := "Script completed\nWall time N seconds\nOutput:\n"
@@ -628,6 +652,7 @@ text(said.join("\n"));`
 		`seven returned {"content":[{"text":"Issue 7 is closed.","type":"text"}]}`,
 		"withdrawn threw tool not available",
 		"unlisted threw " + notRead,
+		"misdescribed threw " + notRead,
 		"held threw " + notSent,
 		`labelled returned {"content":[{"text":"Issue 7 is labelled.","type":"text"}]}`,
 		"eight threw " + words,
@@ -671,7 +696,7 @@ text("pinned");`
 	settles(pinning...)
 	uses = c.mcpToolUses(v.key, session)
 	both := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(v.key), map[string]any{"events": []any{
-		map[string]any{"type": "user.tool_confirmation", "tool_use_id": uses[7], "result": "allow"},
+		map[string]any{"type": "user.tool_confirmation", "tool_use_id": uses[8], "result": "allow"},
 		map[string]any{"type": "user.interrupt"},
 	}})
 	if both.status != http.StatusOK {
@@ -692,6 +717,7 @@ text("pinned");`
 		`github.close_issue ask {"type":"always_ask"}`,
 		`github.drop_issue ask {"type":"always_ask"}`,
 		`github.mute_issue ask {"type":"always_ask"}`,
+		`github.watch_issue ask {"type":"always_ask"}`,
 		`github.lock_issue ask {"type":"always_ask"}`,
 		`github.label_issue allow {"evaluated_permission":{"type":"allow"},"type":"auto"}`,
 		`github.close_issue ask {"type":"always_ask"}`,
@@ -704,7 +730,7 @@ text("pinned");`
 		sent = append(sent, fmt.Sprintf("%v %v", call.Params["name"], call.Params["arguments"]))
 	}
 	if want := []string{"get_issue map[number:7]", "close_issue map[number:7]", "label_issue map[number:7]"}; !reflect.DeepEqual(sent, want) {
-		t.Fatalf("the server was called with %q; want %q, the denied call and the four allowed but never sent never reaching it", sent, want)
+		t.Fatalf("the server was called with %q; want %q, the denied call and the five allowed but never sent never reaching it", sent, want)
 	}
 	v.reviewersWereAsked(1)
 }
@@ -750,6 +776,7 @@ await attempt("nowhere", () => tools.github.nowhere({}));
 		{"turn four", scriptAttempts + `await attempt("tasked late", () => tools.github.third({}));
 text(said.join("\n"));`, "tasked late threw"},
 		{"turn five", scriptAttempts + `await attempt("tasked", () => tools.github.second({}));
+await attempt("tasked before", () => tools.github.third({}));
 text(said.join("\n"));`, "tasked threw"},
 	}
 	for at, turn := range turns {
@@ -789,9 +816,21 @@ text(said.join("\n"));`, "tasked threw"},
 			listsAre("the Engine's older listing is answered after the newer one", before, `"" answered=true`, `"" answered=true`)
 		case 4:
 			before := len(mcp.lists(remoteMcpGitHub))
-			mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first"), asATask("second"), asATask("third")})
+			mcp.holdList(remoteMcpGitHub, "", false)
 			mcp.listChanged(remoteMcpGitHub)
-			listsAre("the Engine lists the server again once a second tool runs only as a task", before, `"" answered=true`)
+			listsAre("the Engine's older listing waits on the server", before, `"" answered=false`)
+			mcp.setTools(remoteMcpGitHub, "GitHub", []mcpTool{tool("first"), asATask("second"), asATask("third")})
+			mcp.holdList(remoteMcpGitHub, "", false)
+			mcp.listChanged(remoteMcpGitHub)
+			listsAre("the Engine's newer listing waits on the server beside the older one", before, `"" answered=false`, `"" answered=false`)
+			if released := mcp.releaseOldestList(remoteMcpGitHub); released != 1 {
+				t.Fatalf("the server released %d held listings; want the one older listing", released)
+			}
+			listsAre("the Engine's older listing is answered while the newer one waits", before, `"" answered=true`, `"" answered=false`)
+			if released := mcp.releaseLists(remoteMcpGitHub); released != 1 {
+				t.Fatalf("the server released %d held listings; want the one newer listing", released)
+			}
+			listsAre("the Engine's newer listing is answered after the older one", before, `"" answered=true`, `"" answered=true`)
 		}
 		c.sendMessage(v.key, session, turn.message)
 		if at == 0 {
@@ -828,7 +867,8 @@ text(said.join("\n"));`, "tasked threw"},
 		"agent.mcp_tool_use github.third allow", "agent.mcp_tool_result error tool not available",
 		heading + "tasked late threw tool not available",
 		"agent.mcp_tool_use github.second allow", "agent.mcp_tool_result error tool not available",
-		heading + "tasked threw tool not available",
+		"agent.mcp_tool_use github.third allow", "agent.mcp_tool_result error tool not available",
+		heading + "tasked threw tool not available\ntasked before threw tool not available",
 	}; !reflect.DeepEqual(shown, want) {
 		t.Fatalf("the five scripts called and read\n%s\nwant\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
 	}
@@ -845,7 +885,7 @@ text(said.join("\n"));`, "tasked threw"},
 		"POST tools/list", "POST tools/list", "POST tools/call second",
 		"POST tools/list", "POST tools/call third", "POST tools/list",
 		"POST tools/list", "POST tools/list",
-		"POST tools/list",
+		"POST tools/list", "POST tools/list",
 	}
 	for at := range want {
 		want[at] += " in github-session-1"

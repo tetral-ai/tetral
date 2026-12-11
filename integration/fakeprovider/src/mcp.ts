@@ -294,6 +294,13 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       return Response.json({});
     }
     if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "release") {
+      if (new URL(request.url).searchParams.get("oldest") === "true") {
+        const [oldest] = at.heldLists;
+        if (oldest === undefined) return Response.json({ released: 0 });
+        at.heldLists.delete(oldest);
+        oldest();
+        return Response.json({ released: 1 });
+      }
       const held = [...at.heldLists];
       at.heldLists.clear();
       at.listHolds.clear();

@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { AnySchema, SchemaOutput } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { safeParse } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, ListToolsResultSchema, ResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 export const MCP_DISCOVERY_MAX_PAGES = 100;
 export const MCP_DISCOVERY_MAX_TOOLS = 1024;
@@ -51,8 +51,11 @@ export class DiscoverySDKClient extends Client {
       options?.signal?.throwIfAborted();
       if (page > (this.limits.maxPages ?? MCP_DISCOVERY_MAX_PAGES)) throw new McpDiscoveryError("page_bound", page - 1, tools.length);
       if (Date.now() >= deadline) throw new DOMException("MCP discovery deadline exceeded", "TimeoutError");
-      const listed: SchemaOutput<typeof ListToolsResultSchema> = await super.request(request, ListToolsResultSchema, { ...options, timeout: Math.max(1, deadline - Date.now()) });
+      const answered = await super.request(request, ResultSchema, { ...options, timeout: Math.max(1, deadline - Date.now()) });
       options?.signal?.throwIfAborted();
+      const read = safeParse(ListToolsResultSchema, answered);
+      if (!read.success) throw new McpDiscoveryError("invalid_response", page, tools.length);
+      const listed: SchemaOutput<typeof ListToolsResultSchema> = read.data;
       if (tools.length + listed.tools.length > (this.limits.maxTools ?? MCP_DISCOVERY_MAX_TOOLS)) throw new McpDiscoveryError("tool_bound", page, tools.length + listed.tools.length);
       for (const tool of listed.tools) {
         bytes += Buffer.byteLength(JSON.stringify(tool), "utf8") + (tools.length === 0 ? 0 : 1);

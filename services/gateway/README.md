@@ -883,7 +883,7 @@ an older uncertain attempt.
 committed result, also when the server answered `isError: true`, so the model
 reads the server's own error and can repair its call. Every other outcome is
 `RUNTIME_ERROR` with `error_kind` and `error_message`. `call_sent` is true only
-on `CONNECTION_FAILED`, `TIMEOUT` or `INVALID_INPUT` whose failure came after
+on `CONNECTION_FAILED`, `TIMEOUT`, `INVALID_INPUT` or `INTERNAL` whose failure came after
 `tools/call` was sent and before its answer was read; the client records each
 call's step, so an overall timeout answers with the step it interrupted, and an
 `INVALID_INPUT` refused before the send, such as `tool not available`, answers
@@ -1045,11 +1045,14 @@ that require task-based execution: the client keeps them with the cached list
 they came in (`CachedListing.taskOnly`), under the same generation check as
 the list's names, and refuses such a tool `tool not available` before it marks
 the call sent. A list that cannot be read on the way to a call, as one over
-the bound on tools or pages, ends the call as `mcp_connection_failed` with
+the bound on tools or pages or one whose page the server answered in another
+shape than a tool list, ends the call as `mcp_connection_failed` with
 `The MCP server's tool list could not be read.` and `call_sent` false. It
 overrides `callTool()` to send `tools/call` without output-schema validation. Its
 `request()` override for `tools/list` follows every page with
-`super.request()`, validates the response and appends to a request-local
+`super.request()`, reads the answer as a tool list itself, so that a page that
+is none is a failed discovery (`invalid_response`) and no exception of the
+SDK, and appends to a request-local
 array. Other protocol methods keep the SDK implementation; no private SDK
 fields are modified. SDK clients remain isolated by workspace, session,
 resolved agent, server, credential identity and token.
@@ -1148,7 +1151,7 @@ says otherwise.
 | `mcp_in_flight` | live unexpired reservation on claim | `MCP tool result is already in flight.` |
 | `mcp_commit_failed` | post-effect Commit failure after the side effect ran | `MCP tool outcome could not be confirmed.` or `MCP tool result could not be committed.` |
 | `mcp_custody_lost` | Claim or Commit finds that the requesting Runtime binding or process no longer holds custody (stale custody) | `MCP tool execution lost runtime custody.`; the Runtime treats it as stale custody and does not settle the call |
-| `mcp_internal_error` | an unclassified connector-side exception | `internal error` |
+| `mcp_internal_error` | an unclassified connector-side exception | `internal error`; `call_sent` true when `tools/call` was sent and not answered |
 
 An `agent_name` no listed Agent has is gRPC `INVALID_ARGUMENT` with
 `agent_name names no agent the session lists`, on both calls.
