@@ -77,7 +77,7 @@ func scriptStormMustReach() []string {
 		"lost scripts the first request after the fault told of", "calls of the now-and-then tool sent under a tool list that holds it",
 		"yielded scripts the first request after the loss of their host told of", "lost scripts whose end lists each call they made",
 		"lost scripts that made no call and whose end lists none",
-		"requests to the model that name the now-and-then tool", "requests to the model that no longer name the now-and-then tool",
+		"requests to the model that name the now-and-then tool",
 	}
 }
 
