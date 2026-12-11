@@ -153,13 +153,13 @@ func (m *connectedMachine) serves() {
 					m.mounted = append(m.mounted, ids)
 					m.mu.Unlock()
 				}
-				if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
-					m.c.t.Errorf("the machine's report of a Session instruction: %v", err)
-				}
 				if closing, closes := payload.(protocol.SessionClosePayload); closes {
 					m.mu.Lock()
 					m.closed = append(m.closed, closing.SessionID)
 					m.mu.Unlock()
+				}
+				if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
+					m.c.t.Errorf("the machine's report of a Session instruction: %v", err)
 				}
 			case protocol.ExecutePayload, protocol.StdinPayload, protocol.CancelPayload, protocol.McpCallPayload:
 				m.tools <- instruction
