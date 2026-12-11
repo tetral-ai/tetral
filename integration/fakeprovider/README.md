@@ -203,7 +203,8 @@ A test drives them under `/_control/mcp`:
 | `GET /_control/mcp/addresses` | `{"https://api.githubcopilot.com/mcp/": "http://127.0.0.1:<port>", "https://mcp.slack.com/mcp": "http://127.0.0.1:<port>"}`, the text of `mcp-addresses` |
 | `PUT /_control/mcp/<server>/tools` | `{"tools": [...], "server_title": "...", "page_size": n}` sets the tools as they are, in MCP's own shape (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `execution`), the server title, none when left out, and the tools of one `tools/list` page, all when left out. No notification is sent, so a tool added this way stays unseen by a client that holds a list |
 | `POST /_control/mcp/<server>/lists/hold` | `{"cursor": "...", "tell_changed": true|false}` holds the next `tools/list` of that cursor, empty for the first page, until a release; released, it answers the page as it was when asked, first telling on that response's own stream that the tools changed when `tell_changed` is true. Its record shows `answered` false while it is held |
-| `POST /_control/mcp/<server>/lists/fail` | `{"status": n, "times": k}` answers each of the next `k` `tools/list` with that HTTP status of a failure and no JSON-RPC message; such a request's record shows the status as `http_status`, and a failure no `tools/list` took is unmet at the end |
+| `POST /_control/mcp/<server>/lists/fail` | `{"status": n, "times": k}` answers each of the next `k` `tools/list` with that HTTP status of a failure and no JSON-RPC message; `{"code": c, "times": k}` answers them with the JSON-RPC error of that code instead. With `"cursor": "..."` only a read of that page takes the failure, empty for the first page. Such a request's record shows the status as `http_status` or the code as `rpc_error`, and a failure no `tools/list` took is unmet at the end |
+| `POST /_control/mcp/<server>/handshakes/fail` | `{"version": "...", "times": k}` answers each of the next `k` `initialize` with that protocol version in place of the one asked for, which a client that does not speak it refuses; the record shows it as `answered_version`, and one no `initialize` took is unmet at the end |
 | `POST /_control/mcp/<server>/lists/release` | answers every held `tools/list`, forgets the holds not yet taken, and answers `{"released": n}`; with `?oldest=true` it answers only the one held longest and keeps the rest |
 | `POST /_control/mcp/<server>/list-changed` | sends `notifications/tools/list_changed` on every open notification stream and answers `{"streams": n}`; 409 when none is open |
 | `GET /_control/mcp/<server>/streams?at_least=<n>&within_ms=<ms>` | waits until at least `n` notification streams are open and answers `{"open": k}`; 408 at the limit |
@@ -249,8 +250,10 @@ A record holds `sequence`, `at` (milliseconds), `http_method`, `method` (the
 JSON-RPC method, empty for a `GET` or `DELETE`), `session`,
 `protocol_version`, `credential` (the bearer token), `asked_url`, `headers`,
 `params`, `script` (the result a call took), `answered`, `disconnected`,
-`http_status`, 200 unless the request was answered with a status alone, and
-`media`: for each part of a call's result that carries bytes, in the order of
+`http_status`, 200 unless the request was answered with a status alone,
+`rpc_error`, the code of the JSON-RPC error it was answered with and 0 for
+none, `answered_version`, the protocol version an `initialize` was answered
+with, and `media`: for each part of a call's result that carries bytes, in the order of
 the result, its media type and `sha256:` with the digest of the bytes the
 server sent.
 

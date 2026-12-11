@@ -41,7 +41,15 @@ export interface McpRecord {
   answered: boolean;
   disconnected: boolean;
   http_status: number;
+  rpc_error: number;
+  answered_version: string;
   media: string[];
+}
+
+interface ListFailure {
+  readonly status?: number;
+  readonly code?: number;
+  readonly cursor?: string;
 }
 
 export interface FakeMcp {
@@ -68,7 +76,8 @@ interface Listener {
   title: string | undefined;
   sessions: number;
   readonly listHolds: Map<string, boolean>;
-  readonly listFailures: number[];
+  readonly listFailures: ListFailure[];
+  readonly handshakeVersions: string[];
   readonly heldLists: Set<() => void>;
   readonly streams: Set<ReadableStreamDefaultController<Uint8Array>>;
   readonly scripted: Scripted[];
@@ -112,6 +121,8 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
         answered: false,
         disconnected: false,
         http_status: 200,
+        rpc_error: 0,
+        answered_version: "",
         media: [],
       };
       at.records.push(made);
@@ -165,10 +176,15 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       notify();
       return new Response(null, { status: 202 });
     }
+    const refused = (code: number, text: string): Response => {
+      arrived.rpc_error = code;
+      return json({ jsonrpc: "2.0", id: message.id, error: { code, message: text } });
+    };
     if (method === "initialize") {
       const asked = message.params?.protocolVersion;
+      arrived.answered_version = at.handshakeVersions.shift() ?? (typeof asked === "string" ? asked : "2025-06-18");
       return json({ jsonrpc: "2.0", id: message.id, result: {
-        protocolVersion: typeof asked === "string" ? asked : "2025-06-18",
+        protocolVersion: arrived.answered_version,
         capabilities: { tools: { listChanged: true } },
         serverInfo: { name: `fake-${at.name}`, version: "1.0.0", ...(at.title === undefined ? {} : { title: at.title }) },
       } });
@@ -181,9 +197,12 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       return new Response("the fake MCP server answers this request with its HTTP status alone", { status });
     };
     if (method === "tools/list") {
-      const failure = at.listFailures.shift();
-      if (failure !== undefined) return failed(failure);
       const cursor = typeof message.params?.cursor === "string" ? message.params.cursor : "";
+      const failing = at.listFailures.findIndex((failure) => failure.cursor === undefined || failure.cursor === cursor);
+      if (failing >= 0) {
+        const [failure] = at.listFailures.splice(failing, 1);
+        return failure?.code === undefined ? failed(failure?.status ?? 500) : refused(failure.code, "the fake MCP server refuses this page of its tool list");
+      }
       const tellChanged = at.listHolds.get(cursor);
       const from = cursor === "" ? 0 : Number(cursor);
       const end = at.pageSize === undefined ? at.tools.length : from + at.pageSize;
@@ -239,7 +258,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       notify();
       return new Response(new ReadableStream({ start(controller) { queueMicrotask(() => controller.error(new Error("the fake MCP server closed the call without an answer"))); } }), { headers: { "content-type": "application/json", "mcp-session-id": session } });
     }
-    if (answer.kind === "error") return json({ jsonrpc: "2.0", id: message.id, error: { code: answer.code, message: answer.message } });
+    if (answer.kind === "error") return refused(answer.code, answer.message);
     if (answer.kind === "status") return failed(answer.status);
     arrived.media = mediaOf(answer.result);
     return json({ jsonrpc: "2.0", id: message.id, result: answer.result });
@@ -311,10 +330,26 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       return Response.json({});
     }
     if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "fail") {
-      const given = await request.json() as { readonly status?: unknown; readonly times?: unknown };
-      if (!Number.isInteger(given.status) || (given.status as number) < 400 || (given.status as number) > 599) return Response.json({ error: "status is an HTTP status of a failure" }, { status: 400 });
+      const given = await request.json() as { readonly status?: unknown; readonly code?: unknown; readonly cursor?: unknown; readonly times?: unknown };
+      if ((given.status === undefined) === (given.code === undefined)) return Response.json({ error: "a failure is either an HTTP status or the code of a JSON-RPC error" }, { status: 400 });
+      if (given.status !== undefined && (!Number.isInteger(given.status) || (given.status as number) < 400 || (given.status as number) > 599)) return Response.json({ error: "status is an HTTP status of a failure" }, { status: 400 });
+      if (given.code !== undefined && (!Number.isInteger(given.code) || (given.code as number) >= 0)) return Response.json({ error: "code is the code of a JSON-RPC error, below 0" }, { status: 400 });
+      if (given.cursor !== undefined && typeof given.cursor !== "string") return Response.json({ error: "cursor is the text of the page to fail, empty for the first" }, { status: 400 });
       if (!Number.isInteger(given.times) || (given.times as number) < 1) return Response.json({ error: "times is a whole number above 0" }, { status: 400 });
-      for (let time = 0; time < (given.times as number); time++) at.listFailures.push(given.status as number);
+      for (let time = 0; time < (given.times as number); time++) {
+        at.listFailures.push({
+          ...(given.status === undefined ? {} : { status: given.status as number }),
+          ...(given.code === undefined ? {} : { code: given.code as number }),
+          ...(given.cursor === undefined ? {} : { cursor: given.cursor as string }),
+        });
+      }
+      return Response.json({});
+    }
+    if (request.method === "POST" && route.length === 2 && route[0] === "handshakes" && route[1] === "fail") {
+      const given = await request.json() as { readonly version?: unknown; readonly times?: unknown };
+      if (typeof given.version !== "string" || given.version === "") return Response.json({ error: "version is the protocol version to answer an initialize with" }, { status: 400 });
+      if (!Number.isInteger(given.times) || (given.times as number) < 1) return Response.json({ error: "times is a whole number above 0" }, { status: 400 });
+      for (let time = 0; time < (given.times as number); time++) at.handshakeVersions.push(given.version);
       return Response.json({});
     }
     if (request.method === "POST" && route.length === 2 && route[0] === "lists" && route[1] === "release") {
@@ -397,7 +432,8 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
     addresses,
     unmet: () => (["github", "slack"] as const).flatMap((name) => [
       ...listeners[name].scripted.filter((entry) => entry.record === undefined && entry.script.every !== true).map((entry) => `mcp ${name} ${entry.script.id}`),
-      ...listeners[name].listFailures.map((status) => `mcp ${name} a tools/list to answer with ${status}`),
+      ...listeners[name].listFailures.map((failure) => `mcp ${name} a tools/list to answer with ${failure.code ?? failure.status}`),
+      ...listeners[name].handshakeVersions.map((version) => `mcp ${name} an initialize to answer with the version ${version}`),
     ]),
     control,
     close: async () => {
@@ -413,7 +449,7 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
 }
 
 function listener(name: McpServerName): Listener {
-  return { name, port: 0, server: undefined, tools: [], pageSize: undefined, title: undefined, sessions: 0, listHolds: new Map(), listFailures: [], heldLists: new Set(), streams: new Set(), scripted: [], records: [], waiting: new Map(), released: new Set() };
+  return { name, port: 0, server: undefined, tools: [], pageSize: undefined, title: undefined, sessions: 0, listHolds: new Map(), listFailures: [], handshakeVersions: [], heldLists: new Set(), streams: new Set(), scripted: [], records: [], waiting: new Map(), released: new Set() };
 }
 
 function addressOf(at: Listener): string {
