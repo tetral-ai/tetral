@@ -2425,6 +2425,7 @@ type ScriptOutputCut struct {
 	Item          uint32                 `protobuf:"varint,1,opt,name=item,proto3" json:"item,omitempty"`
 	MarkerOffset  uint64                 `protobuf:"varint,2,opt,name=marker_offset,json=markerOffset,proto3" json:"marker_offset,omitempty"`
 	RemovedBytes  uint64                 `protobuf:"varint,3,opt,name=removed_bytes,json=removedBytes,proto3" json:"removed_bytes,omitempty"`
+	WarningBytes  uint64                 `protobuf:"varint,4,opt,name=warning_bytes,json=warningBytes,proto3" json:"warning_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2476,6 +2477,13 @@ func (x *ScriptOutputCut) GetMarkerOffset() uint64 {
 func (x *ScriptOutputCut) GetRemovedBytes() uint64 {
 	if x != nil {
 		return x.RemovedBytes
+	}
+	return 0
+}
+
+func (x *ScriptOutputCut) GetWarningBytes() uint64 {
+	if x != nil {
+		return x.WarningBytes
 	}
 	return 0
 }
@@ -18561,11 +18569,12 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x10not_synced_total\x18\b \x01(\x03H\x02R\x0enotSyncedTotal\x88\x01\x01B\x12\n" +
 	"\x10_unmounted_totalB\x11\n" +
 	"\x0f_rejected_totalB\x13\n" +
-	"\x11_not_synced_total\"o\n" +
+	"\x11_not_synced_total\"\x94\x01\n" +
 	"\x0fScriptOutputCut\x12\x12\n" +
 	"\x04item\x18\x01 \x01(\rR\x04item\x12#\n" +
 	"\rmarker_offset\x18\x02 \x01(\x04R\fmarkerOffset\x12#\n" +
-	"\rremoved_bytes\x18\x03 \x01(\x04R\fremovedBytes\"\xbc\x01\n" +
+	"\rremoved_bytes\x18\x03 \x01(\x04R\fremovedBytes\x12#\n" +
+	"\rwarning_bytes\x18\x04 \x01(\x04R\fwarningBytes\"\xbc\x01\n" +
 	"\x11ScriptCallOutcome\x12\x1d\n" +
 	"\tdata_json\x18\x01 \x01(\tH\x00R\bdataJson\x12\x18\n" +
 	"\x06thrown\x18\x02 \x01(\tH\x00R\x06thrown\x12J\n" +

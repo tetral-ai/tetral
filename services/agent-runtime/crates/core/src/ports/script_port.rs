@@ -313,6 +313,7 @@ pub struct OutputCut {
     pub item: usize,
     pub marker_at: ByteCount,
     pub removed: ByteCount,
+    pub warning: ByteCount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

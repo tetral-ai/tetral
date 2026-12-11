@@ -499,15 +499,17 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   bound. Agent Controller, which stores the result, stores no more than
   524,288 bytes of text: it measures the result as it will be stored, with
   the status line, the drive sync block and the call list, and when that is
-  over the bound it cuts the texts the Runtime stated around one
-  `…<n> tokens truncated…` and keeps every image and every text it wrote
-  itself, a `[image not found]` in its place among them, so a result that
-  fits is stored whole and no result is refused for its size. The Runtime
-  states its own cut with the result (`ScriptResult.cut`, sent as
-  `script_output_cut`: the text that holds the mark, the mark's offset and
-  the bytes it stands for), and a text the budget already cut and that is
-  still over the bound is cut around that mark and keeps one mark, which
-  counts what both cuts left out. The texts
+  over the bound it cuts the script's output around one
+  `…<n> tokens truncated…` and keeps the status line, every image and every
+  text it wrote itself, a `[image not found]` in its place among them, so a
+  result that fits is stored whole and no result is refused for its size. The
+  Runtime states its own cut with the result (`ScriptResult.cut`, sent as
+  `script_output_cut`: the text that holds the mark, the mark's offset, the
+  bytes it stands for and, as `warning_bytes`, the length of the warning line
+  it wrote before the output), and an output the budget already cut and that
+  is still over the bound is cut around that mark and keeps one mark, which
+  counts what both cuts left out of the script's output; the warning is kept
+  whole and is counted in neither. The texts
   are the script's own data: Agent Controller
   does not hold them to the diagnostic-text check it applies to the error
   text of another tool's result.

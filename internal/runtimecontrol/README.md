@@ -121,21 +121,30 @@ on an error. Its `output` is one text or a list of text and media parts, and the
 bound of 512 KiB counts the text alone. A result a Runtime states is checked for
 its shape and for internal text, and is never refused for its size:
 `SettleToolResult` fits it to the bound as it will be stored
-(`FitStatedResultText`). A text the Runtime stated is marked as such
-(`ResultItem.Stated`), and only such a text is ever cut: a media part and a
-text Agent Controller writes, the `[image not found]` that stands in place of
-a picture reference, the drive sync block and the call list of a script, are
-kept whole and in their place. When the text of the whole result is over the
-bound, the texts the Runtime stated are cut as one text, the first and last
-halves of what fits kept around one `…<n> tokens truncated…` at a character
-boundary, and a result within the bound is stored as stated. A script's
-result that the Runtime already cut to the call's budget comes with that cut
-as facts (`ScriptOutputCut`: the stated text that holds the mark, the mark's
-offset in it and the bytes it stands for); `SettleToolResult` refuses a cut
-whose mark is not where it is stated to be (`StatedCut.Marks`). The second cut
-is then made around that mark, and the one mark that stays counts every byte
-left out of the script's output by both cuts, so `<n>` is the bytes missing
-between the kept head and the kept tail divided by 4, rounded up. The value a
+(`FitStatedResultText`). A text that is the output of the tool or of the
+script is marked as such (`ResultItem.Stated`), and only such a text is ever
+cut: a media part and a text Agent Controller writes, the `[image not found]`
+that stands in place of a picture reference, the drive sync block and the
+call list of a script, are kept whole and in their place, and so is the first
+text of a script's result, which is its status, its wall time and the line
+that opens its output and no output of the script
+(`DeclaredScriptResult`). When the text of the whole result is over the
+bound, the output is cut as one text, the first and last halves of what fits
+kept around one `…<n> tokens truncated…` at a character boundary, and a
+result within the bound is stored as stated. A script's result that the
+Runtime already cut to the call's budget comes with that cut as facts
+(`ScriptOutputCut`: the text that holds the mark, the mark's offset in it,
+the bytes it stands for and the length of the warning line that opens the
+first text of the output); `SettleToolResult` refuses a cut whose mark or
+whose warning is not where it is stated to be (`StatedCut.Marks`). The
+warning is no output of the script either: the second cut keeps it whole and
+counts none of its bytes, is made around the mark in the output alone, and
+the one mark that stays counts every byte left out of the script's output by
+both cuts, so `<n>` is the bytes of the output missing between the kept head
+and the kept tail divided by 4, rounded up. What fits is the bound less the
+texts that are kept whole, the warning and the mark; a warning that does not
+fit whole beside those texts and the mark is left out, and the mark alone
+tells of the cut. The value a
 script's own call returns to the script (`script.data`) is not cut. The result of a call whose
 route is `script` (`execute`, `wait`) is a script's result with or without a
 script state (`DeclaredScriptResult`): its text is the script's own and is

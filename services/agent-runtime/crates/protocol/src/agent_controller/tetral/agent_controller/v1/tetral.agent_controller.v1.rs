@@ -319,6 +319,8 @@ pub struct ScriptOutputCut {
     pub marker_offset: u64,
     #[prost(uint64, tag="3")]
     pub removed_bytes: u64,
+    #[prost(uint64, tag="4")]
+    pub warning_bytes: u64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ScriptCallOutcome {

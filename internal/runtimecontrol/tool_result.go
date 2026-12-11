@@ -100,7 +100,11 @@ func DeclaredToolResult(outputJSON string, isError bool) (ToolResult, error) {
 }
 
 func DeclaredScriptResult(outputJSON string, isError bool) (ToolResult, error) {
-	return declaredResult(outputJSON, isError, scriptMediaFields)
+	result, err := declaredResult(outputJSON, isError, scriptMediaFields)
+	if err == nil && len(result.Items) > 0 && result.Items[0].Media == nil {
+		result.Items[0].Stated = false
+	}
+	return result, err
 }
 
 func declaredResult(outputJSON string, isError bool, mediaFields []string) (ToolResult, error) {
@@ -220,54 +224,100 @@ type StatedCut struct {
 	Item         int
 	MarkerOffset int
 	RemovedBytes int
+	WarningBytes int
 }
+
+const truncationWarningLead = "Warning: truncated output (original token count: "
 
 func truncationMarker(removedBytes int) string {
 	return "…" + strconv.Itoa(tokenCount(removedBytes)) + " tokens truncated…"
 }
 
+func firstStated(result ToolResult) int {
+	for index, item := range result.Items {
+		if item.Media == nil && item.Stated {
+			return index
+		}
+	}
+	return -1
+}
+
 func (c StatedCut) Marks(result ToolResult) bool {
-	if c.Item < 0 || c.Item >= len(result.Items) || c.MarkerOffset < 0 || c.RemovedBytes <= 0 {
+	first := firstStated(result)
+	if first < 0 || c.Item < first || c.Item >= len(result.Items) || c.RemovedBytes <= 0 {
+		return false
+	}
+	warned := result.Items[first].Text
+	if c.WarningBytes <= len(truncationWarningLead) || c.WarningBytes > len(warned) ||
+		!strings.HasPrefix(warned, truncationWarningLead) || strings.IndexByte(warned, '\n') != c.WarningBytes-1 {
 		return false
 	}
 	item := result.Items[c.Item]
-	return item.Stated && c.MarkerOffset <= len(item.Text) && strings.HasPrefix(item.Text[c.MarkerOffset:], truncationMarker(c.RemovedBytes))
+	from := 0
+	if c.Item == first {
+		from = c.WarningBytes
+	}
+	return item.Stated && c.MarkerOffset >= from && c.MarkerOffset <= len(item.Text) && strings.HasPrefix(item.Text[c.MarkerOffset:], truncationMarker(c.RemovedBytes))
 }
 
 func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
-	total, stated, gap, earlierRemoved := 0, 0, -1, 0
+	total, first := 0, firstStated(*result)
 	texts := make([]string, len(result.Items))
 	for index, item := range result.Items {
 		if item.Media != nil {
 			continue
 		}
 		total += len(item.Text)
-		if !item.Stated {
-			continue
+		if item.Stated {
+			texts[index] = item.Text
 		}
-		texts[index] = item.Text
-		if earlier != nil && earlier.Item == index {
-			marker := truncationMarker(earlier.RemovedBytes)
-			texts[index] = item.Text[:earlier.MarkerOffset] + item.Text[earlier.MarkerOffset+len(marker):]
-			gap, earlierRemoved = stated+earlier.MarkerOffset, earlier.RemovedBytes
-		}
-		stated += len(texts[index])
 	}
-	if total <= RuntimeToolOutputJSONMaxBytes || stated == 0 {
+	if total <= RuntimeToolOutputJSONMaxBytes || first < 0 {
 		return
 	}
-	added := total - stated
-	if gap >= 0 {
-		added -= len(truncationMarker(earlierRemoved))
+	warning, earlierRemoved, markedAt := "", 0, -1
+	if earlier != nil {
+		kept := earlier.WarningBytes
+		warning, texts[first] = texts[first][:kept], texts[first][kept:]
+		markedAt = earlier.MarkerOffset
+		if earlier.Item == first {
+			markedAt -= kept
+		}
+		held := texts[earlier.Item]
+		texts[earlier.Item] = held[:markedAt] + held[markedAt+len(truncationMarker(earlier.RemovedBytes)):]
+		earlierRemoved = earlier.RemovedBytes
 	}
-	allowed := min(max(RuntimeToolOutputJSONMaxBytes-added-len(truncationMarker(earlierRemoved+stated)), 0), stated)
+	written, gap := 0, -1
+	for index, item := range result.Items {
+		if item.Media != nil || !item.Stated {
+			continue
+		}
+		if earlier != nil && earlier.Item == index {
+			gap = written + markedAt
+		}
+		written += len(texts[index])
+	}
+	if written == 0 {
+		return
+	}
+	kept := 0
+	for _, item := range result.Items {
+		if item.Media == nil && !item.Stated {
+			kept += len(item.Text)
+		}
+	}
+	room := RuntimeToolOutputJSONMaxBytes - kept - len(truncationMarker(earlierRemoved+written))
+	if room < len(warning) {
+		warning = ""
+	}
+	allowed := min(max(room-len(warning), 0), written)
 	if gap < 0 {
 		gap = allowed / 2
 	}
 	headEnd := min(gap, allowed/2)
-	tailKept := min(stated-gap, allowed-headEnd)
+	tailKept := min(written-gap, allowed-headEnd)
 	headEnd = min(gap, allowed-tailKept)
-	tailStart := stated - tailKept
+	tailStart := written - tailKept
 	type piece struct {
 		head, tail string
 		holdsCut   bool
@@ -295,22 +345,25 @@ func FitStatedResultText(result *ToolResult, earlier *StatedCut) {
 		marked = marked || holdsCut
 		pieces[index] = piece{head: text[:head], tail: text[tail:], holdsCut: holdsCut}
 	}
-	kept := make([]ResultItem, 0, len(result.Items))
+	fitted := make([]ResultItem, 0, len(result.Items))
 	for index, item := range result.Items {
 		if item.Media != nil || !item.Stated {
-			kept = append(kept, item)
+			fitted = append(fitted, item)
 			continue
 		}
 		text := pieces[index].head
+		if index == first {
+			text = warning + text
+		}
 		if pieces[index].holdsCut {
 			text += truncationMarker(removed)
 		}
 		text += pieces[index].tail
 		if text != "" {
-			kept = append(kept, ResultItem{Text: text, Stated: true})
+			fitted = append(fitted, ResultItem{Text: text, Stated: true})
 		}
 	}
-	result.Items = kept
+	result.Items = fitted
 }
 
 func resultOutputTextBytes(output any, mediaFields []string) (int, error) {

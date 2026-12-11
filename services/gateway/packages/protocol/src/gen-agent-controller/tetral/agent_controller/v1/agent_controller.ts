@@ -708,6 +708,7 @@ export interface ScriptOutputCut {
   item: number;
   markerOffset: number;
   removedBytes: number;
+  warningBytes: number;
 }
 
 export interface ScriptCallOutcome {
@@ -5377,7 +5378,7 @@ export const ScriptDriveSync: MessageFns<ScriptDriveSync> = {
 };
 
 function createBaseScriptOutputCut(): ScriptOutputCut {
-  return { item: 0, markerOffset: 0, removedBytes: 0 };
+  return { item: 0, markerOffset: 0, removedBytes: 0, warningBytes: 0 };
 }
 
 export const ScriptOutputCut: MessageFns<ScriptOutputCut> = {
@@ -5390,6 +5391,9 @@ export const ScriptOutputCut: MessageFns<ScriptOutputCut> = {
     }
     if (message.removedBytes !== 0) {
       writer.uint32(24).uint64(message.removedBytes);
+    }
+    if (message.warningBytes !== 0) {
+      writer.uint32(32).uint64(message.warningBytes);
     }
     return writer;
   },
@@ -5425,6 +5429,14 @@ export const ScriptOutputCut: MessageFns<ScriptOutputCut> = {
           message.removedBytes = longToNumber(reader.uint64());
           continue;
         }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.warningBytes = longToNumber(reader.uint64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5447,6 +5459,11 @@ export const ScriptOutputCut: MessageFns<ScriptOutputCut> = {
         : isSet(object.removed_bytes)
         ? globalThis.Number(object.removed_bytes)
         : 0,
+      warningBytes: isSet(object.warningBytes)
+        ? globalThis.Number(object.warningBytes)
+        : isSet(object.warning_bytes)
+        ? globalThis.Number(object.warning_bytes)
+        : 0,
     };
   },
 
@@ -5461,6 +5478,9 @@ export const ScriptOutputCut: MessageFns<ScriptOutputCut> = {
     if (message.removedBytes !== 0) {
       obj.removedBytes = Math.round(message.removedBytes);
     }
+    if (message.warningBytes !== 0) {
+      obj.warningBytes = Math.round(message.warningBytes);
+    }
     return obj;
   },
 
@@ -5472,6 +5492,7 @@ export const ScriptOutputCut: MessageFns<ScriptOutputCut> = {
     message.item = object.item ?? 0;
     message.markerOffset = object.markerOffset ?? 0;
     message.removedBytes = object.removedBytes ?? 0;
+    message.warningBytes = object.warningBytes ?? 0;
     return message;
   },
 };

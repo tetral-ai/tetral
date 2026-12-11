@@ -288,6 +288,7 @@ message ScriptOutputCut {
   uint32 item = 1;
   uint64 marker_offset = 2;
   uint64 removed_bytes = 3;
+  uint64 warning_bytes = 4;
 }
 
 message ScriptCallOutcome {

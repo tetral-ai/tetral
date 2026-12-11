@@ -264,10 +264,10 @@ func declaredScriptSettlement(request *agentcontrollerv1.SettleToolResultRequest
 		return scriptSettlement{}, invalid
 	}
 	if cut := request.GetScriptOutputCut(); cut != nil {
-		if script.state == nil || cut.GetItem() > math.MaxInt32 || cut.GetMarkerOffset() > math.MaxInt32 || cut.GetRemovedBytes() > math.MaxInt32 {
+		if script.state == nil || cut.GetItem() > math.MaxInt32 || cut.GetMarkerOffset() > math.MaxInt32 || cut.GetRemovedBytes() > math.MaxInt32 || cut.GetWarningBytes() > math.MaxInt32 {
 			return scriptSettlement{}, invalid
 		}
-		script.cut = &runtimecontrol.StatedCut{Item: int(cut.GetItem()), MarkerOffset: int(cut.GetMarkerOffset()), RemovedBytes: int(cut.GetRemovedBytes())}
+		script.cut = &runtimecontrol.StatedCut{Item: int(cut.GetItem()), MarkerOffset: int(cut.GetMarkerOffset()), RemovedBytes: int(cut.GetRemovedBytes()), WarningBytes: int(cut.GetWarningBytes())}
 	}
 	if request.ScriptDataJson != nil {
 		canonical, err := runtimecontrol.CanonicalRunToolJSON(request.GetScriptDataJson())
@@ -286,7 +286,7 @@ func (s scriptSettlement) digest() any {
 	}
 	digest := map[string]any{"data": s.data, "drive_sync": s.driveSync}
 	if s.cut != nil {
-		digest["cut"] = []int{s.cut.Item, s.cut.MarkerOffset, s.cut.RemovedBytes}
+		digest["cut"] = []int{s.cut.Item, s.cut.MarkerOffset, s.cut.RemovedBytes, s.cut.WarningBytes}
 	}
 	if s.state != nil {
 		digest["execution_id"] = s.state.GetScriptExecutionId()

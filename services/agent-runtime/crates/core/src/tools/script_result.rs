@@ -148,6 +148,7 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> (Vec<ResultItem>, Option<O
         ));
     }
     let marker = format!("…{} tokens truncated…", removed.div_ceil(BYTES_PER_TOKEN));
+    let warning = format!("Warning: truncated output (original token count: {original})\n");
     let mut pieces = pieces.into_iter().peekable();
     let mut warned = false;
     let mut stated = None;
@@ -162,9 +163,7 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> (Vec<ResultItem>, Option<O
                 };
                 let mut text = String::new();
                 if !warned {
-                    text.push_str(&format!(
-                        "Warning: truncated output (original token count: {original})\n"
-                    ));
+                    text.push_str(&warning);
                     warned = true;
                 }
                 text.push_str(&head);
@@ -173,6 +172,7 @@ fn cut(items: Vec<ResultItem>, budget: TokenCount) -> (Vec<ResultItem>, Option<O
                         item: kept.len(),
                         marker_at: bytes(text.len()),
                         removed: bytes(removed),
+                        warning: bytes(warning.len()),
                     });
                     text.push_str(&marker);
                 }

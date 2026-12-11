@@ -435,6 +435,7 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
                     item: u32::try_from(cut.item).unwrap_or(u32::MAX),
                     marker_offset: cut.marker_at.0,
                     removed_bytes: cut.removed.0,
+                    warning_bytes: cut.warning.0,
                 }),
             };
         self.durable::<SettleToolResult, _>(owner, request, general, |response| {
