@@ -1,4 +1,4 @@
-use crate::ids::{CellId, InvocationId, ScriptExecutionId, ScriptSessionId};
+use crate::ids::{HostCellId, InvocationId, ScriptExecutionId, ScriptSessionId};
 use crate::ports::ScriptPort;
 use crate::ports::script_port::{
     CallDeclaration, CallDeclared, CallOutcome, CallSettlement as ScriptCallSettlement, CellWait,
@@ -457,7 +457,7 @@ impl ScriptPort for CannedAgentController {
         &self,
         _scope: &ThreadScope,
         _session: &ScriptSessionId,
-        _cell: &CellId,
+        _cell: &HostCellId,
     ) -> Result<Waited, SessionEnded> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }

@@ -6,8 +6,8 @@ use std::time::Duration;
 use prost::Message;
 use serde_json::{Value, json};
 use tetral_runtime_core::ids::{
-    CellId, ComputerId, EventId, InvocationId, Milliseconds, ScriptExecutionId, ScriptSessionId,
-    TokenCount,
+    ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ScriptExecutionId,
+    ScriptSessionId, TokenCount,
 };
 use tetral_runtime_core::ports::ScriptPort;
 use tetral_runtime_core::ports::script_port::{
@@ -258,7 +258,7 @@ fn a_script_or_a_tool_result_whose_frame_is_over_the_bound_is_refused_before_it_
             (
                 Ok(Executed::TooLarge),
                 Ok(Executed::Cell(CellOutcome {
-                    cell: CellId("cell_frames".to_owned()),
+                    cell: HostCellId("cell_frames".to_owned()),
                     items: vec![OutputItem::Text("ran".into())],
                     end: CellEnd::Completed,
                 })),
@@ -1112,7 +1112,7 @@ fn a_call_its_script_cancelled_while_it_waits_for_its_client_holds_back_no_resul
             (
                 Some((
                     json!([
-                        {"type": "text", "text": "Script running with cell ID cell_1\nWall time 0.0 seconds\nOutput:\n"},
+                        {"type": "text", "text": "Script running with cell ID 1\nWall time 0.0 seconds\nOutput:\n"},
                         {"type": "text", "text": "waiting"},
                     ]),
                     false,

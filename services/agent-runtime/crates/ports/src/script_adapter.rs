@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use tetral_runtime_core::context::ContextPart;
 use tetral_runtime_core::failures::{RuntimeFailure, TurnWriteError};
 use tetral_runtime_core::ids::{
-    CellId, ComputerId, EventId, InvocationId, ModelSessionId, ScriptExecutionId, ScriptSessionId,
+    ComputerId, EventId, HostCellId, InvocationId, ModelSessionId, ScriptExecutionId,
+    ScriptSessionId,
 };
 use tetral_runtime_core::ports::ScriptPort;
 use tetral_runtime_core::ports::script_port::{
@@ -234,7 +235,7 @@ impl<B: AgentControllerCalls> ScriptPort for AgentControllerAdapter<B> {
         &self,
         scope: &ThreadScope,
         session: &ScriptSessionId,
-        cell: &CellId,
+        cell: &HostCellId,
     ) -> Result<Waited, SessionEnded> {
         self.scripts.terminate(&scope.session, session, cell).await
     }

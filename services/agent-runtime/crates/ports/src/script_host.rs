@@ -5,7 +5,7 @@ use http::uri::PathAndQuery;
 use prost::Message;
 use tetral_observability::current_traceparent;
 use tetral_runtime_core::ids::{
-    CellId, InvocationId, ScriptExecutionId, ScriptSessionId, SessionId,
+    HostCellId, InvocationId, ScriptExecutionId, ScriptSessionId, SessionId,
 };
 use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_core::ports::script_port::{
@@ -166,7 +166,7 @@ fn outcome(answered: host::ExecutionOutcome) -> Result<CellOutcome, SessionEnded
         })
         .collect();
     Ok(CellOutcome {
-        cell: CellId(answered.cell_id),
+        cell: HostCellId(answered.cell_id),
         items,
         end,
     })
@@ -374,7 +374,7 @@ impl ScriptHost {
         &self,
         session: &SessionId,
         script_session: &ScriptSessionId,
-        cell: &CellId,
+        cell: &HostCellId,
     ) -> Result<Waited, SessionEnded> {
         let Some(link) = &self.link else {
             return Err(SessionEnded);

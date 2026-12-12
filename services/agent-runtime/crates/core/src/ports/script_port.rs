@@ -6,7 +6,7 @@ use tetral_runtime_kernel::{QueueSender, Spawner};
 use crate::context::ContextPart;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    ByteCount, CellId, ComputerId, EventId, InvocationId, Milliseconds, ModelSessionId,
+    ByteCount, CellId, ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ModelSessionId,
     ScriptExecutionId, ScriptSessionId, TokenCount, WaitId,
 };
 use crate::ports::turn_port::{Permission, WriteResult};
@@ -58,7 +58,7 @@ pub enum CellEnd {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellOutcome {
-    pub cell: CellId,
+    pub cell: HostCellId,
     pub items: Vec<OutputItem>,
     pub end: CellEnd,
 }
@@ -88,7 +88,7 @@ pub struct ExecuteStart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellWait {
     pub session: ScriptSessionId,
-    pub cell: CellId,
+    pub cell: HostCellId,
     pub wait: WaitId,
     pub yield_time: Milliseconds,
 }
@@ -381,7 +381,7 @@ pub trait ScriptPort: Clone + Send + Sync + 'static {
         &self,
         scope: &ThreadScope,
         session: &ScriptSessionId,
-        cell: &CellId,
+        cell: &HostCellId,
     ) -> impl Future<Output = Result<Waited, SessionEnded>> + Send;
 
     fn complete(

@@ -12,7 +12,7 @@ use tetral_runtime_kernel::{
 use crate::context::ContextPart;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    ByteCount, CellId, ComputerId, EventId, InvocationId, Milliseconds, ModelRequestId,
+    ByteCount, CellId, ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ModelRequestId,
     ModelToolCallId, NoticeKey, ScriptExecutionId, ScriptSessionId, TokenCount, WaitId,
 };
 use crate::ports::machine_tool_port::Execution;
@@ -158,7 +158,8 @@ struct Script {
     execution: ScriptExecutionId,
     request: ModelRequestId,
     call: ModelToolCallId,
-    cell: Option<CellId>,
+    cell: CellId,
+    cell_in_host: Option<HostCellId>,
     phase: Phase,
     drive_sync: Vec<DriveSync>,
 }
@@ -238,6 +239,7 @@ pub(super) struct Scripts {
     owner: Spawner,
     session: Option<Session>,
     epochs: u64,
+    cells: u64,
     runnable_calls: u64,
     news: Option<QueueReceiver<News>>,
     reporter: QueueSender<News>,
@@ -268,6 +270,7 @@ impl Scripts {
             gate: Gate::of(pressure),
             session: None,
             epochs: 0,
+            cells: 0,
             runnable_calls: 0,
             news: Some(news),
             reporter,
@@ -398,6 +401,11 @@ impl Scripts {
     pub(super) fn told(&mut self, key: &NoticeKey) {
         self.notices
             .retain(|execution| notice_key(execution) != *key);
+    }
+
+    fn next_cell(&mut self) -> CellId {
+        self.cells += 1;
+        CellId(self.cells.to_string())
     }
 
     fn script(&mut self, execution: &ScriptExecutionId) -> Option<&mut Script> {
@@ -608,21 +616,17 @@ where
             .session
             .as_ref()
             .map(|session| session.id.clone());
-        let waited = thread
-            .scripts
-            .running
-            .iter_mut()
-            .find(|script| {
-                script.phase == Phase::Yielded
-                    && script.cell.as_ref().is_some_and(|held| held.0 == cell)
-            })
-            .map(|script| {
-                script.phase = Phase::Waited {
-                    call: event.clone(),
-                };
-                script.execution.clone()
-            });
-        let (Some(session), Some(execution)) = (session, waited) else {
+        let waited = thread.scripts.running.iter_mut().find_map(|script| {
+            let in_host = script
+                .cell_in_host
+                .clone()
+                .filter(|_| script.phase == Phase::Yielded && script.cell.0 == cell)?;
+            script.phase = Phase::Waited {
+                call: event.clone(),
+            };
+            Some((script.execution.clone(), in_host))
+        });
+        let (Some(session), Some((execution, in_host))) = (session, waited) else {
             let result = ScriptResult {
                 call: event.clone(),
                 script: None,
@@ -638,7 +642,7 @@ where
         let call = event.clone();
         let wait = CellWait {
             session: session.clone(),
-            cell: CellId(cell),
+            cell: in_host,
             wait: WaitId(desk.calls.fresh_token()),
             yield_time,
         };
@@ -686,11 +690,13 @@ where
         };
         return settle(desk, thread, commands, Some(work), result).await;
     };
+    let cell = thread.scripts.next_cell();
     thread.scripts.running.push(Script {
         execution: execution.clone(),
         request,
         call: origin,
-        cell: None,
+        cell,
+        cell_in_host: None,
         phase: Phase::First {
             call: event.clone(),
         },
@@ -892,7 +898,16 @@ where
             outcome
         }
     };
-    let CellOutcome { cell, items, end } = outcome;
+    let CellOutcome {
+        cell: cell_in_host,
+        items,
+        end,
+    } = outcome;
+    let Some(script) = thread.scripts.script(&reported.execution) else {
+        return Ok(());
+    };
+    script.cell_in_host = Some(cell_in_host);
+    let cell = script.cell.clone();
     let status = Status::of(&end, &cell);
     let error = match &end {
         CellEnd::Failed(message) => Some(Arc::clone(message)),
@@ -903,7 +918,6 @@ where
     let Some(script) = thread.scripts.script(&reported.execution) else {
         return Ok(());
     };
-    script.cell = Some(cell.clone());
     let stated = rendered(&status, wall, items, error.as_deref(), reported.budget);
     let mut result = ScriptResult {
         call: reported.call,
@@ -1040,7 +1054,7 @@ where
     let mut settled_calls = 0;
     while let Some(script) = thread.scripts.running.first() {
         let execution = script.execution.clone();
-        let cell = script.cell.clone();
+        let cell = script.cell_in_host.clone();
         if let (Some(cell), Some(session)) = (cell, &thread.scripts.session) {
             let calls = desk.calls.clone();
             let scope = desk.scope.clone();

@@ -513,7 +513,15 @@ The life of a script (`crates/core/src/thread/scripts.rs`):
   are the script's own data: Agent Controller
   does not hold them to the diagnostic-text check it applies to the error
   text of another tool's result.
-- **Running.** A result that leaves the script running names its cell. While
+- **Running.** A result that leaves the script running names its cell. The
+  number is the Runtime's own: it counts the scripts of a thread from 1, in
+  the order it starts them, for as long as it holds the thread in memory, and
+  goes on counting when a script host that was lost is replaced by a new one.
+  A script begun on the new host is so never told under the number of a
+  script the model has not yet been told has stopped. A thread read again
+  counts from 1: none of the scripts it had runs on, and the model is told
+  of each that it had left running before it is asked again. The number the
+  host gave the cell stays between the Runtime and the host. While
   a call of the thread waits for its client, such a result is held, and it is
   written once nothing waits for the client. A turn waits for every first
   part and every `wait` in flight before it rests, except when a call of its
