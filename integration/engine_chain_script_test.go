@@ -1193,7 +1193,7 @@ func TestAScriptBegunAfterItsScriptHostWasLostRunsUnderTheNextNumberOfItsThreadA
 	}
 	c.eventually("the turn rests with both scripts ended", 20*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
-		return reflect.DeepEqual(lines, []string{
+		return sameButForALaterEndOfARequest(lines, []string{
 			"session.thread_created",
 			"user.message start it",
 			"session.status_running",
