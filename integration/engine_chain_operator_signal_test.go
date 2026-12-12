@@ -30,11 +30,15 @@ func TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOpe
 		t.Fatalf("the developer's answer = %d %s; want 500 api_error internal error", failed.status, failed.body)
 	}
 	var records []map[string]any
-	for _, record := range c.logRecords("entry") {
-		if record["msg"] == "session.internal_error" {
-			records = append(records, record)
+	c.eventually("the operator's record of the failed archive", 10*time.Second, func() (bool, string) {
+		records = nil
+		for _, record := range c.logRecords("entry") {
+			if record["msg"] == "session.internal_error" {
+				records = append(records, record)
+			}
 		}
-	}
+		return len(records) != 0, "none yet"
+	})
 	if len(records) != 1 || records[0]["error.code"] != "request_failed" || records[0]["session.id"] != session || records[0]["workspace.id"] != c.workspaceOf(session) {
 		t.Fatalf("the operator's records of the failure: %v; want one, with the cause request_failed, the Session and its workspace", records)
 	}
