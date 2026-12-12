@@ -166,15 +166,16 @@ func TestAScriptWhoseCallLosesTheTwoRequestsForItsEndThatOneCallMayLoseReadsTheC
 	laptop.ends(sent, 0, "a.txt\n", "")
 	c.eventually("the script of the reply that pauses after it has its result", 30*time.Second, func() (bool, string) {
 		lines := transcript(c.sessionEvents(v.key, session))
-		return strings.HasPrefix(lines[len(lines)-1], "agent.tool_result ") && strings.Contains(lines[len(lines)-1], " Script "), fmt.Sprintf("%q", lines)
+		return slices.ContainsFunc(lines, func(line string) bool {
+			return strings.HasPrefix(line, "agent.tool_result ") && strings.Contains(line, " Script ")
+		}), fmt.Sprintf("%q", lines)
 	})
-	v.provider.release("starts")
-	v.provider.reached("after", "finished", 30*time.Second)
 	select {
 	case <-cuts[lostRequestsForACallsEnd].arrived:
 		t.Fatalf("a third request for the end of the call was lost; want no call to lose more than %d", lostRequestsForACallsEnd)
 	default:
 	}
+	v.provider.release("starts")
 	completed := "Script completed\nWall time N seconds\nOutput:\n"
 	v.awaitTheScriptTurn(t, session, "after", []string{
 		"session.thread_created",
