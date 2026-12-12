@@ -163,6 +163,12 @@ func TestAScriptWhoseCallLosesTheTwoRequestsForItsEndThatOneCallMayLoseReadsTheC
 		cut.await(30 * time.Second)
 	}
 	laptop.ends(sent, 0, "a.txt\n", "")
+	v.provider.reached("after", "finished", 30*time.Second)
+	select {
+	case <-cuts[lostRequestsForACallsEnd].arrived:
+		t.Fatalf("a third request for the end of the call was lost; want no call to lose more than %d", lostRequestsForACallsEnd)
+	default:
+	}
 	completed := "Script completed\nWall time N seconds\nOutput:\n"
 	v.awaitTheScriptTurn(t, session, "after", []string{
 		"session.thread_created",
@@ -179,11 +185,6 @@ func TestAScriptWhoseCallLosesTheTwoRequestsForItsEndThatOneCallMayLoseReadsTheC
 		"span.model_request_end is_error=false",
 		"session.status_idle end_turn",
 	}, []string{"user: start it", callLine("execute", starts), resultLine("execute", completed, "read a.txt\n")}, timeless)
-	select {
-	case <-cuts[lostRequestsForACallsEnd].arrived:
-		t.Fatalf("a third request for the end of the call was lost; want no call to lose more than %d", lostRequestsForACallsEnd)
-	default:
-	}
 	if got := c.scriptsStored(session); got != "ended cell none notice none" {
 		t.Fatalf("the Session's scripts are stored as %q; want one script that ended on its own", got)
 	}
