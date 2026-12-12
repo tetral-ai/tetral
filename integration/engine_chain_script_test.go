@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -1032,6 +1033,100 @@ func TestAScriptWhoseHostDiesEndsItsCallAsAnErrorAndItsOpenCallAsAnUnknownOutcom
 	})
 	if cancel := laptop.nextTool(30 * time.Second); cancel.kind != "tool.cancel" || cancel.payload["task_id"] != sent.payload["task_id"] {
 		t.Fatalf("the machine was sent %s for the task %v; want the cancel of the lost script's command %v", cancel.kind, cancel.payload["task_id"], sent.payload["task_id"])
+	}
+	laptop.wasSentNoOtherTool()
+}
+
+func TestAScriptBegunAfterItsScriptHostWasLostRunsUnderTheNextNumberOfItsThreadAndAWaitForThatNumberReachesIt(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+
+	lists := map[string]any{"cmd": "ls", "computer_id": computers[0]}
+	starts := map[string]any{"yield_time_ms": 300, "code": `text("first"); await new Promise((done) => setTimeout(done, 600000));`}
+	startsAnother := map[string]any{"yield_time_ms": 300, "code": `text("second"); await new Promise((done) => setTimeout(done, 600000));`}
+	stops := map[string]any{"cell_id": "2", "terminate": true}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
+	v.provider.expect(providerExpectation{ID: "starts another", Route: "anthropic-messages", Contains: "Script running with cell ID 1",
+		Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", lists), callOf("execute", startsAnother)}, PauseAfterToolCalls: 1}})
+	v.provider.expect(providerExpectation{ID: "stops", Contains: "is no longer running", Answer: calls(callOf("wait", stops))})
+	v.provider.expect(providerExpectation{ID: "after", Contains: "second", Answer: textReply("Stopped.")})
+	c.sendMessage(v.key, session, "start it")
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
+	listed := "Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n"
+	c.eventually("the call of the reply that pauses after it has its result", 30*time.Second, func() (bool, string) {
+		lines := timeless(transcript(c.sessionEvents(v.key, session)))
+		return slices.Contains(lines, "agent.tool_result ok "+listed), fmt.Sprintf("%q", lines)
+	})
+
+	host := c.pid("script-host")
+	started := childrenOf(host)
+	c.kill("script-host")
+	c.eventually("the processes the killed script host started are gone", 20*time.Second, func() (bool, string) {
+		for _, each := range started {
+			if anyThreadRuns(each) {
+				return false, strconv.Itoa(each)
+			}
+		}
+		return true, ""
+	})
+	c.startScriptHost()
+	notice := "Script with cell ID 1 is no longer running.\nThe script stopped before it finished. Values saved with store() were cleared." + scriptStoppedAdvice
+	c.eventually("the script of the lost host is stored as lost, its end owed to the model", 20*time.Second, func() (bool, string) {
+		stored := c.scriptsStored(session)
+		return stored == "lost cell 1 notice "+notice, stored
+	})
+	v.provider.release("starts another")
+
+	running := "Script running with cell ID 1\nWall time N seconds\nOutput:\n"
+	runningOnTheNewHost := "Script running with cell ID 2\nWall time N seconds\nOutput:\n"
+	terminated := "Script terminated\nWall time N seconds\nOutput:\n"
+	asked := v.provider.reached("after", "finished", 30*time.Second).asked(t)
+	if got, want := withoutScriptTimes(timeless(asked.history)), []string{
+		"user: start it",
+		callLine("execute", starts),
+		resultLine("execute", running, "first"),
+		callLine("exec_command", lists),
+		callLine("execute", startsAnother),
+		resultLine("exec_command", listed),
+		resultLine("execute", runningOnTheNewHost, "second"),
+		"user: " + notice,
+		callLine("wait", stops),
+		resultLine("wait", terminated),
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model was asked last with the history %q; want the script begun on the new host told under the number 2, the lost one's end under 1, and the wait for 2 to have stopped the new one: %q", got, want)
+	}
+	c.eventually("the turn rests with both scripts ended", 20*time.Second, func() (bool, string) {
+		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
+		return reflect.DeepEqual(lines, []string{
+			"session.thread_created",
+			"user.message start it",
+			"session.status_running",
+			"span.model_request_start",
+			"agent.tool_use execute allow",
+			"span.model_request_end is_error=false",
+			"agent.tool_result ok " + running + "|first",
+			"span.model_request_start",
+			"agent.tool_use exec_command allow",
+			"agent.tool_result ok " + listed,
+			"agent.tool_use execute allow",
+			"span.model_request_end is_error=false",
+			"agent.tool_result ok " + runningOnTheNewHost + "|second",
+			"span.model_request_start",
+			"agent.tool_use wait allow",
+			"span.model_request_end is_error=false",
+			"agent.tool_result ok " + terminated,
+			"span.model_request_start",
+			"agent.message Stopped.",
+			"span.model_request_end is_error=false",
+			"session.status_idle end_turn",
+		}), fmt.Sprintf("%q", lines)
+	})
+	if got, want := c.scriptsOfTheSession(session), []string{"1 lost", "2 ended"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Session's scripts are stored as %q; want %q", got, want)
 	}
 	laptop.wasSentNoOtherTool()
 }
