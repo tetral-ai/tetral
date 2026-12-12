@@ -79,6 +79,7 @@ func scriptStormMustReach() []string {
 		"machines an ephemeral computer was given", "calls of a script sent to the machine of an ephemeral computer",
 		"summaries the model was asked for", "histories a summary replaced", "summaries that kept what a request had shown", "scripts lost in a Session whose history a summary replaces",
 		"summaries asked with the history of the request before them", "summaries asked of a history without its kept part", "summaries asked of nothing but the prompt, all the history being kept",
+		"summaries asked beside a request that arrived before them", "summaries asked beside a request that arrived after them",
 		"commands of a child's script that ended with another exit code than 0 and whose report the script and the child's model read",
 		"tool lists a remote MCP server changed", "Runtimes stopped", "links to the script host cut", "approvals given in another order than asked",
 		"children archived while they waited", "calls of a tool a remote MCP server lists now and then",
@@ -2772,6 +2773,102 @@ func seenOf(kept, all []spokenBlock) (seen, after int) {
 	return 0, 0
 }
 
+type askedOfTheGateway struct {
+	id      string
+	summary bool
+	began   time.Time
+	history []*providergatewayv1.ProviderContextEntry
+	arrival int
+}
+
+var (
+	backgroundSummaryRequest  = regexp.MustCompile(`^(.+)_b[0-9]+_[0-9a-f]+$`)
+	synchronousSummaryRequest = regexp.MustCompile(`^.+_s[0-9]+_[0-9a-f]+$`)
+)
+
+func sameEntries(one, other []*providergatewayv1.ProviderContextEntry) bool {
+	return slices.EqualFunc(one, other, func(entry, of *providergatewayv1.ProviderContextEntry) bool { return proto.Equal(entry, of) })
+}
+
+func partsOfEntries(history []*providergatewayv1.ProviderContextEntry) []string {
+	var parts []string
+	for _, entry := range history {
+		role := "assistant"
+		if entry.GetRole() == providergatewayv1.ProviderContextRole_PROVIDER_CONTEXT_ROLE_USER {
+			role = "user"
+		}
+		for _, item := range entry.GetContent() {
+			switch {
+			case item.GetText().GetText() != "":
+				parts = append(parts, role+" text")
+			case item.GetToolCall() != nil:
+				parts = append(parts, "tool_use "+item.GetToolCall().GetName())
+			case item.GetToolResult() != nil:
+				parts = append(parts, "tool_result")
+			}
+		}
+	}
+	return parts
+}
+
+func partsOfBlocks(history []spokenBlock) []string {
+	var parts []string
+	for _, block := range history {
+		switch block.kind {
+		case "text":
+			parts = append(parts, block.role+" text")
+		case "tool_use":
+			parts = append(parts, "tool_use "+block.name)
+		case "tool_result":
+			parts = append(parts, "tool_result")
+		}
+	}
+	return parts
+}
+
+func (s *scriptStorm) askedOfTheGatewayFor(session *scriptStormSession, thread string) []*askedOfTheGateway {
+	s.t.Helper()
+	threads := map[string]bool{}
+	if thread == "main" {
+		threads[s.c.mainThread(session.id)] = true
+	} else {
+		rows, err := s.c.admin.Query(`SELECT id FROM session_threads WHERE session_id = $1 AND task_name = $2`, session.id, thread)
+		if err != nil {
+			s.t.Fatalf("the threads named %s of %s: %v", thread, session.marker, err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				s.t.Fatalf("a thread named %s of %s: %v", thread, session.marker, err)
+			}
+			threads[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			s.t.Fatalf("the threads named %s of %s: %v", thread, session.marker, err)
+		}
+	}
+	var sent []*askedOfTheGateway
+	for _, call := range s.v.gateway.callsOf("StreamProviderRequest") {
+		request := decoded(s.t, call.request, &providergatewayv1.ProviderRequest{})
+		summary := request.GetRequestKind() == providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY
+		if request.GetSessionId() != session.id || !threads[request.GetSessionThreadId()] ||
+			(!summary && request.GetRequestKind() != providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST) {
+			continue
+		}
+		history := request.GetContext()
+		if summary {
+			if len(history) == 0 {
+				s.t.Errorf("the request %s for a summary of the thread %s of %s holds no entry, so not its prompt either", request.GetModelRequestId(), thread, session.marker)
+				continue
+			}
+			history = history[:len(history)-1]
+		}
+		sent = append(sent, &askedOfTheGateway{id: request.GetModelRequestId(), summary: summary, began: call.began, history: history, arrival: -1})
+	}
+	return sent
+}
+
 func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, arrivals []providerArrival) ([]spokenBlock, scriptStormShown) {
 	s.t.Helper()
 	shown := scriptStormShown{through: map[int]int{}, replaced: map[int]bool{}, summary: map[int]bool{}}
@@ -2793,6 +2890,19 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 	replaces := func(history []spokenBlock) bool {
 		return len(history) > 0 && strings.HasPrefix(history[0].text, checkpointOpens)
 	}
+	sent := s.askedOfTheGatewayFor(session, thread)
+	explains := make([]*askedOfTheGateway, len(own))
+	for at, arrival := range own {
+		arrived := time.UnixMilli(arrival.At)
+		for _, each := range sent {
+			if each.summary == shown.summary[arrival.Sequence] && each.arrival < 0 && !arrived.Before(each.began.Add(-20*time.Millisecond)) && (explains[at] == nil || each.began.After(explains[at].began)) {
+				explains[at] = each
+			}
+		}
+		if explains[at] != nil {
+			explains[at].arrival = at
+		}
+	}
 	for at, arrival := range own {
 		now := histories[at]
 		if shown.summary[arrival.Sequence] {
@@ -2801,13 +2911,53 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 			for after < len(own) && shown.summary[own[after].Sequence] {
 				after++
 			}
-			goesOn, _ := beginsWith(now, before)
-			switch {
-			case after < len(own) && !replaces(histories[after]):
-				beside, pair := own[after].Sequence, histories[after]
-				if slices.EqualFunc(now, before, func(block, earlier spokenBlock) bool { return block.whole == earlier.whole }) && at > 0 {
-					beside, pair = own[at-1].Sequence, before
+			request := explains[at]
+			if request == nil {
+				s.t.Errorf("request %d of the thread %s of %s asks for a summary, and no request for a summary that a Runtime sent the Gateway for that thread before it arrived is without an arrival", arrival.Sequence, thread, session.marker)
+				shown.through[arrival.Sequence] = len(all)
+				continue
+			}
+			named := backgroundSummaryRequest.FindStringSubmatch(request.id)
+			if owed, holds := partsOfEntries(request.history), partsOfBlocks(now); !slices.Equal(owed, holds) {
+				differs := 0
+				for differs < len(owed) && differs < len(holds) && owed[differs] == holds[differs] {
+					differs++
 				}
+				sent, held := "nothing", "nothing"
+				if differs < len(owed) {
+					sent = owed[differs]
+				}
+				if differs < len(holds) {
+					held = holds[differs]
+				}
+				s.t.Errorf("request %d of the thread %s of %s asks for a summary, which the Runtime sent the Gateway as %s with %d parts of history before its prompt, and holds %d: at place %d it holds %s where the Runtime sent %s",
+					arrival.Sequence, thread, session.marker, request.id, len(owed), len(holds), differs+1, held, sent)
+				shown.through[arrival.Sequence] = len(all)
+				if named == nil {
+					continue
+				}
+			}
+			if named != nil {
+				shown.through[arrival.Sequence] = len(all)
+				var beside *askedOfTheGateway
+				for _, each := range sent {
+					if each.summary {
+						continue
+					}
+					same := sameEntries(each.history, request.history)
+					if each.id == named[1] && !same {
+						s.t.Errorf("the Runtime asked for the summary %s of the thread %s of %s beside its request %s with %d entries of history where that request has %d, or with other entries", request.id, thread, session.marker, each.id, len(request.history), len(each.history))
+					}
+					if same && each.arrival >= 0 && (beside == nil || each.id == named[1]) {
+						beside = each
+					}
+				}
+				if beside == nil {
+					s.reached["summaries asked beside a request that did not reach the model"]++
+					s.note("summary", "request %d of %s asks for a summary beside the request %s, and no request with that history reached the model", arrival.Sequence, session.marker, named[1])
+					continue
+				}
+				pair := histories[beside.arrival]
 				differs := 0
 				for differs < len(now) && differs < len(pair) && now[differs].whole == pair[differs].whole {
 					differs++
@@ -2820,11 +2970,25 @@ func (s *scriptStorm) theSpokenTo(session *scriptStormSession, thread string, ar
 					if differs < len(pair) {
 						held = pair[differs].whole
 					}
-					s.t.Errorf("request %d of the thread %s of %s asks for a summary while its thread goes on without one, so it was asked beside request %d and is owed that request's history: at place %d it holds %s where that request holds %s", arrival.Sequence, thread, session.marker, beside, differs+1, holds, held)
-					shown.through[arrival.Sequence] = len(all)
+					s.t.Errorf("request %d of the thread %s of %s asks for a summary in the background, which the Runtime sent the Gateway as %s with the %d entries of history of the request that arrived as request %d, and is owed that request's history: of its %d blocks the summary's request holds %d, and at place %d it holds %s where that request holds %s",
+						arrival.Sequence, thread, session.marker, request.id, len(request.history), own[beside.arrival].Sequence, len(pair), len(now), differs+1, holds, held)
 					continue
 				}
 				s.reached["summaries asked beside a request with that request's history"]++
+				if beside.arrival < at {
+					s.reached["summaries asked beside a request that arrived before them"]++
+				} else {
+					s.reached["summaries asked beside a request that arrived after them"]++
+				}
+				continue
+			}
+			if !synchronousSummaryRequest.MatchString(request.id) {
+				s.t.Errorf("request %d of the thread %s of %s asks for a summary that the Runtime sent the Gateway as %s, the name of neither a background summary nor a synchronous one", arrival.Sequence, thread, session.marker, request.id)
+				shown.through[arrival.Sequence] = len(all)
+				continue
+			}
+			goesOn, _ := beginsWith(now, before)
+			switch {
 			case !goesOn:
 				shown.through[arrival.Sequence] = len(all)
 				if cut, differs := beginsWith(before, now); !cut {

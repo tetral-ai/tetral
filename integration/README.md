@@ -545,7 +545,8 @@ call of a script sent to it, a summary the model was asked for, a history a
 summary replaced, a summary that kept what a request had shown, and a script
 lost in the Session whose history summaries replace, a summary asked with the
 history of the request before it, one asked of a history without its kept
-part, and one asked of nothing but the prompt.
+part, one asked of nothing but the prompt, and a background summary on each
+side of the request it was asked beside.
 
 One of its Sessions has an ephemeral computer in place of the laptop, a
 window of 32,000 tokens and replies that report 15,000 input tokens, and
@@ -558,11 +559,19 @@ second request on, each run of it waits for a summary first, the first of
 them asked of nothing but the prompt, since all of its short history is
 kept, and the later ones of the history without its kept part. The storm
 reads both Sessions' histories through their summaries. A request for a
-summary is held to the history its thread is known to hold, by the requests
-the fake provider received and by no record of the Runtime: asked beside a
-request it holds that request's history whole, and asked before one it may
-leave out only what the checkpoint of the next request keeps as its recent
-part, block for block. A
+summary that the fake provider received is the last request for a summary of
+its thread that a Runtime sent the Gateway before it arrived and that has no
+arrival yet, and that request's name tells what it is: a background summary
+carries the name of the request it was asked beside, a synchronous one does
+not. Each holds, in order, one block for every text, tool call and tool
+result of the history the Runtime sent. A background summary holds, block
+for block, the history that the request it was asked beside holds at the
+provider, whichever of the two arrived first, and the Runtime sent both the
+same entries; when no request with those entries reached the provider, the
+order of its blocks is all it is held to. A synchronous summary may leave out
+only what the checkpoint of the next request keeps as its recent part, block
+for block. The storm's own seeds must reach a background summary that arrived
+before its request and one that arrived after it. A
 request either begins with the blocks of the request before it or with a
 checkpoint that names the Session; of a checkpoint it reads the kept part as
 the entries the Runtime rendered, one for each line that opens with `[User]: `,
