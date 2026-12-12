@@ -782,6 +782,12 @@ func TestAnArrivalAtTheProviderIsExplainedByTheLastFreeRequestThatBeganBeforeItH
 	again := &relayedReview{request: "asked again", began: at(607343742 * time.Nanosecond), closed: at(1194183637 * time.Nanosecond)}
 	older := &relayedReview{request: "older", began: at(-3 * time.Second), closed: at(-2 * time.Second)}
 	everyOne := func(*relayedReview) bool { return true }
+	named := func(sent *relayedReview) string {
+		if sent == nil {
+			return "none"
+		}
+		return sent.request
+	}
 	but := func(taken *relayedReview) func(*relayedReview) bool {
 		return func(each *relayedReview) bool { return each != taken }
 	}
@@ -800,7 +806,7 @@ func TestAnArrivalAtTheProviderIsExplainedByTheLastFreeRequestThatBeganBeforeItH
 		{"no request", nil, everyOne, nil},
 	} {
 		if got := theLastBegunBefore(arrived, each.sent, each.free); got != each.want {
-			t.Errorf("with %s the arrival is explained by %v; want %v", each.what, got, each.want)
+			t.Errorf("with %s the arrival is explained by the request %q; want %q", each.what, named(got), named(each.want))
 		}
 	}
 }
