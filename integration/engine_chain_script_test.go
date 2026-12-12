@@ -1047,14 +1047,30 @@ func TestAScriptBegunAfterItsScriptHostWasLostRunsUnderTheNextNumberOfItsThreadA
 
 	lists := map[string]any{"cmd": "ls", "computer_id": computers[0]}
 	starts := map[string]any{"yield_time_ms": 300, "code": `text("first"); await new Promise((done) => setTimeout(done, 600000));`}
-	startsAnother := map[string]any{"yield_time_ms": 300, "code": `text("second"); await new Promise((done) => setTimeout(done, 600000));`}
+	startsAnother := map[string]any{"yield_time_ms": 1000, "code": `text("second"); await new Promise((done) => setTimeout(done, 600000));`}
 	stops := map[string]any{"cell_id": "2", "terminate": true}
-	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
+	pausedAfter := func(events ...providerReplyEvent) providerAnswer {
+		return providerAnswer{Kind: "reply", Events: events, PauseAfterToolCalls: 1}
+	}
+	v.provider.expect(providerExpectation{ID: "starts", Route: "anthropic-messages", Contains: "start it", Answer: pausedAfter(callOf("execute", starts))})
 	v.provider.expect(providerExpectation{ID: "starts another", Route: "anthropic-messages", Contains: "Script running with cell ID 1",
-		Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", lists), callOf("execute", startsAnother)}, PauseAfterToolCalls: 1}})
-	v.provider.expect(providerExpectation{ID: "stops", Contains: "is no longer running", Answer: calls(callOf("wait", stops))})
+		Answer: pausedAfter(callOf("exec_command", lists), callOf("execute", startsAnother))})
+	v.provider.expect(providerExpectation{ID: "stops", Route: "anthropic-messages", Contains: "is no longer running", Answer: pausedAfter(callOf("wait", stops))})
 	v.provider.expect(providerExpectation{ID: "after", Contains: "second", Answer: textReply("Stopped.")})
+	running := "Script running with cell ID 1\nWall time N seconds\nOutput:\n"
+	runningOnTheNewHost := "Script running with cell ID 2\nWall time N seconds\nOutput:\n"
+	terminated := "Script terminated\nWall time N seconds\nOutput:\n"
+	resultAfter := func(call string) {
+		t.Helper()
+		c.eventually("the call "+call+" of the reply that pauses after it has its result", 30*time.Second, func() (bool, string) {
+			lines := transcript(c.sessionEvents(v.key, session))
+			declared := slices.Index(lines, call)
+			return declared >= 0 && declared == len(lines)-2 && strings.HasPrefix(lines[len(lines)-1], "agent.tool_result "), fmt.Sprintf("%q", lines)
+		})
+	}
 	c.sendMessage(v.key, session, "start it")
+	resultAfter("agent.tool_use execute allow")
+	v.provider.release("starts")
 	laptop.ends(laptop.nextTool(30*time.Second), 0, "a.txt\n", "")
 	listed := "Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n"
 	c.eventually("the call of the reply that pauses after it has its result", 30*time.Second, func() (bool, string) {
@@ -1080,10 +1096,9 @@ func TestAScriptBegunAfterItsScriptHostWasLostRunsUnderTheNextNumberOfItsThreadA
 		return stored == "lost cell 1 notice "+notice, stored
 	})
 	v.provider.release("starts another")
+	resultAfter("agent.tool_use wait allow")
+	v.provider.release("stops")
 
-	running := "Script running with cell ID 1\nWall time N seconds\nOutput:\n"
-	runningOnTheNewHost := "Script running with cell ID 2\nWall time N seconds\nOutput:\n"
-	terminated := "Script terminated\nWall time N seconds\nOutput:\n"
 	asked := v.provider.reached("after", "finished", 30*time.Second).asked(t)
 	if got, want := withoutScriptTimes(timeless(asked.history)), []string{
 		"user: start it",
@@ -1107,8 +1122,8 @@ func TestAScriptBegunAfterItsScriptHostWasLostRunsUnderTheNextNumberOfItsThreadA
 			"session.status_running",
 			"span.model_request_start",
 			"agent.tool_use execute allow",
-			"span.model_request_end is_error=false",
 			"agent.tool_result ok " + running + "|first",
+			"span.model_request_end is_error=false",
 			"span.model_request_start",
 			"agent.tool_use exec_command allow",
 			"agent.tool_result ok " + listed,
@@ -1117,8 +1132,8 @@ func TestAScriptBegunAfterItsScriptHostWasLostRunsUnderTheNextNumberOfItsThreadA
 			"agent.tool_result ok " + runningOnTheNewHost + "|second",
 			"span.model_request_start",
 			"agent.tool_use wait allow",
-			"span.model_request_end is_error=false",
 			"agent.tool_result ok " + terminated,
+			"span.model_request_end is_error=false",
 			"span.model_request_start",
 			"agent.message Stopped.",
 			"span.model_request_end is_error=false",

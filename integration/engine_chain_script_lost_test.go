@@ -150,7 +150,8 @@ func TestAScriptWhoseCallLosesTheTwoRequestsForItsEndThatOneCallMayLoseReadsTheC
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
 	starts := map[string]any{"code": fmt.Sprintf(`const listed = await tools.exec_command(%s); text("read " + listed.stdout);`, listing)}
-	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
+	v.provider.expect(providerExpectation{ID: "starts", Route: "anthropic-messages", Contains: "start it",
+		Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}, PauseAfterToolCalls: 1}})
 	v.provider.expect(providerExpectation{ID: "after", Contains: "Wall time", Answer: textReply("Seen.")})
 	lost := map[string]int{}
 	var cuts []*heldCall
@@ -163,6 +164,11 @@ func TestAScriptWhoseCallLosesTheTwoRequestsForItsEndThatOneCallMayLoseReadsTheC
 		cut.await(30 * time.Second)
 	}
 	laptop.ends(sent, 0, "a.txt\n", "")
+	c.eventually("the script of the reply that pauses after it has its result", 30*time.Second, func() (bool, string) {
+		lines := transcript(c.sessionEvents(v.key, session))
+		return strings.HasPrefix(lines[len(lines)-1], "agent.tool_result ") && strings.Contains(lines[len(lines)-1], " Script "), fmt.Sprintf("%q", lines)
+	})
+	v.provider.release("starts")
 	v.provider.reached("after", "finished", 30*time.Second)
 	select {
 	case <-cuts[lostRequestsForACallsEnd].arrived:
@@ -176,10 +182,10 @@ func TestAScriptWhoseCallLosesTheTwoRequestsForItsEndThatOneCallMayLoseReadsTheC
 		"session.status_running",
 		"span.model_request_start",
 		"agent.tool_use execute allow",
-		"span.model_request_end is_error=false",
 		"agent.tool_use exec_command allow",
 		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
 		"agent.tool_result ok " + completed + "|read a.txt\n",
+		"span.model_request_end is_error=false",
 		"span.model_request_start",
 		"agent.message Seen.",
 		"span.model_request_end is_error=false",
