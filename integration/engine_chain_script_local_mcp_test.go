@@ -353,7 +353,7 @@ text(said.join("\n"));`, computers[0])
 		"agent.mcp_tool_use cua.type ask",
 		"session.status_idle requires_action",
 	}
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, waiting...)
 	laptop.wasSentNoOtherTool()
 	uses := c.mcpToolUses(v.key, session)
 	if got := c.callsThatWait(v.key, session); !reflect.DeepEqual(got, uses) {
@@ -374,7 +374,7 @@ text(said.join("\n"));`, computers[0])
 		"agent.mcp_tool_use cua.press ask",
 		"session.status_idle requires_action",
 	)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, typedOnce...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, typedOnce...)
 
 	laptop.reportsMcpTools(localMcpServer, "", typed)
 	uses = c.mcpToolUses(v.key, session)
@@ -389,7 +389,7 @@ text(said.join("\n"));`, computers[0])
 		"agent.mcp_tool_use cua.type ask",
 		"session.status_idle requires_action",
 	)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, notPressed...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, notPressed...)
 	laptop.wasSentNoOtherTool()
 
 	uses = c.mcpToolUses(v.key, session)
@@ -611,7 +611,7 @@ text(said.join("\n"));`, inSandbox, onDesktop)
 		"agent.mcp_tool_use cua.type ask",
 		"session.status_idle requires_action",
 	)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, asked...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, asked...)
 	uses := c.mcpToolUses(v.key, session)
 	if waiting, requests := c.callsThatWait(v.key, session), c.instanceRequests(v.key); !reflect.DeepEqual(waiting, uses) || len(requests) != 0 {
 		t.Fatalf("while the developer is asked the Session waits for the calls %q and asks for the machines %v; want the calls %q and no machine", waiting, requests, uses)
@@ -658,7 +658,7 @@ text(said.join("\n"));`, inSandbox, onDesktop)
 		"agent.mcp_tool_use cua.type ask",
 		"session.status_idle requires_action",
 	)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, sentOnce...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, sentOnce...)
 	if answer := c.answerCall(v.key, session, c.mcpToolUses(v.key, session)[2], "allow", nil); answer.status != http.StatusOK {
 		t.Fatalf("the allow of the call on the desktop = %d %s", answer.status, answer.body)
 	}

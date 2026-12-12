@@ -139,6 +139,14 @@ func TestTwoListsOfEventsAreTheSameWhenARequestsEndStandsLaterBeforeTheNextReque
 	}
 }
 
+func (c *engineChain) awaitTheEventsOfAScriptsTurn(key, session string, limit time.Duration, want ...string) {
+	c.t.Helper()
+	c.eventually("the Session's events", limit, func() (bool, string) {
+		lines := timeless(transcript(c.sessionEvents(key, session)))
+		return sameButForALaterEndOfARequest(lines, want), fmt.Sprintf("%q; want %q", lines, want)
+	})
+}
+
 func (v *conversation) awaitTheScriptTurn(t *testing.T, session, last string, events, history []string, masks ...func([]string) []string) {
 	t.Helper()
 	masked := func(lines []string) []string {
@@ -447,7 +455,7 @@ text(said.join("; "));`, computers[0])
 		"agent.tool_use exec_command ask",
 		"session.status_idle requires_action",
 	}
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, waiting...)
 	laptop.wasSentNoOtherTool()
 	uses := c.toolUses(v.key, session)
 	if got := c.callsThatWait(v.key, session); !reflect.DeepEqual(got, uses[1:]) {
@@ -469,7 +477,7 @@ text(said.join("; "));`, computers[0])
 		"agent.tool_use exec_command ask",
 		"session.status_idle requires_action",
 	)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, allowed...)
 	uses = c.toolUses(v.key, session)
 	if got := c.callsThatWait(v.key, session); !reflect.DeepEqual(got, uses[2:]) {
 		t.Fatalf("after the first call ran, the Session waits for the calls %q; want %q", got, uses[2:])

@@ -556,7 +556,7 @@ text(said.join("\n"));`
 		"agent.mcp_tool_use github.close_issue ask",
 		"session.status_idle requires_action",
 	}
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, waiting...)
 	uses := c.mcpToolUses(v.key, session)
 	if got := c.callsThatWait(v.key, session); !reflect.DeepEqual(got, uses[1:]) {
 		t.Fatalf("the Session waits for the calls %q; want %q, the call that asks and not the one that ran", got, uses[1:])
@@ -589,7 +589,7 @@ text(said.join("\n"));`
 			result = got[0]
 		}
 		allowed = append(append(allowed, "user.tool_confirmation allow", "session.status_running", result), next...)
-		c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+		c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, allowed...)
 	}
 	asks := func(tool string) []string {
 		return []string{"agent.mcp_tool_use github." + tool + " ask", "session.status_idle requires_action"}
@@ -626,7 +626,7 @@ text(said.join("\n"));`
 	}
 	notRead := "The tool call was not executed: The MCP server's tool list could not be read."
 	allowed = append(append(allowed, "user.tool_confirmation allow", "session.status_running", "agent.mcp_tool_result error "+notRead), asks("watch_issue")...)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, allowed...)
 
 	listed = len(mcp.lists(remoteMcpGitHub))
 	mcp.setTools(remoteMcpGitHub, "", append(slices.Clone(kept), mcpTool{Name: "odd_issue", Description: "Describes its input as no object.", InputSchema: "none"}))
@@ -648,7 +648,7 @@ text(said.join("\n"));`
 		t.Fatalf("the server released %d held listings; want the one the allowed call waits for", released)
 	}
 	allowed = append(append(allowed, "user.tool_confirmation allow", "session.status_running", "agent.mcp_tool_result error "+notRead), asks("lock_issue")...)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, allowed...)
 
 	listed = len(mcp.lists(remoteMcpGitHub))
 	mcp.holdList(remoteMcpGitHub, "", false)
@@ -663,7 +663,7 @@ text(said.join("\n"));`
 		t.Fatalf("the server released %d held listings; want 1", released)
 	}
 	allowed = append(allowed, asks("star_issue")...)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, allowed...)
 
 	listsOf := func(from int) string { return strings.Join(mcp.lists(remoteMcpGitHub)[from:], ", ") }
 	callsOf := func(tool string) int {
@@ -790,7 +790,7 @@ text(said.join("\n"));`
 	v.provider.release(labelling)
 	allowed = append(allowed, "agent.mcp_tool_use github.label_issue allow", "agent.mcp_tool_result ok Issue 7 is labelled.")
 	allowed = append(allowed, asks("close_issue")...)
-	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+	c.awaitTheEventsOfAScriptsTurn(v.key, session, 30*time.Second, allowed...)
 
 	uses = c.mcpToolUses(v.key, session)
 	words := "Leave issue 8 open."
