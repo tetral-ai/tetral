@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/launcher"
@@ -101,6 +102,22 @@ func scriptStormHeldAt() map[string]string {
 type scriptHost struct {
 	pid   int
 	ended chan struct{}
+}
+
+const lostRequestsForACallsEnd = 2
+
+func (r *relay) losesARequestForACallsEnd(lost map[string]int) *heldCall {
+	r.t.Helper()
+	cut := r.hold("AwaitToolCall", beforeTheCall, func(request []byte) bool {
+		var asked agentcontrollerv1.AwaitToolCallRequest
+		if proto.Unmarshal(request, &asked) != nil || lost[asked.GetToolUseEventId()] == lostRequestsForACallsEnd {
+			return false
+		}
+		lost[asked.GetToolUseEventId()]++
+		return true
+	})
+	cut.lose()
+	return cut
 }
 
 func (c *engineChain) startScriptHost() *scriptHost {
@@ -361,6 +378,7 @@ type scriptStorm struct {
 	released   map[int]bool
 	doomed     map[string]bool
 	cuts       []*heldCall
+	cutOf      map[string]int
 	host       *scriptHost
 	sessions   []*scriptStormSession
 	open       []*scriptStormCall
@@ -1744,10 +1762,8 @@ func (s *scriptStorm) acts(action string) {
 			s.note(action+" missed", "the remote MCP server holds no call")
 		}
 	case "cut":
-		cut := s.v.controller.hold("AwaitToolCall", beforeTheCall, func([]byte) bool { return true })
-		cut.lose()
-		s.cuts = append(s.cuts, cut)
-		s.note(action, "the next time the Runtime asks for the end of a call, its request is lost")
+		s.cuts = append(s.cuts, s.v.controller.losesARequestForACallsEnd(s.cutOf))
+		s.note(action, "the next time the Runtime asks for the end of a call that lost no two such requests, its request is lost")
 	case "server away":
 		open := len(s.atTheServer())
 		s.mcp.refuse(remoteMcpGitHub)
@@ -1967,7 +1983,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	link.to(c.address(15))
 	s := &scriptStorm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
 		laptop: c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{})), mcp: v.provider.withRemoteMcp(),
-		spare: true, released: map[int]bool{}, doomed: map[string]bool{}, answered: map[string]bool{}, wrote: map[string]string{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
+		spare: true, released: map[int]bool{}, doomed: map[string]bool{}, cutOf: map[string]int{}, answered: map[string]bool{}, wrote: map[string]string{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
 	s.machines = []*connectedMachine{s.laptop}
 	outcome.reached = s.reached
 	s.link = link

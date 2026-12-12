@@ -141,6 +141,55 @@ func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheM
 	}
 }
 
+func TestAScriptWhoseCallLosesTheTwoRequestsForItsEndThatOneCallMayLoseReadsTheCallsAnswerOfTheThirdRequest(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
+	starts := map[string]any{"code": fmt.Sprintf(`const listed = await tools.exec_command(%s); text("read " + listed.stdout);`, listing)}
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
+	v.provider.expect(providerExpectation{ID: "after", Contains: "Wall time", Answer: textReply("Seen.")})
+	lost := map[string]int{}
+	var cuts []*heldCall
+	for range lostRequestsForACallsEnd + 1 {
+		cuts = append(cuts, v.controller.losesARequestForACallsEnd(lost))
+	}
+	c.sendMessage(v.key, session, "start it")
+	sent := laptop.nextTool(30 * time.Second)
+	for _, cut := range cuts[:lostRequestsForACallsEnd] {
+		cut.await(30 * time.Second)
+	}
+	laptop.ends(sent, 0, "a.txt\n", "")
+	completed := "Script completed\nWall time N seconds\nOutput:\n"
+	v.awaitTheScriptTurn(t, session, "after", []string{
+		"session.thread_created",
+		"user.message start it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use execute allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result ok Wall time: N seconds\nProcess exited with code 0\nStdout:\na.txt\n",
+		"agent.tool_result ok " + completed + "|read a.txt\n",
+		"span.model_request_start",
+		"agent.message Seen.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}, []string{"user: start it", callLine("execute", starts), resultLine("execute", completed, "read a.txt\n")}, timeless)
+	select {
+	case <-cuts[lostRequestsForACallsEnd].arrived:
+		t.Fatalf("a third request for the end of the call was lost; want no call to lose more than %d", lostRequestsForACallsEnd)
+	default:
+	}
+	if got := c.scriptsStored(session); got != "ended cell none notice none" {
+		t.Fatalf("the Session's scripts are stored as %q; want one script that ended on its own", got)
+	}
+	laptop.wasSentNoOtherTool()
+}
+
 func TestARuntimeLostWhileAChildWaitsForItsScriptTellsTheChildsModelOnceAndTheMainThreadNothingOfTheScript(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
