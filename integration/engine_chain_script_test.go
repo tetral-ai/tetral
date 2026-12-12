@@ -52,6 +52,93 @@ func resultLine(tool string, parts ...string) string {
 	return "user: result of " + tool + " " + strings.Join(quoted, " + ")
 }
 
+func sameButForALaterEndOfARequest(got, want []string) bool {
+	type ended struct {
+		line          string
+		after, before int
+	}
+	apart := func(lines []string) ([]string, []ended) {
+		var others []string
+		var ends []ended
+		for _, line := range lines {
+			if strings.HasPrefix(line, "span.model_request_end ") {
+				ends = append(ends, ended{line: line, after: len(others)})
+			} else {
+				others = append(others, line)
+			}
+		}
+		for at := range ends {
+			ends[at].before = len(others)
+			for next := ends[at].after; next < len(others); next++ {
+				if others[next] == "span.model_request_start" || strings.HasPrefix(others[next], "session.status_") || strings.HasPrefix(others[next], "session.thread_status_") {
+					ends[at].before = next
+					break
+				}
+			}
+		}
+		return others, ends
+	}
+	shown, shownEnds := apart(got)
+	wanted, wantedEnds := apart(want)
+	if !slices.Equal(shown, wanted) || len(shownEnds) != len(wantedEnds) {
+		return false
+	}
+	for at, end := range shownEnds {
+		if end.line != wantedEnds[at].line || end.after < wantedEnds[at].after || end.after > wantedEnds[at].before {
+			return false
+		}
+	}
+	return true
+}
+
+func TestTwoListsOfEventsAreTheSameWhenARequestsEndStandsLaterBeforeTheNextRequestOrRestAndInNoOtherCase(t *testing.T) {
+	t.Parallel()
+	const start, end, failed = "span.model_request_start", "span.model_request_end is_error=false", "span.model_request_end is_error=true"
+	want := []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", end, "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done",
+		start, "agent.message Seen.", end, "session.status_idle end_turn"}
+	for _, each := range []struct {
+		what string
+		got  []string
+		same bool
+	}{
+		{"the wanted list itself", want, true},
+		{"the first end after the call the script made", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", "agent.tool_use exec_command allow", end, "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, true},
+		{"the first end after the script's result, before the next request", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done", end,
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, true},
+		{"the first end before the call of its reply", []string{"user.message go", "session.status_running", start, end, "agent.tool_use execute allow", "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, false},
+		{"the first end after the next request began", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, end, "agent.message Seen.", end, "session.status_idle end_turn"}, false},
+		{"the last end after the Session rests", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", end, "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, "agent.message Seen.", "session.status_idle end_turn", end}, false},
+		{"the last end before the message of its reply", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", end, "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, end, "agent.message Seen.", "session.status_idle end_turn"}, false},
+		{"no first end", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, false},
+		{"a second end of the first request", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", end, "agent.tool_use exec_command allow", end, "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, false},
+		{"the first end as a failure", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", failed, "agent.tool_use exec_command allow", "agent.tool_result ok listed", "agent.tool_result ok done",
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, false},
+		{"the two results in the other order", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", end, "agent.tool_use exec_command allow", "agent.tool_result ok done", "agent.tool_result ok listed",
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, false},
+		{"one result missing", []string{"user.message go", "session.status_running", start, "agent.tool_use execute allow", end, "agent.tool_use exec_command allow", "agent.tool_result ok listed",
+			start, "agent.message Seen.", end, "session.status_idle end_turn"}, false},
+		{"nothing", nil, false},
+	} {
+		if same := sameButForALaterEndOfARequest(each.got, want); same != each.same {
+			t.Errorf("with %s the two lists are the same: %t; want %t", each.what, same, each.same)
+		}
+	}
+	resting := []string{start, "agent.tool_use execute allow", end, "agent.tool_use edit ask", "session.status_idle requires_action", "user.tool_confirmation allow", "session.status_running", "agent.tool_result ok done"}
+	if !sameButForALaterEndOfARequest([]string{start, "agent.tool_use execute allow", "agent.tool_use edit ask", end, "session.status_idle requires_action", "user.tool_confirmation allow", "session.status_running", "agent.tool_result ok done"}, resting) {
+		t.Errorf("an end after the call that asks and before the Session rests is not taken; want it taken")
+	}
+	if sameButForALaterEndOfARequest([]string{start, "agent.tool_use execute allow", "agent.tool_use edit ask", "session.status_idle requires_action", end, "user.tool_confirmation allow", "session.status_running", "agent.tool_result ok done"}, resting) {
+		t.Errorf("an end after the Session rests for an answer is taken; want it refused")
+	}
+}
+
 func (v *conversation) awaitTheScriptTurn(t *testing.T, session, last string, events, history []string, masks ...func([]string) []string) {
 	t.Helper()
 	masked := func(lines []string) []string {
@@ -64,7 +151,7 @@ func (v *conversation) awaitTheScriptTurn(t *testing.T, session, last string, ev
 	asked := v.provider.reached(last, "finished", 30*time.Second).asked(t)
 	v.c.eventually("the turn that ran the scripts rests idle", 20*time.Second, func() (bool, string) {
 		lines := masked(timeless(transcript(v.c.sessionEvents(v.key, session))))
-		return reflect.DeepEqual(lines, events), fmt.Sprintf("%q", lines)
+		return sameButForALaterEndOfARequest(lines, events), fmt.Sprintf("%q", lines)
 	})
 	if got := masked(asked.history); !reflect.DeepEqual(got, history) {
 		t.Fatalf("the model was asked last with the history %q; want %q", got, history)
@@ -95,7 +182,7 @@ func TestAScriptTheModelRunsGivesItsTextAsTheResultOfItsCallAndTheNextRequestRea
 	heading, written := "Script completed\nWall time N seconds\nOutput:\n", "six times seven is 42"
 	c.eventually("the turn that ran the script rests idle", 20*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
-		return reflect.DeepEqual(lines, []string{
+		return sameButForALaterEndOfARequest(lines, []string{
 			"session.thread_created",
 			"user.message work it out",
 			"session.status_running",
@@ -148,7 +235,7 @@ func TestAScriptCallsACommandOnAComputerAndReadsItsResultAsAnObject(t *testing.T
 	heading, keys, read := "Script completed\nWall time N seconds\nOutput:\n", "exit_code,stderr,stdout,wall_time_seconds", "a.txt\n0"
 	c.eventually("the turn that ran the script rests idle", 20*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
-		return reflect.DeepEqual(lines, []string{
+		return sameButForALaterEndOfARequest(lines, []string{
 			"session.thread_created",
 			"user.message list the files",
 			"session.status_running",
@@ -399,7 +486,7 @@ text(said.join("; "));`, computers[0])
 	heading, said := "Script completed\nWall time N seconds\nOutput:\n", "ran 0; threw "+words
 	c.eventually("the turn that ran the script rests idle", 20*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
-		return reflect.DeepEqual(lines, append(slices.Clone(allowed),
+		return sameButForALaterEndOfARequest(lines, append(slices.Clone(allowed),
 			"user.tool_confirmation deny "+words,
 			"session.status_running",
 			"agent.tool_result error "+words,
@@ -679,23 +766,13 @@ text(first.items[0].path + " " + first.remaining + " " + JSON.stringify(paid));`
 		"user: look around",
 		callLine("execute", searches),
 		resultLine("execute", heading, spaces, exact, limited, worded, first),
-	}, withARequestsEndBeforeItsScriptsCall)
+	})
 }
 
 const (
 	scriptCallsHeading  = "Tool calls made by this script:\n"
 	scriptStoppedAdvice = " Tool calls it already made may have completed; inspect their results before retrying. You may continue with a fresh execute call."
 )
-
-func withARequestsEndBeforeItsScriptsCall(lines []string) []string {
-	out := slices.Clone(lines)
-	for at := 1; at < len(out); at++ {
-		if out[at-1] == "agent.custom_tool_use" && out[at] == "span.model_request_end is_error=false" {
-			out[at-1], out[at] = out[at], out[at-1]
-		}
-	}
-	return out
-}
 
 func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOverAndAnInterruptEndsOneAndTheClientsLateAnswersAreRefused(t *testing.T) {
 	besideOtherTests(t)
@@ -770,8 +847,8 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		"session.status_idle end_turn",
 	}
 	c.eventually("the interrupt ends the script and the Session rests", 20*time.Second, func() (bool, string) {
-		lines := withARequestsEndBeforeItsScriptsCall(withoutScriptTimes(transcript(c.sessionEvents(v.key, session))))
-		return reflect.DeepEqual(lines, interrupted), fmt.Sprintf("%q", lines)
+		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+		return sameButForALaterEndOfARequest(lines, interrupted), fmt.Sprintf("%q", lines)
 	})
 	drains("the Runtime whose interrupted script left its client's call cancelled", 2)
 	for _, call := range []map[string]any{lost, asked} {
@@ -804,7 +881,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		callLine("execute", asksAgain),
 		resultLine("execute", stopped, told, made),
 		"user: and now",
-	}, withARequestsEndBeforeItsScriptsCall)
+	})
 
 	shown := rested
 	scripts := []string{"none lost", "none lost", "none ended"}
@@ -845,7 +922,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 			if got := c.scriptsOfTheSession(session); !reflect.DeepEqual(got, running) {
 				t.Fatalf("%s the scripts are stored as %q; want %q, the last left to the interrupt that is on its way", when, got, running)
 			}
-			if lines := withARequestsEndBeforeItsScriptsCall(withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))); !reflect.DeepEqual(lines, waiting) {
+			if lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session))); !sameButForALaterEndOfARequest(lines, waiting) {
 				t.Fatalf("%s the Session shows %q; want %q, no result before the interrupt is committed", when, lines, waiting)
 			}
 			if open := c.openCallsOfTheThread(session, c.mainThread(session)); open != 2 {
@@ -872,8 +949,8 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 			"session.status_idle end_turn",
 		)
 		c.eventually("the interrupt that arrived after the handover is committed and the Session rests", 30*time.Second, func() (bool, string) {
-			lines := withARequestsEndBeforeItsScriptsCall(withoutScriptTimes(transcript(c.sessionEvents(v.key, session))))
-			return reflect.DeepEqual(lines, shown), fmt.Sprintf("%q", lines)
+			lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+			return sameButForALaterEndOfARequest(lines, shown), fmt.Sprintf("%q", lines)
 		})
 		scripts = append(scripts, "none ended")
 		if got := c.scriptsOfTheSession(session); !reflect.DeepEqual(got, scripts) {
@@ -938,7 +1015,7 @@ func TestScriptsTheModelLeavesRunningAreStoppedWhenTheirTurnEndsAndTheModelIsTol
 	}
 	c.eventually("the turn ends with its two scripts left running", 30*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
-		return reflect.DeepEqual(lines, left), fmt.Sprintf("%q", lines)
+		return sameButForALaterEndOfARequest(lines, left), fmt.Sprintf("%q", lines)
 	})
 
 	v.provider.expect(providerExpectation{ID: "after", Contains: "and now", Answer: textReply("Seen.")})

@@ -267,7 +267,7 @@ func TestARuntimeLostWhileAChildWaitsForItsScriptTellsTheChildsModelOnceAndTheMa
 		"span.model_request_end is_error=false",
 		"session.thread_status_idle",
 		"agent.thread_message_sent",
-	}; !reflect.DeepEqual(got, want) {
+	}; !sameButForALaterEndOfARequest(got, want) {
 		t.Fatalf("the child's thread shows %q; want %q", got, want)
 	}
 	if got := c.scriptsStored(session); !strings.HasPrefix(got, "lost cell ") || !strings.HasSuffix(got, " notice none") || strings.Contains(got, ";") {

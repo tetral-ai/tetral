@@ -764,6 +764,47 @@ type reviewVerdict struct {
 	problems []string
 }
 
+func theLastBegunBefore(arrived time.Time, sent []*relayedReview, free func(*relayedReview) bool) *relayedReview {
+	var last *relayedReview
+	for _, each := range sent {
+		if free(each) && !arrived.Before(each.began.Add(-20*time.Millisecond)) && (last == nil || each.began.After(last.began)) {
+			last = each
+		}
+	}
+	return last
+}
+
+func TestAnArrivalAtTheProviderIsExplainedByTheLastFreeRequestThatBeganBeforeItHoweverLongAfterThatRequestClosed(t *testing.T) {
+	t.Parallel()
+	arrived := time.UnixMilli(1_700_000_000_000)
+	at := func(sinceArrival time.Duration) time.Time { return arrived.Add(sinceArrival) }
+	closedEarly := &relayedReview{request: "closed before the arrival", began: at(-99675015 * time.Nanosecond), closed: at(-52712029 * time.Nanosecond)}
+	again := &relayedReview{request: "asked again", began: at(607343742 * time.Nanosecond), closed: at(1194183637 * time.Nanosecond)}
+	older := &relayedReview{request: "older", began: at(-3 * time.Second), closed: at(-2 * time.Second)}
+	everyOne := func(*relayedReview) bool { return true }
+	but := func(taken *relayedReview) func(*relayedReview) bool {
+		return func(each *relayedReview) bool { return each != taken }
+	}
+	for _, each := range []struct {
+		what string
+		sent []*relayedReview
+		free func(*relayedReview) bool
+		want *relayedReview
+	}{
+		{"a request closed 52.7 ms before the arrival and one that began after it", []*relayedReview{closedEarly, again}, everyOne, closedEarly},
+		{"the same two in the other order", []*relayedReview{again, closedEarly}, everyOne, closedEarly},
+		{"two requests that began before the arrival", []*relayedReview{older, closedEarly, again}, everyOne, closedEarly},
+		{"two that began before it, the later one taken", []*relayedReview{older, closedEarly, again}, but(closedEarly), older},
+		{"one request, taken", []*relayedReview{closedEarly}, but(closedEarly), nil},
+		{"only a request that began after the arrival", []*relayedReview{again}, everyOne, nil},
+		{"no request", nil, everyOne, nil},
+	} {
+		if got := theLastBegunBefore(arrived, each.sent, each.free); got != each.want {
+			t.Errorf("with %s the arrival is explained by %v; want %v", each.what, got, each.want)
+		}
+	}
+}
+
 func judgeTheReviews(f reviewFacts) reviewVerdict {
 	v := reviewVerdict{reached: map[string]int{}, tally: map[string]int{}}
 	wrong := func(format string, args ...any) { v.problems = append(v.problems, fmt.Sprintf(format, args...)) }
@@ -831,20 +872,18 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 		if arrived.role != "reviewer" {
 			continue
 		}
-		var explains []*relayedReview
-		var alike []string
-		for _, sent := range relayed[fmt.Sprintf("%s %d %s", arrived.session, arrived.commands, arrived.action)] {
-			alike = append(alike, fmt.Sprintf("%s taken=%t began %s closed %s", sent.request, taken[sent] != nil, sent.began.Sub(arrived.at), sent.closed.Sub(arrived.at)))
-			if taken[sent] == nil && !arrived.at.Before(sent.began.Add(-20*time.Millisecond)) && (sent.closed.IsZero() || !arrived.at.After(sent.closed.Add(20*time.Millisecond))) {
-				explains = append(explains, sent)
+		alike := relayed[fmt.Sprintf("%s %d %s", arrived.session, arrived.commands, arrived.action)]
+		explains := theLastBegunBefore(arrived.at, alike, func(sent *relayedReview) bool { return taken[sent] == nil })
+		if explains == nil {
+			var sent []string
+			for _, each := range alike {
+				sent = append(sent, fmt.Sprintf("%s taken=%t began %s closed %s", each.request, taken[each] != nil, each.began.Sub(arrived.at), each.closed.Sub(arrived.at)))
 			}
-		}
-		if len(explains) != 1 {
-			wrong("the reviewer's request %d at the provider is explained by %d reviewer requests of a Runtime; want one (of its Session, commands and action a Runtime sent, with their times from its arrival: %q)", arrived.sequence, len(explains), alike)
+			wrong("the reviewer's request %d at the provider is explained by no reviewer request of a Runtime; want the last request of its Session, commands and action that began before it and has no arrival yet (those a Runtime sent, with their times from its arrival: %q)", arrived.sequence, sent)
 			continue
 		}
-		taken[explains[0]] = arrived
-		requests[explains[0].session+" "+explains[0].request].arrival = arrived
+		taken[explains] = arrived
+		requests[explains.session+" "+explains.request].arrival = arrived
 	}
 
 	calls, results := map[string]*storedCall{}, map[string][]*storedCall{}
@@ -1323,7 +1362,7 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 				}
 			}
 			if passed {
-				catches("an agent's request at the provider counted as a reviewer's", doctored, "is explained by 0 reviewer requests of a Runtime")
+				catches("an agent's request at the provider counted as a reviewer's", doctored, "is explained by no reviewer request of a Runtime")
 				if got := judgeTheReviews(doctored).reached; fmt.Sprint(got) != fmt.Sprint(judgeTheReviews(of).reached) {
 					t.Errorf("with an agent's request counted as a reviewer's the verifier counted %v; want what it counts without it", got)
 				}

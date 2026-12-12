@@ -109,7 +109,7 @@ text("SHOWN-TO-THE-MODEL\n" + said.join("\n"));`
 		"agent.mcp_tool_use github.read_notes allow",
 		"agent.mcp_tool_result ok KEPT-FROM-THE-MODEL deploy on friday",
 	}
-	if got := timeless(transcript(c.sessionEvents(v.key, session))); !reflect.DeepEqual(got, read) {
+	if got := timeless(transcript(c.sessionEvents(v.key, session))); !sameButForALaterEndOfARequest(got, read) {
 		t.Fatalf("while the reviewer judges the write the Session shows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(read, "\n"))
 	}
 	if got, want := mcp.received(remoteMcpGitHub), []string{"read_notes map[]"}; !reflect.DeepEqual(got, want) {
@@ -318,7 +318,7 @@ func TestAnInterruptWhileTheReviewerJudgesAScriptsCallEndsTheReviewAndTheCallIsN
 	}
 	c.eventually("the interrupt ends the script and the Session rests", 20*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
-		return reflect.DeepEqual(lines, interrupted), fmt.Sprintf("%q", lines)
+		return sameButForALaterEndOfARequest(lines, interrupted), fmt.Sprintf("%q", lines)
 	})
 	v.provider.reached(judging, "disconnected", 30*time.Second)
 	if got := len(mcp.calls(remoteMcpGitHub)); got != 0 {

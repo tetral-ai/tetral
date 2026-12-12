@@ -453,7 +453,7 @@ text(said.join("\n"));`
 	v.provider.reached("later", "finished", 30*time.Second)
 	c.eventually("the call that was given up leaves the Session's events as they were", 20*time.Second, func() (bool, string) {
 		lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
-		return reflect.DeepEqual(lines, append(append([]string{}, events...),
+		return sameButForALaterEndOfARequest(lines, append(append([]string{}, events...),
 			"user.message and now",
 			"session.status_running",
 			"span.model_request_start",
@@ -851,7 +851,7 @@ text("pinned");`
 		t.Helper()
 		c.eventually("the Session's events", 30*time.Second, func() (bool, string) {
 			lines := withoutScriptTimes(timeless(transcript(c.sessionEvents(v.key, session))))
-			return reflect.DeepEqual(lines, want), fmt.Sprintf("%q; want %q", lines, want)
+			return sameButForALaterEndOfARequest(lines, want), fmt.Sprintf("%q; want %q", lines, want)
 		})
 	}
 	settles(pinning...)

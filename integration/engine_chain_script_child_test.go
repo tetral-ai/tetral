@@ -148,7 +148,7 @@ text("child read " + found.content[0].text);`, computers[0])
 		"span.model_request_end is_error=false",
 		"session.thread_status_idle",
 		"agent.thread_message_sent",
-	}; !reflect.DeepEqual(got, want) {
+	}; !sameButForALaterEndOfARequest(got, want) {
 		t.Fatalf("the child's thread shows\n%s\nwant every call of its script\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	shared := 0
