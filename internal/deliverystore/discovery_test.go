@@ -90,3 +90,46 @@ func TestDiscoveryMarksAsUrgentOnlyASessionThatOwesAnInterruptStillToBeDelivered
 		t.Fatalf("the Sessions that owe work are %+v, %v; want %+v", owed, err, want)
 	}
 }
+
+func TestAnOwedInputIsReadAsQueuedWhileItWaitsInTheQueueAndAsNotQueuedOnceADeliveryHoldsIt(t *testing.T) {
+	t.Parallel()
+	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	client := dbconnect.NewClientForTesting(runtime)
+	ctx, controller := runtimefixture.RegisterController(context.Background(), t, client)
+	database := controller.Database(client)
+	sessionfixture.SeedRuntimeAPISession(t, admin, "default", "sesn_queued", "sthr_queued")
+	if err := database.WithWorkspaceTx(ctx, "default", "test.accept_input", func(tx *dbconnect.Tx) error {
+		return runtimecontrol.InsertAcceptedClientInputTx(ctx, tx, runtimecontrol.AcceptedClientInput{
+			WorkspaceID: "default", SessionID: "sesn_queued", SessionThreadID: "sthr_queued",
+			RuntimeInputID: "rin_queued", InputKind: "messages", EventIDsJSON: "[]", Now: time.Now(),
+		})
+	}); err != nil {
+		t.Fatalf("accept the input: %v", err)
+	}
+	queued := func() []bool {
+		t.Helper()
+		var read []bool
+		if err := database.WithWorkspaceReadOnlyTx(ctx, "default", "test.read_owed", func(tx *dbconnect.Tx) error {
+			work, err := deliverystore.ReadOwedWorkTx(ctx, tx, "default", "sesn_queued")
+			for _, owed := range work {
+				if owed.RuntimeInputID == "rin_queued" {
+					read = append(read, owed.Queued)
+				}
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("read the owed work: %v", err)
+		}
+		return read
+	}
+	if read := queued(); !reflect.DeepEqual(read, []bool{true}) {
+		t.Fatalf("the input waiting in the queue is read as queued %v; want once and queued", read)
+	}
+	if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_inbox SET status = 'delivering', delivery_call_id = 'call_held', delivery_tries = 1,
+		binding_id = 'bind_held', binding_generation = 1, target_runtime_id = 'runtime-held' WHERE workspace_id = 'default' AND runtime_input_id = 'rin_queued'`); err != nil {
+		t.Fatal(err)
+	}
+	if read := queued(); !reflect.DeepEqual(read, []bool{false}) {
+		t.Fatalf("the input a delivery holds is read as queued %v; want once and not queued", read)
+	}
+}

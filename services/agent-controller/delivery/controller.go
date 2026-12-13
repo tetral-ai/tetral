@@ -374,10 +374,12 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 					continue
 				}
 				if settled[key] {
-					c.pauseFor(key, owed.Tries)
-					c.fail(ctx, "delivery.settled_work_still_owed", "settled_work_still_owed", errors.New("work was read as owed after its settlement was stored"), owedAttrs(owed)...)
 					delete(settled, key)
-					continue
+					if owed.Kind != deliverystore.KindRuntimeInput || !owed.Queued {
+						c.pauseFor(key, owed.Tries)
+						c.fail(ctx, "delivery.settled_work_still_owed", "settled_work_still_owed", errors.New("work was read as owed after its settlement was stored"), owedAttrs(owed)...)
+						continue
+					}
 				}
 				if c.pausedUntil(key).After(now) {
 					continue

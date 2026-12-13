@@ -48,6 +48,7 @@ type OwedWork struct {
 	HeldByRun             bool
 	CommittedInterrupt    bool
 	StartsAgain           bool
+	Queued                bool
 	TraceContext          string
 }
 
@@ -272,6 +273,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 			input.EventIDs, input.SequenceFrom, input.SequenceTo = nil, 0, 0
 		}
 		input.CommittedInterrupt = status != "queued" && status != "delivering" && status != "accepted"
+		input.Queued = status == "queued"
 		if recovering[input.SessionThreadID] {
 			continue
 		}

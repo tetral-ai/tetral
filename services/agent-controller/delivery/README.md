@@ -251,7 +251,11 @@ accepted is settled without another call.
 
 A piece of work that is read as owed again right after its settlement was
 stored is a fault of the code, not a state of the system: it is recorded as
-`delivery.settled_work_still_owed` and paused.
+`delivery.settled_work_still_owed` and paused. An input read as queued is
+the exception: no settlement leaves an input queued, so it was given back to
+delivery in between (the Runtime that took it was lost or handed its Session
+over, a report moved to the main thread, a notification is no longer parked)
+and is delivered again as new work.
 
 ## Records
 
