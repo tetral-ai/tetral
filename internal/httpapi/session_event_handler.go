@@ -85,10 +85,6 @@ func (event publicSessionEventHTTPEvent) MarshalJSON() ([]byte, error) {
 }
 
 func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	idempotencyKey, err := sessionEventIdempotencyKey(r.Header.Values("Idempotency-Key"))
 	if err != nil {
 		writeError(w, r, err)

@@ -141,14 +141,21 @@ states and nothing else:
 - for a `/v1` path the file does not declare for the request's method, the
   status `x-undeclared-paths` gives it: 401 `authentication_error` for any
   path, else 400 `invalid_request_error` for an `unsupported` surface, 405
-  for a path declared with other methods, and 404 for any other;
+  for a path declared with other methods, and 404 for any other; that the
+  answer is an ErrorResponse of the type `types` gives the status, whose
+  `request_id` is its `request-id`, with the headers `headers` gives it (a
+  405 has `Allow`, a list of methods);
 - for the answer `x-edge-answers` gives, that it is an ErrorResponse of the
-  status's error type whose `request_id` is its `request-id`: the 400 to a
-  path `x-path-handling` refuses.
+  status's error type whose `request_id` is its `request-id`, with the
+  headers `headers` gives the status: the 400 to a path `x-path-handling`
+  refuses, and the 503 with `Retry-After` that any operation answers while
+  the service stops, which no operation declares.
 
 A path is matched to the file's routes as `x-path-handling` states: a
 percent-encoded unreserved character decoded, dot segments removed and
-repeated slashes merged. A path it refuses is answered as above. A path parameter with `x-rest-of-path` takes the rest of the path,
+repeated slashes merged. A path it refuses is answered as above; a path
+with an invalid percent-encoding is answered 400 by the HTTP server, in any
+form. A path parameter with `x-rest-of-path` takes the rest of the path,
 one segment or more.
 
 A request made invalid on purpose, or sent to a `/v1` path the file does not

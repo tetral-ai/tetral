@@ -70,7 +70,7 @@ func (a *RequestAuthenticator) authenticateOperator(ctx context.Context, r Crede
 		return OperatorPrincipal(), nil
 	}
 	if len(r.WorkspaceValues) != 1 || r.WorkspaceValues[0] == "" {
-		return Principal{}, &ValidationError{Message: "a request with the operator key names its workspace in one anthropic-workspace-id header"}
+		return Principal{}, &ValidationError{Message: "a request with the operator key names its workspace in one X-Tetral-Workspace-Id header"}
 	}
 	ws, err := a.Resolver.LoadWorkspace(ctx, workspace.ID(r.WorkspaceValues[0]))
 	if err != nil {

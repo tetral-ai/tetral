@@ -193,10 +193,6 @@ type drivePage[T any] struct {
 func driveTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 func (h *DriveHandler) createDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	fields, err := readDriveFields(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -235,10 +231,6 @@ func (h *DriveHandler) createDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -256,7 +248,7 @@ func (h *DriveHandler) getDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) listDrives(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"limit", "page"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -298,10 +290,6 @@ func (h *DriveHandler) listDrives(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) updateDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	fields, err := readDriveFields(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -326,10 +314,6 @@ func (h *DriveHandler) updateDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) deleteDrive(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -343,10 +327,6 @@ func (h *DriveHandler) deleteDrive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getUsage(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -517,10 +497,6 @@ func decodeDriveMetadata(raw json.RawMessage, update bool) (map[string]*string, 
 }
 
 func (h *DriveHandler) uploadFile(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, writer, err := drivePrincipal(r)
 	if err != nil {
 		writeError(w, r, err)
@@ -674,7 +650,7 @@ func writeDriveBudgetError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (h *DriveHandler) listFiles(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"limit", "page", "path_prefix"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -714,7 +690,7 @@ func (h *DriveHandler) listFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) downloadFile(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"path"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -743,18 +719,40 @@ func (h *DriveHandler) downloadFile(w http.ResponseWriter, r *http.Request) {
 	if !authorizeReadResource(w, r, ws, "drive", driveID) {
 		return
 	}
-	writeDriveContent(w, body, content.SizeBytes)
+	writeDriveContent(w, r, body, content.SizeBytes)
 }
 
-func writeDriveContent(w http.ResponseWriter, body io.Reader, size int64) {
+type contentSource struct {
+	io.Reader
+	err error
+}
+
+func (s *contentSource) Read(buffer []byte) (int, error) {
+	n, err := s.Reader.Read(buffer)
+	if err != nil && err != io.EOF {
+		s.err = err
+	}
+	return n, err
+}
+
+func writeDriveContent(w http.ResponseWriter, r *http.Request, body io.Reader, size int64) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, body)
+	source := &contentSource{Reader: body}
+	written, err := io.Copy(w, source)
+	switch {
+	case source.err != nil:
+		noteBrokenTransfer(r, transferFailed, fmt.Errorf("the content's source failed after %d of %d bytes: %w", written, size, source.err))
+	case err != nil:
+		noteBrokenTransfer(r, transferClientClosed, err)
+	case written != size:
+		noteBrokenTransfer(r, transferFailed, fmt.Errorf("the content's source ended after %d of %d bytes", written, size))
+	}
 }
 
 func (h *DriveHandler) deleteFile(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"path", "expected_content_sha256"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -790,7 +788,7 @@ func (h *DriveHandler) deleteFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) listVersions(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"limit", "page", "path"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -845,10 +843,6 @@ func (h *DriveHandler) listVersions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getVersion(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -866,10 +860,6 @@ func (h *DriveHandler) getVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) getVersionContent(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -884,14 +874,10 @@ func (h *DriveHandler) getVersionContent(w http.ResponseWriter, r *http.Request)
 	if !authorizeReadResource(w, r, ws, "drive_version", version.VersionID) {
 		return
 	}
-	writeDriveContent(w, body, version.SizeBytes)
+	writeDriveContent(w, r, body, version.SizeBytes)
 }
 
 func (h *DriveHandler) redactVersion(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, writer, err := drivePrincipal(r)
 	if err != nil {
 		writeError(w, r, err)
@@ -906,7 +892,7 @@ func (h *DriveHandler) redactVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) listChanges(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, []string{"after", "after_index", "session_id", "limit"}); err != nil {
+	if err := requireDriveQuery(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -963,10 +949,6 @@ func (h *DriveHandler) listChanges(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) restore(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	fields, err := readDriveFields(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -1022,10 +1004,6 @@ func (h *DriveHandler) restore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
-	if err := requireDriveQuery(r, nil); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -1224,7 +1202,7 @@ func (c *DriveChanges) refresh(ctx context.Context) {
 	}
 }
 
-func requireDriveQuery(r *http.Request, allowed []string) error {
+func requireDriveQuery(r *http.Request) error {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return &ValidationError{Message: "invalid query string"}
@@ -1233,20 +1211,8 @@ func requireDriveQuery(r *http.Request, allowed []string) error {
 		if len(given) != 1 {
 			return &ValidationError{Message: "query parameter " + key + " must be given at most once"}
 		}
-		if key != "beta" && !containsString(allowed, key) {
-			return &ValidationError{Message: "unknown query parameter " + key}
-		}
 	}
 	return nil
-}
-
-func containsString(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
 }
 
 func drivePathPrefix(prefix string) (string, error) {

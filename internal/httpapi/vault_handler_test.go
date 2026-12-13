@@ -62,7 +62,6 @@ func vaultRequest(t *testing.T, router http.Handler, method string, path string,
 		setAuthHeader(request)
 	} else {
 		request.Header.Set("x-api-key", key)
-		addSDKBetaQueryMarker(request)
 	}
 	router.ServeHTTP(recorder, request)
 	return recorder
@@ -486,7 +485,7 @@ func TestVaultAndCredentialUpdateStrictBodyAndRequestTooLarge(t *testing.T) {
 	recorder = vaultRequest(t, outside(router), http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", "", oversized)
 	assertVaultHTTPError(t, recorder, http.StatusRequestEntityTooLarge, "request_too_large")
 
-	const nestedUpdateSecret = "nested-update-secret" //nolint:gosec // G101: synthetic test sentinel, not a real secret
+	const nestedUpdateSecret = "nested-update-secret" //nolint:gosec
 	credentialUpdateCases := []struct {
 		name      string
 		body      string
@@ -559,7 +558,7 @@ func TestCreateCredentialRejectsWrongVariantFieldsWithoutEcho(t *testing.T) {
 
 	const wrongVariantSecret = "wrong-variant-secret"
 	const staticBearerSecret = "sk-wrong-variant-test"
-	body := `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://example.com/mcp","token":"` + staticBearerSecret + `","access_token":"` + wrongVariantSecret + `"}}` //nolint:gosec // G101: synthetic test sentinels
+	body := `{"display_name":"LLM Key","auth":{"type":"static_bearer","mcp_server_url":"https://example.com/mcp","token":"` + staticBearerSecret + `","access_token":"` + wrongVariantSecret + `"}}` //nolint:gosec
 	createCredRec := httptest.NewRecorder()
 	createCredReq := httptest.NewRequest(http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", strings.NewReader(body))
 	createCredReq.Header.Set("Content-Type", "application/json")
@@ -729,9 +728,9 @@ func TestMalformedVaultRequestsAreRefusedBeforeTheParentVaultIsRead(t *testing.T
 	}
 
 	const unknownTopLevelSecret = "unknown-top-level-secret"
-	const unknownNestedSecret = "unknown-nested-secret" //nolint:gosec // G101: synthetic test sentinel
+	const unknownNestedSecret = "unknown-nested-secret" //nolint:gosec
 	const trailingSecret = "trailing-secret"
-	const rawURLSecret = "raw-url-secret" //nolint:gosec // G101: synthetic test sentinel
+	const rawURLSecret = "raw-url-secret" //nolint:gosec
 	rawURL := "https://user:" + rawURLSecret + "@example.com/mcp"
 	for _, tc := range []struct {
 		name      string
@@ -1211,24 +1210,24 @@ func TestCredentialSecretSentinelsDoNotAppearInRouterResponsesOrLogs(t *testing.
 		return created.ID
 	}
 
-	const primaryStaticCreateSecret = "router-primary-static-create-secret" //nolint:gosec // G101: synthetic test sentinel
-	const staticBearerCreateSecret = "router-static-bearer-create-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccessCreateSecret = "router-oauth-access-create-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const oauthRefreshCreateSecret = "router-oauth-refresh-create-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthClientCreateSecret = "router-oauth-client-create-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const primaryStaticUpdateSecret = "router-primary-static-update-secret" //nolint:gosec // G101: synthetic test sentinel
-	const staticBearerUpdateSecret = "router-static-bearer-update-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccessUpdateSecret = "router-oauth-access-update-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const oauthRefreshUpdateSecret = "router-oauth-refresh-update-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const oauthClientUpdateSecret = "router-oauth-client-update-secret"     //nolint:gosec // G101: synthetic test sentinel
-	const rawURLSecret = "router-raw-url-secret"                            //nolint:gosec // G101: synthetic test sentinel
-	const rawURLTokenSecret = "router-raw-url-token-secret"                 //nolint:gosec // G101: synthetic test sentinel
-	const duplicateSecretOne = "router-duplicate-create-secret-one"         //nolint:gosec // G101: synthetic test sentinel
-	const duplicateSecretTwo = "router-duplicate-create-secret-two"         //nolint:gosec // G101: synthetic test sentinel
-	const capRejectSecret = "router-mcp-cap-reject-secret"                  //nolint:gosec // G101: synthetic test sentinel
-	const immutableCreateSecret = "router-immutable-create-secret"          //nolint:gosec // G101: synthetic test sentinel
-	const immutableRejectSecret = "router-immutable-reject-secret"          //nolint:gosec // G101: synthetic test sentinel
-	const archivedUpdateRejectSecret = "router-archived-update-secret"      //nolint:gosec // G101: synthetic test sentinel
+	const primaryStaticCreateSecret = "router-primary-static-create-secret" //nolint:gosec
+	const staticBearerCreateSecret = "router-static-bearer-create-secret"   //nolint:gosec
+	const oauthAccessCreateSecret = "router-oauth-access-create-secret"     //nolint:gosec
+	const oauthRefreshCreateSecret = "router-oauth-refresh-create-secret"   //nolint:gosec
+	const oauthClientCreateSecret = "router-oauth-client-create-secret"     //nolint:gosec
+	const primaryStaticUpdateSecret = "router-primary-static-update-secret" //nolint:gosec
+	const staticBearerUpdateSecret = "router-static-bearer-update-secret"   //nolint:gosec
+	const oauthAccessUpdateSecret = "router-oauth-access-update-secret"     //nolint:gosec
+	const oauthRefreshUpdateSecret = "router-oauth-refresh-update-secret"   //nolint:gosec
+	const oauthClientUpdateSecret = "router-oauth-client-update-secret"     //nolint:gosec
+	const rawURLSecret = "router-raw-url-secret"                            //nolint:gosec
+	const rawURLTokenSecret = "router-raw-url-token-secret"                 //nolint:gosec
+	const duplicateSecretOne = "router-duplicate-create-secret-one"         //nolint:gosec
+	const duplicateSecretTwo = "router-duplicate-create-secret-two"         //nolint:gosec
+	const capRejectSecret = "router-mcp-cap-reject-secret"                  //nolint:gosec
+	const immutableCreateSecret = "router-immutable-create-secret"          //nolint:gosec
+	const immutableRejectSecret = "router-immutable-reject-secret"          //nolint:gosec
+	const archivedUpdateRejectSecret = "router-archived-update-secret"      //nolint:gosec
 	rawSecretURL := "https://user:" + rawURLSecret + "@router-raw.example.com/mcp"
 
 	primaryStaticID := credentialIDFromResponse("primary_static create", record("primary_static create", http.MethodPost, "/v1/vaults/"+vaultID+"/credentials",
@@ -1346,11 +1345,11 @@ func TestCreateCredentialAcceptsProviderAuthVariants(t *testing.T) {
 	router := newVaultTestRouter(t)
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"provider-vault"}`)
 
-	const apiKeySecret = "provider-api-key-http-secret"       //nolint:gosec // G101: synthetic test sentinel
-	const apiKeyRotated = "provider-api-key-http-rotated"     //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccess = "provider-oauth-http-access"          //nolint:gosec // G101: synthetic test sentinel
-	const oauthRefresh = "provider-oauth-http-refresh"        //nolint:gosec // G101: synthetic test sentinel
-	const oauthAccessRotated = "provider-oauth-http-access-2" //nolint:gosec // G101: synthetic test sentinel
+	const apiKeySecret = "provider-api-key-http-secret"       //nolint:gosec
+	const apiKeyRotated = "provider-api-key-http-rotated"     //nolint:gosec
+	const oauthAccess = "provider-oauth-http-access"          //nolint:gosec
+	const oauthRefresh = "provider-oauth-http-refresh"        //nolint:gosec
+	const oauthAccessRotated = "provider-oauth-http-access-2" //nolint:gosec
 	const oauthRefreshRotated = "provider-oauth-http-refresh-2"
 
 	apiKeyRec := vaultRequest(t, router, http.MethodPost, "/v1/vaults/"+vaultID+"/credentials", "", `{
@@ -1471,9 +1470,9 @@ func TestValidateMCPOAuthCredentialRouteReturnsScrubbedDiagnostic(t *testing.T) 
 	validator := &recordingMCPOAuthValidator{}
 	router := newVaultTestRouterWithVaultOptions(t, vault.WithMCPOAuthValidator(validator))
 	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"validation-vault"}`)
-	const accessSecret = "validation-route-access-secret"   //nolint:gosec // G101: synthetic test sentinel
-	const refreshSecret = "validation-route-refresh-secret" //nolint:gosec // G101: synthetic test sentinel
-	const clientSecret = "validation-route-client-secret"   //nolint:gosec // G101: synthetic test sentinel
+	const accessSecret = "validation-route-access-secret"   //nolint:gosec
+	const refreshSecret = "validation-route-refresh-secret" //nolint:gosec
+	const clientSecret = "validation-route-client-secret"   //nolint:gosec
 	credentialID := createCredentialViaHTTP(t, router, "", vaultID,
 		`{"display_name":"oauth","auth":{"type":"mcp_oauth","mcp_server_url":"https://validation-route.example.com/mcp","access_token":"`+accessSecret+`","refresh":{"refresh_token":"`+refreshSecret+`","client_id":"client-123","token_endpoint":"https://tokens.validation-route.example.com/oauth","token_endpoint_auth":{"type":"client_secret_post","client_secret":"`+clientSecret+`"}}}}`)
 

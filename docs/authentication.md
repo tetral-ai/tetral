@@ -86,8 +86,6 @@ const client = new Tetral({
   },
   maxRetries: 1,
 });
-
-const sessions = await client.beta.sessions.list();
 ```
 
 The explicit `null` credential options avoid selecting an ambient API key or
@@ -119,7 +117,7 @@ Drive history records the actor that made each version a route creates or redact
 
 The operator key (`TETRAL_OPERATOR_API_KEY`, sent as `X-Tetral-Operator-Key`)
 is the deployment's own credential: it alone manages `/v1/workspaces`, and on
-any other route it acts in the workspace that `anthropic-workspace-id` names,
+any other route it acts in the workspace that `X-Tetral-Workspace-Id` names,
 which the request must send. Its rules are in
 [Auth](../services/entry/auth/README.md#operator-key).
 

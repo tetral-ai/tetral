@@ -105,7 +105,7 @@ All public endpoints require an admitted credential.
 | Agents | Live create/list/get (optionally at a specific version via a query parameter)/update/archive/version list. A version is read through the get route's version selector |
 | Vaults + Credentials | Live create/list/get/update/archive/delete |
 | Drives | All `/v1/drives` routes of the developer drive API live when a BlobStore is configured; without one they are not registered |
-| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog |
+| Models | Live `GET /v1/models` and `GET /v1/models/<model ID>` (the ID's `/` written as a plain path separator), served from the in-code catalog. The list takes `limit` (1 or more, 20 by default, above 100 read as 100) and `page`, the `next_page` of the page before, and answers `{data, next_page}` in catalog order; a `page` that is no `next_page` of this list is `400` |
 | API keys | Owned by the `auth` service |
 
 ### Session computers
@@ -118,8 +118,16 @@ drive_exclude?}`; any other member, `type` included, is refused. Without
 the Workspace starts on the computer's first use, owned by this Session. With
 `instance_id` it is `persistent`: the registered instance it names, which
 connects by itself and which several Sessions may use at once. In an entry a
-member set to `null` counts as absent. Session creation takes `computers`;
-absent, `null` or empty it is one ephemeral computer at `/workspace`. A
+member set to `null` counts as absent. Session creation takes `computers`:
+absent or `null` it is one ephemeral computer at `/workspace`, and an empty
+list is a Session with no computer, which stores none and asks for none, and
+to which computers can be added later. The three forms are three different
+requests: one sent again under its `Idempotency-Key` answers the Session it
+created, and another form under that key is `409
+idempotency_conflict_error`. The Agent's tools are offered to the model
+whatever computers the Session holds; with none, the Runtime tells the model
+so and refuses a tool that runs on a computer
+([Runtime core](../../agent-runtime/crates/core/README.md)). A
 Session may hold any number of ephemeral computers and each instance at most
 once. Each entry is checked in this order, and nothing is written when one
 fails: the instance it names, `working_directory` (`/workspace` by default on
@@ -194,7 +202,7 @@ drive.
 ### Drives
 
 `internal/httpapi/drive_handler.go` serves the developer drive API on
-`internal/drive`; `beta` is accepted and never required. The writer of every
+`internal/drive`. The writer of every
 version a route creates or redacts is the request's credential: `api_actor`
 for an API key, `user_actor` or `service_account_actor` for a direct token,
 and `service_account_actor` with `service_account_id` `operator` for the
@@ -254,12 +262,12 @@ operator key.
 | Step | Rule | Failure |
 | --- | --- | --- |
 | Principal | The entry admits the credential inside the process (`auth.AdmissionMiddleware`, [auth](../auth/README.md)). Workspace authority comes from the admitted principal's workspace alone. | `401 authentication_error`; a failure of the check itself `500` `internal error` |
-| Workspace header | A supplied `anthropic-workspace-id` must have exactly one nonempty value equal to the admitted principal workspace. A missing header is allowed; the header never supplies authority. API, Auth API-key routes and Event Stream share this check before operation authorization, with one denial audit event. | `403 permission_error` |
+| Workspace header | A supplied `X-Tetral-Workspace-Id` must have exactly one nonempty value equal to the admitted principal workspace. A missing header is allowed; the header never supplies authority. API, Auth API-key routes and Event Stream share this check before operation authorization, with one denial audit event. | `403 permission_error` |
 | Operation | Every registered business route, including authenticated stubs, declares a semantic action from `internal/auth`. The common Authorizer checks the admitted principal's explicit operation ceiling against its typed workspace before any resource lookup. | `403 permission_error` |
 | Request text | Public request text must not contain U+0000, because Engine stores text in PostgreSQL, which cannot store it. After the Operation step, `httpapi.PublicOperationHandler` rejects a decoded path, query parameter name or query value that contains U+0000 or is not valid UTF-8, on every business route of api, auth's `/v1/api_keys` and event-stream (a path that is not valid UTF-8 normally fails the Principal step's path match first, with 401). Each JSON body reader rejects U+0000 in any string or object key. Both checks run before any lookup or write, so a rejected request stores nothing and writes no idempotency receipt. API key `name` and SKILL.md `description` are checked by their owners. Drive file content and skill package file bodies may contain U+0000. The official API does not document how it handles U+0000. | `400 invalid_request_error` |
 | Selector binding | Client-supplied `workspace_id`, `session_id`, `vault_id`, etc. are selectors, never authority. Every query binds `Principal.workspace_id` plus the route selector. | — |
 | Cross-workspace / missing | Never falls back to another workspace, default resource, or default credential. | `404 not_found_error`, or `403 permission_error` where an authenticated-but-forbidden action exists |
-| Beta marker | Every `client.beta.*` route requires `beta=true`; omitted, repeated, or altered is rejected. `/v1/models` accepts the marker optionally. | `400 invalid_request_error` |
+| Query names | Every operation takes the query names its route declares (`OperationRoute.Query`, `internal/auth/operations.go`) and no other. After the Request text step, `httpapi.PublicOperationHandler` refuses an undeclared name, `beta` included, on every business route of api, auth and event-stream; the token exchange takes none. | `400 invalid_request_error` naming the parameter |
 | Input values | The route's query or body decoder rejects a malformed value before any lookup. A `created_at[...]` list filter must be an RFC3339 timestamp as Go's `time.RFC3339` parses it, the form the SDK sends: uppercase `T` and `Z`, seconds 00–59 with an optional fraction, and `Z` or a `±hh:mm` offset; the event list passes it to PostgreSQL as four-digit-year UTC text, so it also requires a UTC year of 1–9999. An Agent version (`version`, `agent_version`, Session `agent.version`) must be an integer from 1 to 2147483647, the positive range of the PostgreSQL `integer` it is stored as. A credential URL (`auth.mcp_server_url`, `auth.refresh.token_endpoint`) is at most 2048 bytes after canonicalization, which keeps the MCP server URL unique btree index entries within PostgreSQL's size limit. | `400 invalid_request_error` naming the field |
 
 Tenant isolation rests on the admitted principal with `workspace_id` in every
@@ -318,7 +326,7 @@ chooses the key of each model request by the provider of its model
 computers.
 
 The public `model` field takes the `provider/model` form (a shorthand string or
-`{ id, speed? }`); providerless IDs are rejected at admission. The engine is the
+`{ id }`); providerless IDs are rejected at admission. The engine is the
 sole model gatekeeper — Agent create and update, and Session create for the
 pinned Agent version and each listed Agent, reject any ID outside the lineup
 `agent.SupportedModelIDs()` with `400 invalid_request_error` and the message
@@ -328,16 +336,12 @@ pinned Agent version and each listed Agent, reject any ID outside the lineup
 `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`,
 `moonshotai/kimi-k3.1-pro`, `zai/glm-5.3`. A stored Agent version whose model
 left the lineup is refused the same way by an update that omits `model` and by a
-Session create; an update that names a lineup model succeeds. `speed` accepts
-only `standard`; `speed = fast` is `400`. `deployment_id` is always `null`.
-`budget` is always `null`; budget requests remain unsupported. `approval_mode`
-does not exist: an Agent create or update, or a Session update, that carries it
-is `400 invalid_request_error`.
+Session create; an update that names a lineup model succeeds. `model.speed`,
+`approval_mode`, a Session's `budget` and `deployment_id` do not exist: a
+request that carries one is `400 invalid_request_error`, and no answer holds
+one.
 
 ### Thread lifecycle
-
-Public Session Thread objects include `workflow_run_id: null`; Engine does not
-execute workflow runs.
 
 Public thread APIs operate on threads with `visibility = public`; internal
 approval-reviewer threads are never returned. Thread status is one of `running`,
@@ -695,7 +699,12 @@ HTTP boundary records (`http.request.completed` for every request and
 `http.request.failed` for a 5xx) and authorization
 decision records carry `request.id`, the API's own `req_` ID that is also the
 `request-id` response header and error `request_id`. An incoming
-`X-Request-Id` header never supplies it.
+`X-Request-Id` header never supplies it. A drive download that breaks after
+its `200` and headers are sent gets no second answer; its record keeps the
+status sent and adds `request.outcome`: `transfer_failed` when the content's
+source failed or ended early, which is also counted as a `5xx` and written as
+`http.request.failed`, or `client_closed` when the client stopped reading,
+which is counted as status `499` and is no failure.
 
 A configuration validation error is a `workload.ConfigError`, so the startup
 failure record states `config_error` and the problem; database, schema and blob

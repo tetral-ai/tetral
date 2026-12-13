@@ -479,7 +479,6 @@ func modelRequestEndPayloadJSON(startEventID string, isError bool, usage Usage) 
 			"output_tokens":               usage.OutputTotal,
 			"cache_creation_input_tokens": cacheWrite,
 			"cache_read_input_tokens":     cacheRead,
-			"speed":                       nil,
 		},
 	})
 }

@@ -96,21 +96,14 @@ func TestDecodeCreateAgentAcceptsAllSupportedFields(t *testing.T) {
 	}
 }
 
-func TestDecodeCreateAgentAcceptsStandardSpeedAsOmitted(t *testing.T) {
+func TestDecodeCreateAgentKeepsTheModelOfAModelObjectAndNoVariant(t *testing.T) {
 	t.Parallel()
-	omitted, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"omitted","model":{"id":"openai/gpt-6.2-astra"}}`))
+	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"object","model":{"id":"openai/gpt-6.2-astra"}}`))
 	if err != nil {
-		t.Fatalf("DecodeCreateAgentRequest(model object omitted speed): %v", err)
+		t.Fatalf("DecodeCreateAgentRequest(model object): %v", err)
 	}
-	request, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"standard","model":{"id":"openai/gpt-6.2-astra","speed":"standard"}}`))
-	if err != nil {
-		t.Fatalf("DecodeCreateAgentRequest(model object standard speed): %v", err)
-	}
-	if request.Model != omitted.Model || request.Model != "openai/gpt-6.2-astra" {
-		t.Fatalf("model = %q omitted=%q; want same canonical provider/model id", request.Model, omitted.Model)
-	}
-	if request.ModelVariant != "" || omitted.ModelVariant != "" {
-		t.Fatalf("ModelVariant standard=%q omitted=%q; want both empty", request.ModelVariant, omitted.ModelVariant)
+	if request.Model != "openai/gpt-6.2-astra" || request.ModelVariant != "" {
+		t.Fatalf("model = %q with the variant %q; want the canonical provider/model id and no variant", request.Model, request.ModelVariant)
 	}
 	data, err := json.Marshal(request.AgentConfig)
 	if err != nil {
@@ -185,8 +178,8 @@ func TestDecodeCreateAgentRejectsUnapprovedModelIDs(t *testing.T) {
 		{"unapproved", `{"name":"x","model":"anthropic/claude-opus-4-7"}`},
 		{"object unapproved", `{"name":"x","model":{"id":"openai/gpt-5.4"}}`},
 		{"object unknown field", `{"name":"x","model":{"id":"openai/gpt-6.2-astra","provider_id":"openai"}}`},
+		{"object standard speed", `{"name":"x","model":{"id":"openai/gpt-6.2-astra","speed":"standard"}}`},
 		{"object fast speed", `{"name":"x","model":{"id":"openai/gpt-6.2-astra","speed":"fast"}}`},
-		{"object invalid speed", `{"name":"x","model":{"id":"openai/gpt-6.2-astra","speed":"turbo"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := decodeCreateAgentWithClaudeToolsetForTest([]byte(tc.body))
@@ -890,13 +883,13 @@ func TestAModelsContextWindowIsAnIntegerFromTheLeastWindowToTheModelsOwn(t *test
 		return decodeCreateAgentWithClaudeToolsetForTest([]byte(`{"name":"x","model":` + model + `}`))
 	}
 	for model, window := range map[string]*int64{
-		`"openai/gpt-6.2-astra"`:                                                           nil,
-		`{"id":"openai/gpt-6.2-astra"}`:                                                    nil,
-		`{"id":"openai/gpt-6.2-astra","context_window_tokens":32000}`:                      new(int64(32_000)),
-		`{"id":"openai/gpt-6.2-astra","speed":"standard","context_window_tokens":1050000}`: new(int64(1_050_000)),
-		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000000}`:               new(int64(1_000_000)),
-		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens": 1048576 }`:              new(int64(1_048_576)),
-		`{"id":"anthropic/claude-haiku-5-5","context_window_tokens":200000}`:               new(int64(200_000)),
+		`"openai/gpt-6.2-astra"`:                                              nil,
+		`{"id":"openai/gpt-6.2-astra"}`:                                       nil,
+		`{"id":"openai/gpt-6.2-astra","context_window_tokens":32000}`:         new(int64(32_000)),
+		`{"id":"openai/gpt-6.2-astra","context_window_tokens":1050000}`:       new(int64(1_050_000)),
+		`{"id":"anthropic/claude-opus-5-5","context_window_tokens":1000000}`:  new(int64(1_000_000)),
+		`{"id":"moonshotai/kimi-k3.1-pro","context_window_tokens": 1048576 }`: new(int64(1_048_576)),
+		`{"id":"anthropic/claude-haiku-5-5","context_window_tokens":200000}`:  new(int64(200_000)),
 	} {
 		request, err := create(model)
 		if err != nil || (window == nil) != (request.ContextWindowTokens == nil) || (window != nil && *request.ContextWindowTokens != *window) {

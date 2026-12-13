@@ -18,6 +18,7 @@ type PublicOperationHandler struct {
 	Method    string
 	Pattern   string
 	Operation auth.Operation
+	query     []string
 	next      http.HandlerFunc
 }
 
@@ -35,7 +36,7 @@ func (h *PublicOperationHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, err)
 		return
 	}
-	if values, present := r.Header[http.CanonicalHeaderKey("anthropic-workspace-id")]; present && (len(values) != 1 || values[0] != string(principal.Workspace.ID)) {
+	if values, present := r.Header[http.CanonicalHeaderKey(auth.WorkspaceHeader)]; present && (len(values) != 1 || values[0] != string(principal.Workspace.ID)) {
 		err := &auth.PermissionError{}
 		facts := auth.AuditFacts(principal)
 		facts.Operation = h.Operation
@@ -47,15 +48,19 @@ func (h *PublicOperationHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, err)
 		return
 	}
+	if err := RefuseUndeclaredQuery(r, h.query); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	h.next(w, r.WithContext(ctx))
 }
 
 func DeclarePublicOperation(method, pattern string, handler http.HandlerFunc) http.Handler {
-	operation, ok := auth.OperationForRoute(method, pattern)
+	route, ok := auth.RouteFor(method, pattern)
 	if !ok {
 		panic("unclassified public business route: " + method + " " + pattern)
 	}
-	return &PublicOperationHandler{Method: method, Pattern: pattern, Operation: operation, next: handler}
+	return &PublicOperationHandler{Method: method, Pattern: pattern, Operation: route.Operation, query: route.Query, next: handler}
 }
 
 func AuthorizePublicRequest(ctx context.Context, resource auth.ResourceReference) error {

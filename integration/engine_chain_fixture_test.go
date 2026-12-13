@@ -394,13 +394,6 @@ func (c *engineChain) callMarked(invalid bool, method, path string, header http.
 		}
 		reader = bytes.NewReader(data)
 	}
-	if strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/v1/client") && !strings.Contains(path, "beta=") {
-		if strings.Contains(path, "?") {
-			path += "&beta=true"
-		} else {
-			path += "?beta=true"
-		}
-	}
 	request, err := http.NewRequest(method, c.entry+path, reader)
 	if err != nil {
 		c.t.Fatal(err)
@@ -452,7 +445,7 @@ func (c *engineChain) callFormAs(path string, header http.Header, fields map[str
 	if err := form.Close(); err != nil {
 		c.t.Fatal(err)
 	}
-	request, err := http.NewRequest(http.MethodPost, c.entry+path+"?beta=true", &body)
+	request, err := http.NewRequest(http.MethodPost, c.entry+path+"", &body)
 	if err != nil {
 		c.t.Fatal(err)
 	}

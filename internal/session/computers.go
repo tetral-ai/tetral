@@ -153,7 +153,7 @@ func (s *Service) RemoveComputer(ctx context.Context, ws workspace.ID, sessionID
 }
 
 func createComputers(request CreateRequest) []computer.Entry {
-	if len(request.Computers) == 0 {
+	if request.Computers == nil {
 		return []computer.Entry{{}}
 	}
 	return request.Computers

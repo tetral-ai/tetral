@@ -90,7 +90,7 @@ func TestSessionRealDependenciesIntegrationCreatesThroughPublicRoute(t *testing.
 	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
 
-	recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", env.createBody(
+	recorder := env.request(http.MethodPost, "/v1/sessions", env.createBody(
 		env.agentID,
 		env.vaultID,
 	))
@@ -109,7 +109,7 @@ func TestSessionRealDependenciesIntegrationCreatesThroughPublicRoute(t *testing.
 func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithoutAToolset(t *testing.T) {
 	t.Parallel()
 	env := newSessionRealDependenciesIntegrationEnv(t)
-	createdRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
+	createdRecorder := env.request(http.MethodPost, "/v1/sessions", `{
 		"agent":{"type":"agent","id":"`+env.agentID+`","version":1},
 		"vault_ids":[]
 	}`)
@@ -117,7 +117,7 @@ func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithou
 	var created sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, createdRecorder, &created)
 
-	recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"?beta=true", `{"agent":{"tools":[{"type":"tetral_agent_toolset"},{"type":"tetral_agent_toolset"}]}}`)
+	recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"", `{"agent":{"tools":[{"type":"tetral_agent_toolset"},{"type":"tetral_agent_toolset"}]}}`)
 	assertHTTPStatus(t, recorder, http.StatusBadRequest)
 	if want := "agent.tools[1] is a second tetral_agent_toolset entry; at most one is allowed"; !strings.Contains(recorder.Body.String(), want) {
 		t.Fatalf("body = %s; want %q", recorder.Body.String(), want)
@@ -128,7 +128,7 @@ func TestSessionHTTPCompatibilityValidatesTheResultingCopyAndAdmitsAnAgentWithou
 		env.agentID); err != nil {
 		t.Fatalf("seed an agent version without a toolset: %v", err)
 	}
-	withoutToolset := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
+	withoutToolset := env.request(http.MethodPost, "/v1/sessions", `{
 		"agent":{"type":"agent","id":"`+env.agentID+`","version":1},
 		"vault_ids":[]
 	}`)
@@ -148,7 +148,7 @@ func TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding(t 
 		"vault_ids":["` + env.vaultID + `"],
 		"providers":{"anthropic":{"credential_id":"` + credentialID + `"}}
 	}`
-	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", createBody)
+	createRecorder := env.request(http.MethodPost, "/v1/sessions", createBody)
 	assertHTTPStatus(t, createRecorder, http.StatusOK)
 	var created sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, createRecorder, &created)
@@ -157,7 +157,7 @@ func TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding(t 
 	}
 	assertActiveSessionProviderAuth(t, env.admin, created.ID, "anthropic", env.vaultID, credentialID, "user_api_key")
 
-	titleRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"?beta=true", `{"title":"selector unchanged"}`)
+	titleRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"", `{"title":"selector unchanged"}`)
 	assertHTTPStatus(t, titleRecorder, http.StatusOK)
 	var titleUpdated sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, titleRecorder, &titleUpdated)
@@ -167,7 +167,7 @@ func TestSessionRealDependenciesProviderSelectorAdmissionAndCreateTimeBinding(t 
 	assertActiveSessionProviderAuth(t, env.admin, created.ID, "anthropic", env.vaultID, credentialID, "user_api_key")
 
 	for _, path := range []string{"/v1/vaults/" + env.vaultID + "/credentials/" + credentialID, "/v1/vaults/" + env.vaultID} {
-		refused := env.request(http.MethodDelete, path+"?beta=true", "")
+		refused := env.request(http.MethodDelete, path+"", "")
 		if refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), `"invalid_request_error"`) {
 			t.Fatalf("DELETE %s = %d %s; want 409 invalid_request_error", path, refused.Code, refused.Body.String())
 		}
@@ -269,7 +269,7 @@ func TestSessionRealDependenciesProviderSelectorRejectsInvalidCredentialsFailClo
 			env := newSessionRealDependenciesIntegrationEnv(t)
 			credentialID := tc.credentialSeed(t, env)
 
-			recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", tc.body(env, credentialID))
+			recorder := env.request(http.MethodPost, "/v1/sessions", tc.body(env, credentialID))
 
 			if recorder.Code != tc.wantStatus {
 				t.Fatalf("status = %d; want %d body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
@@ -343,7 +343,7 @@ func TestSessionRealDependenciesIntegrationRejectedCreateLeavesNoSessionOwnedRow
 		t.Run(test.name, func(t *testing.T) {
 			env := newSessionRealDependenciesIntegrationEnv(t)
 
-			recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", test.body(env))
+			recorder := env.request(http.MethodPost, "/v1/sessions", test.body(env))
 
 			if recorder.Code != test.wantStatus {
 				t.Fatalf("status = %d; want %d body=%s", recorder.Code, test.wantStatus, recorder.Body.String())

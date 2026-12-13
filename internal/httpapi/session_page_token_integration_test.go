@@ -24,7 +24,7 @@ func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
 	env.clock = env.clock.Add(time.Minute)
 	second := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"second"}`)
 
-	firstPagePath := "/v1/sessions?beta=true&limit=1&order=asc"
+	firstPagePath := "/v1/sessions?limit=1&order=asc"
 	firstPageRecorder := env.request(http.MethodGet, firstPagePath, "")
 	assertHTTPStatus(t, firstPageRecorder, http.StatusOK)
 	var firstPage sessionPageTokenSessionListResponse
@@ -100,9 +100,9 @@ func TestSessionIntegrationRejectsInvalidSessionPageTokens(t *testing.T) {
 			}),
 			path: firstPagePath,
 		},
-		{name: "include_archived_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?beta=true&limit=1&order=asc&include_archived=true"},
-		{name: "filter_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?beta=true&limit=1&order=asc&agent_id=agent_http_session"},
-		{name: "order_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?beta=true&limit=1&order=desc"},
+		{name: "include_archived_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?limit=1&order=asc&include_archived=true"},
+		{name: "filter_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?limit=1&order=asc&agent_id=agent_http_session"},
+		{name: "order_mismatch", page: *firstPage.NextPage, path: "/v1/sessions?limit=1&order=desc"},
 	}
 
 	for _, testCase := range cases {
@@ -262,7 +262,7 @@ func tamperSessionIntegrationPageToken(t *testing.T, token string, cursor string
 }
 
 func sessionIntegrationSessionsPath(values url.Values) string {
-	return "/v1/sessions?beta=true&" + values.Encode()
+	return "/v1/sessions?" + values.Encode()
 }
 
 func cloneSessionIntegrationQuery(values url.Values) url.Values {

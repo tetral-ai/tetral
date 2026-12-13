@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -63,8 +64,6 @@ func signedPublicCall(t *testing.T, router http.Handler, admission *authtest.Adm
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	token := admission.Token(principal)
 	request.Header.Set("X-Api-Key", token)
-
-	request.Header.Set("X-Tetral-Workspace-ID", "workspace_forged")
 	request.Header.Set("X-Tetral-API-Key-ID", "ak_forged")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -83,8 +82,8 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 	restricted := identityAdmissionFixture(auth.IdentityHuman)
 	restricted.Authority.Operations = []auth.Operation{auth.OperationModelsList}
 	for _, test := range []struct{ name, path, body, idempotency string }{
-		{"event body", "/v1/sessions/sesn_fixture/events?beta=true", "{", ""},
-		{"event header", "/v1/sessions/sesn_fixture/events?beta=true", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`, " "},
+		{"event body", "/v1/sessions/sesn_fixture/events", "{", ""},
+		{"event header", "/v1/sessions/sesn_fixture/events", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`, " "},
 	} {
 		for _, principal := range []auth.Principal{full, restricted} {
 			t.Run(test.name+"/"+fmt.Sprint(len(principal.Authority.Operations)), func(t *testing.T) {
@@ -111,9 +110,78 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 	}
 
 	misconfigured := newRouter(t, nil, httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)), httpapi.WithAdmission(admission))
-	response := signedPublicCall(t, misconfigured, admission, full, http.MethodPost, "/v1/sessions/sesn_fixture/events?beta=true", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`)
+	response := signedPublicCall(t, misconfigured, admission, full, http.MethodPost, "/v1/sessions/sesn_fixture/events", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`)
 	if response.Code != http.StatusInternalServerError || len(service.calls) != 0 {
 		t.Fatalf("missing owner status=%d effects=%d", response.Code, len(service.calls))
+	}
+}
+
+func TestEveryPublicOperationTakesItsOwnQueryNamesAndRefusesAnyOther(t *testing.T) {
+	t.Parallel()
+	full := identityAdmissionFixture(auth.IdentityHuman)
+	routes := auth.OperationRoutes()
+	if len(routes) != 81 {
+		t.Fatalf("the route table holds %d operations; want the 81 that pass this check", len(routes))
+	}
+	for _, route := range routes {
+		reached := 0
+		handler := httpapi.DeclarePublicOperation(route.Method, route.Pattern, func(w http.ResponseWriter, _ *http.Request) {
+			reached++
+			w.WriteHeader(http.StatusNoContent)
+		})
+		principal := full
+		if strings.HasPrefix(route.Pattern, "/v1/workspaces") {
+			principal = auth.OperatorPrincipal()
+		}
+		answer := func(query string) *httptest.ResponseRecorder {
+			request := httptest.NewRequest(route.Method, route.Pattern+"?"+query, nil)
+			request = request.WithContext(auth.WithPrincipal(request.Context(), principal))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			return response
+		}
+		for name, query := range map[string]string{"beta": "beta=true", "anthropic-beta": "anthropic-beta=x", "unknown": "unknown=1", "": "=1"} {
+			response := answer(query)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"type":"invalid_request_error"`) ||
+				!strings.Contains(response.Body.String(), `"message":"unknown query parameter `+name+`"`) {
+				t.Errorf("%s %s?%s = %d %s; want 400 invalid_request_error naming %q", route.Method, route.Pattern, query, response.Code, response.Body.String(), name)
+			}
+		}
+		if reached != 0 {
+			t.Errorf("%s %s: a refused query reached the operation %d times", route.Method, route.Pattern, reached)
+		}
+		for _, name := range route.Query {
+			if response := answer(url.QueryEscape(name) + "=x"); response.Code != http.StatusNoContent {
+				t.Errorf("%s %s?%s=x = %d %s; want the operation reached", route.Method, route.Pattern, name, response.Code, response.Body.String())
+			}
+		}
+		if response := answer(""); response.Code != http.StatusNoContent || reached != len(route.Query)+1 {
+			t.Errorf("%s %s reached its operation %d times; want once for each of its %d query names and once with none", route.Method, route.Pattern, reached, len(route.Query))
+		}
+	}
+}
+
+func TestTheWorkspaceHeaderIsReadUnderItsOneName(t *testing.T) {
+	t.Parallel()
+	full := identityAdmissionFixture(auth.IdentityHuman)
+	for name, want := range map[string]int{
+		"X-Tetral-Workspace-Id":  http.StatusForbidden,
+		"x-tetral-workspace-id":  http.StatusForbidden,
+		"anthropic-workspace-id": http.StatusNoContent,
+		"Anthropic-Workspace-Id": http.StatusNoContent,
+		"X-Workspace-Id":         http.StatusNoContent,
+	} {
+		handler := httpapi.DeclarePublicOperation(http.MethodGet, "/v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})
+		request := httptest.NewRequest(http.MethodGet, "/v1/sessions", nil)
+		request.Header.Set(name, "another-workspace")
+		request = request.WithContext(auth.WithPrincipal(request.Context(), full))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Errorf("a request naming another workspace under %s = %d %s; want %d", name, response.Code, response.Body.String(), want)
+		}
 	}
 }
 
@@ -140,27 +208,29 @@ func TestPublicOperationRejectsUnstorableRequestTarget(t *testing.T) {
 		wantMessage      string
 	}{
 		{"path with U+0000", "/v1/sessions/sesn%00x", full, nil, http.StatusBadRequest, "request path must be valid UTF-8 without U+0000"},
-		{"query value with U+0000", "/v1/sessions/sesn_ok?agent_id=agent%00", full, nil, http.StatusBadRequest, "query parameter agent_id must be valid UTF-8 without U+0000"},
-		{"query value invalid UTF-8", "/v1/sessions/sesn_ok?agent_id=%FF", full, nil, http.StatusBadRequest, "query parameter agent_id must be valid UTF-8 without U+0000"},
-		{"query name with U+0000", "/v1/sessions/sesn_ok?agent%00id=x", full, nil, http.StatusBadRequest, "query parameter names must be valid UTF-8 without U+0000"},
+		{"query value with U+0000", "/v1/sessions?agent_id=agent%00", full, nil, http.StatusBadRequest, "query parameter agent_id must be valid UTF-8 without U+0000"},
+		{"query value invalid UTF-8", "/v1/sessions?agent_id=%FF", full, nil, http.StatusBadRequest, "query parameter agent_id must be valid UTF-8 without U+0000"},
+		{"query name with U+0000", "/v1/sessions?agent%00id=x", full, nil, http.StatusBadRequest, "query parameter names must be valid UTF-8 without U+0000"},
 		{"denied operation answers first", "/v1/sessions/sesn%00x", restricted, nil, http.StatusForbidden, "permission denied"},
-		{"ordinary request without workspace header reaches handler", "/v1/sessions/sesn_ok?beta=true&agent_id=agent_ok", full, nil, http.StatusNoContent, ""},
-		{"matching workspace header", "/v1/sessions/sesn_ok?beta=true&agent_id=agent_ok", full, []string{string(full.Workspace.ID)}, http.StatusNoContent, ""},
-		{"different workspace header", "/v1/sessions/sesn_ok?beta=true&agent_id=agent_ok", full, []string{"other-workspace"}, http.StatusForbidden, "permission denied"},
-		{"empty workspace header", "/v1/sessions/sesn_ok?beta=true&agent_id=agent_ok", full, []string{""}, http.StatusForbidden, "permission denied"},
-		{"duplicate matching workspace headers", "/v1/sessions/sesn_ok?beta=true&agent_id=agent_ok", full, []string{string(full.Workspace.ID), string(full.Workspace.ID)}, http.StatusForbidden, "permission denied"},
+		{"ordinary request without workspace header reaches handler", "/v1/sessions?agent_id=agent_ok", full, nil, http.StatusNoContent, ""},
+		{"matching workspace header", "/v1/sessions?agent_id=agent_ok", full, []string{string(full.Workspace.ID)}, http.StatusNoContent, ""},
+		{"different workspace header", "/v1/sessions?agent_id=agent_ok", full, []string{"other-workspace"}, http.StatusForbidden, "permission denied"},
+		{"empty workspace header", "/v1/sessions?agent_id=agent_ok", full, []string{""}, http.StatusForbidden, "permission denied"},
+		{"undeclared query name", "/v1/sessions?beta=true", full, nil, http.StatusBadRequest, "unknown query parameter beta"},
+		{"undeclared query name of a denied operation", "/v1/sessions?beta=true", restricted, nil, http.StatusForbidden, "permission denied"},
+		{"duplicate matching workspace headers", "/v1/sessions?agent_id=agent_ok", full, []string{string(full.Workspace.ID), string(full.Workspace.ID)}, http.StatusForbidden, "permission denied"},
 		{"connection key fails as a credential", "/v1/sessions/sesn_ok", connection, nil, http.StatusUnauthorized, "connection keys authenticate only client connection routes"},
 		{"connection key fails as a credential before the workspace header", "/v1/sessions/sesn_ok", connection, []string{"other-workspace"}, http.StatusUnauthorized, "connection keys authenticate only client connection routes"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			reached := false
-			handler := httpapi.DeclarePublicOperation(http.MethodGet, "/v1/sessions/{session_id}", func(w http.ResponseWriter, _ *http.Request) {
+			handler := httpapi.DeclarePublicOperation(http.MethodGet, "/v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
 				reached = true
 				w.WriteHeader(http.StatusNoContent)
 			})
 			request := httptest.NewRequest(http.MethodGet, test.target, nil)
 			for _, value := range test.workspaceHeaders {
-				request.Header.Add("anthropic-workspace-id", value)
+				request.Header.Add(auth.WorkspaceHeader, value)
 			}
 			audit := &publicOperationAudit{}
 			ctx := auth.WithPrincipal(request.Context(), test.principal)
@@ -181,7 +251,7 @@ func TestPublicOperationRejectsUnstorableRequestTarget(t *testing.T) {
 				if !strings.Contains(response.Body.String(), `"type":"`+errorType+`"`) {
 					t.Fatalf("denial body = %s; want %s", response.Body.String(), errorType)
 				}
-				if len(audit.events) != 1 || audit.events[0].Code != code || audit.events[0].Operation != auth.OperationSessionsRead {
+				if len(audit.events) != 1 || audit.events[0].Code != code || audit.events[0].Operation != auth.OperationSessionsList {
 					t.Fatalf("denial audit = %+v; want one %s", audit.events, code)
 				}
 			} else if len(audit.events) != 0 {
@@ -364,5 +434,24 @@ func TestPublicAuthorizationSessionRoutesResolveIdentityOnly(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAReadOfWhatASessionHoldsIsAuthorizedForThatSessionAfterItIsRead(t *testing.T) {
+	t.Parallel()
+	router := httpapi.NewRouter(httpapi.NewSessionHandler(fakeSessionService{}), admitTestKey(workspace.DefaultID, "ak_read_gate"))
+	for _, held := range []string{"/threads", "/computers/comp_router"} {
+		for id, want := range map[string]int{
+			"sesn_" + strings.Repeat("a", 123): http.StatusOK,
+			"sesn_" + strings.Repeat("a", 124): http.StatusForbidden,
+		} {
+			request := httptest.NewRequest(http.MethodGet, "/v1/sessions/"+id+held, nil)
+			setAuthHeader(request)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != want || (want == http.StatusForbidden && !strings.Contains(response.Body.String(), `"type":"permission_error"`)) {
+				t.Errorf("GET %s of a Session whose ID is %d bytes = %d %s; want %d", held, len(id), response.Code, response.Body.String(), want)
+			}
+		}
 	}
 }

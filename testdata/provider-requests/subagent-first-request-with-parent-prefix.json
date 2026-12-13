@@ -20,7 +20,7 @@
     },
     {
       "kind": "SYSTEM_SEGMENT_KIND_COMPUTERS",
-      "text": "Computers of this session:",
+      "text": "Computers of this session: none. A tool that runs on a computer is refused until a message from the platform tells you one was added.",
       "cacheHint": "SYSTEM_CACHE_HINT_SESSION"
     }
   ],

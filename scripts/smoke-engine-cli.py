@@ -473,8 +473,6 @@ class Smoke:
                 os.kill(pid, signal.SIGKILL)
 
     def call(self, method, path, body=None, headers=None):
-        if path.startswith("/v1/") and not path.startswith("/v1/client"):
-            path += ("&" if "?" in path else "?") + "beta=true"
         connection = http.client.HTTPConnection("127.0.0.1", self.port_base, timeout=30)
         sent = {"X-Api-Key": self.api_key}
         sent.update(headers or {})

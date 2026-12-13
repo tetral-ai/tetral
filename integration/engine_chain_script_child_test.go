@@ -53,7 +53,7 @@ text("child read " + found.content[0].text);`, computers[0])
 	worker := c.childrenByName(v.key, session, "worker")["worker"]
 	workerPath := "/v1/sessions/" + session + "/threads/" + worker
 	beforeTheChilds := eventIDs(c.eventsAt(v.key, workerPath+"/events"))
-	onTheChild := c.followStream(v.key, workerPath+"/stream?beta=true")
+	onTheChild := c.followStream(v.key, workerPath+"/stream")
 	v.provider.release("runs")
 	listing := laptop.nextTool(30 * time.Second)
 	listed := &scriptStormCall{tool: "exec_command", command: true, exit: 2, stdout: "a.txt\n", stderr: "ls: cannot access 'b.txt'\n"}
@@ -248,7 +248,7 @@ text("never");`, archived.order, computers[0])
 			}
 			settlement.await(30 * time.Second)
 		}
-		if answer := c.call(http.MethodPost, childPath+"/archive?beta=true", apiKey(v.key), nil); answer.status != http.StatusOK {
+		if answer := c.call(http.MethodPost, childPath+"/archive", apiKey(v.key), nil); answer.status != http.StatusOK {
 			t.Fatalf("the archive of %s whose script waits = %d %s; want 200", archived.child, answer.status, answer.body)
 		}
 		if archived.linkLostFirst {

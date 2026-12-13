@@ -1,9 +1,11 @@
 package integration
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestAKeyListedInItsWorkspaceAndATokenExchangedForTheChosenWorkspaceAreRefusedAtOnceWhenTheKeyIsDeletedOrTheGrantDisabled(t *testing.T) {
@@ -52,9 +54,64 @@ func TestAKeyListedInItsWorkspaceAndATokenExchangedForTheChosenWorkspaceAreRefus
 		t.Fatalf("the spare key lists the agents %v; want %s", ids, firstAgent)
 	}
 	elsewhere := apiKey(first)
-	elsewhere.Set("anthropic-workspace-id", c.workspaceID("second"))
+	elsewhere.Set(workspaceHeader, c.workspaceID("second"))
 	if got := refusal(t, c.call(http.MethodGet, "/v1/api_keys", elsewhere, nil)); got != "403 permission_error" {
 		t.Fatalf("the first workspace's key naming the second workspace = %s; want 403 permission_error", got)
+	}
+	session := c.createSession(first, firstAgent)
+	stream := "/v1/sessions/" + session + "/events/stream"
+	opened := func(header http.Header) int {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+stream, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header = header
+		response, err := (&http.Client{Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
+		if err != nil {
+			t.Fatalf("open the stream: %v", err)
+		}
+		_ = response.Body.Close()
+		return response.StatusCode
+	}
+	named := func(name string, workspaces ...string) http.Header {
+		header := apiKey(first)
+		for _, workspace := range workspaces {
+			header.Add(name, c.workspaceID(workspace))
+		}
+		return header
+	}
+	for _, sent := range []struct {
+		what   string
+		header http.Header
+		status int
+	}{
+		{"its own workspace", named(workspaceHeader, "first"), http.StatusOK},
+		{"no workspace", apiKey(first), http.StatusOK},
+		{"its own workspace twice", named(workspaceHeader, "first", "first"), http.StatusForbidden},
+		{"its own workspace and another", named(workspaceHeader, "first", "second"), http.StatusForbidden},
+		{"another workspace", named(workspaceHeader, "second"), http.StatusForbidden},
+		{"another workspace under the header name of another product", named("Anthropic-Workspace-Id", "second"), http.StatusOK},
+	} {
+		for _, path := range []string{"/v1/agents", "/v1/api_keys", "/v1/instances", "/v1/sessions/" + session} {
+			answer := c.call(http.MethodGet, path, sent.header, nil)
+			if answer.status != sent.status || (sent.status == http.StatusForbidden && refusal(t, answer) != "403 permission_error") {
+				t.Fatalf("GET %s by the first workspace's key naming %s = %d %s; want %d", path, sent.what, answer.status, answer.body, sent.status)
+			}
+		}
+		if status := opened(sent.header); status != sent.status {
+			t.Fatalf("the stream of the Session opened by the first workspace's key naming %s = %d; want %d", sent.what, status, sent.status)
+		}
+	}
+	for _, limit := range []string{"limit=0", "limit=-1", "limit=101", "limit=ten", "limit=1.5", "limit=", "limit=1&limit=2"} {
+		if got := refusal(t, c.callMeantToBeRefused(http.MethodGet, "/v1/api_keys?"+limit, apiKey(first), nil)); got != "400 invalid_request_error" {
+			t.Fatalf("the keys listed with %s = %s; want 400 invalid_request_error", limit, got)
+		}
+	}
+	if ids := idsOf(t, "the keys listed with the largest limit", c.call(http.MethodGet, "/v1/api_keys?limit=100", apiKey(first), nil)); len(ids) != 2 {
+		t.Fatalf("the keys listed with limit=100 = %v; want the two keys", ids)
 	}
 	if deleted := c.call(http.MethodDelete, "/v1/api_keys/"+spareID, apiKey(first), nil); deleted.status != http.StatusNoContent {
 		t.Fatalf("delete the spare key = %d %s", deleted.status, deleted.body)
@@ -83,7 +140,11 @@ func TestAKeyListedInItsWorkspaceAndATokenExchangedForTheChosenWorkspaceAreRefus
 	}
 	bearerOf := func(workspace string) http.Header {
 		t.Helper()
-		token, _ := objectOf(t, "exchange for the "+workspace+" workspace", exchange(workspace), http.StatusOK)["access_token"].(string)
+		exchanged := exchange(workspace)
+		if got := exchanged.header.Values("Cache-Control"); !slices.Equal(got, []string{"no-store"}) {
+			t.Fatalf("the exchange for the %s workspace answered Cache-Control %q; want no-store", workspace, got)
+		}
+		token, _ := objectOf(t, "exchange for the "+workspace+" workspace", exchanged, http.StatusOK)["access_token"].(string)
 		return http.Header{"Authorization": {"Bearer " + token}}
 	}
 	firstBearer, secondBearer := bearerOf("first"), bearerOf("second")
@@ -97,8 +158,9 @@ func TestAKeyListedInItsWorkspaceAndATokenExchangedForTheChosenWorkspaceAreRefus
 	if got := refusal(t, c.call(http.MethodGet, "/v1/agents", secondBearer, nil)); got != "401 authentication_error" {
 		t.Fatalf("the token for the second workspace after its grant was disabled = %s; want 401 authentication_error", got)
 	}
-	if got := refusal(t, exchange("second")); got != "401 authentication_error" {
-		t.Fatalf("an exchange for the second workspace after its grant was disabled = %s; want 401 authentication_error", got)
+	denied := exchange("second")
+	if got := refusal(t, denied); got != "401 authentication_error" || !slices.Equal(denied.header.Values("Cache-Control"), []string{"no-store"}) {
+		t.Fatalf("an exchange for the second workspace after its grant was disabled = %s with Cache-Control %q; want 401 authentication_error and no-store", got, denied.header.Values("Cache-Control"))
 	}
 	if ids := idsOf(t, "the first bearer's agents", c.call(http.MethodGet, "/v1/agents", firstBearer, nil)); !slices.Equal(ids, []any{firstAgent}) {
 		t.Fatalf("the token for the first workspace lists %v after the second grant was disabled; want %s", ids, firstAgent)

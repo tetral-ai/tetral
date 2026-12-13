@@ -82,6 +82,8 @@ func NewRouter(reader Reader, admission auth.Admitter, opts ...Option) http.Hand
 	router.Use(httpapi.PublicRecoveryMiddleware(options.logger))
 	router.Route("/v1", func(r chi.Router) {
 		r.Use(auth.AdmissionMiddleware(admission, auth.RequestCredentials, httpapi.WriteError))
+		r.NotFound(httpapi.WriteUndeclaredPath)
+		r.MethodNotAllowed(httpapi.WriteUndeclaredPath)
 		r.Method(http.MethodGet, "/sessions/{session_id}/events/stream", httpapi.DeclarePublicOperation(http.MethodGet, "/v1/sessions/{session_id}/events/stream", handler.streamSessionEvents))
 		r.Method(http.MethodGet, "/sessions/{session_id}/threads/{thread_id}/stream", httpapi.DeclarePublicOperation(http.MethodGet, "/v1/sessions/{session_id}/threads/{thread_id}/stream", handler.streamThreadEvents))
 	})
@@ -109,7 +111,7 @@ type handler struct {
 }
 
 func (h *handler) streamSessionEvents(w http.ResponseWriter, r *http.Request) {
-	types, err := parseStreamQuery(r, true)
+	types, err := eventDeltaTypes(r)
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return
@@ -132,11 +134,6 @@ func (h *handler) streamSessionEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) streamThreadEvents(w http.ResponseWriter, r *http.Request) {
-	_, err := parseStreamQuery(r, false)
-	if err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		httpapi.WriteError(w, r, err)
@@ -155,22 +152,10 @@ func (h *handler) streamThreadEvents(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func parseStreamQuery(r *http.Request, session bool) (map[string]bool, error) {
+func eventDeltaTypes(r *http.Request) (map[string]bool, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, &httpapi.ValidationError{Message: "invalid query string"}
-	}
-	for key := range values {
-		if key != "beta" && (key != "event_deltas[]" || !session) {
-			return nil, &httpapi.ValidationError{Message: "unknown query parameter"}
-		}
-	}
-	raw, ok, err := singleQueryValue(values, "beta")
-	if err != nil {
-		return nil, err
-	}
-	if !ok || raw != "true" {
-		return nil, &httpapi.ValidationError{Message: "beta must be true"}
 	}
 	types := map[string]bool{}
 	for _, value := range values["event_deltas[]"] {
@@ -180,17 +165,6 @@ func parseStreamQuery(r *http.Request, session bool) (map[string]bool, error) {
 		types[value] = true
 	}
 	return types, nil
-}
-
-func singleQueryValue(values map[string][]string, key string) (string, bool, error) {
-	raw, ok := values[key]
-	if !ok {
-		return "", false, nil
-	}
-	if len(raw) != 1 || raw[0] == "" {
-		return "", false, &httpapi.ValidationError{Message: "invalid query parameter"}
-	}
-	return raw[0], true, nil
 }
 
 func normalizeEvent(event Event) Event {

@@ -1,4 +1,3 @@
-// Layer 1: Engine's OpenAPI file read against the operation table.
 package api_test
 
 import (
@@ -25,9 +24,6 @@ func readFile(t *testing.T) map[string]any {
 	return file
 }
 
-// routePattern is the route table's pattern of an operation's path: a last
-// segment whose parameter has x-rest-of-path is `*`. That parameter is
-// nowhere else.
 func routePattern(t *testing.T, path string, operation map[string]any) string {
 	t.Helper()
 	parameters, _ := operation["parameters"].([]any)
@@ -46,8 +42,6 @@ func routePattern(t *testing.T, path string, operation map[string]any) string {
 	return path
 }
 
-// The file's operations are the operation table's and the token exchange,
-// which is public without a row in that table.
 func TestTheFileDeclaresEveryPublicOperationAndNoOther(t *testing.T) {
 	want := map[string]string{"POST /v1/oauth/token": "oauth.token"}
 	for _, route := range auth.OperationRoutes() {
@@ -74,7 +68,33 @@ func TestTheFileDeclaresEveryPublicOperationAndNoOther(t *testing.T) {
 	}
 }
 
-// defined reports whether ref, a JSON pointer into the file, names a value.
+func TestEveryOperationTakesOnlyTheQueryNamesOfItsRoute(t *testing.T) {
+	want := map[string][]string{"POST /v1/oauth/token": nil}
+	for _, route := range auth.OperationRoutes() {
+		want[route.Method+" "+route.Pattern] = slices.Sorted(slices.Values(route.Query))
+	}
+	for path, methods := range readFile(t)["paths"].(map[string]any) {
+		for method, operation := range methods.(map[string]any) {
+			declared := operation.(map[string]any)
+			route := strings.ToUpper(method) + " " + routePattern(t, path, declared)
+			if declared["x-closed-query"] != true {
+				t.Errorf("%s does not close its query", route)
+			}
+			var names []string
+			parameters, _ := declared["parameters"].([]any)
+			for _, p := range parameters {
+				if parameter := p.(map[string]any); parameter["in"] == "query" {
+					names = append(names, parameter["name"].(string))
+				}
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, want[route]) {
+				t.Errorf("%s declares the query names %v; its route reads %v", route, names, want[route])
+			}
+		}
+	}
+}
+
 func defined(file map[string]any, ref string) bool {
 	pointer, local := strings.CutPrefix(ref, "#/")
 	var at any = file
@@ -87,9 +107,6 @@ func defined(file map[string]any, ref string) bool {
 	return local
 }
 
-// Every object with fixed fields is closed, every reference resolves, every
-// answer declares request-id, every error answer names its error types and
-// every stream its events.
 func TestTheFileKeepsItsForm(t *testing.T) {
 	file := readFile(t)
 	var walk func(at string, node any)

@@ -36,7 +36,6 @@ type pageTokenAssociatedData struct {
 	IncludeArchived bool   `json:"include_archived,omitempty"`
 	AgentID         string `json:"agent_id,omitempty"`
 	AgentVersion    int    `json:"agent_version,omitempty"`
-	DeploymentID    string `json:"deployment_id,omitempty"`
 	Statuses        string `json:"statuses,omitempty"`
 	CreatedAtGT     string `json:"created_at_gt,omitempty"`
 	CreatedAtGTE    string `json:"created_at_gte,omitempty"`
@@ -120,7 +119,6 @@ func sessionListAssociatedData(ws workspace.ID, options ListOptions) pageTokenAs
 		IncludeArchived: options.IncludeArchived,
 		AgentID:         options.AgentID,
 		AgentVersion:    options.AgentVersion,
-		DeploymentID:    options.DeploymentID,
 		Statuses:        joinedSessionStatuses(options.Statuses),
 		CreatedAtGT:     formatOptionalPageTime(options.CreatedAtGT),
 		CreatedAtGTE:    formatOptionalPageTime(options.CreatedAtGTE),

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -159,24 +158,6 @@ func decodeListOptions(request *http.Request, allowFilters bool) (ListOptions, e
 	if err != nil {
 		return ListOptions{}, &httpapi.ValidationError{Message: "invalid query string"}
 	}
-	for key := range values {
-		if allowFilters && isTypesQueryKey(key) {
-			continue
-		}
-		switch key {
-		case "limit", "page", "order", "beta":
-		default:
-			if allowFilters && isCreatedAtQueryKey(key) {
-				continue
-			}
-			return ListOptions{}, &httpapi.ValidationError{Message: "unknown query parameter"}
-		}
-	}
-	if raw, ok, err := singleQueryValue(values, "beta"); err != nil {
-		return ListOptions{}, err
-	} else if !ok || raw != "true" {
-		return ListOptions{}, &httpapi.ValidationError{Message: "beta must be true"}
-	}
 	limit := defaultListLimit
 	if raw, ok, err := singleQueryValue(values, "limit"); err != nil {
 		return ListOptions{}, err
@@ -240,68 +221,18 @@ func decodeListOptions(request *http.Request, allowFilters bool) (ListOptions, e
 	}, nil
 }
 
-func isCreatedAtQueryKey(key string) bool {
-	switch key {
-	case "created_at[gt]", "created_at[gte]", "created_at[lt]", "created_at[lte]":
-		return true
-	default:
-		return false
-	}
-}
-
-func isTypesQueryKey(key string) bool {
-	if key == "types" || key == "types[]" {
-		return true
-	}
-	if !strings.HasPrefix(key, "types[") || !strings.HasSuffix(key, "]") {
-		return false
-	}
-	index := strings.TrimSuffix(strings.TrimPrefix(key, "types["), "]")
-	if index == "" {
-		return true
-	}
-	_, err := strconv.Atoi(index)
-	return err == nil
-}
-
 func listTypesQueryValues(values map[string][]string) ([]string, error) {
-	keys := make([]string, 0)
-	for key := range values {
-		if isTypesQueryKey(key) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Slice(keys, func(left int, right int) bool {
-		return typesQueryKeyOrder(keys[left]) < typesQueryKeyOrder(keys[right])
-	})
 	types := make([]string, 0)
-	for _, key := range keys {
-		for _, raw := range values[key] {
-			for _, value := range strings.Split(raw, ",") {
-				value = strings.TrimSpace(value)
-				if value == "" {
-					return nil, &httpapi.ValidationError{Message: "invalid query parameter"}
-				}
-				types = append(types, value)
+	for _, raw := range values["types[]"] {
+		for _, value := range strings.Split(raw, ",") {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return nil, &httpapi.ValidationError{Message: "invalid query parameter"}
 			}
+			types = append(types, value)
 		}
 	}
 	return types, nil
-}
-
-func typesQueryKeyOrder(key string) int {
-	if key == "types" {
-		return -2
-	}
-	if key == "types[]" {
-		return -1
-	}
-	index := strings.TrimSuffix(strings.TrimPrefix(key, "types["), "]")
-	parsed, err := strconv.Atoi(index)
-	if err != nil {
-		return 0
-	}
-	return parsed
 }
 
 func createdAtQueryValue(values map[string][]string, key string) (string, error) {

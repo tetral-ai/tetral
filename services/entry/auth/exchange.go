@@ -29,7 +29,7 @@ func (l ExchangeLimits) Validate() error {
 	return nil
 }
 
-//nolint:gosec // G101: OAuth grant identifier, not credential material.
+//nolint:gosec
 const jwtBearerGrant = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
 type exchangeRequest struct {
@@ -41,8 +41,6 @@ type exchangeRequest struct {
 	ServiceAccountID string `json:"service_account_id,omitempty"`
 }
 
-// Each actual Auth process limits exchange work independently. No caller ID or
-// assertion is retained by this bounded admission fuse.
 type exchangeLimiter struct {
 	active            chan struct{}
 	mu                sync.Mutex
@@ -91,6 +89,8 @@ func (cfg RouterConfig) exchange(w http.ResponseWriter, r *http.Request) {
 		auth.RecordDecision(r.Context(), decisionStage, err, facts)
 		writeAuthError(w, r, err)
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	controller := http.NewResponseController(w)
 	if err := controller.SetReadDeadline(time.Now().Add(cfg.ExchangeLimits.BodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		deny(auth.Unavailable(err))
@@ -99,8 +99,6 @@ func (cfg RouterConfig) exchange(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, int64(cfg.ExchangeLimits.BodyBytes))
 	acquired := false
 	defer func() {
-		// An admitted slot covers parsing and deadline-bounded body draining.
-		// Reset keepalive state only after Close and after releasing that slot.
 		_ = r.Body.Close()
 		if acquired {
 			cfg.exchangeLimiter.release()
@@ -108,11 +106,7 @@ func (cfg RouterConfig) exchange(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Pragma", "no-cache")
 	if !cfg.exchangeLimiter.acquire() {
-		// No slot belongs to a rejected request. Terminate its body read now,
-		// rather than keeping an unauthenticated drain alive for the full budget.
 		w.Header().Set("Connection", "close")
 		_ = controller.SetReadDeadline(time.Now())
 		w.Header().Set("Retry-After", "60")
@@ -139,6 +133,10 @@ func (cfg RouterConfig) exchange(w http.ResponseWriter, r *http.Request) {
 	trimmed := strings.TrimSpace(string(input))
 	if len(trimmed) == 0 || trimmed[0] != '{' || auth.DecodeStrictJSON(input, &request) != nil || request.GrantType != jwtBearerGrant || request.Assertion == "" || len(request.Assertion) > auth.MaxAssertionBytes || !exchangeSelector(request.FederationRuleID) || !exchangeSelector(request.OrganizationID) || request.WorkspaceID != "" && !exchangeSelector(request.WorkspaceID) || request.ServiceAccountID != "" && !exchangeSelector(request.ServiceAccountID) {
 		deny(&auth.ValidationError{Message: "invalid token exchange request"})
+		return
+	}
+	if r.URL.RawQuery != "" {
+		deny(&auth.ValidationError{Message: "the token exchange takes no query parameter"})
 		return
 	}
 	if cfg.Resolver == nil || cfg.AssertionVerifier == nil {

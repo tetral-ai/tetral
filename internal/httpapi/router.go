@@ -153,8 +153,8 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, opts *rou
 			registerDriveRoutes(r, opts.driveHandler, sessionHandler, opts)
 		}
 
-		r.NotFound(unsupportedV1SurfaceHandler)
-		r.MethodNotAllowed(unsupportedV1SurfaceMethodNotAllowedHandler)
+		r.NotFound(WriteUndeclaredPath)
+		r.MethodNotAllowed(WriteUndeclaredPath)
 	})
 }
 
@@ -188,26 +188,6 @@ func registerDriveRoutes(r chi.Router, h *DriveHandler, sessionHandler *SessionH
 	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/skills", h.listSkills, sessionHandler, opts)
 	registerPublicRoute(r, http.MethodGet, "/drives/{drive_id}/skills/{name}", h.getSkill, sessionHandler, opts)
 	registerPublicRoute(r, http.MethodDelete, "/drives/{drive_id}/skills/{name}", h.deleteSkill, sessionHandler, opts)
-}
-
-func unsupportedV1SurfaceHandler(w http.ResponseWriter, r *http.Request) {
-	if isUnsupportedSDKSurfacePath(strings.TrimPrefix(r.URL.Path, "/v1")) {
-		writeError(w, r, &ValidationError{Message: "unsupported SDK surface for this stage"})
-		return
-	}
-	if DeclaresOnlyOtherMethods(r) {
-		WriteMethodNotAllowed(w, r)
-		return
-	}
-	http.NotFound(w, r)
-}
-
-func unsupportedV1SurfaceMethodNotAllowedHandler(w http.ResponseWriter, r *http.Request) {
-	if isUnsupportedSDKSurfacePath(strings.TrimPrefix(r.URL.Path, "/v1")) {
-		writeError(w, r, &ValidationError{Message: "unsupported SDK surface for this stage"})
-		return
-	}
-	WriteMethodNotAllowed(w, r)
 }
 
 func isUnsupportedSDKSurfacePath(path string) bool {

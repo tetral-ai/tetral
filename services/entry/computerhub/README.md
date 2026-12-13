@@ -82,7 +82,7 @@ missing or invalid credential is answered as a credential failure in the body
 of its path's surface. A client route that does not exist answers `404 not_found` with the
 client error body; a management path that does not exist answers `404
 not_found_error`, and one the public API file declares only for other methods
-answers `405` with no body.
+answers `405 invalid_request_error` with the declared methods in `Allow`.
 
 Error bodies:
 
@@ -155,7 +155,7 @@ operations `instances.*` and `instance_credentials.*`.
   takes the runtime mutation lock of each Session involved, in Session ID
   order, then locks the instance, then its connection; one that finds a
   Session it did not lock runs again up to three times and then answers
-  `503`.
+  `500` `internal error`.
 - The instance object's `connection` is the latest connection, kept after it
   ends: `online` with an accepted ready and a live lease, `registering` while
   its ready is neither accepted nor refused and it has not ended, otherwise
@@ -169,8 +169,8 @@ operations `instances.*` and `instance_credentials.*`.
   binds the workspace, the route, the filters and the order; items come in
   creation order and `next_page` is `null` after the last page.
 - A missing or other-workspace object answers `404 not_found_error`; any other
-  failure than the ones above is a database failure, `503` with nothing
-  changed. The key appears only in the first successful issuance response;
+  failure than the ones above is a database failure, `500` `internal error`
+  with nothing changed. The key appears only in the first successful issuance response;
   nothing logs a request or response body.
 - `GET /v1/instances/stream` answers SSE: `event: credential_reused` or
   `event: unused`, `data:` the instance object. A writer that produces an
@@ -205,7 +205,7 @@ request's Session and the Sessions on its claim credential's connection, then
 its instance row, then the request row; a wake request's claim locks its
 instance row before the request row, the order ready keeps. A release or fail
 that finds a Session it did not lock runs again up to three times and then
-answers `503`; callers retry the unchanged request.
+answers `500` `internal error`; callers retry the unchanged request.
 
 - The list and the stream are scoped by the Computer Controller's workspace alone. The
   list accepts `state` only as `pending`, and another value answers `400
@@ -295,7 +295,7 @@ check answering (`client_checks.go`);
    applies nothing; with another fingerprint or route, `409 message_conflict`;
 7. the route's own checks.
 
-A database failure answers `503` and changes nothing. Every transaction locks
+A database failure answers `500` `internal error` and changes nothing. Every transaction locks
 the instance, then credentials, then the connection, each at once in the mode
 its writes need (`internal/instance`):
 
@@ -339,7 +339,10 @@ the ready's record and the latest heartbeat's; other messages are rows of
   answers `401 credential_expired` and records no reuse; a refused request
   activates nothing. A `200` has
   `Content-Type: text/event-stream` and `Cache-Control: no-store`. A
-  draining replica answers `503`.
+  draining replica answers `500` `internal error` to a stream it would have
+  to hold; once the entry itself stops taking requests, every new request is
+  answered `503` with `Retry-After` by the workload
+  ([`internal/workload`](../../../internal/workload/README.md)).
 - `POST /v1/client/ready` on a connection whose ready is unanswered: a CLI
   older than `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` by semantic version
   precedence is refused with `403 cli_upgrade_required`, recorded on the
@@ -790,7 +793,7 @@ or dies. `tetral-server start` runs one, `entry-1`.
   disconnect; the old Git ticket route answering as an unknown client route.
 - `client_failure_test.go`: first ready/heartbeat cross-route replay conflicts
   return typed 409 before response reconstruction. Authority and replay-ledger
-  query failures return 503 without accepting a message or changing the lease
+  query failures return 500 without accepting a message or changing the lease
   or replay ledger.
 - `instruction_delivery_test.go`, with two hub servers of different replica names
   on one database: a resume on the other replica writing each unreported

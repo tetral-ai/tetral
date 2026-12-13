@@ -133,7 +133,7 @@ to one `session_thread_id`.
 
 | State | Trigger | Action |
 | --- | --- | --- |
-| Open | valid principal and `beta=true` | readability head read, authorization, shared registration, optional preview subscription, final head read as the opening cursor, flush headers (`200`) |
+| Open | valid principal and no query name but `event_deltas[]` | readability head read, authorization, shared registration, optional preview subscription, final head read as the opening cursor, flush headers (`200`) |
 | Read | at opening; the previous read returned rows or an End group; the shared idle check reported a changed Session; an admitted preview's Start is not yet behind the cursor; or preview loss was observed | fetch change rows past the cursor in bounded batches (≤ `defaultStreamBatchSize` = 100 rows, ending before the row whose rendered payload would take the batch past the reader's byte bound; a batch holds at least one row) |
 | Emit | ordinary rows present | per row: `event: <event.type>` + `data: <public Event JSON>`, advance the durable cursor only after a successful write |
 | Defer generated text | `agent.message` correlated to a model request | consume its change position without emitting or closing its preview; the SQL change query returns identity metadata with no text payload |
@@ -370,7 +370,7 @@ package parses query parameters: `limit` (default 20, hard cap
 empty `page` is the SDK's null cursor and asks for the first page),
 `order` (`asc`/`desc`), a `types` event-type filter, and
 `created_at[gt|gte|lt|lte]` admission-time bounds (RFC3339, UTC year 1–9999);
-`beta=true` is required and any unknown parameter or malformed value is `400`.
+any unknown parameter or malformed value is `400`.
 
 - **Invariants a replacement must preserve**: page over `session_events`, never
   the change log; order and page the session list by `insert_stream_position`
@@ -398,8 +398,7 @@ its public event serves: the one feed writer
 (`internal/sessioneventwrite.InsertInitialTx`) refuses any other key through
 `eventwire.UnservedStoredKey`, so the projection serves such a payload as
 stored. It renders only where a public field differs from its stored one: the
-thread lineage names of `agent.thread_message_*` and `session.thread_*`, the
-`stop_details` and `workflow_run_id` fields it adds, and the `session_thread_id`
+thread lineage names of `agent.thread_message_*` and `session.thread_*`, and the `session_thread_id`
 of a sub-agent's waiting call and its answer, which
 `MarshalSessionStreamEvent` adds on the Session feed from the row's thread.
 
@@ -465,7 +464,7 @@ and SSE registration declares its semantic action in the shared operation
 registry. The common Authorizer checks the principal's typed workspace and
 operation ceiling before any reader access, so a denied action returns
 `403 permission_error` independently of whether a selected resource exists.
-A supplied `anthropic-workspace-id` header must carry exactly one nonempty
+A supplied `X-Tetral-Workspace-Id` header must carry exactly one nonempty
 value equal to the principal's workspace; otherwise the same wrapper returns
 `403 permission_error` and records one authorization denial.
 The same wrapper then rejects a decoded path, query parameter name or query

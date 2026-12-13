@@ -12,7 +12,10 @@ import (
 	"testing"
 )
 
-const operatorKeyHeader = "X-Tetral-Operator-Key"
+const (
+	operatorKeyHeader = "X-Tetral-Operator-Key"
+	workspaceHeader   = "X-Tetral-Workspace-Id"
+)
 
 func (c *engineChain) withOperatorKey() string {
 	c.t.Helper()
@@ -28,7 +31,7 @@ func (c *engineChain) withOperatorKey() string {
 func asOperator(key, workspace string) http.Header {
 	header := http.Header{operatorKeyHeader: {key}}
 	if workspace != "" {
-		header.Set("anthropic-workspace-id", workspace)
+		header.Set(workspaceHeader, workspace)
 	}
 	return header
 }
@@ -151,7 +154,7 @@ func TestTheOperatorKeyKeepsTheWorkspacesActsInTheOneItsHeaderNamesAndIssuesItsF
 	}
 	objectOf(t, "the issued key reads the operator's Session", c.call(http.MethodGet, "/v1/sessions/"+session, apiKey(issuedKey), nil), http.StatusOK)
 	elsewhere := apiKey(issuedKey)
-	elsewhere.Set("anthropic-workspace-id", "first")
+	elsewhere.Set(workspaceHeader, "first")
 	if got := refusal(t, c.call(http.MethodGet, "/v1/agents", elsewhere, nil)); got != "403 permission_error" {
 		t.Fatalf("the issued key naming the first workspace = %s; want 403 permission_error", got)
 	}
@@ -185,6 +188,14 @@ func TestTheOperatorKeyKeepsTheWorkspacesActsInTheOneItsHeaderNamesAndIssuesItsF
 		if got := refusal(t, c.call(refused.method, refused.path, refused.header, refused.body)); got != refused.want {
 			t.Fatalf("%s = %s; want %s", refused.what, got, refused.want)
 		}
+	}
+	for _, limit := range []string{"limit=0", "limit=-1", "limit=101", "limit=ten", "limit=1.5", "limit=", "limit=1&limit=2"} {
+		if got := refusal(t, c.callMeantToBeRefused(http.MethodGet, "/v1/workspaces?"+limit, operator, nil)); got != "400 invalid_request_error" {
+			t.Fatalf("the workspaces listed with %s = %s; want 400 invalid_request_error", limit, got)
+		}
+	}
+	if ids := idsOf(t, "the workspaces listed with the largest limit", c.call(http.MethodGet, "/v1/workspaces?limit=100", operator, nil)); len(ids) != 2 {
+		t.Fatalf("the workspaces listed with limit=100 = %v; want the two workspaces", ids)
 	}
 	if names := c.listedWorkspaces(operator); !reflect.DeepEqual(names, map[string]string{"first": "first", target: "renamed"}) {
 		t.Fatalf("after the refused calls the operator lists the workspaces %v; want first and renamed", names)

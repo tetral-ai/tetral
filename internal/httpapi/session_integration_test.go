@@ -78,7 +78,7 @@ func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 	}
 
 	reviewerInstructions := "Approve reads only. " + strings.Repeat("r", 65536-len("Approve reads only. "))
-	createRecorder := env.request(http.MethodPost, "/v1/sessions?beta=true", `{
+	createRecorder := env.request(http.MethodPost, "/v1/sessions", `{
 			"agent":{"type":"agent","id":"agent_http_session","version":2},
 			"title":"integration session",
 			"metadata":{"team":"runtime"},
@@ -88,8 +88,8 @@ func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 	assertHTTPStatus(t, createRecorder, http.StatusOK)
 	var created, read, plain sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, createRecorder, &created)
-	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", ""), &read)
-	decodeSessionIntegrationJSON(t, env.request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":"agent","id":"agent_http_session","version":1},"vault_ids":[]}`), &plain)
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"", ""), &read)
+	decodeSessionIntegrationJSON(t, env.request(http.MethodPost, "/v1/sessions", `{"agent":{"type":"agent","id":"agent_http_session","version":1},"vault_ids":[]}`), &plain)
 	if want := `"` + reviewerInstructions + `"`; string(created.ReviewerInstructions) != want || string(read.ReviewerInstructions) != want || string(plain.ReviewerInstructions) != "null" {
 		t.Fatalf("reviewer_instructions created with %d bytes, read with %d bytes, and %s without them; want the 65536 bytes sent on both and null without",
 			len(created.ReviewerInstructions)-2, len(read.ReviewerInstructions)-2, plain.ReviewerInstructions)
@@ -102,7 +102,7 @@ func TestSessionIntegrationCreateAndListUseServiceAndStore(t *testing.T) {
 		t.Fatalf("vault_ids = %#v; want caller order", created.VaultIDs)
 	}
 
-	listRecorder := env.request(http.MethodGet, "/v1/sessions?beta=true&agent_id=agent_http_session&agent_version=2&order=asc", "")
+	listRecorder := env.request(http.MethodGet, "/v1/sessions?agent_id=agent_http_session&agent_version=2&order=asc", "")
 	assertHTTPStatus(t, listRecorder, http.StatusOK)
 	var sessionList sessionIntegrationListResponse
 	decodeSessionIntegrationJSON(t, listRecorder, &sessionList)
@@ -121,7 +121,7 @@ func TestSessionIntegrationReadUpdateArchiveDelete(t *testing.T) {
 		"vault_ids":[]
 	}`)
 
-	getRecorder := env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", "")
+	getRecorder := env.request(http.MethodGet, "/v1/sessions/"+created.ID+"", "")
 	assertHTTPStatus(t, getRecorder, http.StatusOK)
 	var got sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, getRecorder, &got)
@@ -129,7 +129,7 @@ func TestSessionIntegrationReadUpdateArchiveDelete(t *testing.T) {
 		t.Fatalf("GET session = %#v; want created state", got)
 	}
 
-	updateRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"?beta=true", `{"title":"after update","metadata":{"team":"control","drop":null}}`)
+	updateRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"", `{"title":"after update","metadata":{"team":"control","drop":null}}`)
 	assertHTTPStatus(t, updateRecorder, http.StatusOK)
 	var updated sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, updateRecorder, &updated)
@@ -140,26 +140,26 @@ func TestSessionIntegrationReadUpdateArchiveDelete(t *testing.T) {
 		t.Fatalf("updated metadata retained deleted key: %#v", updated.Metadata)
 	}
 
-	archiveRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/archive?beta=true", "")
+	archiveRecorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/archive", "")
 	assertHTTPStatus(t, archiveRecorder, http.StatusOK)
 	var archived sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, archiveRecorder, &archived)
 	if archived.ArchivedAt == nil {
 		t.Fatalf("archived_at = nil; want archive timestamp")
 	}
-	assertHTTPStatus(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", ""), http.StatusOK)
+	assertHTTPStatus(t, env.request(http.MethodGet, "/v1/sessions/"+created.ID+"", ""), http.StatusOK)
 
-	deleteRecorder := env.request(http.MethodDelete, "/v1/sessions/"+created.ID+"?beta=true", "")
+	deleteRecorder := env.request(http.MethodDelete, "/v1/sessions/"+created.ID+"", "")
 	assertHTTPStatus(t, deleteRecorder, http.StatusOK)
 	var deleted sessionIntegrationDeleteResponse
 	decodeSessionIntegrationJSON(t, deleteRecorder, &deleted)
 	if deleted.ID != created.ID || deleted.Type != "session_deleted" {
 		t.Fatalf("delete response = %#v; want deleted session", deleted)
 	}
-	if got := env.request(http.MethodGet, "/v1/sessions/"+created.ID+"?beta=true", ""); got.Code != http.StatusNotFound {
+	if got := env.request(http.MethodGet, "/v1/sessions/"+created.ID+"", ""); got.Code != http.StatusNotFound {
 		t.Fatalf("GET deleted session status = %d; want 404 body=%s", got.Code, got.Body.String())
 	}
-	if got := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/archive?beta=true", ""); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), `"type":"not_found_error"`) {
+	if got := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"/archive", ""); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), `"type":"not_found_error"`) {
 		t.Fatalf("POST archive of the deleted session = %d %s; want 404 not_found_error, as its GET answers", got.Code, got.Body.String())
 	}
 }
@@ -175,13 +175,13 @@ func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope
 		{
 			name:    "archive",
 			method:  http.MethodPost,
-			pathFor: func(sessionID string) string { return "/v1/sessions/" + sessionID + "/archive?beta=true" },
+			pathFor: func(sessionID string) string { return "/v1/sessions/" + sessionID + "/archive" },
 			message: "session must be idle or terminated to be archived",
 		},
 		{
 			name:    "delete",
 			method:  http.MethodDelete,
-			pathFor: func(sessionID string) string { return "/v1/sessions/" + sessionID + "?beta=true" },
+			pathFor: func(sessionID string) string { return "/v1/sessions/" + sessionID + "" },
 			message: "session must be idle or terminated to be deleted",
 		},
 	} {
@@ -228,7 +228,7 @@ func TestSessionIntegrationRejectsNullUpdateWithoutChangingUpdatedAt(t *testing.
 		{name: "null body", body: `null`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"?beta=true", test.body)
+			recorder := env.outside().request(http.MethodPost, "/v1/sessions/"+created.ID+"", test.body)
 
 			if recorder.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d; want 400 body=%s", recorder.Code, recorder.Body.String())
@@ -250,7 +250,7 @@ func TestSessionIntegrationListDefaultsToNewestFirst(t *testing.T) {
 	env.clock = env.clock.Add(time.Minute)
 	newer := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"title":"newer"}`)
 
-	recorder := env.request(http.MethodGet, "/v1/sessions?beta=true", "")
+	recorder := env.request(http.MethodGet, "/v1/sessions", "")
 	assertHTTPStatus(t, recorder, http.StatusOK)
 	var response sessionIntegrationListResponse
 	decodeSessionIntegrationJSON(t, recorder, &response)
@@ -266,7 +266,7 @@ func TestSessionIntegrationRejectsExplicitAgentVersionZero(t *testing.T) {
 	t.Parallel()
 	env := newSessionIntegrationEnv(t)
 
-	recorder := env.outside().request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":"agent","id":"agent_http_session","version":0},"vault_ids":[]}`)
+	recorder := env.outside().request(http.MethodPost, "/v1/sessions", `{"agent":{"type":"agent","id":"agent_http_session","version":0},"vault_ids":[]}`)
 
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d; want 400 for explicit version zero body=%s", recorder.Code, recorder.Body.String())
@@ -276,7 +276,7 @@ func TestSessionIntegrationRejectsExplicitAgentVersionZero(t *testing.T) {
 
 func (e *sessionIntegrationEnv) createSession(t *testing.T, body string) sessionIntegrationSessionResponse {
 	t.Helper()
-	recorder := e.request(http.MethodPost, "/v1/sessions?beta=true", body)
+	recorder := e.request(http.MethodPost, "/v1/sessions", body)
 	assertHTTPStatus(t, recorder, http.StatusOK)
 	if strings.Contains(recorder.Body.String(), "encrypted:") {
 		t.Fatalf("session response leaked credential material: %s", recorder.Body.String())
@@ -488,9 +488,9 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	full := identityAdmissionFixture(auth.IdentityHuman)
 	restricted := identityAdmissionFixture(auth.IdentityHuman)
 	restricted.Authority.Operations = []auth.Operation{auth.OperationModelsList}
-	sessionPath := "/v1/sessions/" + created.ID + "?beta=true"
+	sessionPath := "/v1/sessions/" + created.ID
 	eventsBefore := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID)
-	for _, path := range []string{sessionPath, "/v1/sessions/sesn_absent?beta=true"} {
+	for _, path := range []string{sessionPath, "/v1/sessions/sesn_absent"} {
 		response := signedPublicCall(t, router, admission, restricted, http.MethodDelete, path, "")
 		assertHTTPStatus(t, response, http.StatusForbidden)
 	}
@@ -548,10 +548,10 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 		}
 	}
 	threadArchive := func(sessionID, threadID string) string {
-		return "/v1/sessions/" + sessionID + "/threads/" + threadID + "/archive?beta=true"
+		return "/v1/sessions/" + sessionID + "/threads/" + threadID + "/archive"
 	}
-	sessionPath := "/v1/sessions/" + created.ID + "?beta=true"
-	archivePath := "/v1/sessions/" + created.ID + "/archive?beta=true"
+	sessionPath := "/v1/sessions/" + created.ID
+	archivePath := "/v1/sessions/" + created.ID + "/archive"
 
 	assertHTTPStatus(t, env.request(http.MethodPost, threadArchive(created.ID, "thr_lookup_child"), ""), http.StatusOK)
 	assertHTTPStatus(t, env.request(http.MethodPost, threadArchive(created.ID, "thr_lookup_child"), ""), http.StatusOK)
@@ -582,10 +582,10 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 		assertHTTPStatus(t, recorder, http.StatusNotFound)
 	}
 
-	assertHTTPStatus(t, env.request(http.MethodDelete, "/v1/sessions/"+sibling.ID+"?beta=true", ""), http.StatusOK)
+	assertHTTPStatus(t, env.request(http.MethodDelete, "/v1/sessions/"+sibling.ID+"", ""), http.StatusOK)
 	for _, request := range []struct{ path, body string }{
-		{"/v1/sessions/" + sibling.ID + "?beta=true", `{"title":"after delete"}`},
-		{"/v1/sessions/" + sibling.ID + "/archive?beta=true", ""},
+		{"/v1/sessions/" + sibling.ID, `{"title":"after delete"}`},
+		{"/v1/sessions/" + sibling.ID + "/archive", ""},
 		{threadArchive(sibling.ID, mainThreads[sibling.ID]), ""},
 	} {
 		assertHTTPStatus(t, env.request(http.MethodPost, request.path, request.body), http.StatusNotFound)

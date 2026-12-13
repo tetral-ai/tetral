@@ -13,9 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// VaultService is the workspace-aware Vault business boundary used by the HTTP
-// handler. *vault.Service satisfies it; tests may substitute their own
-// implementation as long as it preserves the workspace-scoped signatures.
 type VaultService interface {
 	CreateVault(ctx context.Context, ws workspace.ID, request vault.CreateVaultRequest) (*vault.Vault, error)
 	GetVault(ctx context.Context, ws workspace.ID, vaultID string) (*vault.Vault, error)
@@ -32,21 +29,15 @@ type VaultService interface {
 	DeleteCredential(ctx context.Context, ws workspace.ID, vaultID, credentialID string) (*vault.DeleteResult, error)
 }
 
-// VaultHandler groups HTTP handler dependencies for vault and credential routes.
 type VaultHandler struct {
 	service VaultService
 }
 
-// NewVaultHandler creates a new VaultHandler.
 func NewVaultHandler(service VaultService) *VaultHandler {
 	return &VaultHandler{service: service}
 }
 
 func (h *VaultHandler) createVault(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	body, err := readVaultRequestBody(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -73,10 +64,6 @@ func (h *VaultHandler) createVault(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *VaultHandler) getVault(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	vaultID := chi.URLParam(r, "vault_id")
 
 	ws, err := requestWorkspace(r.Context())
@@ -118,10 +105,6 @@ func (h *VaultHandler) listVaults(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *VaultHandler) updateVault(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	body, err := readVaultRequestBody(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -147,10 +130,6 @@ func (h *VaultHandler) updateVault(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *VaultHandler) archiveVault(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	vaultID := chi.URLParam(r, "vault_id")
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
@@ -166,10 +145,6 @@ func (h *VaultHandler) archiveVault(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *VaultHandler) deleteVault(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	vaultID := chi.URLParam(r, "vault_id")
 
 	ws, err := requestWorkspace(r.Context())
@@ -187,10 +162,6 @@ func (h *VaultHandler) deleteVault(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *VaultHandler) createCredential(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	body, err := readVaultRequestBody(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -218,10 +189,6 @@ func (h *VaultHandler) createCredential(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *VaultHandler) getCredential(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	vaultID := chi.URLParam(r, "vault_id")
 	credentialID := chi.URLParam(r, "credential_id")
 
@@ -269,10 +236,6 @@ func (h *VaultHandler) listCredentials(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *VaultHandler) updateCredential(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	body, err := readVaultRequestBody(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -299,10 +262,6 @@ func (h *VaultHandler) updateCredential(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *VaultHandler) archiveCredential(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	vaultID := chi.URLParam(r, "vault_id")
 	credentialID := chi.URLParam(r, "credential_id")
 	ws, err := requestWorkspace(r.Context())
@@ -319,10 +278,6 @@ func (h *VaultHandler) archiveCredential(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *VaultHandler) validateMCPOAuthCredential(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	vaultID := chi.URLParam(r, "vault_id")
 	credentialID := chi.URLParam(r, "credential_id")
 	ws, err := requestWorkspace(r.Context())
@@ -339,10 +294,6 @@ func (h *VaultHandler) validateMCPOAuthCredential(w http.ResponseWriter, r *http
 }
 
 func (h *VaultHandler) deleteCredential(w http.ResponseWriter, r *http.Request) {
-	if _, err := requireBetaQuery(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	vaultID := chi.URLParam(r, "vault_id")
 	credentialID := chi.URLParam(r, "credential_id")
 
@@ -377,7 +328,7 @@ func readVaultRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, error
 }
 
 func parseVaultListOptions(r *http.Request) (vault.ListOptions, error) {
-	values, err := requireBetaQuery(r, "limit", "page", "include_archived")
+	values, err := singleQueryValues(r)
 	if err != nil {
 		return vault.ListOptions{}, err
 	}

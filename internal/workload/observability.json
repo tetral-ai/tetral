@@ -109,6 +109,7 @@
         "http.response.status_code": "integer",
         "http.route": "string",
         "request.id": "string",
+        "request.outcome": "string",
         "workspace.id": "string"
       }
     },
@@ -127,6 +128,7 @@
         "http.response.status_code": "integer",
         "http.route": "string",
         "request.id": "string",
+        "request.outcome": "string",
         "workspace.id": "string"
       },
       "errors": {

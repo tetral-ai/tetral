@@ -329,11 +329,11 @@ func TestAgentHTTPCompatibilityAtMostOneToolsetAndNullClear(t *testing.T) {
 	}
 }
 
-func TestCreateAgentAcceptsStandardModelSpeedAndHidesInternalVariant(t *testing.T) {
+func TestCreateAgentTakesAModelObjectAndHidesInternalVariant(t *testing.T) {
 	t.Parallel()
 	router := newAgentTestRouter(t)
 
-	recorder := postAgentRequest(t, router, "/v1/agents", `{"name":"standard","model":{"id":"openai/gpt-6.2-astra","speed":"standard"}}`)
+	recorder := postAgentRequest(t, router, "/v1/agents", `{"name":"standard","model":{"id":"openai/gpt-6.2-astra"}}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s; want 200", recorder.Code, recorder.Body.String())
 	}
@@ -347,18 +347,19 @@ func TestCreateAgentAcceptsStandardModelSpeedAndHidesInternalVariant(t *testing.
 	}
 }
 
-func TestCreateAgentRejectsFastModelSpeed(t *testing.T) {
+func TestCreateAgentRefusesAModelSpeed(t *testing.T) {
 	t.Parallel()
 	router := newAgentTestRouter(t)
 
-	recorder := postAgentRequest(t, outside(router), "/v1/agents", `{"name":"fast","model":{"id":"openai/gpt-6.2-astra","speed":"fast"}}`)
-	assertAgentInvalidRequestError(t, recorder)
-	var response map[string]any
-	_ = json.Unmarshal(recorder.Body.Bytes(), &response)
-	errObj, _ := response["error"].(map[string]any)
-	msg, _ := errObj["message"].(string)
-	if !strings.Contains(msg, "speed") {
-		t.Fatalf("error.message = %q; want speed admission error", msg)
+	for _, speed := range []string{"standard", "fast"} {
+		recorder := postAgentRequest(t, outside(router), "/v1/agents", `{"name":"speed","model":{"id":"openai/gpt-6.2-astra","speed":"`+speed+`"}}`)
+		assertAgentInvalidRequestError(t, recorder)
+		var response map[string]any
+		_ = json.Unmarshal(recorder.Body.Bytes(), &response)
+		errObj, _ := response["error"].(map[string]any)
+		if msg, _ := errObj["message"].(string); msg != "model.speed is an unknown field" {
+			t.Fatalf("speed %s: error.message = %q; want model.speed refused as an unknown field", speed, msg)
+		}
 	}
 	assertAgentListCount(t, router, 0)
 }
@@ -506,7 +507,7 @@ func TestUpdateAgentAcceptsModelObject(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 	agentID := created["id"].(string)
 
-	updateRec := postAgentRequest(t, router, "/v1/agents/"+agentID, `{"name":"test","version":1,"model":{"id":"deepseek/deepseek-flash","speed":"standard"},"system":"v1"}`)
+	updateRec := postAgentRequest(t, router, "/v1/agents/"+agentID, `{"name":"test","version":1,"model":{"id":"deepseek/deepseek-flash"},"system":"v1"}`)
 	if updateRec.Code != http.StatusOK {
 		t.Fatalf("update: expected 200, got %d: %s", updateRec.Code, updateRec.Body.String())
 	}
@@ -855,12 +856,8 @@ func assertAgentResponseShape(t *testing.T, body []byte) {
 			t.Errorf("Agent response missing top-level key %q; body=%s", k, body)
 		}
 	}
-	var model struct {
-		ID    string `json:"id"`
-		Speed string `json:"speed,omitempty"`
-	}
-	if err := json.Unmarshal(got["model"], &model); err != nil || model.ID != "anthropic/claude-opus-5-5" || model.Speed != "" {
-		t.Errorf("Agent response model = %s; want canonical object with id and no speed", got["model"])
+	if string(got["model"]) != `{"id":"anthropic/claude-opus-5-5"}` {
+		t.Errorf("Agent response model = %s; want the object of its id alone", got["model"])
 	}
 	var tools []json.RawMessage
 	if err := json.Unmarshal(got["tools"], &tools); err != nil || len(tools) != 1 {
@@ -1114,7 +1111,6 @@ func TestListAgentsPaginatesWithScopedOpaqueTokens(t *testing.T) {
 	crossRec := httptest.NewRecorder()
 	crossReq := httptest.NewRequest(http.MethodGet, "/v1/agents?limit=1&page="+firstToken, nil)
 	crossReq.Header.Set("x-api-key", "workspace-b-key")
-	addSDKBetaQueryMarker(crossReq)
 	crossWorkspaceRouter.ServeHTTP(crossRec, crossReq)
 	if crossRec.Code != http.StatusBadRequest {
 		t.Fatalf("cross-workspace token expected 400, got %d: %s", crossRec.Code, crossRec.Body.String())
@@ -1219,7 +1215,6 @@ func TestGetAgentVersionAndVersionListPagination(t *testing.T) {
 	crossRec := httptest.NewRecorder()
 	crossReq := httptest.NewRequest(http.MethodGet, "/v1/agents/"+agentID+"/versions?limit=2&page="+*firstPage.NextPage, nil)
 	crossReq.Header.Set("x-api-key", "workspace-b-key")
-	addSDKBetaQueryMarker(crossReq)
 	crossWorkspaceRouter.ServeHTTP(crossRec, crossReq)
 	if crossRec.Code != http.StatusBadRequest {
 		t.Fatalf("cross-workspace version token expected 400, got %d: %s", crossRec.Code, crossRec.Body.String())
@@ -1771,7 +1766,7 @@ func TestCreateAgentRejectsUnsafeMCPServerURLsWithoutPersisting(t *testing.T) {
 		url      string
 		mustOmit []string
 	}{
-		{ //nolint:gosec // G101: deliberate fixture proving secret-bearing URL rejection.
+		{ //nolint:gosec
 			name:     "embedded credentials",
 			url:      "https://user:pass@example.com/mcp",
 			mustOmit: []string{"https://user:pass@example.com/mcp", "user:pass", "user", "pass"},

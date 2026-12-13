@@ -1,4 +1,4 @@
-.PHONY: build engine-programs code-mode-host test test-go test-runtime test-gateway test-db test-gateway-db lint lint-go lint-runtime lint-gateway vulncheck integration-test run-agent-controller
+.PHONY: build engine-programs code-mode-host test test-go test-runtime test-gateway test-db test-gateway-db lint lint-go lint-runtime lint-gateway vulncheck integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -75,3 +75,6 @@ integration-test:
 	@record="$$(mktemp)" && trap 'rm -f "$$record"' EXIT && \
 		TETRAL_API_COVERAGE_FILE="$$record" go test -race -count=1 -timeout 40m ./integration && \
 		go run ./api/unreached "$$record"
+
+api-breaking:
+	go run ./api/breaking -base-commit "$(BASE)"

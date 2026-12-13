@@ -259,7 +259,7 @@ func TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry(t *testing.T) {
 		session := c.createSession(first, firstAgent)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		request, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+"/v1/sessions/"+session+"/events/stream?beta=true", nil)
+		request, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.entry+"/v1/sessions/"+session+"/events/stream", nil)
 		request.Header = apiKey(first)
 		response, err := (&http.Client{Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
 		if err != nil || response.StatusCode != 200 {

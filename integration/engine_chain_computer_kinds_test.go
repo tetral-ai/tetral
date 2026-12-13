@@ -16,7 +16,7 @@ func computerFacts(object map[string]any) []any {
 
 func (c *engineChain) computersOf(key, session string) [][]any {
 	c.t.Helper()
-	read := objectOf(c.t, "read the Session", c.call(http.MethodGet, "/v1/sessions/"+session+"?beta=true", apiKey(key), nil), http.StatusOK)
+	read := objectOf(c.t, "read the Session", c.call(http.MethodGet, "/v1/sessions/"+session+"", apiKey(key), nil), http.StatusOK)
 	shown := [][]any{}
 	held, _ := read["computers"].([]any)
 	for _, each := range held {
@@ -70,7 +70,7 @@ func TestEachEphemeralComputerOfASessionGetsItsOwnMachineInItsDirectoryUnderItsN
 	}
 	got := [][]any{}
 	for _, computer := range computers {
-		got = append(got, computerFacts(objectOf(t, "read the computer", c.call(http.MethodGet, computersPath+"/"+computer+"?beta=true", apiKey(v.key), nil), http.StatusOK)))
+		got = append(got, computerFacts(objectOf(t, "read the computer", c.call(http.MethodGet, computersPath+"/"+computer+"", apiKey(v.key), nil), http.StatusOK)))
 	}
 	if len(computers) != 3 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("the Session's ephemeral computers read as %v; want %v", got, want)
@@ -142,7 +142,7 @@ func TestEachEphemeralComputerOfASessionGetsItsOwnMachineInItsDirectoryUnderItsN
 		t.Fatalf("the instance of the removed computer was shown as %v; want an unused ephemeral instance", left)
 	}
 	c.eventually("the removed computer is closed and no longer read", 30*time.Second, func() (bool, string) {
-		gone := c.call(http.MethodGet, computersPath+"/"+computers[2]+"?beta=true", apiKey(v.key), nil)
+		gone := c.call(http.MethodGet, computersPath+"/"+computers[2]+"", apiKey(v.key), nil)
 		return gone.status == http.StatusNotFound, string(gone.body)
 	})
 	replayed := objectOf(t, "add the third computer again under its key", c.call(http.MethodPost, computersPath, withIdempotencyKey(v.key, "third"), third), http.StatusCreated)

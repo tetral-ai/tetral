@@ -594,7 +594,6 @@ func (s *Service) assemble(ctx context.Context, ws workspace.ID, stored *Session
 		Providers:            providers,
 		ReviewerInstructions: stored.ReviewerInstructions,
 		Metadata:             cloneMetadata(stored.Metadata),
-		OutcomeEvaluations:   agent.RawArray{},
 		Usage:                stored.Usage,
 		Stats:                sessionStats(stored, s.clock().UTC()),
 		CreatedAt:            stored.CreatedAt,

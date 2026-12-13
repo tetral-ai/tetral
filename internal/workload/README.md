@@ -30,7 +30,13 @@ as a cache sync; it is then ready only while its lifecycle state is ready and
 the dependency reports ready, and once shutdown begins it is unready whatever
 the dependency says. `Run` closes request admission when shutdown begins and
 marks readiness as shutting down; a serve error drains the same way, readiness
-false first. A late startup callback cannot restore readiness. Already
+false first. From then on a request that arrives is answered `503` with the
+JSON error body of the public API (`api_error`, its `request_id` equal to its
+`Request-Id` header), `Retry-After` in seconds and `Connection: close`
+(`refusal.go`); a stream already open is written nothing more by this. The
+listener stays open, so that such a request is answered and not dropped,
+until the admitted handlers have ended or the grace period has passed; only
+then does `Run` shut the HTTP server down. A late startup callback cannot restore readiness. Already
 admitted HTTP handlers retain their request contexts during the configured
 shutdown grace period; cancellation of the process context alone does not
 abort them. At the deadline the owner cancels those contexts, closes remaining

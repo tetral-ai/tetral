@@ -132,7 +132,7 @@ func TestAPersistentInstanceTakesARenewedCredentialOnItsStreamAndALaterUseOfTheO
 	binding := laptop.preparedFor(session)
 	computer := func() []any {
 		t.Helper()
-		read := objectOf(t, "read the Session's computer", c.call(http.MethodGet, computerPath+"?beta=true", apiKey(v.key), nil), http.StatusOK)
+		read := objectOf(t, "read the Session's computer", c.call(http.MethodGet, computerPath+"", apiKey(v.key), nil), http.StatusOK)
 		return []any{read["kind"], read["instance_id"], read["association_state"], read["execution_state"], read["connection_id"], read["binding_id"], read["cwd"]}
 	}
 	if got, want := computer(), []any{"persistent", laptop.instance, "attached", "ready", connection, binding, "/home/dev/project"}; !reflect.DeepEqual(got, want) {
@@ -339,7 +339,7 @@ func TestAControllerSeesAnEphemeralComputersRequestCreatedClaimedReturnedAndExpi
 	computerPath := "/v1/sessions/" + session + "/computers/" + computers[0]
 	computer := func() []any {
 		t.Helper()
-		read := objectOf(t, "read the Session's computer", c.call(http.MethodGet, computerPath+"?beta=true", apiKey(v.key), nil), http.StatusOK)
+		read := objectOf(t, "read the Session's computer", c.call(http.MethodGet, computerPath+"", apiKey(v.key), nil), http.StatusOK)
 		return []any{read["kind"], read["current_instance_id"], read["association_state"], read["execution_state"], read["connection_id"]}
 	}
 	if got, want := computer(), []any{"ephemeral", machine.instance, "attached", "ready", sandbox.machine.ConnectionID}; !reflect.DeepEqual(got, want) {
@@ -355,7 +355,7 @@ func TestAControllerSeesAnEphemeralComputersRequestCreatedClaimedReturnedAndExpi
 	if got := sandbox.closedSessions(); !reflect.DeepEqual(got, []string{session}) {
 		t.Fatalf("the ephemeral machine closed the Sessions %v; want %s", got, session)
 	}
-	if gone := c.call(http.MethodGet, computerPath+"?beta=true", apiKey(v.key), nil); refusal(t, gone) != "404 not_found_error" {
+	if gone := c.call(http.MethodGet, computerPath+"", apiKey(v.key), nil); refusal(t, gone) != "404 not_found_error" {
 		t.Fatalf("the closed computer reads as %d %s; want 404 not_found_error", gone.status, gone.body)
 	}
 	if got := c.instanceRequests(v.key); len(got) != 0 {

@@ -170,15 +170,12 @@ func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (
 	case eventTypeAgentThreadMessageReceived:
 		return projectThreadMessage(fields, "source_thread_id", "source_task_name", "from_session_thread_id", "from_agent_name")
 	case eventTypeSessionStatusIdle:
-		projected := retainFields(fields, "stop_reason")
-		projected["stop_details"] = json.RawMessage("null")
-		return projected, nil
+		return retainFields(fields, "stop_reason"), nil
 	case eventTypeSessionThreadCreated:
 		projected := retainFields(fields, "session_thread_id")
 		if agentName, ok := fields["agent_name"]; ok && publicOptionalStringPresent(agentName) {
 			projected["agent_name"] = agentName
 		}
-		projected["workflow_run_id"] = json.RawMessage("null")
 		return projected, nil
 	case eventTypeSessionThreadStatusRunning,
 		eventTypeSessionThreadStatusRescheduled,
@@ -225,7 +222,6 @@ func projectThreadStatus(fields map[string]json.RawMessage, includeStopReason bo
 		projected["agent_name"] = taskName
 	}
 	if includeStopReason {
-		projected["stop_details"] = json.RawMessage("null")
 		if stopReason, ok := fields["stop_reason"]; ok {
 			projected["stop_reason"] = stopReason
 		}

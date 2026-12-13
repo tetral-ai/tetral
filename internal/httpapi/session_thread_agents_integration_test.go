@@ -109,7 +109,7 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 		}
 	}
 
-	listed := env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads?beta=true", "")
+	listed := env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads", "")
 	assertHTTPStatus(t, listed, http.StatusOK)
 	var page struct {
 		Data []json.RawMessage `json:"data"`
@@ -129,7 +129,7 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the threads are listed as\n%+v\nwant\n%+v", got, want)
 	}
-	one := env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads/thr_plain?beta=true", "")
+	one := env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads/thr_plain", "")
 	assertHTTPStatus(t, one, http.StatusOK)
 	if read := threadAsListed(t, one.Body.Bytes()); read != want[4] {
 		t.Fatalf("the thread read alone is %+v; want %+v", read, want[4])
@@ -167,7 +167,7 @@ func TestAThreadThatRunsAsAnEarlierVersionOfTheSessionsAgentIsListedAsThatVersio
 		}
 	}
 
-	listed := env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads?beta=true", "")
+	listed := env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads", "")
 	assertHTTPStatus(t, listed, http.StatusOK)
 	var page struct {
 		Data []json.RawMessage `json:"data"`

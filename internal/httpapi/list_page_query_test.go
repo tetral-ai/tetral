@@ -19,13 +19,13 @@ func TestListQueriesAcceptOnlyAnEmptyPage(t *testing.T) {
 		{"vaults and credentials", func(r *http.Request) (any, error) { return parseVaultListOptions(r) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := test.parse(httptest.NewRequest(http.MethodGet, "/v1/list?beta=true&page=", nil)); err != nil {
+			if _, err := test.parse(httptest.NewRequest(http.MethodGet, "/v1/list?page=", nil)); err != nil {
 				t.Fatalf("page= rejected: %v; want the first page", err)
 			}
 		})
 	}
 
-	if _, err := parseSessionListOptions(httptest.NewRequest(http.MethodGet, "/v1/list?beta=true&agent_id=", nil)); err == nil {
+	if _, err := parseSessionListOptions(httptest.NewRequest(http.MethodGet, "/v1/list?agent_id=", nil)); err == nil {
 		t.Fatal("agent_id= accepted; want 400")
 	}
 }

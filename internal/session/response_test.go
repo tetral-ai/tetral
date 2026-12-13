@@ -35,14 +35,12 @@ func TestAThreadAnswerShowsOnlyThePublicUsageAndNoStats(t *testing.T) {
 	body := string(encoded)
 	for _, want := range []string{
 		`"usage":{"input_tokens":13,"output_tokens":8,"cache_creation":{"ephemeral_1h_input_tokens":4,"ephemeral_5m_input_tokens":null},"cache_read_input_tokens":5}`,
-		`"stats":null`,
-		`"workflow_run_id":null`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("thread answer %s; want %s", body, want)
 		}
 	}
-	for _, internal := range []string{"server_tool_use", "input_total_tokens", "input_uncached_tokens", "reasoning_output_tokens", "provider_usage_json", "cache_creation_input_tokens", "request_count"} {
+	for _, internal := range []string{`"stats"`, "workflow_run_id", "server_tool_use", "input_total_tokens", "input_uncached_tokens", "reasoning_output_tokens", "provider_usage_json", "cache_creation_input_tokens", "request_count"} {
 		if strings.Contains(body, internal) {
 			t.Fatalf("thread answer %s shows the internal usage field %s", body, internal)
 		}

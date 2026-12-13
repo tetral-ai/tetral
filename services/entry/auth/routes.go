@@ -82,6 +82,8 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	r.Method(http.MethodPost, "/v1/oauth/token", &exchangeHandler{cfg: cfg})
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(auth.AdmissionMiddleware(cfg.Admission, auth.RequestCredentials, writeAuthError))
+		r.NotFound(httpapi.WriteUndeclaredPath)
+		r.MethodNotAllowed(httpapi.WriteUndeclaredPath)
 		r.Method(http.MethodGet, "/api_keys", httpapi.DeclarePublicOperation(http.MethodGet, "/v1/api_keys", cfg.listAPIKeys))
 		r.Method(http.MethodPost, "/api_keys", httpapi.DeclarePublicOperation(http.MethodPost, "/v1/api_keys", cfg.createAPIKey))
 		r.Method(http.MethodDelete, "/api_keys/{api_key_id}", httpapi.DeclarePublicOperation(http.MethodDelete, "/v1/api_keys/{api_key_id}", cfg.deleteAPIKey))
@@ -119,7 +121,11 @@ func (cfg RouterConfig) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit := parseLimit(r.URL.Query().Get("limit"))
+	limit, err := parseLimit(r)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
 	afterID := ""
 	if rawPage := r.URL.Query().Get("page"); rawPage != "" {
 		var cursor apiKeyCursor
@@ -214,7 +220,11 @@ func (cfg RouterConfig) updateWorkspace(w http.ResponseWriter, r *http.Request) 
 }
 
 func (cfg RouterConfig) listWorkspaces(w http.ResponseWriter, r *http.Request) {
-	limit := parseLimit(r.URL.Query().Get("limit"))
+	limit, err := parseLimit(r)
+	if err != nil {
+		writeAuthError(w, r, err)
+		return
+	}
 	afterID := ""
 	if rawPage := r.URL.Query().Get("page"); rawPage != "" {
 		var cursor workspaceCursor
@@ -267,16 +277,15 @@ func decodeStrictBody(w http.ResponseWriter, r *http.Request, target any) error 
 	return nil
 }
 
-func parseLimit(raw string) int {
-	if raw == "" {
-		return 20
+func parseLimit(r *http.Request) (int, error) {
+	given, present := r.URL.Query()["limit"]
+	if !present {
+		return 20, nil
 	}
-	limit, err := strconv.Atoi(raw)
-	if err != nil || limit <= 0 {
-		return 20
+	if len(given) == 1 {
+		if limit, err := strconv.Atoi(given[0]); err == nil && limit >= 1 && limit <= 100 {
+			return limit, nil
+		}
 	}
-	if limit > 100 {
-		return 100
-	}
-	return limit
+	return 0, &auth.ValidationError{Message: "limit must be sent once and be an integer from 1 to 100"}
 }

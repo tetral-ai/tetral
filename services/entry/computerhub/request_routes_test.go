@@ -591,10 +591,6 @@ func TestRequestListPagesTheWorkspacesPendingRequests(t *testing.T) {
 	if listedB := b.listRequests(""); len(listedB.Data) != 1 || listedB.Data[0]["id"] != foreign.ID {
 		t.Fatalf("B listed %+v; want only %s", listedB, foreign.ID)
 	}
-	plain, withOld, withUnknown := a.listRequests(""), a.listRequests("?environment_id=env_a"), a.listRequests("?unknown=env_a")
-	if fmt.Sprint(withOld) != fmt.Sprint(withUnknown) || fmt.Sprint(plain) != fmt.Sprint(withUnknown) || len(plain.Data) != 2 {
-		t.Fatalf("lists without a parameter, with environment_id and with an unknown parameter = %+v, %+v, %+v; want the same two requests", plain, withOld, withUnknown)
-	}
 }
 
 func TestAClaimOfAnotherWorkspacesRequestAnswersAsAnUnknownOne(t *testing.T) {
@@ -642,13 +638,9 @@ func TestRequestStreamCarriesItsWorkspacesEvents(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
 	other := f.addReplica("computer-hub-test-1")
-	queries := []string{"", "?environment_id=env_a", "?unknown=env_a"}
 	foreign := f.otherWorkspace("ws_request_stream_other")
-	var streams, foreignStreams []*bufio.Reader
-	for _, query := range queries {
-		streams = append(streams, f.openRequestStream(other.url, query))
-		foreignStreams = append(foreignStreams, foreign.openRequestStream(other.url, query))
-	}
+	stream := f.openRequestStream(other.url, "")
+	foreignStream := foreign.openRequestStream(other.url, "")
 	foreign.ephemeralComputer("sesn_stream_foreign", false)
 	foreignRequest := foreign.ensureRequest("sesn_stream_foreign")
 	f.ephemeralComputer("sesn_stream", false)
@@ -659,25 +651,21 @@ func TestRequestStreamCarriesItsWorkspacesEvents(t *testing.T) {
 		_, err := computer.Expire(f.ctx, tx, f.ws, request.ID, time.Now().Add(time.Hour))
 		return err
 	})
-	for i, stream := range streams {
-		for _, want := range []string{computer.RequestEventCreated, computer.RequestEventClaimed, computer.RequestEventPending, computer.RequestEventExpired} {
-			name, data := readServerSentEvent(t, stream)
-			var object map[string]any
-			decodeJSON(t, []byte(data), &object)
-			if name != want || object["id"] != request.ID || object["session_id"] != "sesn_stream" || object["computer_id"] != "comp_sesn_stream" {
-				t.Fatalf("request stream %q event %s %s; want %s of %s", queries[i], name, data, want, request.ID)
-			}
+	for _, want := range []string{computer.RequestEventCreated, computer.RequestEventClaimed, computer.RequestEventPending, computer.RequestEventExpired} {
+		name, data := readServerSentEvent(t, stream)
+		var object map[string]any
+		decodeJSON(t, []byte(data), &object)
+		if name != want || object["id"] != request.ID || object["session_id"] != "sesn_stream" || object["computer_id"] != "comp_sesn_stream" {
+			t.Fatalf("request stream event %s %s; want %s of %s", name, data, want, request.ID)
 		}
 	}
 	foreign.claim(foreignRequest.ID, "worker_b")
-	for i, foreignStream := range foreignStreams {
-		for _, want := range []string{computer.RequestEventCreated, computer.RequestEventClaimed} {
-			name, data := readServerSentEvent(t, foreignStream)
-			var foreignObject map[string]any
-			decodeJSON(t, []byte(data), &foreignObject)
-			if name != want || foreignObject["id"] != foreignRequest.ID {
-				t.Fatalf("other Workspace's stream %q event = %s %s; want %s of its own request", queries[i], name, data, want)
-			}
+	for _, want := range []string{computer.RequestEventCreated, computer.RequestEventClaimed} {
+		name, data := readServerSentEvent(t, foreignStream)
+		var foreignObject map[string]any
+		decodeJSON(t, []byte(data), &foreignObject)
+		if name != want || foreignObject["id"] != foreignRequest.ID {
+			t.Fatalf("other Workspace's stream event = %s %s; want %s of its own request", name, data, want)
 		}
 	}
 }

@@ -121,7 +121,7 @@ sub-agent and forbids it elsewhere):
 
 An inline agent is no stored Agent, so its JSON holds no `id` and no `version`
 key (`ThreadAgentResponse.MarshalJSON`, `api.go`); the API description states
-the two forms as the union `BetaManagedAgentsSessionThreadAgent`.
+the two forms as the union `SessionThreadAgent`.
 
 `Stored.IsVersion` (`internal/threadagent`) is the one comparison of a stored
 agent with the Session's agent. The load of a thread for the Runtime

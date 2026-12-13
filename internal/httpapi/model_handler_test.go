@@ -1,190 +1,177 @@
 package httpapi_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 type modelListResponse struct {
-	Data    []modelResponse `json:"data"`
-	HasMore bool            `json:"has_more"`
-	FirstID *string         `json:"first_id"`
-	LastID  *string         `json:"last_id"`
+	Data     []map[string]any `json:"data"`
+	NextPage *string          `json:"next_page"`
 }
 
-type modelResponse struct {
-	ID                    string   `json:"id"`
-	Type                  string   `json:"type"`
-	DisplayName           string   `json:"display_name"`
-	CreatedAt             string   `json:"created_at"`
-	MaxTokens             int      `json:"max_tokens"`
-	MaxInputTokens        *int     `json:"max_input_tokens"`
-	Capabilities          any      `json:"capabilities"`
-	Lifecycle             string   `json:"lifecycle"`
-	DeprecatedAt          *string  `json:"deprecated_at"`
-	RetiresAt             *string  `json:"retires_at"`
-	Line                  *string  `json:"line"`
-	AllowedFallbackModels []string `json:"allowed_fallback_models"`
+var modelLineup = []string{
+	"openai/gpt-6.2-astra",
+	"openai/gpt-6.2-sol",
+	"openai/gpt-6-luna",
+	"anthropic/claude-opus-5-5",
+	"anthropic/claude-fable-5-2",
+	"anthropic/claude-sonnet-5-5",
+	"anthropic/claude-haiku-5-5",
+	"deepseek/deepseek-flash",
+	"moonshotai/kimi-k3.1-pro",
+	"zai/glm-5.3",
 }
 
-func TestModelsListServesTheLineupInItsOrder(t *testing.T) {
-	t.Parallel()
-	router := newTestRouter(t)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	var response modelListResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	wantIDs := []string{
-		"openai/gpt-6.2-astra",
-		"openai/gpt-6.2-sol",
-		"openai/gpt-6-luna",
-		"anthropic/claude-opus-5-5",
-		"anthropic/claude-fable-5-2",
-		"anthropic/claude-sonnet-5-5",
-		"anthropic/claude-haiku-5-5",
-		"deepseek/deepseek-flash",
-		"moonshotai/kimi-k3.1-pro",
-		"zai/glm-5.3",
-	}
-	if len(response.Data) != len(wantIDs) {
-		t.Fatalf("model count = %d; want %d body=%s", len(response.Data), len(wantIDs), recorder.Body.String())
-	}
-	for i, wantID := range wantIDs {
-		if response.Data[i].ID != wantID {
-			t.Fatalf("model[%d].id = %q; want %q", i, response.Data[i].ID, wantID)
-		}
-		if response.Data[i].Type != "model" || response.Data[i].DisplayName == "" || response.Data[i].CreatedAt == "" {
-			t.Fatalf("model[%d] missing fixed fields: %#v", i, response.Data[i])
-		}
-		if response.Data[i].MaxTokens <= 0 || response.Data[i].MaxInputTokens == nil || *response.Data[i].MaxInputTokens <= 0 {
-			t.Fatalf("model[%d] missing token limits: %#v", i, response.Data[i])
-		}
-		if response.Data[i].Lifecycle != "active" || response.Data[i].DeprecatedAt != nil || response.Data[i].RetiresAt != nil {
-			t.Fatalf("model[%d] lifecycle fields = %#v; want active with null retirement dates", i, response.Data[i])
-		}
-		wantLine := map[string]string{"anthropic/claude-opus-5-5": "opus", "anthropic/claude-fable-5-2": "fable", "anthropic/claude-sonnet-5-5": "sonnet", "anthropic/claude-haiku-5-5": "haiku"}[wantID]
-		if line := response.Data[i].Line; (wantLine == "" && line != nil) || (wantLine != "" && (line == nil || *line != wantLine)) {
-			t.Fatalf("model[%d].line = %v; want %q or null for other models", i, line, wantLine)
-		}
-		if response.Data[i].Capabilities != nil {
-			t.Fatalf("model[%d].capabilities = %#v; want null", i, response.Data[i].Capabilities)
-		}
-	}
-	if response.HasMore {
-		t.Fatal("has_more = true; want false")
-	}
-	if response.FirstID == nil || *response.FirstID != wantIDs[0] {
-		t.Fatalf("first_id = %#v; want %q", response.FirstID, wantIDs[0])
-	}
-	if response.LastID == nil || *response.LastID != wantIDs[len(wantIDs)-1] {
-		t.Fatalf("last_id = %#v; want %q", response.LastID, wantIDs[len(wantIDs)-1])
-	}
-}
-
-func TestModelsListHonorsStableCatalogCursorsAndLimit(t *testing.T) {
-	t.Parallel()
-	router := newTestRouter(t)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(
-		http.MethodGet,
-		"/v1/models?after_id=openai%2Fgpt-6.2-astra&before_id=deepseek%2Fdeepseek-flash&limit=2",
-		nil,
-	)
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	var response modelListResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(response.Data) != 2 ||
-		response.Data[0].ID != "anthropic/claude-sonnet-5-5" ||
-		response.Data[1].ID != "anthropic/claude-haiku-5-5" {
-		t.Fatalf("page = %#v; want the two entries nearest before_id", response.Data)
-	}
-	if !response.HasMore {
-		t.Fatal("has_more = false; want true")
-	}
-}
-
-func TestModelsListWalksTheLineupAcrossShortPages(t *testing.T) {
-	t.Parallel()
-	router := newTestRouter(t)
-	wantIDs := []string{
-		"openai/gpt-6.2-astra",
-		"openai/gpt-6.2-sol",
-		"openai/gpt-6-luna",
-		"anthropic/claude-opus-5-5",
-		"anthropic/claude-fable-5-2",
-		"anthropic/claude-sonnet-5-5",
-		"anthropic/claude-haiku-5-5",
-		"deepseek/deepseek-flash",
-		"moonshotai/kimi-k3.1-pro",
-		"zai/glm-5.3",
-	}
-
-	firstPage := requestModelPage(t, router, "/v1/models?limit=5")
-	if !firstPage.HasMore {
-		t.Fatal("first page has_more = false; want true")
-	}
-	if firstPage.LastID == nil {
-		t.Fatal("first page last_id = nil")
-	}
-	secondPage := requestModelPage(
-		t,
-		router,
-		"/v1/models?limit=5&after_id="+url.QueryEscape(*firstPage.LastID),
-	)
-	if secondPage.HasMore {
-		t.Fatal("final page has_more = true; want false")
-	}
-
-	gotIDs := make([]string, 0, len(firstPage.Data)+len(secondPage.Data))
-	for _, page := range []modelListResponse{firstPage, secondPage} {
-		for _, model := range page.Data {
-			gotIDs = append(gotIDs, model.ID)
-		}
-	}
-	if len(gotIDs) != len(wantIDs) {
-		t.Fatalf("walked model count = %d; want %d (%#v)", len(gotIDs), len(wantIDs), gotIDs)
-	}
-	for index, wantID := range wantIDs {
-		if gotIDs[index] != wantID {
-			t.Fatalf("walked model[%d] = %q; want %q", index, gotIDs[index], wantID)
-		}
-	}
-}
-
-func requestModelPage(t *testing.T, router http.Handler, path string) modelListResponse {
+func modelAnswer(t *testing.T, router http.Handler, path string, invalid bool) *httptest.ResponseRecorder {
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, path, nil)
 	setAuthHeader(request)
+	if invalid {
+		request = enginetest.InvalidRequest(request)
+	}
 	router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func requestModelPage(t *testing.T, router http.Handler, path string) modelListResponse {
+	t.Helper()
+	recorder := modelAnswer(t, router, path, false)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("%s status = %d; want 200 body=%s", path, recorder.Code, recorder.Body.String())
 	}
+	var raw map[string]json.RawMessage
 	var response modelListResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("%s decode response: %v", path, err)
+	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatalf("%s decode response: %v", path, err)
 	}
+	if len(raw) != 2 || raw["data"] == nil || raw["next_page"] == nil {
+		t.Fatalf("%s answered %s; want data and next_page alone", path, recorder.Body.String())
+	}
 	return response
+}
+
+func TestModelsListServesTheWholeLineupInItsOrderOnOnePage(t *testing.T) {
+	t.Parallel()
+	router := newTestRouter(t)
+	page := requestModelPage(t, router, "/v1/models")
+	if page.NextPage != nil || len(page.Data) != len(modelLineup) {
+		t.Fatalf("the default page holds %d models and next_page %v; want all %d and null", len(page.Data), page.NextPage, len(modelLineup))
+	}
+	lines := map[string]any{"anthropic/claude-opus-5-5": "opus", "anthropic/claude-fable-5-2": "fable", "anthropic/claude-sonnet-5-5": "sonnet", "anthropic/claude-haiku-5-5": "haiku"}
+	fields := []string{"created_at", "deprecated_at", "display_name", "id", "lifecycle", "line", "max_input_tokens", "max_tokens", "retires_at", "type"}
+	for i, id := range modelLineup {
+		model := page.Data[i]
+		names := make([]string, 0, len(model))
+		for name := range model {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, fields) {
+			t.Fatalf("model[%d] has the fields %v; want %v", i, names, fields)
+		}
+		if model["id"] != id || model["type"] != "model" || model["display_name"] == "" || model["created_at"] == "" || model["lifecycle"] != "active" ||
+			model["deprecated_at"] != nil || model["retires_at"] != nil || model["line"] != lines[id] || model["max_tokens"].(float64) <= 0 || model["max_input_tokens"].(float64) <= 0 {
+			t.Fatalf("model[%d] = %v; want the active model %s of line %v with its limits and no dates", i, model, id, lines[id])
+		}
+	}
+}
+
+func TestModelsListWalksTheLineupWithNoGapAndNoRepeatAtEveryPageSize(t *testing.T) {
+	t.Parallel()
+	router := newTestRouter(t)
+	for limit := 1; limit <= len(modelLineup)+1; limit++ {
+		var walked []string
+		path := "/v1/models?limit=" + strconv.Itoa(limit)
+		for pages := 0; ; pages++ {
+			if pages > len(modelLineup) {
+				t.Fatalf("limit %d: the walk did not end", limit)
+			}
+			page := requestModelPage(t, router, path)
+			for _, model := range page.Data {
+				walked = append(walked, model["id"].(string))
+			}
+			if page.NextPage == nil {
+				break
+			}
+			if len(page.Data) != limit {
+				t.Fatalf("limit %d: a page before the last holds %d models", limit, len(page.Data))
+			}
+			path = "/v1/models?limit=" + strconv.Itoa(limit) + "&page=" + url.QueryEscape(*page.NextPage)
+		}
+		if !slices.Equal(walked, modelLineup) {
+			t.Fatalf("limit %d walked %v; want %v", limit, walked, modelLineup)
+		}
+	}
+	if page := requestModelPage(t, router, "/v1/models?limit=1000"); len(page.Data) != len(modelLineup) || page.NextPage != nil {
+		t.Fatalf("a limit above 100 gave %d models and next_page %v; want the whole lineup", len(page.Data), page.NextPage)
+	}
+}
+
+func TestModelsListRefusesAPageItDidNotGiveAndTheOldPagingNames(t *testing.T) {
+	t.Parallel()
+	router := newTestRouter(t)
+	first := requestModelPage(t, router, "/v1/models?limit=3")
+	unknown := base64.RawURLEncoding.EncodeToString([]byte("model:openai/gpt-0"))
+	for path, message := range map[string]string{
+		"/v1/models?page=":                                                "",
+		"/v1/models?page=not-a-page":                                      "invalid page cursor",
+		"/v1/models?page=" + unknown:                                      "invalid page cursor",
+		"/v1/models?page=" + url.QueryEscape("openai/gpt-6-luna"):         "invalid page cursor",
+		"/v1/models?page=" + *first.NextPage + "&page=" + *first.NextPage: "",
+		"/v1/models?after_id=openai%2Fgpt-6.2-astra":                      "unknown query parameter after_id",
+		"/v1/models?before_id=openai%2Fgpt-6.2-astra":                     "unknown query parameter before_id",
+		"/v1/models?beta=true":                                            "unknown query parameter beta",
+		"/v1/models?limit=0":                                              "limit must be a positive integer",
+		"/v1/models?limit=-1":                                             "limit must be a positive integer",
+		"/v1/models?limit=two":                                            "limit must be a positive integer",
+		"/v1/models?limit=2&limit=3":                                      "",
+		"/v1/models/moonshotai/kimi-k3.1-pro?beta=true":                   "unknown query parameter beta",
+	} {
+		if path == "/v1/models?page=" {
+			if page := requestModelPage(t, router, path); len(page.Data) != len(modelLineup) {
+				t.Errorf("an empty page gave %d models; want the first page", len(page.Data))
+			}
+			continue
+		}
+		recorder := modelAnswer(t, router, path, true)
+		var answer struct {
+			Error struct{ Type, Message string }
+		}
+		_ = json.Unmarshal(recorder.Body.Bytes(), &answer)
+		if recorder.Code != http.StatusBadRequest || answer.Error.Type != "invalid_request_error" || !strings.Contains(answer.Error.Message, message) {
+			t.Errorf("GET %s = %d %s; want 400 invalid_request_error with %q", path, recorder.Code, recorder.Body.String(), message)
+		}
+	}
+}
+
+func TestAModelReadByItsIDIsTheModelOfTheList(t *testing.T) {
+	t.Parallel()
+	router := newTestRouter(t)
+	for _, listed := range requestModelPage(t, router, "/v1/models").Data {
+		recorder := modelAnswer(t, router, "/v1/models/"+listed["id"].(string), false)
+		var read map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &read); err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("GET the model %v = %d %s", listed["id"], recorder.Code, recorder.Body.String())
+		}
+		if !reflect.DeepEqual(read, listed) {
+			t.Errorf("the model read is %v; the list gave %v", read, listed)
+		}
+	}
 }
 
 func TestModelsRetrieveTakesTheRestOfThePathAsTheID(t *testing.T) {
@@ -219,37 +206,5 @@ func TestModelsRetrieveTakesTheRestOfThePathAsTheID(t *testing.T) {
 		if !ok {
 			t.Errorf("GET %s = %d %s; want %d for the ID %q", row.path, recorder.Code, recorder.Body.String(), row.status, row.id)
 		}
-	}
-}
-
-func TestBetaModelsRetrieveAddsFallbackFieldWithoutChangingCatalogData(t *testing.T) {
-	t.Parallel()
-	router := newTestRouter(t)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/models/moonshotai/kimi-k3.1-pro?beta=true", nil)
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(recorder.Body.Bytes(), &raw); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if string(raw["id"]) != `"moonshotai/kimi-k3.1-pro"` || string(raw["max_tokens"]) != "131072" {
-		t.Fatalf("model response = %s", recorder.Body.String())
-	}
-	if string(raw["allowed_fallback_models"]) != "null" {
-		t.Fatalf("allowed_fallback_models = %s; want null", raw["allowed_fallback_models"])
-	}
-	for field, want := range map[string]string{"lifecycle": `"active"`, "deprecated_at": "null", "retires_at": "null", "line": "null"} {
-		if string(raw[field]) != want {
-			t.Fatalf("%s = %s; want %s", field, raw[field], want)
-		}
-	}
-	if string(raw["capabilities"]) != "null" {
-		t.Fatalf("capabilities = %s; want null", raw["capabilities"])
 	}
 }

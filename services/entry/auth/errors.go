@@ -82,7 +82,7 @@ func classifyAuthError(err error) (int, string, string) {
 	case errors.Is(err, workspace.ErrNoWorkspaceInContext):
 		return http.StatusUnauthorized, "authentication_error", "missing workspace context"
 	case errors.As(err, &tooLarge):
-		return http.StatusRequestEntityTooLarge, "invalid_request_error", tooLarge.message
+		return http.StatusRequestEntityTooLarge, "request_too_large", tooLarge.message
 	case errors.As(err, &validationErr):
 		return http.StatusBadRequest, "invalid_request_error", validationErr.Message
 	case errors.As(err, &notFoundErr):

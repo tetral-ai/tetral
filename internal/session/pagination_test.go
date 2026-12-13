@@ -28,14 +28,10 @@ func TestSessionListOrderDefaultsToDescendingAndHonorsAscending(t *testing.T) {
 	}
 }
 
-func TestSessionListQueryPinsSDKStatusAndUnsupportedDeploymentFilters(t *testing.T) {
+func TestSessionListQueryFiltersByEffectiveStatus(t *testing.T) {
 	query, args := buildListSessionsQuery(workspace.DefaultID, ListOptions{
-		DeploymentID: "deployment_unsupported",
-		Statuses:     []Status{StatusRunning, StatusIdle},
+		Statuses: []Status{StatusRunning, StatusIdle},
 	}, 20)
-	if !strings.Contains(query, "FALSE") {
-		t.Fatalf("deployment-filter query = %s; want contract-empty predicate", query)
-	}
 	if !strings.Contains(query, "END IN ($2, $3)") {
 		t.Fatalf("status-filter query = %s; want effective-status predicate", query)
 	}

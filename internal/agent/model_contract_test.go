@@ -46,7 +46,7 @@ func TestEveryModelEnumOfTheFileIsTheLineup(t *testing.T) {
 	}
 	walk("$", file)
 	if modelEnums != 2 {
-		t.Fatalf("the file has %d enums of model IDs; want 2 (EngineAgentModelID and BetaModelInfo.id)", modelEnums)
+		t.Fatalf("the file has %d enums of model IDs; want 2 (EngineAgentModelID and ModelInfo.id)", modelEnums)
 	}
 }
 

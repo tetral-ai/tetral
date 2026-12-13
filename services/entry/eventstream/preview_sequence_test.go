@@ -149,8 +149,6 @@ func TestPreviewWriterDatabaseEligibilityAndOpeningMark(t *testing.T) {
 			if reader.reads != 1 {
 				t.Fatal("request admission did not consult database")
 			}
-			// Ineligibility stays silent; only an unavailable admission read is a
-			// classified preview stop with formal delivery still active.
 			wantStops := 0
 			if name == "lookup_unavailable" {
 				wantStops = 1
@@ -230,24 +228,21 @@ func TestPreviewWriterEventStateBoundAndEndRelease(t *testing.T) {
 }
 func fmtEventID(i int) string { return "evt_" + strconv.Itoa(i) }
 
-func TestStreamQuerySessionOptInAndThreadRejection(t *testing.T) {
+func TestSessionStreamReadsItsEventDeltaTypesOnceEach(t *testing.T) {
 	t.Parallel()
-	for _, target := range []string{"/?beta=true", "/?beta=true&event_deltas[]=agent.message&event_deltas[]=agent.thinking&event_deltas[]=agent.message"} {
-		types, err := parseStreamQuery(httptest.NewRequest(http.MethodGet, target, nil), true)
+	for target, want := range map[string]int{"/": 0, "/?event_deltas[]=agent.message&event_deltas[]=agent.thinking&event_deltas[]=agent.message": 2} {
+		types, err := eventDeltaTypes(httptest.NewRequest(http.MethodGet, target, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(target, "event_deltas") && len(types) != 2 {
-			t.Fatal("valid duplicate types not deduplicated")
+		if len(types) != want {
+			t.Fatalf("%s gave %d types; want %d", target, len(types), want)
 		}
 	}
-	for _, target := range []string{"/?beta=true&event_deltas[]=agent.tool_use", "/?beta=true&event_deltas[]=", "/?beta=true&event_deltas=agent.message", "/?beta=true&event_deltas[0]=agent.message"} {
-		if _, err := parseStreamQuery(httptest.NewRequest(http.MethodGet, target, nil), true); err == nil {
+	for _, target := range []string{"/?event_deltas[]=agent.tool_use", "/?event_deltas[]="} {
+		if _, err := eventDeltaTypes(httptest.NewRequest(http.MethodGet, target, nil)); err == nil {
 			t.Fatalf("invalid option accepted: %s", target)
 		}
-	}
-	if _, err := parseStreamQuery(httptest.NewRequest(http.MethodGet, "/?beta=true&event_deltas[]=agent.message", nil), false); err == nil {
-		t.Fatal("Thread opted into previews")
 	}
 }
 

@@ -259,7 +259,7 @@ func TestSessionCreationComputers(t *testing.T) {
 	}
 	for _, row := range []struct{ name, body string }{
 		{"no computers", `{"agent":"agent_http_session","vault_ids":[]}`},
-		{"an empty computer list", `{"agent":"agent_http_session","vault_ids":[],"computers":[]}`},
+		{"null computers", `{"agent":"agent_http_session","vault_ids":[],"computers":null}`},
 	} {
 		created := env.createSession(t, row.body)
 		var read computerSession
@@ -269,6 +269,43 @@ func TestSessionCreationComputers(t *testing.T) {
 			string(read.Computers[0].Networking) != `{"type":"unrestricted"}` || requests(created.ID) != 0 {
 			t.Fatalf("%s: Session = %+v with %d requests; want one waiting ephemeral computer at /workspace without instance, with unrestricted networking, and no request", row.name, read, requests(created.ID))
 		}
+	}
+
+	const noComputers = `{"agent":"agent_http_session","vault_ids":[],"computers":[]}`
+	rowsBefore := env.computerRows(t)
+	creation := env.requestWithKey(http.MethodPost, "/v1/sessions", "none-key", noComputers)
+	var none, noneRead computerSession
+	decodeSessionIntegrationJSON(t, creation, &none)
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+none.ID, ""), &noneRead)
+	if creation.Code != http.StatusOK || none.Computers == nil || len(none.Computers) != 0 || noneRead.Computers == nil || len(noneRead.Computers) != 0 ||
+		env.computerRows(t) != rowsBefore || requests(none.ID) != 0 {
+		t.Fatalf("an empty computer list: created %s, read %+v, %d new computer rows and %d requests; want a Session whose computers are an empty array, no row and no request",
+			creation.Body.String(), noneRead, env.computerRows(t)-rowsBefore, requests(none.ID))
+	}
+	sessionsBefore := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id = $1`, workspace.DefaultID)
+	var repeated computerSession
+	sameAgain := env.requestWithKey(http.MethodPost, "/v1/sessions", "none-key", noComputers)
+	decodeSessionIntegrationJSON(t, sameAgain, &repeated)
+	if sameAgain.Code != http.StatusOK || repeated.ID != none.ID || len(repeated.Computers) != 0 {
+		t.Fatalf("the same creation under its key again = %d %s; want the Session %s with no computer", sameAgain.Code, sameAgain.Body.String(), none.ID)
+	}
+	for form, body := range map[string]string{
+		"no computers member": `{"agent":"agent_http_session","vault_ids":[]}`,
+		"null computers":      `{"agent":"agent_http_session","vault_ids":[],"computers":null}`,
+		"one computer":        `{"agent":"agent_http_session","vault_ids":[],"computers":[{}]}`,
+	} {
+		other := env.requestWithKey(http.MethodPost, "/v1/sessions", "none-key", body)
+		if errorType, _, _ := errorBody(t, other); other.Code != http.StatusConflict || errorType != "idempotency_conflict_error" {
+			t.Errorf("the key of the creation with an empty computer list, sent with %s = %d %s; want 409 idempotency_conflict_error", form, other.Code, other.Body.String())
+		}
+	}
+	if sessions := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id = $1`, workspace.DefaultID); sessions != sessionsBefore || env.computerRows(t) != rowsBefore {
+		t.Fatalf("the replay and the refused forms left %d new Sessions and %d new computers", sessions-sessionsBefore, env.computerRows(t)-rowsBefore)
+	}
+	firstAdded := env.requestWithKey(http.MethodPost, "/v1/sessions/"+none.ID+"/computers", "none-add", `{}`)
+	decodeSessionIntegrationJSON(t, env.request(http.MethodGet, "/v1/sessions/"+none.ID, ""), &noneRead)
+	if firstAdded.Code != http.StatusCreated || len(noneRead.Computers) != 1 || noneRead.Computers[0].Kind != "ephemeral" || noneRead.Computers[0].ExecutionState != "waiting" || env.computerRows(t) != rowsBefore+1 {
+		t.Fatalf("a computer firstAdded to the Session created with none = %d %s, read %+v; want 201 and one waiting ephemeral computer", firstAdded.Code, firstAdded.Body.String(), noneRead.Computers)
 	}
 
 	nullEphemeral := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[],"computers":[{"instance_id":null,"networking":null}]}`)

@@ -163,7 +163,10 @@ before it is refused as behind the interrupt.
 A turn starts its run and stores the prompt once per thread
 (`thread/prompt_build.rs`): the platform text, the agent's `system`, the
 bound drives with the settings read through `read_drive_settings`, and the
-computers. With the prompt it stores the announced state: the configuration
+computers. For a Session with no computer the computers part says `none` and
+that a tool that runs on a computer is refused until the platform tells of an
+added one; the tools offered are the same, since a thread's tool list only
+ever loses tools. With the prompt it stores the announced state: the configuration
 generation, the drives, the computers and the built-in tools the model has
 been told. Before each
 model request the turn appends what the thread still owes the model

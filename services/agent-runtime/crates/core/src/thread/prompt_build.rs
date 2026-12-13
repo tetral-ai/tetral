@@ -13,6 +13,7 @@ use crate::tools::script_catalog::{CUSTOM, Listed, Listing, SourceListing, path_
 pub(super) const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. An ephemeral sandbox belongs to this session and can be replaced; its local files and running commands are then gone. A persistent machine or container outlives this session. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
 
 const COMPUTERS_HEADING: &str = "Computers of this session:";
+const NO_COMPUTER: &str = " none. A tool that runs on a computer is refused until a message from the platform tells you one was added.";
 const DRIVES_HEADING: &str = "Drives of this session:";
 const DRIVES_CLOSING: &str = "When a Skill may help, look in these Skills folders for one that fits, and use it if it does.\n$TETRAL_DRIVES is set in your commands' environment; edit and view_image take the absolute path, which a command such as echo \"$TETRAL_DRIVES\" prints.";
 
@@ -94,6 +95,9 @@ fn drive_part(drives: &[DriveAccess], settings: &[DriveSettings]) -> String {
 
 fn computer_part(drives: &[DriveAccess], machine_table: &[MachineRow]) -> String {
     let mut part = COMPUTERS_HEADING.to_owned();
+    if machine_table.is_empty() {
+        part.push_str(NO_COMPUTER);
+    }
     for row in machine_table {
         part.push_str("\n- ");
         part.push_str(&computer_line(row, drives));

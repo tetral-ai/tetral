@@ -45,7 +45,7 @@ func TestRemovedRoutesMembersAndToolsAnswerAsTheirUnknownNeighbours(t *testing.T
 		}
 	}
 
-	created := env.request(http.MethodPost, "/v1/sessions?beta=true", env.createBody(env.agentID, env.vaultID))
+	created := env.request(http.MethodPost, "/v1/sessions", env.createBody(env.agentID, env.vaultID))
 	assertHTTPStatus(t, created, http.StatusOK)
 	var session struct {
 		ID    string         `json:"id"`
@@ -67,7 +67,7 @@ func TestRemovedRoutesMembersAndToolsAnswerAsTheirUnknownNeighbours(t *testing.T
 		{http.MethodPost, "/v1/sessions/" + session.ID + "/resources/sesrsc_x", "/v1/sessions/" + session.ID + "/resourcez/sesrsc_x"},
 		{http.MethodDelete, "/v1/sessions/" + session.ID + "/resources/sesrsc_x", "/v1/sessions/" + session.ID + "/resourcez/sesrsc_x"},
 	} {
-		same(route.method+" "+route.removed, answer(route.method, route.removed+"?beta=true", "{}", "\x00"), answer(route.method, route.unknown+"?beta=true", "{}", "\x00"))
+		same(route.method+" "+route.removed, answer(route.method, route.removed+"", "{}", "\x00"), answer(route.method, route.unknown+"", "{}", "\x00"))
 	}
 
 	head := `{"agent":{"type":"agent","id":"` + env.agentID + `","version":1},"vault_ids":[],`
@@ -75,24 +75,24 @@ func TestRemovedRoutesMembersAndToolsAnswerAsTheirUnknownNeighbours(t *testing.T
 	whole := func(environment, resources string) string {
 		return head + `"` + environment + `":"env_39e94034425ec23b","` + resources + `":` + repository + `}`
 	}
-	same("the whole Git-resource request the base accepts", answer(http.MethodPost, "/v1/sessions?beta=true", whole("environment_id", "resources"), "environment_id", "resources"),
-		answer(http.MethodPost, "/v1/sessions?beta=true", whole("zz_first", "zz_second"), "zz_first", "zz_second"))
+	same("the whole Git-resource request the base accepts", answer(http.MethodPost, "/v1/sessions", whole("environment_id", "resources"), "environment_id", "resources"),
+		answer(http.MethodPost, "/v1/sessions", whole("zz_first", "zz_second"), "zz_first", "zz_second"))
 	for _, member := range []struct{ name, value string }{
 		{"environment_id", `"env_x"`},
 		{"resources", repository},
 	} {
-		same("Session member "+member.name, answer(http.MethodPost, "/v1/sessions?beta=true", head+`"`+member.name+`":`+member.value+`}`, member.name),
-			answer(http.MethodPost, "/v1/sessions?beta=true", head+`"zz_unknown":`+member.value+`}`, "zz_unknown"))
+		same("Session member "+member.name, answer(http.MethodPost, "/v1/sessions", head+`"`+member.name+`":`+member.value+`}`, member.name),
+			answer(http.MethodPost, "/v1/sessions", head+`"zz_unknown":`+member.value+`}`, "zz_unknown"))
 	}
 	for _, member := range []struct{ name, value string }{
 		{"environment_id", `"env_x"`},
 		{"repositories", `[{"url":"https://github.com/acme/app","path":"app"}]`},
 	} {
 		entry := func(name string) string { return `{"` + name + `":` + member.value + `}` }
-		same("computer entry member "+member.name, answer(http.MethodPost, "/v1/sessions?beta=true", head+`"computers":[`+entry(member.name)+`]}`, member.name),
-			answer(http.MethodPost, "/v1/sessions?beta=true", head+`"computers":[`+entry("zz_unknown")+`]}`, "zz_unknown"))
-		same("added computer member "+member.name, answer(http.MethodPost, "/v1/sessions/"+session.ID+"/computers?beta=true", entry(member.name), member.name),
-			answer(http.MethodPost, "/v1/sessions/"+session.ID+"/computers?beta=true", entry("zz_unknown"), "zz_unknown"))
+		same("computer entry member "+member.name, answer(http.MethodPost, "/v1/sessions", head+`"computers":[`+entry(member.name)+`]}`, member.name),
+			answer(http.MethodPost, "/v1/sessions", head+`"computers":[`+entry("zz_unknown")+`]}`, "zz_unknown"))
+		same("added computer member "+member.name, answer(http.MethodPost, "/v1/sessions/"+session.ID+"/computers", entry(member.name), member.name),
+			answer(http.MethodPost, "/v1/sessions/"+session.ID+"/computers", entry("zz_unknown"), "zz_unknown"))
 	}
 
 	agent := func(config string) string {
@@ -100,9 +100,9 @@ func TestRemovedRoutesMembersAndToolsAnswerAsTheirUnknownNeighbours(t *testing.T
 			`{"type":"custom","name":"lookup","description":"Looks a word up.","input_schema":{"type":"object"}},{"type":"mcp_toolset","mcp_server_name":"github"}],` +
 			`"mcp_servers":[{"type":"url","name":"github","url":"https://api.githubcopilot.com/mcp/"}]}`
 	}
-	same("the web tool config", answer(http.MethodPost, "/v1/agents?beta=true", agent(`{"name":"web","enabled":true}`), "web"),
-		answer(http.MethodPost, "/v1/agents?beta=true", agent(`{"name":"zz_unknown","enabled":true}`), "zz_unknown"))
-	accepted := env.request(http.MethodPost, "/v1/agents?beta=true", agent(`{"name":"view_image","enabled":true}`))
+	same("the web tool config", answer(http.MethodPost, "/v1/agents", agent(`{"name":"web","enabled":true}`), "web"),
+		answer(http.MethodPost, "/v1/agents", agent(`{"name":"zz_unknown","enabled":true}`), "zz_unknown"))
+	accepted := env.request(http.MethodPost, "/v1/agents", agent(`{"name":"view_image","enabled":true}`))
 	assertHTTPStatus(t, accepted, http.StatusOK)
 	var withTools struct {
 		ID      string           `json:"id"`
@@ -110,7 +110,7 @@ func TestRemovedRoutesMembersAndToolsAnswerAsTheirUnknownNeighbours(t *testing.T
 		Tools   []map[string]any `json:"tools"`
 	}
 	decodeSessionIntegrationJSON(t, accepted, &withTools)
-	withSession := env.request(http.MethodPost, "/v1/sessions?beta=true", `{"agent":{"type":"agent","id":"`+withTools.ID+`","version":1},"vault_ids":[]}`)
+	withSession := env.request(http.MethodPost, "/v1/sessions", `{"agent":{"type":"agent","id":"`+withTools.ID+`","version":1},"vault_ids":[]}`)
 	assertHTTPStatus(t, withSession, http.StatusOK)
 	var copied struct {
 		Agent struct {

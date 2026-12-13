@@ -45,7 +45,7 @@ func TestTheGatewaySendsEachRequestWithTheCredentialTheAPIBoundForItsProvider(t 
 
 	withdrawn := createSessionRealDependenciesProviderCredential(t, env.vaults, workspace.DefaultID, env.vaultID, "provider_api_key", "anthropic", "user_api_key")
 	second := env.createSession(t, env.agentID, map[string]string{"anthropic": withdrawn})
-	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/vaults/"+env.vaultID+"/credentials/"+withdrawn+"/archive?beta=true", ""), http.StatusOK)
+	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/vaults/"+env.vaultID+"/credentials/"+withdrawn+"/archive", ""), http.StatusOK)
 
 	requests := []gatewaySelectionRequest{
 		{WorkspaceID: string(workspace.DefaultID), SessionID: first, ProviderID: "anthropic"},
@@ -89,7 +89,7 @@ func TestTheGatewaySendsEachRequestWithTheCredentialTheAPIBoundForItsProvider(t 
 
 func (env *sessionRealDependenciesIntegrationEnv) createSession(t *testing.T, agentID string, credentials map[string]string) string {
 	t.Helper()
-	recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", env.sessionWithProviders(agentID, credentials))
+	recorder := env.request(http.MethodPost, "/v1/sessions", env.sessionWithProviders(agentID, credentials))
 	assertHTTPStatus(t, recorder, http.StatusOK)
 	var created sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, recorder, &created)

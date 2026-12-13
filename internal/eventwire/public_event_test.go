@@ -76,7 +76,6 @@ func TestMarshalPublicEventProjectsRuntimeAPIChildVariantsWithExactLineage(t *te
 			want: map[string]any{
 				"session_thread_id": "sthr_created_distinct",
 				"agent_name":        "listed_worker",
-				"workflow_run_id":   nil,
 			},
 		},
 		{
@@ -89,10 +88,10 @@ func TestMarshalPublicEventProjectsRuntimeAPIChildVariantsWithExactLineage(t *te
 			},
 		},
 		{
-			name:      "session idle adds null stop details",
+			name:      "session idle keeps its stop reason alone",
 			eventType: "session.status_idle",
 			payload:   `{"type":"session.status_idle","stop_reason":{"type":"end_turn"}}`,
-			want:      map[string]any{"stop_reason": map[string]any{"type": "end_turn"}, "stop_details": nil},
+			want:      map[string]any{"stop_reason": map[string]any{"type": "end_turn"}},
 		},
 		{
 			name:      "thread idle retains stop reason and callable task name",
@@ -101,7 +100,6 @@ func TestMarshalPublicEventProjectsRuntimeAPIChildVariantsWithExactLineage(t *te
 			want: map[string]any{
 				"session_thread_id": "sthr_idle_distinct",
 				"agent_name":        "callable_idle",
-				"stop_details":      nil,
 				"stop_reason": map[string]any{
 					"type":      "requires_action",
 					"event_ids": []any{"sevt_wait_second", "sevt_wait_first"},

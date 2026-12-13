@@ -525,6 +525,12 @@ func Run(ctx context.Context, cfg Config) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	drainStarted := time.Now()
+	handlersDone := make(chan struct{})
+	go func() { users.active.Wait(); close(handlersDone) }()
+	select {
+	case <-handlersDone:
+	case <-shutdownCtx.Done():
+	}
 	shutdownErr := server.Shutdown(shutdownCtx)
 	outcome := "success"
 	if shutdownErr != nil {
@@ -537,8 +543,6 @@ func Run(ctx context.Context, cfg Config) error {
 		_ = server.Close()
 	}
 
-	handlersDone := make(chan struct{})
-	go func() { users.active.Wait(); close(handlersDone) }()
 	select {
 	case <-handlersDone:
 	case <-shutdownCtx.Done():
@@ -582,7 +586,7 @@ func (o *httpHandlerOwner) wrap(next http.Handler) http.Handler {
 		o.mu.Lock()
 		if o.stopping {
 			o.mu.Unlock()
-			http.Error(w, "workload is draining", http.StatusServiceUnavailable)
+			refuseWhileDraining(w)
 			return
 		}
 		o.active.Add(1)

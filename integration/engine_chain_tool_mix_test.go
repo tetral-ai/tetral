@@ -109,7 +109,7 @@ type followedEvents struct {
 
 func (c *engineChain) follow(key, session string) *followedEvents {
 	c.t.Helper()
-	return c.followStream(key, "/v1/sessions/"+session+"/events/stream?beta=true")
+	return c.followStream(key, "/v1/sessions/"+session+"/events/stream")
 }
 
 func (c *engineChain) followStream(key, target string) *followedEvents {

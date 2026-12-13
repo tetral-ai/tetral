@@ -107,7 +107,7 @@ func TestTheSessionAndThreadStreamsGiveFromWhereTheyOpenEachEventTheirListsHoldU
 	before := eventIDs(c.sessionEvents(v.key, session))
 	beforeOnMain := eventIDs(c.eventsAt(v.key, mainPath+"/events"))
 	feed := c.follow(v.key, session)
-	onMain := c.followStream(v.key, mainPath+"/stream?beta=true")
+	onMain := c.followStream(v.key, mainPath+"/stream")
 
 	updated := objectOf(t, "update the Session", c.call(http.MethodPost, sessionPath, apiKey(v.key), map[string]any{"title": "the split", "metadata": map[string]any{"stage": "one"}}), http.StatusOK)
 	if updated["title"] != "the split" {

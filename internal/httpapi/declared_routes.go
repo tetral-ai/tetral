@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
@@ -9,8 +11,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/auth"
 )
 
-// tokenExchangeRoute is the one public route outside auth's operation table.
-const tokenExchangeRoute = "/v1/oauth/token" //nolint:gosec // G101: a route path, not credential material.
+const tokenExchangeRoute = "/v1/oauth/token" //nolint:gosec
 
 var declaredRoutes = sync.OnceValue(func() *chi.Mux {
 	routes := chi.NewRouter()
@@ -24,24 +25,26 @@ var declaredRoutes = sync.OnceValue(func() *chi.Mux {
 
 var routeMethods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions}
 
-// DeclaresOnlyOtherMethods reports whether Engine's public route table
-// declares the request's path for other methods and not for its own: the
-// case the OpenAPI file answers with 405.
-func DeclaresOnlyOtherMethods(r *http.Request) bool {
+func declaredMethods(path string) []string {
 	routes := declaredRoutes()
-	if routes.Match(chi.NewRouteContext(), r.Method, r.URL.Path) {
-		return false
-	}
+	var methods []string
 	for _, method := range routeMethods {
-		if method != r.Method && routes.Match(chi.NewRouteContext(), method, r.URL.Path) {
-			return true
+		if routes.Match(chi.NewRouteContext(), method, path) {
+			methods = append(methods, method)
 		}
 	}
-	return false
+	return methods
 }
 
-// WriteMethodNotAllowed answers a declared path called with a method it does
-// not declare.
-func WriteMethodNotAllowed(w http.ResponseWriter, _ *http.Request) {
-	w.WriteHeader(http.StatusMethodNotAllowed)
+func WriteUndeclaredPath(w http.ResponseWriter, r *http.Request) {
+	if isUnsupportedSDKSurfacePath(strings.TrimPrefix(r.URL.Path, "/v1")) {
+		writeError(w, r, &ValidationError{Message: "unsupported SDK surface for this stage"})
+		return
+	}
+	if methods := declaredMethods(r.URL.Path); len(methods) > 0 && !slices.Contains(methods, r.Method) {
+		w.Header().Set("Allow", strings.Join(methods, ", "))
+		writeErrorResponse(w, r, classified(http.StatusMethodNotAllowed, "invalid_request_error", "the path does not take this method"))
+		return
+	}
+	writeError(w, r, &NotFoundError{Message: "not found"})
 }

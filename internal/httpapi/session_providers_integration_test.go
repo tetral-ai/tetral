@@ -45,7 +45,7 @@ func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesN
 	for _, tc := range refused {
 		sessions := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM sessions WHERE workspace_id=$1`, workspace.DefaultID)
 		bindings := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_provider_auth WHERE workspace_id=$1`, workspace.DefaultID)
-		recorder := env.request(http.MethodPost, "/v1/sessions?beta=true", env.sessionWithProviders(tc.agentID, tc.entries))
+		recorder := env.request(http.MethodPost, "/v1/sessions", env.sessionWithProviders(tc.agentID, tc.entries))
 		if recorder.Code != tc.status {
 			t.Fatalf("%s: status %d %s; want %d", tc.name, recorder.Code, recorder.Body.String(), tc.status)
 		}
@@ -63,7 +63,7 @@ func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesN
 		}
 	}
 
-	twoProviders := env.request(http.MethodPost, "/v1/sessions?beta=true", env.sessionWithProviders(listingKimi, map[string]string{"anthropic": anthropicKey, "moonshotai": moonshotKey}))
+	twoProviders := env.request(http.MethodPost, "/v1/sessions", env.sessionWithProviders(listingKimi, map[string]string{"anthropic": anthropicKey, "moonshotai": moonshotKey}))
 	assertHTTPStatus(t, twoProviders, http.StatusOK)
 	var created sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, twoProviders, &created)
@@ -74,7 +74,7 @@ func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesN
 	if err := env.admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_provider_auth WHERE workspace_id=$1 AND session_id=$2`, string(workspace.DefaultID), created.ID).Scan(&active); err != nil || active != 2 {
 		t.Fatalf("the Session has %d active bindings (%v); want 2", active, err)
 	}
-	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/sessions?beta=true", env.sessionWithProviders(listingLuna, nil)), http.StatusOK)
+	assertHTTPStatus(t, env.request(http.MethodPost, "/v1/sessions", env.sessionWithProviders(listingLuna, nil)), http.StatusOK)
 
 	var file struct {
 		Components struct {
@@ -90,7 +90,7 @@ func TestSessionCreationNeedsACredentialForEveryModelOfAProviderThePlatformDoesN
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
-	providers := file.Components.Schemas["BetaManagedAgentsCreateSessionParams"].Properties["providers"]
+	providers := file.Components.Schemas["CreateSessionParams"].Properties["providers"]
 	if providers == nil || providers["type"] != "object" {
 		t.Fatalf("the creation's providers schema = %v; want an object", providers)
 	}

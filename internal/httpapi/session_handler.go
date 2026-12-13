@@ -85,10 +85,6 @@ func (s *strictSessionJSONString) UnmarshalJSON(raw []byte) error {
 }
 
 func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	body, err := readSessionBody(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -172,10 +168,6 @@ func (h *SessionHandler) createSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SessionHandler) getSession(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -234,10 +226,6 @@ func (h *SessionHandler) listThreads(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SessionHandler) getThread(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -255,10 +243,6 @@ func (h *SessionHandler) getThread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SessionHandler) archiveThread(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	if err := requireEmptySessionBody(w, r); err != nil {
 		writeError(w, r, err)
 		return
@@ -277,10 +261,6 @@ func (h *SessionHandler) archiveThread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SessionHandler) updateSession(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	var raw map[string]json.RawMessage
 	if err := decodeStrictSessionBody(w, r, &raw); err != nil {
 		writeError(w, r, err)
@@ -397,10 +377,6 @@ func parseSessionAgentRawArray(field string, raw json.RawMessage) (agent.RawArra
 }
 
 func (h *SessionHandler) archiveSession(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	if err := requireEmptySessionBody(w, r); err != nil {
 		writeError(w, r, err)
 		return
@@ -419,10 +395,6 @@ func (h *SessionHandler) archiveSession(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *SessionHandler) deleteSession(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	if err := requireEmptySessionBody(w, r); err != nil {
 		writeError(w, r, err)
 		return
@@ -627,25 +599,8 @@ func parseOptionalPositiveSessionInt(raw json.RawMessage, field string) (*int, e
 }
 
 func parseSessionListOptions(r *http.Request) (session.ListOptions, error) {
-	values, err := parseStrictSessionQuery(r, []string{
-		"limit",
-		"page",
-		"include_archived",
-		"agent_id",
-		"agent_version",
-		"deployment_id",
-		"statuses[]",
-		"created_at[gt]",
-		"created_at[gte]",
-		"created_at[lt]",
-		"created_at[lte]",
-		"order",
-		"beta",
-	})
+	values, err := singleQueryValues(r, "statuses[]")
 	if err != nil {
-		return session.ListOptions{}, err
-	}
-	if err := requireSessionBetaQuery(values); err != nil {
 		return session.ListOptions{}, err
 	}
 	limit, err := parseSessionLimit(values)
@@ -672,9 +627,6 @@ func parseSessionListOptions(r *http.Request) (session.ListOptions, error) {
 	}
 	if rawValues, ok := values["agent_id"]; ok {
 		options.AgentID = rawValues[0]
-	}
-	if rawValues, ok := values["deployment_id"]; ok {
-		options.DeploymentID = rawValues[0]
 	}
 	if rawValues, ok := values["statuses[]"]; ok {
 		seen := map[session.Status]bool{}
@@ -732,11 +684,8 @@ func parseSessionListOptions(r *http.Request) (session.ListOptions, error) {
 }
 
 func parseSessionThreadListOptions(r *http.Request) (session.ThreadListOptions, error) {
-	values, err := parseStrictSessionQuery(r, []string{"limit", "page", "beta"})
+	values, err := singleQueryValues(r)
 	if err != nil {
-		return session.ThreadListOptions{}, err
-	}
-	if err := requireSessionBetaQuery(values); err != nil {
 		return session.ThreadListOptions{}, err
 	}
 	limit, err := parseSessionLimit(values)
@@ -748,55 +697,6 @@ func parseSessionThreadListOptions(r *http.Request) (session.ThreadListOptions, 
 		options.Page = rawValues[0]
 	}
 	return options, nil
-}
-
-func validateSessionBetaQuery(values url.Values) error {
-	rawValues, ok := values["beta"]
-	if !ok {
-		return nil
-	}
-	if rawValues[0] != "true" {
-		return &ValidationError{Message: "beta must be true"}
-	}
-	return nil
-}
-
-func requireSessionBetaQuery(values url.Values) error {
-	if _, ok := values["beta"]; !ok {
-		return &ValidationError{Message: "beta must be true"}
-	}
-	return validateSessionBetaQuery(values)
-}
-
-func validateSessionBetaRoute(r *http.Request) error {
-	values, err := parseStrictSessionQuery(r, []string{"beta"})
-	if err != nil {
-		return err
-	}
-	return requireSessionBetaQuery(values)
-}
-
-func parseStrictSessionQuery(r *http.Request, allowed []string) (url.Values, error) {
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return nil, &ValidationError{Message: "invalid query string"}
-	}
-	allowedSet := make(map[string]struct{}, len(allowed))
-	for _, key := range allowed {
-		allowedSet[key] = struct{}{}
-	}
-	for key, rawValues := range values {
-		if len(rawValues) != 1 && key != "statuses[]" {
-			return nil, &ValidationError{Message: "duplicate query parameter " + key}
-		}
-		if rawValues[0] == "" && !emptyQueryValueAllowed(key) {
-			return nil, &ValidationError{Message: "empty query parameter " + key}
-		}
-		if _, ok := allowedSet[key]; !ok {
-			return nil, &ValidationError{Message: "unknown query parameter " + key}
-		}
-	}
-	return values, nil
 }
 
 func parseSessionLimit(values url.Values) (int, error) {

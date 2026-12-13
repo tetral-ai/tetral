@@ -386,7 +386,7 @@ func decodePublicModelField(path string, raw json.RawMessage) (publicModel, erro
 		return publicModel{}, &ValidationError{Message: path + " must be a string or object"}
 	}
 	for key := range object {
-		if key != "id" && key != "speed" && key != "context_window_tokens" {
+		if key != "id" && key != "context_window_tokens" {
 			return publicModel{}, &ValidationError{Message: path + "." + key + " is an unknown field"}
 		}
 	}
@@ -397,15 +397,6 @@ func decodePublicModelField(path string, raw json.RawMessage) (publicModel, erro
 	modelID, err := decodeRequiredStringField(path+".id", idRaw)
 	if err != nil {
 		return publicModel{}, err
-	}
-	if speedRaw, ok := object["speed"]; ok {
-		speed, err := decodeRequiredStringField(path+".speed", speedRaw)
-		if err != nil {
-			return publicModel{}, err
-		}
-		if speed != "standard" {
-			return publicModel{}, &ValidationError{Message: path + ".speed must be standard; fast mode is not supported"}
-		}
 	}
 	id, variant, err := canonicalizeModelRef(modelID, "", path)
 	if err != nil {

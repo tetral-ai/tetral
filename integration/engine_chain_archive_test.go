@@ -15,7 +15,7 @@ import (
 
 func (c *engineChain) sessionShows(key, session string) (string, bool) {
 	c.t.Helper()
-	answer := c.call(http.MethodGet, "/v1/sessions/"+session+"?beta=true", apiKey(key), nil)
+	answer := c.call(http.MethodGet, "/v1/sessions/"+session+"", apiKey(key), nil)
 	if answer.status != http.StatusOK {
 		c.t.Fatalf("read of %s = %d %s", session, answer.status, answer.body)
 	}
@@ -29,7 +29,7 @@ func (c *engineChain) archive(key, session string) {
 	if shown, archived := c.sessionShows(key, session); shown != "idle" || archived {
 		c.t.Fatalf("before the archive %s shows status %q, archived %v; want idle and not archived", session, shown, archived)
 	}
-	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/archive?beta=true", apiKey(key), nil)
+	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/archive", apiKey(key), nil)
 	if answer.status != http.StatusOK {
 		c.t.Fatalf("archive of %s = %d %s; want 200", session, answer.status, answer.body)
 	}
@@ -58,7 +58,7 @@ func TestEngineChainAnIdleSessionIsArchivedWhileItsMessageWaitsAndTheMessageIsVo
 	if state := c.inputs(archived); state != "inbox=cancelled owed=0 errors=0 messages=1" {
 		t.Fatalf("after the archive: %s", state)
 	}
-	if answer := c.call(http.MethodPost, "/v1/sessions/"+archived+"/archive?beta=true", apiKey(key), nil); answer.status != http.StatusOK {
+	if answer := c.call(http.MethodPost, "/v1/sessions/"+archived+"/archive", apiKey(key), nil); answer.status != http.StatusOK {
 		t.Fatalf("a second archive = %d %s; want 200", answer.status, answer.body)
 	}
 
@@ -88,7 +88,7 @@ func TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoi
 	thread := c.mainThread(session)
 	path := "/v1/sessions/" + session + "/threads/" + thread
 	shown := func() (string, bool) {
-		answer := c.call(http.MethodGet, path+"?beta=true", apiKey(key), nil)
+		answer := c.call(http.MethodGet, path+"", apiKey(key), nil)
 		if answer.status != http.StatusOK {
 			t.Fatalf("read of the thread = %d %s", answer.status, answer.body)
 		}
@@ -100,7 +100,7 @@ func TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoi
 		t.Fatalf("before the archive the thread shows status %q, archived %v; want idle and not archived", status, archived)
 	}
 
-	if answer := c.call(http.MethodPost, path+"/archive?beta=true", apiKey(key), nil); answer.status != http.StatusOK {
+	if answer := c.call(http.MethodPost, path+"/archive", apiKey(key), nil); answer.status != http.StatusOK {
 		t.Fatalf("archive of the thread = %d %s; want 200", answer.status, answer.body)
 	}
 

@@ -16,7 +16,7 @@ func TestSDKCompatibilitySessionNullClearsSurviveServiceAndStore(t *testing.T) {
 		"vault_ids":[]
 	}`)
 
-	recorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"?beta=true", `{"title":null,"metadata":null}`)
+	recorder := env.request(http.MethodPost, "/v1/sessions/"+created.ID+"", `{"title":null,"metadata":null}`)
 	assertHTTPStatus(t, recorder, http.StatusOK)
 	var updated sessionIntegrationSessionResponse
 	decodeSessionIntegrationJSON(t, recorder, &updated)

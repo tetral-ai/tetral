@@ -92,10 +92,6 @@ func computerIdempotency(r *http.Request, body []byte) (*session.Idempotency, er
 }
 
 func (h *SessionHandler) addComputer(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	body, err := readSessionBody(w, r)
 	if err != nil {
 		writeError(w, r, err)
@@ -134,28 +130,24 @@ func (h *SessionHandler) addComputer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SessionHandler) getComputer(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	object, err := h.service.GetComputer(r.Context(), ws, chi.URLParam(r, "session_id"), chi.URLParam(r, "computer_id"))
+	sessionID := chi.URLParam(r, "session_id")
+	object, err := h.service.GetComputer(r.Context(), ws, sessionID, chi.URLParam(r, "computer_id"))
 	if err != nil {
 		writeError(w, r, err)
+		return
+	}
+	if !authorizeReadResource(w, r, ws, "session", sessionID) {
 		return
 	}
 	WriteJSON(w, r, http.StatusOK, object)
 }
 
 func (h *SessionHandler) removeComputer(w http.ResponseWriter, r *http.Request) {
-	if err := validateSessionBetaRoute(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)

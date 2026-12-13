@@ -95,7 +95,6 @@ type ListOptions struct {
 	IncludeArchived bool
 	AgentID         string
 	AgentVersion    int
-	DeploymentID    string
 	Statuses        []Status
 	CreatedAtGT     *time.Time
 	CreatedAtGTE    *time.Time

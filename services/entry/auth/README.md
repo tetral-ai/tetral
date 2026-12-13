@@ -44,7 +44,7 @@ format, see [authentication](../../../docs/authentication.md).
 
 | Route | Identity and input | Success | Failure |
 |-------|--------------------|---------|---------|
-| `POST /v1/oauth/token` | JSON JWT bearer exchange; registered rule, organization, upstream assertion, optional Engine workspace/service selector | opaque `access_token`, `token_type: Bearer`, integer `expires_in` | malformed/ambiguous input `400`; oversized body `413`; invalid assertion or missing/currently invalid authority `401`; issuer/database unavailable `503`; bounded admission exhausted `429` |
+| `POST /v1/oauth/token` | JSON JWT bearer exchange; registered rule, organization, upstream assertion, optional Engine workspace/service selector | opaque `access_token`, `token_type: Bearer`, integer `expires_in` | malformed/ambiguous input `400`; oversized body `413`; invalid assertion or missing/currently invalid authority `401`; issuer/database unavailable `500` `internal error`; bounded admission exhausted `429` |
 | `POST /v1/api_keys` | admitted caller; `{ "name": ... }`, at most one MiB of strict JSON | metadata and one-time raw `api_key` at `200` | invalid name/body `400`; oversized body `413`; denied action `403`; stale authority/issuer credential `401` |
 | `GET /v1/api_keys` | admitted caller; `limit` defaults to 20, cap 100; opaque `page` | metadata page at `200` | foreign/mismatched cursor `400`; denied action `403` |
 | `DELETE /v1/api_keys/{api_key_id}` | admitted caller and tenant-resolved durable key facts | empty `204` | absent/revoked/foreign row `404`; malformed ID `400`; denied action `403` |
@@ -54,7 +54,7 @@ format, see [authentication](../../../docs/authentication.md).
 
 API-key management admits the request, which installs the trusted
 principal/workspace context, and then invokes the registered-operation wrapper. Body and path fields never supply workspace
-authority. A supplied `anthropic-workspace-id` header must carry exactly one
+authority. A supplied `X-Tetral-Workspace-Id` header must carry exactly one
 nonempty value equal to the principal's workspace; otherwise the wrapper
 returns `403 permission_error` and records one authorization denial. The
 operator key's workspace is the one that header names ([operator
@@ -155,7 +155,7 @@ after admission.
   The workspace role does not hold them, so a tenant key or token is denied
   `403 permission_error` there.
 - Elsewhere the request names its workspace in exactly one nonempty
-  `anthropic-workspace-id` header: a missing or repeated one answers `400
+  `X-Tetral-Workspace-Id` header: a missing or repeated one answers `400
   invalid_request_error`, one that names no workspace `404 not_found_error`.
   The principal then holds every registered operation in that workspace, with
   credential kind `operator_key` and credential ID `operator`.
@@ -232,7 +232,7 @@ URL. Redirects and ambient proxies are rejected; every resolved DNS destination
 is checked before connecting. Private, loopback and link-local addresses need
 explicit allowed CIDRs. TLS verifies hostname and configured trust. Issuer calls
 have a five-second deadline and one-MiB response limit. Invalid assertions use
-`401`; unavailable issuer dependencies use a safe `503` envelope.
+`401`; an unavailable issuer dependency answers `500` `internal error`.
 A refresh is bounded by that deadline and by its initiating caller's
 cancellation. When the initiating caller's own context ends before the keys
 load, that caller receives its own context error and the refresh is abandoned:

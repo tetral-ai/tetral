@@ -1858,7 +1858,7 @@ func (s *scriptStorm) archivesAWaitingChild(action string) {
 			s.note(action+" missed", "no child of %s waits", session.marker)
 			return
 		}
-		answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/threads/"+child+"/archive?beta=true", apiKey(s.v.key), nil)
+		answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/threads/"+child+"/archive", apiKey(s.v.key), nil)
 		if answer.status >= http.StatusInternalServerError {
 			s.breaks("the archive of the waiting child %s of %s was answered %d %s", child, session.marker, answer.status, answer.body)
 		}

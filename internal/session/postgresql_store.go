@@ -1411,9 +1411,6 @@ func buildListSessionsQuery(ws workspace.ID, options ListOptions, limit int) (st
 	if options.AgentVersion > 0 {
 		add(fmt.Sprintf("s.agent_version = $%d", len(args)+1), options.AgentVersion)
 	}
-	if options.DeploymentID != "" {
-		clauses = append(clauses, "FALSE")
-	}
 	if len(options.Statuses) > 0 {
 		placeholders := make([]string, 0, len(options.Statuses))
 		for _, statusValue := range options.Statuses {

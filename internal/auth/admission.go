@@ -14,6 +14,7 @@ const AdmissionTimeout = 5 * time.Second
 
 const (
 	OperatorKeyHeader = "X-Tetral-Operator-Key" //nolint:gosec
+	WorkspaceHeader   = "X-Tetral-Workspace-Id"
 	OperatorPath      = "/v1/workspaces"
 )
 
@@ -61,7 +62,7 @@ func admit(r *http.Request, authenticator Admitter, class CredentialClass) (Prin
 	credentials := CredentialRequest{
 		Method: r.Method, Path: r.URL.Path, APIKey: r.Header.Get("X-Api-Key"),
 		Authorization: r.Header.Get("Authorization"), AuthorizationValues: r.Header.Values("Authorization"),
-		OperatorKeyValues: r.Header.Values(OperatorKeyHeader), WorkspaceValues: r.Header.Values("anthropic-workspace-id"),
+		OperatorKeyValues: r.Header.Values(OperatorKeyHeader), WorkspaceValues: r.Header.Values(WorkspaceHeader),
 	}
 	var principal Principal
 	var err error

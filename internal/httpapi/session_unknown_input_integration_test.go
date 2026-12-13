@@ -45,7 +45,7 @@ func TestSessionIntegrationRefusesNonTextBlocksWithoutRowChanges(t *testing.T) {
 		body     string
 		wantText string
 	}{
-		{name: "user message with an audio block", outside: true, path: "/v1/sessions/" + created.ID + "/events?beta=true",
+		{name: "user message with an audio block", outside: true, path: "/v1/sessions/" + created.ID + "/events",
 			body:     `{"events":[{"type":"user.message","content":[{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"UklGRg=="}}]}]}`,
 			wantText: unknownBlock},
 	}

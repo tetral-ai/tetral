@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -35,30 +37,32 @@ func currentModelCatalog() [modelCatalogSize]modelCatalogEntry {
 }
 
 type modelInfoResponse struct {
-	ID                    string    `json:"id"`
-	Type                  string    `json:"type"`
-	DisplayName           string    `json:"display_name"`
-	CreatedAt             string    `json:"created_at"`
-	MaxTokens             int       `json:"max_tokens"`
-	MaxInputTokens        *int      `json:"max_input_tokens"`
-	Capabilities          any       `json:"capabilities"`
-	Lifecycle             string    `json:"lifecycle"`
-	DeprecatedAt          *string   `json:"deprecated_at"`
-	RetiresAt             *string   `json:"retires_at"`
-	Line                  *string   `json:"line"`
-	AllowedFallbackModels *[]string `json:"allowed_fallback_models,omitempty"`
+	ID             string  `json:"id"`
+	Type           string  `json:"type"`
+	DisplayName    string  `json:"display_name"`
+	CreatedAt      string  `json:"created_at"`
+	MaxTokens      int     `json:"max_tokens"`
+	MaxInputTokens *int    `json:"max_input_tokens"`
+	Lifecycle      string  `json:"lifecycle"`
+	DeprecatedAt   *string `json:"deprecated_at"`
+	RetiresAt      *string `json:"retires_at"`
+	Line           *string `json:"line"`
 }
 
 type modelListPage struct {
-	Data    []modelInfoResponse `json:"data"`
-	HasMore bool                `json:"has_more"`
-	FirstID *string             `json:"first_id"`
-	LastID  *string             `json:"last_id"`
+	Data     []modelInfoResponse `json:"data"`
+	NextPage *string             `json:"next_page"`
 }
+
+const (
+	modelPageDefaultLimit = 20
+	modelPageMaxLimit     = 100
+	modelPagePrefix       = "model:"
+)
 
 func listModels(w http.ResponseWriter, r *http.Request) {
 	catalog := currentModelCatalog()
-	query, beta, err := parseModelsQuery(r, "limit", "before_id", "after_id")
+	query, err := singleQueryValues(r)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -68,39 +72,29 @@ func listModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-
-	if _, err := requestWorkspace(r.Context()); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	start, end, hasMore := modelCatalogPageBounds(catalog[:], query, limit)
-	data := make([]modelInfoResponse, 0, end-start)
-	for _, entry := range catalog[start:end] {
-		data = append(data, modelResponse(entry, beta))
-	}
-
-	var firstID, lastID *string
-	if len(data) > 0 {
-		first := data[0].ID
-		last := data[len(data)-1].ID
-		firstID = &first
-		lastID = &last
-	}
-	WriteJSON(w, r, http.StatusOK, modelListPage{
-		Data:    data,
-		HasMore: hasMore,
-		FirstID: firstID,
-		LastID:  lastID,
-	})
-}
-
-func retrieveModel(w http.ResponseWriter, r *http.Request) {
-	catalog := currentModelCatalog()
-	_, beta, err := parseModelsQuery(r)
+	start, err := modelPageStart(catalog[:], query.Get("page"))
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
+	if _, err := requestWorkspace(r.Context()); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	end := min(start+limit, len(catalog))
+	page := modelListPage{Data: make([]modelInfoResponse, 0, end-start)}
+	for _, entry := range catalog[start:end] {
+		page.Data = append(page.Data, modelResponse(entry))
+	}
+	if end < len(catalog) {
+		next := base64.RawURLEncoding.EncodeToString([]byte(modelPagePrefix + catalog[end-1].ID))
+		page.NextPage = &next
+	}
+	WriteJSON(w, r, http.StatusOK, page)
+}
+
+func retrieveModel(w http.ResponseWriter, r *http.Request) {
+	catalog := currentModelCatalog()
 	id := chi.URLParam(r, "*")
 	ws, err := requestWorkspace(r.Context())
 	if err != nil {
@@ -112,14 +106,14 @@ func retrieveModel(w http.ResponseWriter, r *http.Request) {
 			if !authorizeReadResource(w, r, ws, "model", entry.ID) {
 				return
 			}
-			WriteJSON(w, r, http.StatusOK, modelResponse(entry, beta))
+			WriteJSON(w, r, http.StatusOK, modelResponse(entry))
 			return
 		}
 	}
 	writeError(w, r, &NotFoundError{Message: "model " + id + " not found"})
 }
 
-func modelResponse(entry modelCatalogEntry, beta bool) modelInfoResponse {
+func modelResponse(entry modelCatalogEntry) modelInfoResponse {
 	maxInputTokens := entry.MaxInputTokens
 	response := modelInfoResponse{
 		ID:             entry.ID,
@@ -128,103 +122,38 @@ func modelResponse(entry modelCatalogEntry, beta bool) modelInfoResponse {
 		CreatedAt:      entry.CreatedAt,
 		MaxTokens:      entry.MaxTokens,
 		MaxInputTokens: &maxInputTokens,
-		Capabilities:   nil,
 		Lifecycle:      "active",
 	}
 	if entry.Line != "" {
 		response.Line = &entry.Line
 	}
-	if beta {
-		var none []string
-		response.AllowedFallbackModels = &none
-	}
 	return response
-}
-
-func parseModelsQuery(r *http.Request, allowed ...string) (url.Values, bool, error) {
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return nil, false, &ValidationError{Message: "invalid query string"}
-	}
-	allowedSet := map[string]struct{}{"beta": {}}
-	for _, key := range allowed {
-		allowedSet[key] = struct{}{}
-	}
-	for key, rawValues := range values {
-		if _, ok := allowedSet[key]; !ok {
-			return nil, false, &ValidationError{Message: "unknown query parameter " + key}
-		}
-		if len(rawValues) != 1 {
-			return nil, false, &ValidationError{Message: "duplicate query parameter " + key}
-		}
-		if rawValues[0] == "" {
-			return nil, false, &ValidationError{Message: "empty query parameter " + key}
-		}
-	}
-	beta := false
-	if rawValues, ok := values["beta"]; ok {
-		if rawValues[0] != "true" {
-			return nil, false, &ValidationError{Message: "beta must be true"}
-		}
-		beta = true
-		values.Del("beta")
-	}
-	return values, beta, nil
 }
 
 func parseModelLimit(values url.Values) (int, error) {
 	rawValues, ok := values["limit"]
 	if !ok {
-		return modelCatalogSize, nil
+		return modelPageDefaultLimit, nil
 	}
 	parsed, err := strconv.Atoi(rawValues[0])
 	if err != nil || parsed <= 0 {
 		return 0, &ValidationError{Message: "limit must be a positive integer"}
 	}
-	if parsed > 100 {
-		return 100, nil
-	}
-	return parsed, nil
+	return min(parsed, modelPageMaxLimit), nil
 }
 
-func modelCatalogBounds(catalog []modelCatalogEntry, values url.Values) (int, int) {
-	start, end := 0, len(catalog)
-	if afterID := values.Get("after_id"); afterID != "" {
-		start = len(catalog)
+func modelPageStart(catalog []modelCatalogEntry, page string) (int, error) {
+	if page == "" {
+		return 0, nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(page)
+	after, marked := strings.CutPrefix(string(decoded), modelPagePrefix)
+	if err == nil && marked {
 		for index, entry := range catalog {
-			if entry.ID == afterID {
-				start = index + 1
-				break
+			if entry.ID == after {
+				return index + 1, nil
 			}
 		}
 	}
-	if beforeID := values.Get("before_id"); beforeID != "" {
-		end = 0
-		for index, entry := range catalog {
-			if entry.ID == beforeID {
-				end = index
-				break
-			}
-		}
-	}
-	return start, end
-}
-
-func modelCatalogPageBounds(catalog []modelCatalogEntry, values url.Values, limit int) (int, int, bool) {
-	start, end := modelCatalogBounds(catalog, values)
-	if start > end {
-		start = end
-	}
-	if values.Get("before_id") != "" {
-		pageStart := end - limit
-		if pageStart < start {
-			pageStart = start
-		}
-		return pageStart, end, pageStart > start
-	}
-	pageEnd := start + limit
-	if pageEnd > end {
-		pageEnd = end
-	}
-	return start, pageEnd, pageEnd < end
+	return 0, &ValidationError{Message: "invalid page cursor"}
 }

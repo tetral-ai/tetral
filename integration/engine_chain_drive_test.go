@@ -111,7 +111,7 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 	if first["content_sha256"] != sha256Of(firstWords) {
 		t.Fatalf("the first upload answered %v; want the content's SHA-256", first)
 	}
-	changes := c.followStream(v.key, drivePath+"/changes/stream?beta=true")
+	changes := c.followStream(v.key, drivePath+"/changes/stream")
 	if opened := changes.await("drive.changed", 1)[0]; !reflect.DeepEqual(opened, map[string]any{"drive_id": drive, "seq": float64(1)}) {
 		t.Fatalf("the change stream opened with %v; want the drive's last seq, 1", opened)
 	}

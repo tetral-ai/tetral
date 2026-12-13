@@ -71,10 +71,8 @@ type ThreadListResult struct {
 }
 
 type Response struct {
-	Budget               *struct{}             `json:"budget"`
 	ID                   string                `json:"id"`
 	Type                 string                `json:"type"`
-	DeploymentID         *string               `json:"deployment_id"`
 	Title                *string               `json:"title"`
 	Status               Status                `json:"status"`
 	ArchivedAt           *time.Time            `json:"archived_at"`
@@ -85,7 +83,6 @@ type Response struct {
 	Providers            ProviderSelectors     `json:"providers"`
 	ReviewerInstructions *string               `json:"reviewer_instructions"`
 	Metadata             map[string]string     `json:"metadata"`
-	OutcomeEvaluations   agent.RawArray        `json:"outcome_evaluations"`
 	Usage                Usage                 `json:"usage"`
 	Stats                SessionStats          `json:"stats"`
 	CreatedAt            time.Time             `json:"created_at"`
@@ -137,7 +134,6 @@ type PredefinedAgentDefinition struct {
 }
 
 type ThreadResponse struct {
-	WorkflowRunID  *string             `json:"workflow_run_id"`
 	ID             string              `json:"id"`
 	Type           string              `json:"type"`
 	SessionID      string              `json:"session_id"`
@@ -146,7 +142,6 @@ type ThreadResponse struct {
 	Status         Status              `json:"status"`
 	Usage          ThreadUsage         `json:"usage"`
 	ContextTokens  *int64              `json:"current_context_tokens"`
-	Stats          *ThreadStats        `json:"stats"`
 	ArchivedAt     *time.Time          `json:"archived_at"`
 	CreatedAt      time.Time           `json:"created_at"`
 	UpdatedAt      time.Time           `json:"updated_at"`
@@ -157,12 +152,6 @@ type ThreadUsage struct {
 	OutputTokens         int64              `json:"output_tokens"`
 	CacheCreation        UsageCacheCreation `json:"cache_creation"`
 	CacheReadInputTokens int64              `json:"cache_read_input_tokens"`
-}
-
-type ThreadStats struct {
-	ActiveSeconds   *float64 `json:"active_seconds,omitempty"`
-	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
-	StartupSeconds  *float64 `json:"startup_seconds,omitempty"`
 }
 
 type ThreadAgentResponse struct {
@@ -201,6 +190,5 @@ func (value ThreadAgentResponse) MarshalJSON() ([]byte, error) {
 
 type ThreadAgentModelConfig struct {
 	ID                  string `json:"id"`
-	Speed               string `json:"speed,omitempty"`
 	ContextWindowTokens *int64 `json:"context_window_tokens,omitempty"`
 }

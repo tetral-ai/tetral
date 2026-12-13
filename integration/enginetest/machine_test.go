@@ -1,5 +1,3 @@
-// Layer 1: the scripted machine against an in-process stand-in for
-// computer-hub.
 package enginetest
 
 import (
@@ -20,9 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// machineStub serves a stream that sends connected, one heartbeat and one
-// session.prepare, acknowledges every report and records each request's
-// path.
 type machineStub struct {
 	mu    sync.Mutex
 	paths []string
@@ -59,8 +54,6 @@ func stubMachine(t *testing.T) (*Machine, *machineStub) {
 	return machine, stub
 }
 
-// The default script sends ready and answers the heartbeat, and a Session
-// report goes out under its case; a replaced step is the test's own.
 func TestTheMachineRunsItsScriptAndLetsATestReplaceAStep(t *testing.T) {
 	machine, stub := stubMachine(t)
 	if err := machine.Connect(t.Context()); err != nil {
@@ -91,8 +84,6 @@ func TestTheMachineRunsItsScriptAndLetsATestReplaceAStep(t *testing.T) {
 	}
 }
 
-// A report that is not what its case states as the CLI's reaction is
-// refused before it is sent.
 func TestAReactionIsHeldToItsCase(t *testing.T) {
 	machine, stub := stubMachine(t)
 	if err := machine.Connect(t.Context()); err != nil {
@@ -192,7 +183,20 @@ func TestTheMachineNamesEveryCLIDirectionCaseAndTheStepsItsNamePromises(t *testi
 type scriptedEngine struct {
 	mu     sync.Mutex
 	passed []string
-	send   chan string
+	stream chan string
+}
+
+func (s *scriptedEngine) opened() chan string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stream = make(chan string)
+	return s.stream
+}
+
+func (s *scriptedEngine) newest() chan string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stream
 }
 
 func (s *scriptedEngine) note(what string) {
@@ -225,11 +229,12 @@ func (s *scriptedEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("resume") == "true" {
 		first = resumed
 	}
+	frames := s.opened()
 	_, _ = io.WriteString(w, first)
 	w.(http.Flusher).Flush()
 	for {
 		select {
-		case frame := <-s.send:
+		case frame := <-frames:
 			_, _ = io.WriteString(w, frame)
 			w.(http.Flusher).Flush()
 		case <-r.Context().Done():
@@ -241,18 +246,23 @@ func (s *scriptedEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *scriptedEngine) sends(t *testing.T, machine *Machine, messageID, kind, payload string) Event {
 	t.Helper()
 	s.note("event " + kind)
-	s.send <- event(messageID, kind, payload)
+	late := time.After(10 * time.Second)
+	select {
+	case s.newest() <- event(messageID, kind, payload):
+	case <-late:
+		t.Fatalf("the test server's newest stream took no %s", kind)
+	}
 	select {
 	case sent := <-machine.Events:
 		return sent
-	case <-time.After(10 * time.Second):
+	case <-late:
 		t.Fatalf("the machine was handed no %s", kind)
 		return Event{}
 	}
 }
 
 func scriptedMachine(t *testing.T) (*Machine, *scriptedEngine) {
-	engine := &scriptedEngine{send: make(chan string)}
+	engine := &scriptedEngine{}
 	server := httptest.NewServer(engine)
 	t.Cleanup(server.Close)
 	cli := NewCLI(t)

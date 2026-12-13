@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,25 +29,6 @@ func defaultWorkspaceContext() context.Context {
 
 func setAuthHeader(r *http.Request) {
 	r.Header.Set("x-api-key", testAPIKey)
-	addSDKBetaQueryMarker(r)
-}
-
-func addSDKBetaQueryMarker(r *http.Request) {
-	path := r.URL.Path
-	mapped := path == "/v1/agents" || strings.HasPrefix(path, "/v1/agents/") ||
-		path == "/v1/sessions" || strings.HasPrefix(path, "/v1/sessions/") ||
-		path == "/v1/vaults" || strings.HasPrefix(path, "/v1/vaults/")
-	if !mapped {
-		return
-	}
-	if _, ok := r.URL.Query()["beta"]; ok {
-		return
-	}
-	if r.URL.RawQuery == "" {
-		r.URL.RawQuery = "beta=true"
-		return
-	}
-	r.URL.RawQuery += "&beta=true"
 }
 
 func assertErrorType(t *testing.T, recorder *httptest.ResponseRecorder, want string) {

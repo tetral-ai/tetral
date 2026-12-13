@@ -106,8 +106,15 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			}
 			duration := time.Since(start)
 			route := matchedRoute(r)
+			outcome, counted := failure.transferOutcome(), tracker.status
+			switch outcome {
+			case transferFailed:
+				counted = http.StatusInternalServerError
+			case transferClientClosed:
+				counted = statusClientClosedRequest
+			}
 			if opts.metrics != nil && !quiet {
-				opts.metrics.ObserveHTTPRoute(route, r.Method, tracker.status, duration, opts.long[r.Method+" "+route])
+				opts.metrics.ObserveHTTPRoute(route, r.Method, counted, duration, opts.long[r.Method+" "+route])
 			}
 			attrs := []slog.Attr{
 				slog.String("http.request.method", method),
@@ -119,10 +126,13 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			if workspaceID := auth.AdmittedWorkspaceIDFromContext(ctx); workspaceID != "" {
 				attrs = append(attrs, slog.String("workspace.id", workspaceID))
 			}
+			if outcome != "" {
+				attrs = append(attrs, slog.String("request.outcome", outcome))
+			}
 			if !quiet {
 				logger.LogAttrs(ctx, slog.LevelInfo, "http.request.completed", attrs...)
 			}
-			if tracker.status >= http.StatusInternalServerError {
+			if counted >= http.StatusInternalServerError {
 				fields := make([]any, len(attrs))
 				for i, attr := range attrs {
 					fields[i] = attr
@@ -138,7 +148,7 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			span.SetName(method + " " + route)
 			span.SetString("http.route", route)
 			span.SetInt("http.response.status_code", int64(tracker.status))
-			if tracker.status >= http.StatusInternalServerError {
+			if counted >= http.StatusInternalServerError {
 				span.SetFailure("http_error", "server_error")
 			}
 			span.End()
@@ -148,9 +158,37 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 
 type requestFailureKey struct{}
 
+const (
+	transferFailed            = "transfer_failed"
+	transferClientClosed      = "client_closed"
+	statusClientClosedRequest = 499
+)
+
 type requestFailure struct {
-	mu  sync.Mutex
-	err error
+	mu       sync.Mutex
+	err      error
+	transfer string
+}
+
+func (f *requestFailure) transferOutcome() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.transfer
+}
+
+func noteBrokenTransfer(r *http.Request, outcome string, err error) {
+	failure, _ := r.Context().Value(requestFailureKey{}).(*requestFailure)
+	if failure == nil {
+		return
+	}
+	failure.mu.Lock()
+	defer failure.mu.Unlock()
+	if failure.transfer == "" {
+		failure.transfer = outcome
+	}
+	if failure.err == nil && outcome == transferFailed {
+		failure.err = err
+	}
 }
 
 func (f *requestFailure) cause(status int) error {

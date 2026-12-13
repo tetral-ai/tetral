@@ -18,8 +18,8 @@ Engine does.
   the route table), its path, query and header parameters, its request body,
   every success answer, every error answer, and the response headers a client
   acts on (`Retry-After`, `x-should-retry`, `request-id`, and `Cache-Control`
-  on the token exchange). `x-closed-query: true` marks an operation that
-  refuses a query name it does not declare.
+  on the token exchange). Every operation has `x-closed-query: true`: it
+  refuses a query name it does not declare, a repeated name and an empty one.
 - **Errors**: an error answer is `ErrorResponse`. Each error status of an
   operation lists, in `x-error-types`, every `error.type` the operation
   answers under that status.
@@ -32,14 +32,18 @@ Engine does.
   with `x-events`: every event name the stream sends, each with the schema of
   its `data`. Comment lines carry no event.
 - **Other paths**: `x-undeclared-paths` states what Engine answers for a
-  `/v1` path the file does not declare.
+  `/v1` path the file does not declare: the statuses, the `error.type` of
+  each (`types`) and the headers a status carries (`headers`; a declared path
+  called with another method answers `405` with `Allow`).
 - **Paths**: `x-path-handling` states how a path is normalized before it is
   routed, and which paths are refused. A path parameter with
   `x-rest-of-path: true` is the path's last segment and takes the rest of
   the path, one segment or more, `/` included; the route table names that
   route with `*` in its place.
-- **A refused path**: `x-edge-answers` states what a client reads for a path
-  the path handling refuses.
+- **Answers of no operation**: `x-edge-answers` states what a client reads
+  for a path the path handling refuses (`400`) and for a request that arrives
+  while the service stops (`503` with `Retry-After`), which any operation may
+  answer and none declares.
 
 ## Keeping it true
 
@@ -62,6 +66,17 @@ A handler and the file change in the same pull request.
   which prints each line `Unreached` gives and fails when there is one.
   `unreachable.json` lists what no test can reach, each with its reason; an
   entry a test did check fails the gate too.
+- `go run ./api/breaking -base-commit <full commit hash>` (`make api-breaking
+  BASE=<hash>`) compares the file with the file of that commit, which it
+  fetches from `origin` when the checkout does not hold it. It passes a
+  change that only adds a path, an operation, a component, an optional
+  property or an optional parameter, or that changes documentation; any
+  other difference, the `x-` statements of streams, error types and
+  undeclared paths included, fails it with the place of each. A difference
+  on purpose is approved in `approved-transitions.json` by the SHA-256 of
+  the two exact files and a reason; one more changed byte on either side is
+  not that transition. A base it cannot read fails the gate: it never passes
+  without a comparison.
 
 The SDK keeps a copy of this file, named by the Engine commit it was taken
 from, and checks its Tetral contract tests against that copy.
