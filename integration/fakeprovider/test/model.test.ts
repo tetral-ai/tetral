@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { NormalizedProviderEventType } from "../../../services/gateway/packages/lowering/src/normalized-stream.ts";
+import { ProviderContextRole } from "../../../services/gateway/packages/protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.ts";
 import { createProviderClientRegistry } from "../../../services/gateway/packages/provider-gateway/src/providers/clients.ts";
 import { createProviderTransport } from "../../../services/gateway/packages/provider-gateway/src/providers/transport.ts";
 import { validProviderRequest } from "../../../services/gateway/packages/provider-gateway/test/unit/fixtures.ts";
@@ -119,6 +120,56 @@ test("a request whose history leaves a call without its result, or holds a resul
   expect(paired.status).toBe(200);
   await paired.text();
 });
+
+test("the model reads one history alike from the route of each of the five providers, and holds each request to the key, address and model told for its Session", async () => {
+  const transport = throughLoopback(createProviderTransport(), fake.url);
+  try {
+    const registry = createProviderClientRegistry({ fetch: transport.fetch });
+    const context = [
+      { role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text: "Work for wire-session." } }] },
+      { role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT, content: [{ text: { text: "I look first." } }, { toolCall: { modelToolCallId: "call_wire_1", name: "exec_command", inputJson: JSON.stringify({ cmd: "ls" }) } }] },
+      { role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT, content: [{ toolResult: { modelToolCallId: "call_wire_1", isError: false, text: "Process with session ID 7 has ended with exit code 0", parts: [] } }] },
+    ];
+    const tools = [{ name: "exec_command", description: "Run a command.", function: { inputSchemaJson: JSON.stringify({ type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"] }), outputSchemaJson: undefined } }];
+    const providers = [
+      ["anthropic", "claude-opus-5-5", "claude-opus-5-5", "anthropic-api-key", "https://api.anthropic.com/v1/messages"],
+      ["openai", "gpt-6.2-astra", "gpt-6.2-astra", "openai-api-key", "https://api.openai.com/v1/responses"],
+      ["deepseek", "deepseek-flash", "deepseek-flash", "deepseek-api-key", "https://api.deepseek.com/chat/completions"],
+      ["moonshotai", "kimi-k3.1-pro", "k3.1-pro", "moonshotai-code-api-key", "https://api.kimi.com/coding/v1/messages"],
+      ["zai", "glm-5.3", "glm-5.3", "zai-coding-api-key", "https://api.z.ai/api/coding/paas/v4/chat/completions"],
+    ] as const;
+    const asks = async (providerId: (typeof providers)[number][0], modelId: string, supplyMode: (typeof providers)[number][3], key: string): Promise<void> => {
+      const credential = { source: "session", authType: "provider_api_key", providerId, supplyMode, vaultId: "vlt_1", credentialId: `cred_${providerId}`, accessMode: "user_api_key", apiKey: key } as const;
+      try {
+        for await (const _ of registry.stream({ request: validProviderRequest({ model: { providerId, modelId, variant: "" }, context, tools }), credential })) continue;
+      } catch {
+        return;
+      }
+    };
+    for (const [providerId, modelId, apiModelId, supplyMode, url] of providers) {
+      const key = `test-${providerId}-wire-key`;
+      await tell({ seed: "7", max_tool_rounds: 4, sessions: [{ marker: "wire-session", tools: ["exec_command"], credential: key, model: apiModelId, url }] });
+      await asks(providerId, modelId, supplyMode, key);
+    }
+    const alike = await fake.state();
+    expect(alike.violations).toEqual([]);
+    expect(alike.arrivals.map((arrival) => [arrival.url, arrival.credential])).toEqual(providers.map(([providerId, , , , url]) => [url, `test-${providerId}-wire-key`]));
+    const decided = alike.arrivals.map((arrival) => arrival.decision);
+    expect(decided[0]).not.toBe("");
+    expect(decided).toEqual(providers.map(() => decided[0]!));
+
+    await tell({ seed: "7", max_tool_rounds: 4, sessions: [{ marker: "wire-session", tools: ["exec_command"], credential: "test-openai-wire-key", url: "https://api.deepseek.com/" }] });
+    await asks("openai", "gpt-6.2-astra", "openai-api-key", "test-openai-wire-key");
+    await tell({ seed: "7", max_tool_rounds: 4, sessions: [{ marker: "wire-session", tools: ["exec_command"], credential: "test-zai-wire-key", model: "glm-5.2" }] });
+    await asks("zai", "glm-5.3", "zai-coding-api-key", "test-zai-wire-key");
+    expect((await fake.state()).violations).toEqual([
+      "a request of wire-session was sent to https://api.openai.com/v1/responses; want an address under https://api.deepseek.com/",
+      "a request of wire-session asked the model glm-5.3; want glm-5.2",
+    ]);
+  } finally {
+    await transport.close(new Date(Date.now() + 2_000));
+  }
+}, 20_000);
 
 test("a turn that has had its rounds of calls is finished with text, and with an object where the request asks for one", async () => {
   await tell({ seed: "3", sessions: [{ marker: "session-one", tools }], max_tool_rounds: 0 });

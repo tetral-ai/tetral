@@ -141,8 +141,8 @@ export async function startFakeProvider(options: { readonly port: number; readon
     if (review !== undefined && met.length > 1) {
       refused = `request ${arrivals.length + 1}, a reviewer's about ${JSON.stringify(review.action)} after ${review.commands.length} commands, matches the ${met.length} expectations ${met.map((candidate) => candidate.expectation.id).join(", ")}; want one`;
     }
-    if (entry === undefined && refused === undefined && model !== undefined && route === "anthropic-messages") {
-      const made = decide(model, body, credential, remembered);
+    if (entry === undefined && refused === undefined && model !== undefined && read.kind === "agent" && (route === "anthropic-messages" || route === "openai-responses" || route === "openai-chat")) {
+      const made = decide(model, body, credential, remembered, route, request.headers.get(AskedURLHeader) ?? "");
       if ("violation" in made) {
         decided = { session: made.session, decision: "" };
         refused = made.violation;

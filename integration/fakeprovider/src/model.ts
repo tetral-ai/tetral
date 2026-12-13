@@ -26,7 +26,11 @@ export interface ModelSession {
   readonly pairs_every?: number;
   readonly twice?: readonly string[];
   readonly usage?: { readonly input_tokens: number; readonly output_tokens: number };
+  readonly model?: string;
+  readonly url?: string;
 }
+
+export type ModelRoute = "anthropic-messages" | "openai-responses" | "openai-chat";
 
 export interface Remembered {
   readonly attempts: Map<string, number>;
@@ -44,6 +48,7 @@ export const ScriptTools = ["execute", "wait"] as const;
 const NeverPicked: readonly string[] = ["write_stdin", ...SubAgentTools, ...ScriptTools];
 
 interface Asked {
+  readonly model?: unknown;
   readonly system?: unknown;
   readonly tools?: readonly Declared[];
   readonly messages?: readonly Spoken[];
@@ -119,10 +124,10 @@ const Commands = ["ls", "make", "serve", "serve", "check"];
 const ChildCommandWords = "One child of it runs a command.";
 const ChildCommandSuffix = "-commands";
 
-export function decide(model: Model, body: string, credential: string, remembered: Remembered): Decided {
+export function decide(model: Model, body: string, credential: string, remembered: Remembered, route: ModelRoute = "anthropic-messages", url = ""): Decided {
   let asked: Asked;
   try {
-    asked = JSON.parse(body) as Asked;
+    asked = askedOn(route, JSON.parse(body));
   } catch {
     return { session: "", violation: "a request to the model is no JSON" };
   }
@@ -135,6 +140,12 @@ export function decide(model: Model, body: string, credential: string, remembere
   const who = thread === MainThread ? session.marker : `the thread ${thread} of ${session.marker}`;
   if (session.credential !== undefined && session.credential !== credential) {
     return { session: session.marker, violation: `a request of ${who} came with a key that is not the one the test told of` };
+  }
+  if (session.url !== undefined && !url.startsWith(session.url)) {
+    return { session: session.marker, violation: `a request of ${who} was sent to ${url}; want an address under ${session.url}` };
+  }
+  if (session.model !== undefined && asked.model !== session.model) {
+    return { session: session.marker, violation: `a request of ${who} asked the model ${String(asked.model)}; want ${session.model}` };
   }
   if (asksForASummary(asked.messages ?? [])) {
     const of = thread === MainThread ? session.marker : `${threadMark(thread)} of ${session.marker}`;
@@ -207,6 +218,93 @@ export function decide(model: Model, body: string, credential: string, remembere
     return fails({ session: session.marker, decision: `cut after ${after} of ${decision}`, answer: { kind: "reply", events, cut: { kind: "disconnect", after_chunks: after } } });
   }
   return { session: session.marker, decision, answer: { kind: "reply", events, ...usage } };
+}
+
+interface ChatMessage {
+  readonly role?: string;
+  readonly content?: unknown;
+  readonly tool_call_id?: string;
+  readonly tool_calls?: readonly { readonly id?: string; readonly function?: { readonly name?: string; readonly arguments?: string } }[];
+}
+
+interface ResponsesItem {
+  readonly type?: string;
+  readonly role?: string;
+  readonly content?: unknown;
+  readonly call_id?: string;
+  readonly name?: string;
+  readonly arguments?: string;
+  readonly output?: unknown;
+}
+
+interface OtherAsked {
+  readonly model?: unknown;
+  readonly instructions?: unknown;
+  readonly messages?: readonly ChatMessage[];
+  readonly input?: readonly ResponsesItem[];
+  readonly tools?: readonly { readonly name?: string; readonly parameters?: Schema; readonly function?: { readonly name?: string; readonly parameters?: Schema } }[];
+  readonly response_format?: { readonly json_schema?: { readonly schema?: Schema } };
+  readonly text?: { readonly format?: { readonly schema?: Schema } };
+}
+
+export function askedOn(route: ModelRoute, parsed: unknown): Asked {
+  if (route === "anthropic-messages") return parsed as Asked;
+  const other = parsed as OtherAsked;
+  const system: unknown[] = other.instructions === undefined ? [] : [other.instructions];
+  const messages: { role: string; content: Block[] }[] = [];
+  const put = (role: "user" | "assistant", block: Block): void => {
+    const last = messages[messages.length - 1];
+    if (last?.role === role) last.content.push(block);
+    else messages.push({ role, content: [block] });
+  };
+  const said = (role: string | undefined, content: unknown): void => {
+    if (role === "system" || role === "developer") {
+      system.push(content);
+      return;
+    }
+    for (const text of textsOf(content)) put(role === "assistant" ? "assistant" : "user", { type: "text", text });
+  };
+  const called = (id: string | undefined, name: string | undefined, input: string | undefined): void => {
+    put("assistant", { type: "tool_use", id: id ?? "", name: name ?? "", input: argumentsOf(input) });
+  };
+  if (route === "openai-chat") {
+    for (const message of other.messages ?? []) {
+      if (message.role === "tool") {
+        put("user", { type: "tool_result", tool_use_id: message.tool_call_id ?? "", content: message.content });
+        continue;
+      }
+      said(message.role, message.content);
+      for (const call of message.tool_calls ?? []) called(call.id, call.function?.name, call.function?.arguments);
+    }
+  } else {
+    for (const item of other.input ?? []) {
+      if (item.type === "function_call") called(item.call_id, item.name, item.arguments);
+      else if (item.type === "function_call_output") put("user", { type: "tool_result", tool_use_id: item.call_id ?? "", content: item.output });
+      else if (item.role !== undefined) said(item.role, item.content);
+    }
+  }
+  const schema = route === "openai-chat" ? other.response_format?.json_schema?.schema : other.text?.format?.schema;
+  return {
+    model: other.model, system, messages,
+    tools: (other.tools ?? []).map((tool) => ({ name: tool.function?.name ?? tool.name ?? "", input_schema: tool.function?.parameters ?? tool.parameters ?? {} })),
+    ...(schema === undefined ? {} : { output_format: { schema } }),
+  };
+}
+
+function textsOf(content: unknown): readonly string[] {
+  if (typeof content === "string") return content === "" ? [] : [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part: { readonly type?: string; readonly text?: unknown }) =>
+    (part.type === "text" || part.type === "input_text" || part.type === "output_text") && typeof part.text === "string" ? [part.text] : []);
+}
+
+function argumentsOf(text: string | undefined): Readonly<Record<string, unknown>> {
+  try {
+    const parsed: unknown = JSON.parse(text ?? "{}");
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
 }
 
 function asksForASummary(messages: readonly Spoken[]): boolean {

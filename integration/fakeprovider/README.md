@@ -279,8 +279,14 @@ request. It tells the fake provider a model once:
                "credential": "the-session's-key", "sub_agents": true}]}
 ```
 
-A request on the Messages route that matches no expectation is then answered
-by the model. The model reads the request itself:
+A request of an agent that matches no expectation is then answered by the
+model, on any of the three routes of the five providers: the Messages route of
+Anthropic and Kimi, the Responses route of OpenAI, and the Chat route of
+DeepSeek and ZAI. The model reads a request of the Responses or the Chat route
+as the Messages request with the same history: one message for each run of
+the same speaker, a call where the history holds one and its result in the
+next user message, so one history is decided alike on every route. It reads
+the request itself:
 
 - the Session is the one whose `marker` the body holds, so a test puts the
   marker into every message it sends; a marker counts only where no digit
@@ -295,7 +301,9 @@ by the model. The model reads the request itself:
   `close_agent`, `resume_agent`, `list_agents`); a child's request declares
   none of the seven. The declared `spawn_agent` must require `prompt` and
   `task_name` and take `fork_turns`. The key must be the Session's
-  `credential` when one is told. Anything else is a violation and is answered
+  `credential`, the address the Gateway asked must begin with its `url` and
+  the request must name its `model`, the provider's own name of it, for each
+  of the three that is told. Anything else is a violation and is answered
   599;
 - the computers a call names are the `comp_…` IDs in the request's `system`;
 - the children a call names, the processes that still run and the ones that
