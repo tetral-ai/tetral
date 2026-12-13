@@ -78,7 +78,10 @@ expected value.
 ## The scripted machine
 
 A `Machine` (`machine.go`) is a `CLI` with the connection's default script:
-`Connect` opens the stream and sends ready, and each heartbeat is answered. A
+`Connect` opens the stream and sends ready, and each heartbeat is answered,
+again after its `Retry-After` (one second when it gives none) for as long as
+Engine answers it with a `5xx` or not at all, since the CLI retries a
+temporary failure. A
 test sends every other report itself. What a test sends as the real CLI's
 behaviour is held to the CLI-direction behaviour case that states it, and the
 CLI's own tests run the same cases against the real CLI.

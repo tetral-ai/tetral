@@ -19,15 +19,37 @@ import (
 )
 
 type machineStub struct {
-	mu    sync.Mutex
-	paths []string
+	mu          sync.Mutex
+	paths       []string
+	unavailable int
+	dropped     int
 }
 
 func (s *machineStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/v1/client/events" {
 		s.mu.Lock()
 		s.paths = append(s.paths, r.URL.Path)
+		refused := r.URL.Path == "/v1/client/heartbeat" && s.unavailable > 0
+		if refused {
+			s.unavailable--
+		}
+		dropped := r.URL.Path == "/v1/client/heartbeat" && !refused && s.dropped > 0
+		if dropped {
+			s.dropped--
+		}
 		s.mu.Unlock()
+		if dropped {
+			connection, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = connection.Close()
+			}
+			return
+		}
+		if refused {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		acknowledge(w, r)
 		return
 	}
@@ -82,6 +104,27 @@ func TestTheMachineRunsItsScriptAndLetsATestReplaceAStep(t *testing.T) {
 	if got := stub.sent(); got != "/v1/client/ready" {
 		t.Fatalf("requests %q; want the ready alone", got)
 	}
+}
+
+func TestTheMachineSendsAHeartbeatThatEngineCouldNotTakeAgainAfterItsRetryAfter(t *testing.T) {
+	t.Parallel()
+	machine, stub := stubMachine(t)
+	stub.unavailable = 1
+	stub.dropped = 1
+	if err := machine.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if instruction := <-machine.Events; !isPrepare(instruction) {
+		t.Fatalf("event %s; want the session.prepare, the heartbeat consumed", instruction.Data)
+	}
+	if got, want := stub.sent(), "/v1/client/ready /v1/client/heartbeat /v1/client/heartbeat /v1/client/heartbeat"; got != want {
+		t.Fatalf("requests %q; want %q", got, want)
+	}
+}
+
+func isPrepare(instruction Event) bool {
+	_, ok := instruction.Envelope.Payload.(protocol.SessionPreparePayload)
+	return ok
 }
 
 func TestAReactionIsHeldToItsCase(t *testing.T) {

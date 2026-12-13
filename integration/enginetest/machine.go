@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
@@ -320,13 +323,31 @@ func (m *Machine) ready(connected Event) error {
 
 func (m *Machine) heartbeat(beat Event) error {
 	payload := beat.Envelope.Payload.(protocol.HeartbeatPayload)
-	answers, err := m.React(CaseHeartbeat, beat, protocol.Encode(protocol.Heartbeat{ConnectionID: m.ConnectionID,
-		MessageID: "hb_" + beat.Envelope.MessageID, RequestMessageID: beat.Envelope.MessageID, HeartbeatSeq: payload.HeartbeatSeq}))
-	if err != nil {
-		return err
+	report := protocol.Encode(protocol.Heartbeat{ConnectionID: m.ConnectionID,
+		MessageID: "hb_" + beat.Envelope.MessageID, RequestMessageID: beat.Envelope.MessageID, HeartbeatSeq: payload.HeartbeatSeq})
+	for {
+		answers, err := m.React(CaseHeartbeat, beat, report)
+		var unanswered *url.Error
+		after := 1
+		switch {
+		case errors.As(err, &unanswered):
+		case err != nil:
+			return err
+		case answers[0].Status < http.StatusInternalServerError:
+			_, err = answers[0].Grant()
+			return err
+		default:
+			if given, read := strconv.Atoi(answers[0].Header.Get("Retry-After")); read == nil && given > 1 {
+				after = given
+			}
+			err = fmt.Errorf("status %d: %s", answers[0].Status, answers[0].Body)
+		}
+		select {
+		case <-m.ctx.Done():
+			return err
+		case <-time.After(time.Duration(after) * time.Second):
+		}
 	}
-	_, err = answers[0].Grant()
-	return err
 }
 
 func SessionReport(connectionID string, instruction Event, status string) protocol.SessionStatus {
