@@ -62,6 +62,13 @@ change log would surface an event twice and break the SDK list shape.
 | Session list | `/events` | `session_events` | `insert_stream_position` (`event_id` tie-break) | once, at latest revision | `api` |
 | Thread list | `/threads/{id}/events` | `session_events` | thread-local `sequence` | once, at latest revision | `api` |
 
+A stream delivers each event first in the list's order, with one exception:
+the `agent.message` events of a model request are published in the request's
+End group, at its `span.model_request_end`. An event written between such a
+message and its request's end, of the same thread or on the Session stream of
+another thread, therefore comes before the message on the stream and after it
+on the list.
+
 ### Durable ledger keys (all writers external)
 
 Every writer named here lives outside this package (the append path in

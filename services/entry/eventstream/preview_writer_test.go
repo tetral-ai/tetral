@@ -466,6 +466,80 @@ func (noFinalMessagesReader) ListRequestFinalMessages(context.Context, ReadScope
 	return nil, nil
 }
 
+type finalMessageReader struct {
+	Reader
+	end     string
+	message RequestFinalMessage
+}
+
+func (r finalMessageReader) ListRequestFinalMessages(_ context.Context, _ ReadScope, end string, after int64, _ int) ([]RequestFinalMessage, error) {
+	if end != r.end || after >= r.message.Sequence {
+		return nil, nil
+	}
+	return []RequestFinalMessage{r.message}, nil
+}
+
+func TestTheSessionStreamPublishesARequestsMessageWithItsEndSoAnEventOfAnyThreadWrittenBetweenComesFirst(t *testing.T) {
+	t.Parallel()
+	config := DefaultStreamConfig()
+	config.HeartbeatInterval = time.Minute
+	main := func(position int64, id, eventType string) StreamChange {
+		return StreamChange{StreamPosition: position, Event: Event{ID: id, ThreadID: "thr_main", Type: eventType, Payload: json.RawMessage(`{}`)},
+			ModelRequestID: "mreq_main", RequestStartEventID: "evt_start", RequestStartStreamPosition: 1, RequestKind: "agent_provider_request", ThreadRole: "main"}
+	}
+	message := main(2, "evt_message", "agent.message")
+	message.DeferredMessage = true
+	rows := []StreamChange{
+		main(1, "evt_start", "span.model_request_start"),
+		message,
+		main(3, "evt_tool", "agent.tool_use"),
+		{StreamPosition: 4, Event: Event{ID: "evt_child", ThreadID: "thr_child", Type: "agent.tool_use", Payload: json.RawMessage(`{}`)}, ThreadRole: "sub_agent"},
+		main(5, "evt_end", "span.model_request_end"),
+	}
+	reader := finalMessageReader{end: "evt_end", message: RequestFinalMessage{Sequence: 2, Event: Event{ID: "evt_message", ThreadID: "thr_main", Type: "agent.message",
+		Payload: json.RawMessage(`{"content":[{"type":"text","text":"done"}]}`)}}}
+	h := &handler{reader: reader, options: newOptions(WithStreamConfig(config), WithIdleCoalescer(idleChecksForTest(t, unchangedSignals{}, false)))}
+	idle := make(chan struct{})
+	var idleOnce sync.Once
+	listChanges := func(_ context.Context, after int64) ([]StreamChange, error) {
+		batch := []StreamChange{}
+		for _, row := range rows {
+			if row.StreamPosition > after {
+				batch = append(batch, row)
+			}
+		}
+		if len(batch) == 0 {
+			idleOnce.Do(func() { close(idle) })
+		}
+		return batch, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sink := newStreamSink()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scope := ReadScope{WorkspaceID: workspace.DefaultID, SessionID: "sesn_threads"}
+		serveDeclaredStream(sink, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx), scope, func(w http.ResponseWriter, r *http.Request) {
+			h.streamEvents(w, r, scope, nil, func(context.Context) (int64, error) { return 0, nil }, listChanges)
+		})
+	}()
+	select {
+	case <-idle:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not read past the request end")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream did not join")
+	}
+	if got, want := sseDataIDs(t, sink.String()), []string{"evt_start", "evt_tool", "evt_child", "evt_message", "evt_end"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Session stream delivered %v; want %v, the message after the events of its own and another thread written before its request end", got, want)
+	}
+}
+
 func TestStreamLoopDrainsBacklogAndEndSuffixWithoutPollWait(t *testing.T) {
 	t.Parallel()
 	config := DefaultStreamConfig()
