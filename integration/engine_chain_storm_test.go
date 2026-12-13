@@ -1333,11 +1333,11 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 const stormOutOfRetries = "turns out of retries at the loss of a Runtime"
 
 type outOfRetries struct {
-	session, thread string
-	turns, spanned  int
-	workedAfter     bool
-	interrupted     []time.Time
-	shown           []string
+	session, thread          string
+	turns, spanned, provided int
+	workedAfter              bool
+	interrupted              []time.Time
+	shown                    []string
 }
 
 var stillOpen = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -1378,8 +1378,8 @@ const (
 	statusOfAThread  = "session.thread_status_"
 )
 
-func turnsOutOfRetries(events []map[string]any, status string, inALoss func(failed []string) bool) (turns, spanned int, workedAfter bool, problems []string) {
-	rescheduled, afterAFailedRequest, owesItsIdle, answered, ofTheLoss := 0, false, false, false, false
+func turnsOutOfRetries(events []map[string]any, status string, inALoss func(failed []string) bool) (turns, spanned, provided int, workedAfter bool, problems []string) {
+	rescheduled, afterAFailedRequest, owesItsIdle, answered, ofTheLoss, byTheProvider := 0, false, false, false, false, false
 	var failedOfTheTurn []string
 	workedAfter = true
 	for _, event := range events {
@@ -1398,8 +1398,9 @@ func turnsOutOfRetries(events []map[string]any, status string, inALoss func(fail
 			retry, _ := failure["retry_status"].(map[string]any)
 			said := fmt.Sprintf("%v: %v (%v)", failure["type"], failure["message"], retry["type"])
 			ofTheLoss = retry["type"] == "exhausted" && afterAFailedRequest && inALoss != nil && inALoss(failedOfTheTurn)
+			byTheProvider = retry["type"] == "exhausted" && failure["type"] == "model_request_failed_error" && !ofTheLoss
 			switch {
-			case said != "unknown_error: internal error (exhausted)" && !ofTheLoss:
+			case said != "unknown_error: internal error (exhausted)" && !ofTheLoss && !byTheProvider:
 				problems = append(problems, "shows the error "+said+", which is not that of a turn out of retries")
 			case rescheduled != stormReschedules:
 				problems = append(problems, fmt.Sprintf("shows a turn out of retries after %d rescheduled attempts; want %d", rescheduled, stormReschedules))
@@ -1415,6 +1416,8 @@ func turnsOutOfRetries(events []map[string]any, status string, inALoss func(fail
 			switch {
 			case owesItsIdle && outOf && ofTheLoss:
 				spanned, workedAfter, answered = spanned+1, false, false
+			case owesItsIdle && outOf && byTheProvider:
+				provided, workedAfter, answered = provided+1, false, false
 			case owesItsIdle && outOf:
 				turns, workedAfter, answered = turns+1, false, false
 			case owesItsIdle != outOf:
@@ -1427,14 +1430,33 @@ func turnsOutOfRetries(events []map[string]any, status string, inALoss func(fail
 			}
 			owesItsIdle = false
 		}
-		if kind != "agent.tool_result" && !strings.HasPrefix(kind, "user.") {
+		rest, _ := event["stop_reason"].(map[string]any)
+		waitsForAnAnswer := kind == status+"running" || kind == status+"idle" && rest["type"] == "requires_action"
+		if kind != "agent.tool_result" && !strings.HasPrefix(kind, "user.") && !waitsForAnAnswer {
 			afterAFailedRequest = failed
 		}
 	}
 	if owesItsIdle {
 		problems = append(problems, "shows the error of a turn out of retries and no rest after it")
 	}
-	return turns, spanned, workedAfter, problems
+	return turns, spanned, provided, workedAfter, problems
+}
+
+func turnsTheProviderEndedBeyondItsFailures(provided map[string]int, arrivals []providerArrival) []string {
+	failed := map[string]int{}
+	for _, arrival := range arrivals {
+		if arrival.Role != "reviewer" && (arrival.Decision == "rate limit" || strings.HasPrefix(arrival.Decision, "cut")) {
+			failed[arrival.Session]++
+		}
+	}
+	var problems []string
+	for marker, turns := range provided {
+		if turns > failed[marker] {
+			problems = append(problems, fmt.Sprintf("%s ran out of retries %d times at a failure of its provider, which failed %d of its requests", marker, turns, failed[marker]))
+		}
+	}
+	slices.Sort(problems)
+	return problems
 }
 
 func lossesNoTurnAccountsFor(ranOut []outOfRetries, records []map[string]any) []string {
@@ -1489,7 +1511,7 @@ func (s *storm) messagesWhatRanOutOfRetries(session *stormSession, events []map[
 	}
 	reason, _ := last["stop_reason"].(map[string]any)
 	id, _ := last["id"].(string)
-	_, _, workedAfter, _ := turnsOutOfRetries(events, statusOfASession, nil)
+	_, _, _, workedAfter, _ := turnsOutOfRetries(events, statusOfASession, nil)
 	if !workedAfter && last["type"] == "session.status_idle" && reason["type"] != "requires_action" && !session.messagedAfter[id] && s.sends(session, 0) {
 		session.messagedAfter[id] = true
 		s.note("message", "%s ran out of retries and is sent a message, which a turn that works must end", session.marker)
@@ -1559,7 +1581,7 @@ func (s *storm) judgesTheErrorsOf(whose, session, thread string, events []map[st
 			return !first.After(loss.before) && !last.Before(loss.after)
 		})
 	}
-	turns, inALoss, workedAfter, problems := turnsOutOfRetries(events, status, metALoss)
+	turns, inALoss, provided, workedAfter, problems := turnsOutOfRetries(events, status, metALoss)
 	rows, err := s.c.admin.Query(`SELECT committed_at FROM session_runtime_inbox
 		WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'interrupt_control' AND status = 'committed'`, session, thread)
 	if err != nil {
@@ -1586,7 +1608,7 @@ func (s *storm) judgesTheErrorsOf(whose, session, thread string, events []map[st
 		s.t.Logf("what %s (the thread %s of %s) shows, with %d turns out of retries:\n\t%s", whose, thread, session, turns, strings.Join(timeless(transcript(events)), "\n\t"))
 	}
 	return outOfRetries{
-		session: session, thread: thread, turns: turns, spanned: inALoss, workedAfter: workedAfter,
+		session: session, thread: thread, turns: turns, spanned: inALoss, provided: provided, workedAfter: workedAfter,
 		interrupted: turnsAnInterruptEnded(events, status, interrupts), shown: timeless(transcript(events)),
 	}
 }
@@ -1627,6 +1649,7 @@ func (s *storm) verifies() {
 	s.reached["turns the model finished"] = decisions["finish"]
 	children := 0
 	var ranOut []outOfRetries
+	provided := map[string]int{}
 	for _, session := range s.sessions {
 		events := c.sessionEvents(v.key, session.id)
 		s.pairsEveryCallWithOneResult(session.marker, events)
@@ -1642,7 +1665,8 @@ func (s *storm) verifies() {
 				messages++
 			}
 		}
-		ranOut = append(ranOut, s.judgesTheErrorsOf(session.marker, session.id, c.mainThread(session.id), events, statusOfASession))
+		judged := s.judgesTheErrorsOf(session.marker, session.id, c.mainThread(session.id), events, statusOfASession)
+		ranOut, provided[session.marker] = append(ranOut, judged), provided[session.marker]+judged.provided
 		if session.sent > 0 && s.everyMessageWasCancelled(session) {
 			s.hits["Sessions whose every message an interrupt cancelled"]++
 		}
@@ -1653,7 +1677,8 @@ func (s *storm) verifies() {
 					children++
 					whose, ofTheChild := fmt.Sprintf("the sub-agent %v of %s", thread["task_name"], session.marker), c.threadEvents(v.key, session.id, id)
 					s.pairsEveryCallWithOneResult(whose, ofTheChild)
-					ranOut = append(ranOut, s.judgesTheErrorsOf(whose, session.id, id, ofTheChild, statusOfAThread))
+					judged := s.judgesTheErrorsOf(whose, session.id, id, ofTheChild, statusOfAThread)
+					ranOut, provided[session.marker] = append(ranOut, judged), provided[session.marker]+judged.provided
 				}
 			}
 		}
@@ -1675,6 +1700,9 @@ func (s *storm) verifies() {
 		t.Errorf("%s", problem)
 	}
 	for _, problem := range lossesNoTurnAccountsFor(ranOut, c.logRecords("agent-controller")) {
+		t.Errorf("%s", problem)
+	}
+	for _, problem := range turnsTheProviderEndedBeyondItsFailures(provided, state.Arrivals) {
 		t.Errorf("%s", problem)
 	}
 	for _, out := range ranOut {
@@ -1762,7 +1790,7 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		return 0
 	}
 	judged := func(of []map[string]any, logged []map[string]any, interrupts ...time.Time) (int, bool, []string) {
-		turns, _, workedAfter, problems := turnsOutOfRetries(of, statusOfASession, nil)
+		turns, _, _, workedAfter, problems := turnsOutOfRetries(of, statusOfASession, nil)
 		ended := turnsAnInterruptEnded(of, statusOfASession, interrupts)
 		return turns, workedAfter, append(problems, lossesNoTurnAccountsFor([]outOfRetries{{session: session, thread: thread, turns: turns, interrupted: ended}}, logged)...)
 	}
@@ -1819,33 +1847,53 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		return func(failed []string) bool { return slices.Contains(failed, request) }
 	}
 	for _, doctored := range shows[:2] {
-		if turns, _, _, problems := turnsOutOfRetries(doctored.doctor(copied(events)), statusOfASession, meets(last)); turns != 0 || len(problems) != 0 {
+		if turns, _, _, _, problems := turnsOutOfRetries(doctored.doctor(copied(events)), statusOfASession, meets(last)); turns != 0 || len(problems) != 0 {
 			t.Errorf("with %s in a run that a lost gateway or Agent Controller spans the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want none and no problem", doctored.what, turns, problems)
 		}
 	}
-	if turns, _, _, problems := turnsOutOfRetries(copied(events), statusOfASession, meets(last)); turns != 0 || len(problems) != 0 {
+	if turns, _, _, _, problems := turnsOutOfRetries(copied(events), statusOfASession, meets(last)); turns != 0 || len(problems) != 0 {
 		t.Errorf("with the turn out of retries in a run that a lost gateway or Agent Controller spans the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want none and no problem", turns, problems)
 	}
-	if turns, _, _, problems := turnsOutOfRetries(copied(events), statusOfASession, meets("sevt_of_another_turn")); turns != 1 || len(problems) != 0 {
+	if turns, _, _, _, problems := turnsOutOfRetries(copied(events), statusOfASession, meets("sevt_of_another_turn")); turns != 1 || len(problems) != 0 {
 		t.Errorf("with a loss that spans the failed requests of another turn than the one out of retries the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want one and no problem", turns, problems)
 	}
 	resting := slices.Insert(copied(events), at(events, "session.status_rescheduled", 0)+1,
 		map[string]any{"type": "session.status_idle", "stop_reason": map[string]any{"type": "requires_action"}}, map[string]any{"type": "user.tool_confirmation"}, map[string]any{"type": "session.status_running"})
-	if turns, _, _, problems := turnsOutOfRetries(resting, statusOfASession, meets(first)); turns != 0 || len(problems) != 0 {
+	if turns, _, _, _, problems := turnsOutOfRetries(resting, statusOfASession, meets(first)); turns != 0 || len(problems) != 0 {
 		t.Errorf("with the turn out of retries resting for an answer after its first failed request, which a lost gateway or Agent Controller spans, the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want none and no problem", turns, problems)
 	}
 	closing := slices.Insert(copied(events), at(events, "session.error", 0), map[string]any{"type": "user.message"}, map[string]any{"type": "agent.tool_result", "is_error": true})
-	if turns, _, _, problems := turnsOutOfRetries(closing, statusOfASession, nil); turns != 1 || len(problems) != 0 {
+	if turns, _, _, _, problems := turnsOutOfRetries(closing, statusOfASession, nil); turns != 1 || len(problems) != 0 {
 		t.Errorf("with a developer's message and the result of a call the failed request left open between that request and the error the storm's judge counted %d turns out of retries and reported %q; want one and no problem", turns, problems)
 	}
+	answeredLate := slices.Insert(copied(events), at(events, "session.error", 0),
+		map[string]any{"type": "session.status_idle", "stop_reason": map[string]any{"type": "requires_action"}}, map[string]any{"type": "user.tool_confirmation"},
+		map[string]any{"type": "session.status_running"}, map[string]any{"type": "agent.tool_result"})
+	if turns, _, _, _, problems := turnsOutOfRetries(answeredLate, statusOfASession, nil); turns != 1 || len(problems) != 0 {
+		t.Errorf("with a rest for the developer's answer to a call the failed request declared between that request and the error the storm's judge counted %d turns out of retries and reported %q; want one and no problem", turns, problems)
+	}
+	byTheProvider := copied(events)
+	byTheProvider[at(byTheProvider, "session.error", 0)]["error"] = map[string]any{"type": "model_request_failed_error", "message": "Provider stream failed.", "retry_status": map[string]any{"type": "exhausted"}}
+	if turns, _, provided, _, problems := turnsOutOfRetries(byTheProvider, statusOfASession, nil); turns != 0 || provided != 1 || len(problems) != 0 {
+		t.Errorf("with the last attempt of the turn out of retries failed by its provider the storm's judge counted %d turns out of retries at the loss of a Runtime and %d at a failure of the provider and reported %q; want none, one and no problem", turns, provided, problems)
+	}
+	failures := []providerArrival{{Session: "a", Decision: "cut after 2 of edit"}, {Session: "a", Decision: "finish"}, {Session: "b", Decision: "rate limit"}, {Session: "c", Role: "reviewer", Decision: "cut after 1 of a review"}}
+	for _, ended := range []struct {
+		provided map[string]int
+		problems int
+	}{{map[string]int{"a": 1, "b": 1}, 0}, {map[string]int{"a": 2}, 1}, {map[string]int{"c": 1}, 1}, {map[string]int{"d": 1, "b": 2}, 2}} {
+		if problems := turnsTheProviderEndedBeyondItsFailures(ended.provided, failures); len(problems) != ended.problems {
+			t.Errorf("with %v turns out of retries at a failure of the provider and the arrivals %v the storm's judge reported %q; want %d problems", ended.provided, failures, problems, ended.problems)
+		}
+	}
 	answeredBetween := slices.Insert(copied(events), at(events, "session.error", 0), map[string]any{"type": "span.model_request_end", "is_error": false}, map[string]any{"type": "agent.tool_result"})
-	if _, _, _, problems := turnsOutOfRetries(answeredBetween, statusOfASession, nil); !slices.ContainsFunc(problems, func(problem string) bool {
+	if _, _, _, _, problems := turnsOutOfRetries(answeredBetween, statusOfASession, nil); !slices.ContainsFunc(problems, func(problem string) bool {
 		return strings.Contains(problem, "shows a turn out of retries with no failed request right before its error")
 	}) {
 		t.Errorf("with an answered request and its call's result between the failed request and the error the storm's judge reported %q; want that no failed request stands right before the error", problems)
 	}
 	spannedTurn := func(logged []map[string]any) []string {
-		turns, spanned, _, problems := turnsOutOfRetries(copied(events), statusOfASession, meets(last))
+		turns, spanned, _, _, problems := turnsOutOfRetries(copied(events), statusOfASession, meets(last))
 		return append(problems, lossesNoTurnAccountsFor([]outOfRetries{{session: session, thread: thread, turns: turns, spanned: spanned}}, logged)...)
 	}
 	if problems := spannedTurn(copied(records)); len(problems) != 0 {
