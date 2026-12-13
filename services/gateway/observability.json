@@ -810,6 +810,11 @@
           "message_safe": "provider request failed",
           "cause": true
         },
+        "provider_cancelled": {
+          "class": "provider_transport_failure",
+          "message_safe": "provider request failed",
+          "cause": true
+        },
         "provider_unavailable": {
           "class": "provider_error",
           "message_safe": "provider request failed",

@@ -163,6 +163,7 @@ export class ProviderGatewayServiceShell {
       },
     });
     const processController = new AbortController();
+    const callerSignal = abortSignal;
     abortSignal =
       abortSignal === undefined
         ? processController.signal
@@ -340,7 +341,7 @@ export class ProviderGatewayServiceShell {
             ...semanticErrorFields({ errorCode, cause: failureCause }),
             ...(providerStatusCode === undefined ? {} : { "provider.status_code": providerStatusCode }),
           };
-          if (capacityRejected || errorClass === "request_validation" || (errorClass === "grpc_status" && ["canceled", "invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode))) {
+          if ((errorCode === "provider_cancelled" && callerSignal?.aborted === true) || capacityRejected || errorClass === "request_validation" || (errorClass === "grpc_status" && ["canceled", "invalid_argument", "permission_denied", "unauthenticated"].includes(errorCode))) {
             this.options.logger.info({ ...record, ...failure });
           } else {
             this.options.logger.error({ ...record, event: "provider_request_streamed_failed", "event.kind": "provider_request_streamed_failed", ...failure });

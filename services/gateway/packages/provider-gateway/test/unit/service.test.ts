@@ -461,6 +461,37 @@ describe("ProviderGatewayServiceShell", () => {
     ]);
   });
 
+  test("a stream that its caller cancels is summarized as INFO and writes no failure", async () => {
+    const infoLogs: unknown[] = [];
+    const errorLogs: unknown[] = [];
+    const caller = new AbortController();
+    const request = validProviderRequest({
+      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
+    });
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      logger: writtenLogs(infoLogs, errorLogs),
+      credentialResolver: sessionCredentialResolver(),
+      providerStreamer: {
+        stream: async function* (input) {
+          yield textEvent(FragmentType.TextStart, "");
+          caller.abort();
+          await new Promise<never>((_, reject) => {
+            const cancelled = (): void => reject(input.abortSignal?.reason);
+            if (input.abortSignal?.aborted === true) cancelled();
+            else input.abortSignal?.addEventListener("abort", cancelled, { once: true });
+          });
+        },
+      },
+    });
+
+    await collectEvents(service.streamProviderRequest(request, metadata(), { abortSignal: caller.signal }));
+
+    expect(errorLogs).toEqual([]);
+    expect(infoLogs.filter((record) => (record as { readonly event?: unknown }).event === "provider_request_streamed")).toEqual([
+      expect.objectContaining({ "request.outcome": "failed", "error.code": "provider_cancelled" }),
+    ]);
+  });
+
   test("logs local capability rejection as configuration failure", async () => {
     const logs: unknown[] = [];
     let providerFactoryCalls = 0;
