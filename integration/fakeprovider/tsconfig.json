@@ -17,5 +17,5 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "gateway/**/*.ts", "test/**/*.ts"]
+  "include": ["src/**/*.ts", "gateway/**/*.ts", "rehearsal/**/*.ts", "test/**/*.ts"]
 }

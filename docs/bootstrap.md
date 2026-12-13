@@ -162,6 +162,10 @@ listening address.
 
 ## The first Session
 
+Before the first real key, a rehearsal can run every step here with no model
+costs through the free endpoint of
+[the fake provider](../integration/fakeprovider/README.md#the-free-endpoint-of-a-releases-rehearsal).
+
 With the units running and the proxy in front, one Session proves the server
 from end to end. `$ENGINE` is the public address and `$KEY` the workspace's
 API key, which every request carries as `X-Api-Key`.

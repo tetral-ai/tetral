@@ -5,12 +5,13 @@ test that needs a model's reply or a remote MCP tool starts this program beside
 the five real processes and tells it, request by request, what to answer. No
 test reaches a real provider or a real MCP server.
 
-It has two parts.
+It has three parts.
 
 | Part | What it is |
 | --- | --- |
 | `src/` | the fake provider: an HTTP server on loopback that answers the Anthropic Messages, OpenAI Responses and OpenAI Chat Completions routes, and the OpenAI sign-in's token route (`openai-oauth-token`, a path ending in `/oauth/token`), as a test scripted them; and two fake remote MCP servers (`src/mcp.ts`), one for each MCP server of the catalogue |
 | `gateway/` | the Gateway's test bundle: the production assembly with two changes, which send each provider request to the fake provider's address and each MCP request to the fake MCP servers |
+| `rehearsal/` | the free endpoint of a release's rehearsal: a TLS front under the providers' own names, and the check that admits the rehearsal |
 
 The replies' wire frames are made by [`emulate`](https://www.npmjs.com/package/emulate)
 `0.15.0`, pinned exactly. `test/wire-formats.test.ts` reads each format's
@@ -414,6 +415,48 @@ work of a Session ends when its developer's messages do.
 
 Each arrival in `/_control/state` holds its `session`, its `thread` and the
 `decision` in words.
+
+## The free endpoint of a release's rehearsal
+
+A release is rehearsed on the machine it will serve from with no model costs:
+the archive as it was built, its own `gateway.js` and the production
+transport, which checks TLS as it always does. Three things on that machine,
+none of them part of the release, send the five providers' requests here:
+
+| On the rehearsal machine | What it does |
+| --- | --- |
+| `/etc/hosts` gives `api.anthropic.com`, `api.openai.com`, `api.deepseek.com`, `api.kimi.com` and `api.z.ai` the free endpoint's address | the catalog's own addresses reach the free endpoint |
+| a `bun` first on the `PATH` of `tetral.env` that runs the real Bun with `NODE_EXTRA_CA_CERTS` set to the rehearsal's test CA | the Gateway trusts the free endpoint's certificate; the launcher hands its processes `PATH` and no such setting, so the release stays as it was built |
+| an egress rule that lets the machine reach no address but the free endpoint's, on port 443 | no request can reach a paid provider |
+
+`bun rehearsal/front.ts <port> <provider-origin> <certificate> <key>` serves
+the fake provider over TLS, with a certificate the test CA signed for the five
+names. It sends each request on to the fake provider's origin, with the
+address the Gateway asked for in `x-tetral-test-asked-url`, and returns the
+answer as it comes. The control routes go through it too.
+
+`bun rehearsal/admission.ts --engine URL --key-file FILE --provider URL
+--gateway-metrics URL --archive FILE --release DIR --evidence DIR` admits the
+rehearsal, run with `NODE_EXTRA_CA_CERTS` set to the test CA against a free
+endpoint that holds no request yet. It fails unless all four hold:
+
+- the deployed release holds the archive's `checksums.txt` and passes
+  `verify-install`; the archive's SHA-256 is recorded;
+- one Session of each of the five providers, with a key of its own, ends its
+  turn with the answer scripted for it;
+- the free endpoint received exactly those five requests, each at its
+  provider's catalog host, on its route, with its key, and recorded no
+  violation;
+- the Gateway's `providergateway_provider_streams_total` grew by the number
+  of requests the free endpoint received, so no request went anywhere else.
+
+`--key-file` is what `tetral-server workspace create` printed; the key is read
+from it and written nowhere. The record is `admission.json` in the evidence
+folder.
+
+Before a real key is used, the three things are removed: `getent hosts
+api.anthropic.com` gives the provider's own address, `command -v bun` under
+`tetral.env`'s `PATH` is the real Bun, and the egress rule is gone.
 
 ## Run its tests
 

@@ -429,7 +429,8 @@ Six workflows of `.github/workflows/` run the commands above on GitHub.
 None calls a paid model, and none runs a failed step again; the one place
 that does call paid models is
 [the paid probe](../services/gateway/README.md#the-paid-probe), which no
-workflow runs.
+workflow runs. A release is rehearsed with no model costs on its server through
+[the free endpoint](../integration/fakeprovider/README.md#the-free-endpoint-of-a-releases-rehearsal).
 
 - `engine-pr` runs on each pull request that changes anything outside
   `cli/`, and on each push to `main`. A newer push to a pull request cancels
