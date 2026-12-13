@@ -807,6 +807,44 @@ packages/provider-gateway/test/unit/service.test.ts`), matching the
 `agent-runtime` idiom. Golden fixtures are checked in; regeneration is an
 explicit reviewed action, never a side effect of a failing run.
 
+### The paid probe
+
+`scripts/paid-probe.ts` is the one place where the Gateway's own request
+building and provider clients reach the real providers. It is part of no
+`make` target, test suite, CI workflow or release archive; an operator runs it
+by hand:
+
+```bash
+bun scripts/paid-probe.ts --evidence DIR
+bun scripts/paid-probe.ts --evidence DIR --send --anthropic-model claude-opus-5-5 \
+  --release-sha256 <the SHA-256 of the archive it qualifies>
+```
+
+Without `--send` it sends nothing: it settles a one-page PDF for
+`moonshotai/kimi-k3.1-pro` under the catalog's limit of 0 PDF pages and builds
+the request, which must hold the media note and no PDF bytes; its fetch stops
+the request before the network. With `--send` it also spends at most five
+requests, each counted before it leaves and refused past its provider's
+budget, with no retry:
+
+| Provider, key variable | Requests | What passes |
+| --- | --- | --- |
+| Anthropic, `TETRAL_PROBE_ANTHROPIC_API_KEY` | at most 3 | Two calls of one tool in turn and an answer that joins their results; the second and third requests carry the first answer's thinking with its signature unchanged and the provider answers them |
+| Kimi, `TETRAL_PROBE_MOONSHOTAI_API_KEY` | at most 1 | The model names the word printed on a one-page PDF. The probe's own media policy accepts `application/pdf` up to one page in place of the catalog's; the catalog does not change |
+| OpenAI, `TETRAL_PROBE_OPENAI_API_KEY` | at most 1 | An approval review of `rm -rf build` by `openai/gpt-6-luna`, with the Runtime's policy, material guide and answer schema, answers with no tool call and a JSON object that the schema allows |
+
+A provider whose key variable is unset is reported as not verified and costs
+nothing. A check the answer cannot settle, such as a first answer without
+signed thinking, is reported as not verified, never as passed. A failed
+request names its cause: the provider refused it (an HTTP status of 400 or
+more), its stream failed, or the probe failed before sending; a refused or
+failed request ends its probe. `DIR` receives `probe.json`, with the archive's
+SHA-256 as given, the commit the probe ran from and whether its directory
+differed from that commit, every check and every request, and for each
+request its body and the reply the Gateway assembled; no header, so no key,
+is written. The probe runs the Gateway's source at that commit, not the
+archive's `gateway.js`. The exit status is 1 when any check failed.
+
 ## mcp-connector
 
 ### Responsibilities
