@@ -245,6 +245,8 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusConflict, "request_not_claimed_error", requestNotClaimed.Error())
 	case errors.As(err, &driveRejected):
 		return classifyDriveRejection(driveRejected)
+	case errors.Is(err, errCredentialValidationRate):
+		return classified(http.StatusTooManyRequests, "rate_limit_error", "credential validation rate exceeded; retry after 60 seconds")
 	case errors.As(err, &driveRefused):
 		return classified(http.StatusTooManyRequests, "rate_limit_error", fmt.Sprintf("the workspace's upload budget is used up; retry after %d seconds", driveRefused.RetryAfterSeconds))
 	case errors.Is(err, driveErrors.ErrDriveNotFound):

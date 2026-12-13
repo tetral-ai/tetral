@@ -36,8 +36,6 @@ type MCPOAuthValidationResult struct {
 	RefreshedAuth *CredentialAuth
 }
 
-// HTTPMCPOAuthValidator performs the bounded external refresh/probe checks for
-// the public MCP OAuth credential diagnostic endpoint.
 type HTTPMCPOAuthValidator struct {
 	Resolver interface {
 		LookupIPAddr(context.Context, string) ([]net.IPAddr, error)
@@ -80,8 +78,6 @@ func (v HTTPMCPOAuthValidator) Validate(ctx context.Context, input MCPOAuthValid
 		}
 	}
 
-	// Like the official API, report only a failing probe, and report a refresh
-	// only when an exchange ran or a 401 found no refresh token to try.
 	probe, probeOutcome := v.probe(ctx, authForProbe, redactionCorpus)
 	if probeOutcome != "valid" {
 		out.MCPProbe = probe
@@ -221,6 +217,8 @@ func connectedIP(address net.Addr) (netip.Addr, error) {
 }
 
 var disallowedCredentialDestinationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("::/96"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),

@@ -59,6 +59,7 @@ func Build(ctx context.Context, cfg Config, deps Dependencies) (*Application, er
 		Admission:         admission,
 		AssertionVerifier: verifier,
 		ExchangeLimits:    cfg.ExchangeLimits,
+		ClientIP:          cfg.TrustedProxies,
 		Cursors:           cursors,
 		Logger:            deps.Logger,
 		RequestMetrics:    deps.RequestMetrics,

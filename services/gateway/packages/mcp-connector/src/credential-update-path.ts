@@ -1,24 +1,13 @@
 import { asSQLSource } from "@tetral/ts-dbconnect";
 import type { SQLSource } from "@tetral/ts-dbconnect";
-/**
- * @packageDocumentation
- *
- * Implements the connector adapter to the Vault-domain persistence path for
- * registered MCP OAuth refreshes. The credential resolver passes one selected
- * encrypted row into this module, which locks that live row by workspace,
- * vault, and credential identity across the refresh request and durable
- * rewrite. A waiter reuses the locked material when its token hash changes or
- * a known parseable expiry moves forward. The module calls transactional SQL,
- * Web Crypto, and the OAuth token endpoint; it writes only redacted public
- * metadata plus encrypted secret material and returns bounded resolution
- * outcomes to the resolver.
- */
 
 import { createHash } from "node:crypto";
 import { normalizeMcpEndpoint } from "./adapters/registry.js";
 import { fromEngineDependency } from "./errors.js";
 import { REFRESH_SKEW_SECONDS } from "./credential-constants.js";
 import { MCP_REFRESH_HTTP_TIMEOUT_MS } from "./phase-budgets.js";
+import { createMcpFetch, McpDestinationError } from "./http-fetch.js";
+import { readBoundedJSON } from "@tetral/gateway-protocol/src/bounded-body.js";
 import type {
   McpCredentialResolution,
   McpCredentialSQL,
@@ -26,17 +15,7 @@ import type {
 
 type FetchLike = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => ReturnType<typeof fetch>;
 
-/**
- * Persistence-capable refresh boundary used by the credential resolver.
- * Implementations either return current bearer material or refresh and persist
- * one selected credential without exposing refresh secrets to the caller.
- */
 export interface McpCredentialRefreshWriter {
-  /**
-   * Refreshes the selected OAuth row, or reuses material written by a
-   * concurrent winner. The previous token hash lets the implementation detect
-   * rotation without receiving another plaintext token from the caller.
-   */
   refreshOAuthCredential(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
@@ -50,11 +29,12 @@ export interface McpCredentialRefreshWriter {
   }): Promise<McpCredentialResolution>;
 }
 
+export const MCP_OAUTH_RESPONSE_MAX_BYTES = 64 * 1024;
+
 export type McpOAuthRefreshFailureKind =
   | "credential_state" | "configuration" | "storage" | "decrypt" | "transport"
   | "timeout" | "http_status" | "response_shape" | "encrypt" | "write_back";
 
-/** One safe owner-exit observation for a locked OAuth refresh decision. */
 export interface McpOAuthRefreshCompletedEvent {
   readonly workspaceId: string;
   readonly sessionId: string;
@@ -68,11 +48,6 @@ export interface McpOAuthRefreshCompletedEvent {
   readonly refreshAttemptMetric?: "success" | "failed" | undefined;
 }
 
-/**
- * Minimal selected credential row handed from resolution to the update owner.
- * Identity and public routing metadata remain separate from the opaque
- * encrypted authentication payload.
- */
 export interface McpCredentialUpdateRow {
   readonly id: string;
   readonly vault_id: string;
@@ -125,30 +100,17 @@ interface RefreshOwnerResult {
   readonly event: Omit<McpOAuthRefreshCompletedEvent, "workspaceId" | "sessionId" | "mcpServerName" | "credentialId" | "durationMs">;
 }
 
-// Adapter for the Vault-domain locked credential update path. The credential
-// lock spans the provider refresh call and the durable write.
-/**
- * SQL and Web Crypto implementation of the single-flight OAuth update path.
- * This class issues the MCP connector's only credential-row update and keeps
- * the row lock held through token rotation, encryption, and write-back.
- */
 export class SQLVaultMcpCredentialUpdatePath implements McpCredentialRefreshWriter {
   private readonly sqlSource: SQLSource<McpCredentialSQL>;
   constructor(
     sql: McpCredentialSQL | SQLSource<McpCredentialSQL>,
     private readonly masterKeyHex: string,
     private readonly now: () => Date = () => new Date(),
-    private readonly fetchFn: FetchLike = fetch,
+    private readonly fetchFn: FetchLike = publicFetch(),
     private readonly refreshHTTPTimeoutMs: number = MCP_REFRESH_HTTP_TIMEOUT_MS,
     private readonly onRefreshCompleted?: ((event: McpOAuthRefreshCompletedEvent) => void) | undefined,
   ) { this.sqlSource = asSQLSource(sql); }
 
-  /**
-   * Locks and re-reads the selected live row before deciding whether to call
-   * the token endpoint. A lock loser returns the winner's bearer material when
-   * the token hash changes or a known parseable expiry moves forward; failed
-   * refreshes leave the row unchanged and return a fail-closed resolution.
-   */
   async refreshOAuthCredential(input: {
     readonly workspaceId: string;
     readonly sessionId: string;
@@ -167,7 +129,6 @@ export class SQLVaultMcpCredentialUpdatePath implements McpCredentialRefreshWrit
       }
       let failurePhase: "storage" | "encrypt" | "write_back" = "storage";
       try {
-        // Capture the caller's snapshot before waiting so expiry-only refresh wins remain observable.
         const previousExpiresAt = await this.decryptCredentialExpiry(input.row.encrypted_auth);
         const ownerResult = await sql.begin(async (tx): Promise<RefreshOwnerResult> => {
           await tx`SELECT set_config('tetral.workspace_id', ${input.workspaceId}, true)`;
@@ -269,7 +230,6 @@ export class SQLVaultMcpCredentialUpdatePath implements McpCredentialRefreshWrit
         mcpServerName: input.mcpServerName, credentialId: input.credentialId,
         durationMs: Math.max(0, Date.now() - started), ...ownerResult.event });
     } catch {
-      // Durable rotation and fail-closed resolution do not depend on telemetry.
     }
     return ownerResult.resolution;
   }
@@ -292,7 +252,6 @@ export class SQLVaultMcpCredentialUpdatePath implements McpCredentialRefreshWrit
     try {
       return JSON.parse(new TextDecoder().decode(plaintext)) as CredentialAuth;
     } catch {
-      // The parser's text can quote the credential.
       throw new Error("the decrypted credential is not JSON");
     }
   }
@@ -343,19 +302,21 @@ export class SQLVaultMcpCredentialUpdatePath implements McpCredentialRefreshWrit
     try {
       let response: Response;
       try {
-        response = await this.fetchFn(refresh.token_endpoint, { method: "POST", headers, body: form, signal: controller.signal });
+        response = await this.fetchFn(refresh.token_endpoint, { method: "POST", headers, body: form, signal: controller.signal, redirect: "manual" });
       } catch (error) {
+        if (error instanceof McpDestinationError) return { ok: false, failureKind: "configuration", issuerAttempted: false, cause: error };
         return { ok: false, failureKind: controller.signal.aborted ? "timeout" : "transport", issuerAttempted: true, cause: error };
       }
       const httpStatusClass = `${Math.floor(response.status / 100)}xx`;
       if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
         return { ok: false, failureKind: "http_status", issuerAttempted: true, httpStatusClass };
       }
       let payload: { readonly ok?: unknown; readonly access_token?: unknown; readonly refresh_token?: unknown; readonly expires_in?: unknown; readonly expires_at?: unknown };
       try {
-        payload = await response.json() as typeof payload;
+        payload = await readBoundedJSON(response, MCP_OAUTH_RESPONSE_MAX_BYTES) as typeof payload;
+        if (typeof payload !== "object" || payload === null) return { ok: false, failureKind: "response_shape", issuerAttempted: true, httpStatusClass };
       } catch (error) {
-        // A body that is not JSON is the issuer's text; only a deadline is the connector's.
         return controller.signal.aborted
           ? { ok: false, failureKind: "timeout", issuerAttempted: true, httpStatusClass, cause: error }
           : { ok: false, failureKind: "response_shape", issuerAttempted: true, httpStatusClass };
@@ -380,6 +341,11 @@ export class SQLVaultMcpCredentialUpdatePath implements McpCredentialRefreshWrit
       parentSignal?.removeEventListener("abort", abortFromParent);
     }
   }
+}
+
+function publicFetch(): FetchLike {
+  const guarded = createMcpFetch();
+  return (input, init) => guarded(input instanceof Request ? input.url : input, init);
 }
 
 function failedOwner(

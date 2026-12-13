@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -266,6 +267,49 @@ func TestThisVersionAndItsGatewayServeTheDatabaseOfTheNextVersionOnlyWhileWhatTh
 				t.Fatalf("judging the database changed it: %s; stamps %q", firstSnapshotDifference(catalog, after), migrationStamps(t, admin))
 			}
 		})
+	}
+}
+
+func TestOnTheDatabaseOfTheNextVersionARoleThatBypassesTheRowPoliciesIsRefusedByThisVersionAndItsGatewayUntilItNoLongerDoes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	if err := storage.MigrateSchemaWith(ctx, admin, storagetest.SimulatedNextVersion()); err != nil {
+		t.Fatal(err)
+	}
+	var role string
+	if err := runtime.QueryRowContext(ctx, `SELECT current_user`).Scan(&role); err != nil {
+		t.Fatal(err)
+	}
+	judged := func() (string, string) {
+		t.Helper()
+		byGo := "ready"
+		var unsafe *storage.RuntimeRoleError
+		if err := storage.VerifyRuntimeRole(ctx, runtime); errors.As(err, &unsafe) {
+			byGo = "runtime_role_invalid"
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		command := exec.CommandContext(ctx, "bun", "packages/schema/test/verify-database.ts")
+		command.Dir = filepath.Join("..", "..", "services", "gateway")
+		command.Env = append(os.Environ(), "TETRAL_SCHEMA_VERIFY_URL="+storagetest.RuntimeDatabaseURL(t, runtime))
+		output, err := command.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return byGo, strings.TrimSpace(string(output))
+	}
+	for _, step := range []struct{ change, want string }{
+		{"", "ready"},
+		{"BYPASSRLS", "runtime_role_invalid"},
+		{"NOBYPASSRLS", "ready"},
+	} {
+		if step.change != "" {
+			execAll(t, admin, "ALTER ROLE "+pgx.Identifier{role}.Sanitize()+" "+step.change)
+		}
+		if byGo, byGateway := judged(); byGo != step.want || byGateway != step.want {
+			t.Fatalf("after %q this version judged the role %q and its Gateway %q; want %q of both", step.change, byGo, byGateway, step.want)
+		}
 	}
 }
 

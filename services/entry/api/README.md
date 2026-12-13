@@ -526,7 +526,10 @@ Events API errors use the shared SDK envelope:
 Each of these surfaces carries the durable soft-archive axis: `POST .../archive`
 stamps `archived_at`, and list endpoints toggle visibility with
 `include_archived`. Delete tombstones the row. Credentials additionally support
-`.../mcp_oauth_validate` as a bounded read-only diagnostic; a credential still
+`.../mcp_oauth_validate` as a bounded read-only diagnostic: a workspace has 10
+validations a minute and 2 at once, the process 120 a minute and 16 at once,
+and one over a budget is answered `429 rate_limit_error` with
+`Retry-After: 60` before any request leaves the entry; a credential still
 referenced by any un-GC'd session cannot be deleted (mapped
 `409 invalid_request_error`, never a raw constraint 500).
 

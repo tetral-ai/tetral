@@ -166,7 +166,19 @@ migrations it is given. No program calls it; tests use it with
   policies, the pressure policies, `runtime_retirement`) admit rows only while
   one of the `SECURITY DEFINER` functions runs, since each function clears its
   flag before it returns. All processes share the owning account, so a program
-  that set a flag itself would pass; no code does.
+  that set a flag itself would pass. Two do, each for one transaction: the
+  operator's `tetral-auth-policy` sets `auth_lookup` while it applies a policy
+  document, and the attachment collection below sets `attachment_gc`. Row
+  security therefore guards against a statement that forgot its Workspace, not
+  against a process that was taken over.
+- Every setting a policy reads is set with `set_config(..., true)` and by no
+  other statement, in Go and in the Gateway, so it ends with its transaction.
+  `internal/dbconnect` proves it on one connection of a role that is neither
+  superuser nor `BYPASSRLS`: after a commit, a rollback and a canceled
+  statement of one Workspace's transaction the connection shows no row and
+  refuses a write with no Workspace, shows another Workspace only its own
+  rows, and a collector's flag opens no table but its own. The Gateway's
+  `credentials-postgresql.test.ts` proves the same of its scoped read.
 - The transient attachment sweep reclaims rows of every Workspace, so its policy
   has no Workspace predicate, holds only inside the sweep transaction, and
   admits only `SELECT` and `UPDATE`. The attachment collection reads expired

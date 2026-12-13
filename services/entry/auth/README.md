@@ -340,15 +340,26 @@ that complete during drain record no usage.
 |---------|---------|-----------------|
 | `TETRAL_AUTH_JWKS_CACHE_TTL_SECONDS` | 600 | integer 1–600 |
 | `TETRAL_AUTH_EXCHANGE_BODY_BYTES` | 32768 | integer 1024–65536 |
-| `TETRAL_AUTH_EXCHANGE_CONCURRENCY` | 32 | integer 1–32 |
-| `TETRAL_AUTH_EXCHANGE_REQUESTS_PER_MINUTE` | 60 | integer 1–6000, per actual process |
+| `TETRAL_AUTH_EXCHANGE_CONCURRENCY` | 32 | integer 1–32, of all sources together |
+| `TETRAL_AUTH_EXCHANGE_REQUESTS_PER_MINUTE` | 600 | integer 1–6000, of all sources together, per actual process |
+| `TETRAL_AUTH_EXCHANGE_SOURCE_CONCURRENCY` | 8 | integer 1–32, of one source |
+| `TETRAL_AUTH_EXCHANGE_SOURCE_REQUESTS_PER_MINUTE` | 60 | integer 1–6000, of one source, per actual process |
+| `TETRAL_TRUSTED_PROXIES` | unset: no peer is trusted | comma-separated addresses and CIDR prefixes of the reverse proxies in front of the entry |
 | `TETRAL_AUTH_EXCHANGE_BODY_READ_TIMEOUT_MS` | 5000 | integer 100–5000 |
 | `TETRAL_OPERATOR_API_KEY` | unset: the operator key is off | at least 32 bytes, no leading or trailing white space |
 
 Exchange admission includes parsing and body draining within the configured
 read deadline. A rejected request terminates its body read and connection
-without consuming a full drain budget outside a slot. The limiter retains no
-assertions or caller identifiers. `TETRAL_ENTRY_PAGE_TOKEN_KEY` (32 bytes as
+without consuming a full drain budget outside a slot. An exchange is counted
+against its source and against all sources together, and is refused with
+`429` and `Retry-After: 60` when either budget of the minute or of
+concurrent requests is spent, so one source at its limit leaves the others
+served. The source is the peer of the connection; when that peer is in
+`TETRAL_TRUSTED_PROXIES` it is the rightmost `X-Forwarded-For` address that
+is not itself a trusted proxy, so an address a client wrote before the
+proxy's buys nothing. An IPv6 source is its `/64`. The limiter holds source
+addresses only for requests it admitted in the current minute, and no
+assertion. `TETRAL_ENTRY_PAGE_TOKEN_KEY` (32 bytes as
 64 hexadecimal characters) signs the `/v1/api_keys` and `/v1/workspaces` list
 cursors.
 

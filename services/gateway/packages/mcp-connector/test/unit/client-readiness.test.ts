@@ -6,7 +6,7 @@ import { DiscoverySDKClient } from '../../src/discovery.js';
 import { createJsonLogger } from '../../src/logger.js';
 import { McpSDKClient, streamableHTTPTransportOptions } from '../../src/client.js';
 import type { McpSDKClientOptions } from '../../src/client.js';
-import { McpHTTPProtocolFixture, fixtureTools, barrier, until } from '../fixtures/mcp-http-protocol.js';
+import { McpHTTPProtocolFixture, fixtureTools, barrier, until, loopback } from '../fixtures/mcp-http-protocol.js';
 import { registeredServer } from '../fixtures/registered-server.js';
 
 const identity = {workspaceId:'w',sessionId:'s',mcpServerName:'work-github'};
@@ -17,7 +17,7 @@ function component(peer: McpHTTPProtocolFixture, options: Partial<McpSDKClientOp
   let token='token-0';
   for(let generation=0;generation<4;generation++)peer.credentials.set('Bearer token-'+generation,'generation-'+generation);
   const material=()=>({ok:true as const,mode:'bearer' as const,token,tokenHash:createHash('sha256').update(token).digest('hex'),vaultId:'v',credentialId:'c'});
-  const client=new McpSDKClient({
+  const client=new McpSDKClient({fetch:loopback,
     serverResolver:{async resolve(input){return registeredServer(peer.adapter,input.mcpServerName);}},
     credentialResolver:{async resolve(){return material();},async refresh(){refreshes++; token='token-'+refreshes;onRefresh?.();return material();}},
 
@@ -164,7 +164,7 @@ for (const mode of ['initialize','tools/list','refresh-ready','refresh-pending',
  let token='token-old',refreshes=0;
  const sdks:{closeCalls:number;closed:boolean}[]=[],transports:{closeCalls:number;closed:boolean}[]=[];
  const material=()=>({ok:true as const,mode:'bearer' as const,token,tokenHash:createHash('sha256').update(token).digest('hex'),vaultId:'v',credentialId:'c'});
- const client=new McpSDKClient({
+ const client=new McpSDKClient({fetch:loopback,
   serverResolver:{async resolve(input){return registeredServer('github',input.mcpServerName);}},
   credentialResolver:{async resolve(){return material();},async refresh(){refreshes++;refreshEntered.resolve();await refreshRelease.promise;return material();}},
 

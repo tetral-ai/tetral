@@ -167,25 +167,30 @@ func TestAKeyListedInItsWorkspaceAndATokenExchangedForTheChosenWorkspaceAreRefus
 	}
 }
 
-func TestTheSixtyFirstTokenExchangeInAMinuteIsRefusedAsARateLimitWhateverTheExchangesBeforeItAnswered(t *testing.T) {
+func TestAnAddressesSixtyFirstTokenExchangeInAMinuteIsRefusedAsARateLimitWhileAnotherAddressBehindTheTrustedProxyIsServed(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
+	c.env = append(c.env, "TETRAL_TRUSTED_PROXIES=127.0.0.1")
 	c.init()
 	c.createWorkspace("first")
 	c.start()
-	exchange := func() publicAnswer {
-		return c.call(http.MethodPost, "/v1/oauth/token", nil, map[string]any{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+	exchange := func(forwarded string) publicAnswer {
+		return c.call(http.MethodPost, "/v1/oauth/token", http.Header{"X-Forwarded-For": {forwarded}}, map[string]any{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
 			"assertion": "header.payload.signature", "federation_rule_id": "rule-nobody-has", "organization_id": "org-nobody-has", "workspace_id": c.workspaceID("first")})
 	}
+	const first, second = "198.51.101.1", "198.51.101.2"
 	var answered []string
 	for range 60 {
-		answered = append(answered, refusal(t, exchange()))
+		answered = append(answered, refusal(t, exchange(first)))
 	}
 	if want := slices.Repeat([]string{"401 authentication_error"}, 60); !slices.Equal(answered, want) {
-		t.Fatalf("the minute's first sixty exchanges, each naming a rule nobody has, were answered %v; want each refused as unauthenticated", answered)
+		t.Fatalf("the minute's first sixty exchanges of one address, each naming a rule nobody has, were answered %v; want each refused as unauthenticated", answered)
 	}
-	limited := exchange()
+	limited := exchange("6.6.6.6, " + first)
 	if got := refusal(t, limited); got != "429 rate_limit_error" || limited.header.Get("Retry-After") != "60" {
-		t.Fatalf("the sixty-first exchange in the minute is answered %s with Retry-After %q; want 429 rate_limit_error with Retry-After 60", got, limited.header.Get("Retry-After"))
+		t.Fatalf("the address's sixty-first exchange in the minute, sent under another address written before its own, is answered %s with Retry-After %q; want 429 rate_limit_error with Retry-After 60", got, limited.header.Get("Retry-After"))
+	}
+	if got := refusal(t, exchange(second)); got != "401 authentication_error" {
+		t.Fatalf("while one address is at its limit another address's exchange is answered %s; want 401 authentication_error", got)
 	}
 }

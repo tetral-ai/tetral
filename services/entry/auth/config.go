@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/clientip"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
@@ -14,6 +15,8 @@ const (
 	EnvExchangeBodyBytes         = "TETRAL_AUTH_EXCHANGE_BODY_BYTES"
 	EnvExchangeConcurrency       = "TETRAL_AUTH_EXCHANGE_CONCURRENCY"
 	EnvExchangeRequestsPerMinute = "TETRAL_AUTH_EXCHANGE_REQUESTS_PER_MINUTE"
+	EnvExchangeSourceConcurrency = "TETRAL_AUTH_EXCHANGE_SOURCE_CONCURRENCY"
+	EnvExchangeSourcePerMinute   = "TETRAL_AUTH_EXCHANGE_SOURCE_REQUESTS_PER_MINUTE"
 	EnvExchangeBodyReadTimeoutMS = "TETRAL_AUTH_EXCHANGE_BODY_READ_TIMEOUT_MS"
 	EnvPageTokenKey              = "TETRAL_ENTRY_PAGE_TOKEN_KEY" //nolint:gosec
 	EnvOperatorAPIKey            = "TETRAL_OPERATOR_API_KEY"     //nolint:gosec
@@ -29,6 +32,7 @@ type Config struct {
 	ExchangeLimits ExchangeLimits
 	PageTokenKey   []byte
 	OperatorAPIKey string
+	TrustedProxies clientip.Rule
 }
 
 func ConfigFromEnv(env Env) (Config, error) {
@@ -55,6 +59,8 @@ func ConfigFromEnv(env Env) (Config, error) {
 		{EnvExchangeBodyBytes, &limits.BodyBytes, 1024, 65536},
 		{EnvExchangeConcurrency, &limits.ConcurrentRequests, 1, 32},
 		{EnvExchangeRequestsPerMinute, &limits.RequestsPerMinute, 1, 6000},
+		{EnvExchangeSourceConcurrency, &limits.SourceConcurrentRequests, 1, 32},
+		{EnvExchangeSourcePerMinute, &limits.SourceRequestsPerMinute, 1, 6000},
 		{EnvExchangeBodyReadTimeoutMS, &readMS, 100, 5000},
 	} {
 		if raw := env.Getenv(setting.name); raw != "" {
@@ -67,5 +73,9 @@ func ConfigFromEnv(env Env) (Config, error) {
 	}
 	limits.BodyReadTimeout = time.Duration(readMS) * time.Millisecond
 
-	return Config{JWKSCacheTTL: time.Duration(cacheTTL) * time.Second, ExchangeLimits: limits, PageTokenKey: pageTokenKey, OperatorAPIKey: operatorKey}, nil
+	trusted, err := clientip.Parse(env.Getenv(clientip.Setting))
+	if err != nil {
+		return Config{}, workload.NewConfigError(err.Error())
+	}
+	return Config{JWKSCacheTTL: time.Duration(cacheTTL) * time.Second, ExchangeLimits: limits, PageTokenKey: pageTokenKey, OperatorAPIKey: operatorKey, TrustedProxies: trusted}, nil
 }

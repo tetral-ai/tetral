@@ -2,10 +2,14 @@ package tetralauth
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tetral-ai/tetral/internal/clientip"
 )
 
 func TestEveryAnswerOfTheTokenExchangeIsNeverStoredAndAnOversizedBodyOrAQueryIsRefused(t *testing.T) {
@@ -45,5 +49,51 @@ func TestEveryAnswerOfTheTokenExchangeIsNeverStoredAndAnOversizedBodyOrAQueryIsR
 		if row.status == http.StatusTooManyRequests && response.Header().Get("Retry-After") != "60" {
 			t.Errorf("%s: Retry-After %q; want 60", row.name, response.Header().Get("Retry-After"))
 		}
+	}
+}
+
+func TestOneAddressAtItsExchangeLimitLeavesAnotherServedAndAForgedForwardedAddressBuysNothing(t *testing.T) {
+	t.Parallel()
+	limits := DefaultExchangeLimits()
+	limits.SourceRequestsPerMinute = 3
+	limits.RequestsPerMinute = 8
+	exchanges := func(trusted string, forwarded ...string) []int {
+		rule, err := clientip.Parse(trusted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(NewRouter(RouterConfig{ExchangeLimits: limits, ClientIP: rule}))
+		defer server.Close()
+		var answered []int
+		for _, source := range forwarded {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/oauth/token", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Content-Type", "application/json")
+			if source != "" {
+				request.Header.Set("X-Forwarded-For", source)
+			}
+			response, err := server.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, response.Body)
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusTooManyRequests && response.Header.Get("Retry-After") != "60" {
+				t.Fatalf("a refused exchange has Retry-After %q; want 60", response.Header.Get("Retry-After"))
+			}
+			answered = append(answered, response.StatusCode)
+		}
+		return answered
+	}
+	const first, second, third = "198.51.101.1", "198.51.101.2", "198.51.101.3"
+	behindTheProxy := exchanges("127.0.0.1", first, first, first, first, second, "6.6.6.6, "+first, second, second, second, third, third, third)
+	if want := []int{400, 400, 400, 429, 400, 429, 400, 400, 429, 400, 400, 429}; !slices.Equal(behindTheProxy, want) {
+		t.Errorf("behind a trusted proxy the exchanges were answered %v; want %v: three of each address, the forged one counted as its sender, and eight in all", behindTheProxy, want)
+	}
+	withNoProxy := exchanges("", first, second, third, "203.0.114.50", "")
+	if want := []int{400, 400, 400, 429, 429}; !slices.Equal(withNoProxy, want) {
+		t.Errorf("with no trusted proxy the exchanges were answered %v; want %v: every one counted as its peer, whatever address it claimed", withNoProxy, want)
 	}
 }

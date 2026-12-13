@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/tetral-ai/tetral/internal/ratelimit"
 	"github.com/tetral-ai/tetral/internal/vault"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -30,11 +31,24 @@ type VaultService interface {
 }
 
 type VaultHandler struct {
-	service VaultService
+	service     VaultService
+	validations *ratelimit.Limiter
 }
 
+const (
+	CredentialValidationsPerMinute             = 120
+	CredentialValidationsAtOnce                = 16
+	CredentialValidationsPerMinuteOfAWorkspace = 10
+	CredentialValidationsAtOnceOfAWorkspace    = 2
+)
+
+var errCredentialValidationRate = errors.New("credential validation rate exceeded")
+
 func NewVaultHandler(service VaultService) *VaultHandler {
-	return &VaultHandler{service: service}
+	return &VaultHandler{service: service, validations: ratelimit.New(
+		ratelimit.Budget{PerMinute: CredentialValidationsPerMinute, Concurrent: CredentialValidationsAtOnce},
+		ratelimit.Budget{PerMinute: CredentialValidationsPerMinuteOfAWorkspace, Concurrent: CredentialValidationsAtOnceOfAWorkspace},
+	)}
 }
 
 func (h *VaultHandler) createVault(w http.ResponseWriter, r *http.Request) {
@@ -285,6 +299,13 @@ func (h *VaultHandler) validateMCPOAuthCredential(w http.ResponseWriter, r *http
 		writeError(w, r, err)
 		return
 	}
+	release, admitted := h.validations.Acquire(string(ws))
+	if !admitted {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, r, errCredentialValidationRate)
+		return
+	}
+	defer release()
 	result, err := h.service.ValidateMCPOAuthCredential(r.Context(), ws, vaultID, credentialID)
 	if err != nil {
 		writeError(w, r, err)

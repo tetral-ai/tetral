@@ -14,8 +14,8 @@ test("the Gateway test bundle is the production assembly with its provider trans
     const bundle = await readFile(join(directory, "gateway.js"), "utf8");
     expect([
       bundle.includes(AskedURLHeader), bundle.includes("Provider transport is closing"), bundle.includes("provider egress URL is not allowlisted"), bundle.includes("gateway service startup failed"),
-      bundle.includes(JSON.stringify(McpAddressesFile)), bundle.includes("the fake MCP holds no server for"), bundle.includes("mcp manifest discovery failed"), bundle.includes("https://api.githubcopilot.com/mcp/"), bundle.includes("https://mcp.slack.com/mcp"),
-    ]).toEqual([true, true, true, true, true, true, true, true, true]);
+      bundle.includes(JSON.stringify(McpAddressesFile)), bundle.includes("the fake MCP holds no server for"), bundle.includes("the MCP destination is refused"), bundle.includes("mcp manifest discovery failed"), bundle.includes("https://api.githubcopilot.com/mcp/"), bundle.includes("https://mcp.slack.com/mcp"),
+    ]).toEqual([true, true, true, true, true, true, true, true, true, true]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -13,7 +13,7 @@ import { McpSDKClient, streamableHTTPTransportOptions } from '../../src/client.j
 import { McpConnectorServiceShell } from '../../src/service.js';
 import { createJsonLogger } from '../../src/logger.js';
 import { createMcpConnectorGrpcServer } from '../../src/server.js';
-import { McpHTTPProtocolFixture, until } from '../fixtures/mcp-http-protocol.js';
+import { McpHTTPProtocolFixture, until, loopback } from '../fixtures/mcp-http-protocol.js';
 import { DiscoverySDKClient } from '../../src/discovery.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import { registeredServer } from '../fixtures/registered-server.js';
@@ -48,7 +48,7 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
    return super.callTool(input,options);
   }
  }
- const client=new ObservedClient({logger,monotonicNow:clock?.now,createClient:clock===undefined?undefined:()=>new ObservedSDK({name:'rpc-component-sdk',version:'1'},{}),serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
+ const client=new ObservedClient({fetch:loopback,logger,monotonicNow:clock?.now,createClient:clock===undefined?undefined:()=>new ObservedSDK({name:'rpc-component-sdk',version:'1'},{}),serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
  service=new McpConnectorServiceShell({monotonicNow:clock?.now,client,idempotencyStore:store,authenticator:{async authenticate({metadata}){return metadata.get('authorization')[0]==='Bearer component-caller'?{ok:true,runtimeId: 'rpc-runtime'}:{ok:false,code:'Unauthenticated',message:'caller rejected'};}},runtimeBindingTokenVerifier:createRuntimeBindingTokenVerifier({hmacKey:key}),ready:()=>true,logger});
  const server=createMcpConnectorGrpcServer(service);const connectorPort=await server.bind('127.0.0.1:0');rpc=new McpConnectorServiceClient('127.0.0.1:'+connectorPort,credentials.createInsecure());
  const run=(event:string,timeoutMs=5000)=>new Promise<RunMcpToolResponse>((resolve,reject)=>rpc!.runMcpTool(request(event),metadata(),{deadline:new Date(Date.now()+timeoutMs)},(error,response)=>error?reject(error):resolve(response)));

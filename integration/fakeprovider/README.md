@@ -22,12 +22,12 @@ pinned version is proven by that test.
 `bun gateway/build.ts <outfile>` bundles `services/gateway/packages/gateway/src/command.ts`,
 the entry of the production `gateway.js`, and replaces two modules on the way:
 
-| Production module | Replaced by | The one import that is replaced |
+| Production module | Replaced by | The imports that are replaced |
 | --- | --- | --- |
 | `provider-gateway/src/providers/transport.ts` | `gateway/loopback-transport.ts` | the one of `provider-gateway/src/dependencies.ts` |
-| `mcp-connector/src/http-fetch.ts` | `gateway/mcp-loopback-fetch.ts` | the one of `mcp-connector/src/client.ts` |
+| `mcp-connector/src/http-fetch.ts` | `gateway/mcp-loopback-fetch.ts` | those of `mcp-connector/src/client.ts` and `mcp-connector/src/credential-update-path.ts` |
 
-The build fails unless each module was replaced for exactly its one import.
+The build fails unless each module was replaced for exactly these imports.
 No file under `services/gateway/` differs for a test.
 
 The loopback transport makes the production transport and sends every request
@@ -46,8 +46,12 @@ and the check of each redirect run on the address the Gateway asked for, so a
 redirect to an address outside the allowlist is refused before a second
 request is sent (`test/loopback-transport.test.ts`).
 
-The MCP fetch makes the production fetch and sends every MCP request through
-it. At each request it reads the file `mcp-addresses` beside the bundle: a
+The MCP fetch is the production `createMcpFetch` with its two seams filled:
+every name resolves to one public address that is never dialed, and the send
+goes to loopback. The production checks of the address, the refusal of
+redirects and the response limits run as they do in production
+(`test/gateway-bundle.test.ts` finds the refusal in the bundle). At each
+request the send reads the file `mcp-addresses` beside the bundle: a
 JSON object from a catalogue endpoint to an HTTP origin on `127.0.0.1`, the
 answer of `GET /_control/mcp/addresses` written as it is. The request goes to
 the origin of the endpoint it asked for, with that endpoint in the header

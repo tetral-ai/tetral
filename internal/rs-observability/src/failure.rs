@@ -12,6 +12,22 @@ const URL_HOST_PATTERN: &str = r"^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~%-]*)(?::[0
 
 static URL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(URL_PATTERN).ok());
 static URL_HOST: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(URL_HOST_PATTERN).ok());
+const ASSIGNED_SECRET_PATTERN: &str = r#"(?i)(?-u:\b)(authorization|proxy-authorization|x-api-key|api[-_]?key|(?:access|refresh|id|auth|api|session)[-_]?token|client[-_]?secret|password|passwd|secret)(?-u:\b)("? *[:=] *[\["]*)(?:[A-Za-z]+ +)?[^ "',;&\]]+"#;
+const SCHEME_SECRET_PATTERN: &str = r"(?i)(?-u:\b)(bearer|basic) +[A-Za-z0-9._~+/-]{8,}=*";
+const PREFIXED_SECRET_PATTERN: &str = r"(?-u:\b)(tetral_[a-z]{2}_|sk-ant-|sk-proj-|sk-|gh[opusr]_|github_pat_|xox[abprs]-|AIza)[A-Za-z0-9_-]{8,}";
+const SIGNED_TOKEN_PATTERN: &str =
+    r"(?-u:\b)eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}";
+static SECRETS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
+        (ASSIGNED_SECRET_PATTERN, "${1}${2}[REDACTED]"),
+        (SCHEME_SECRET_PATTERN, "${1} [REDACTED]"),
+        (PREFIXED_SECRET_PATTERN, "${1}[REDACTED]"),
+        (SIGNED_TOKEN_PATTERN, "[REDACTED]"),
+    ]
+    .into_iter()
+    .filter_map(|(pattern, replacement)| Regex::new(pattern).ok().map(|found| (found, replacement)))
+    .collect()
+});
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cause {
@@ -57,7 +73,10 @@ pub(crate) fn shape_cause(text: &str) -> String {
             .into_owned(),
         None => text.to_owned(),
     };
-    let shaped = without_controls(&shaped);
+    let mut shaped = without_controls(&shaped);
+    for (pattern, replacement) in SECRETS.iter() {
+        shaped = pattern.replace_all(&shaped, *replacement).into_owned();
+    }
     if shaped.len() <= CAUSE_LIMIT_BYTES {
         return shaped;
     }

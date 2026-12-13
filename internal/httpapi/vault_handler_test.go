@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1462,6 +1463,64 @@ func TestCreateCredentialAcceptsMCPOAuthWithoutVendor(t *testing.T) {
 	auth, _ := got["auth"].(map[string]any)
 	if _, ok := auth["vendor"]; ok {
 		t.Errorf("auth.vendor must not appear for mcp_oauth: %v", auth)
+	}
+}
+
+type heldMCPOAuthValidator struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (v *heldMCPOAuthValidator) Validate(ctx context.Context, input vault.MCPOAuthValidationInput) (vault.MCPOAuthValidationResult, error) {
+	v.calls.Add(1)
+	v.entered <- struct{}{}
+	<-v.release
+	return (&recordingMCPOAuthValidator{}).Validate(ctx, input)
+}
+
+func TestAWorkspaceValidatesTwoCredentialsAtOnceAndTenInAMinuteAndARefusedValidationCallsNoServer(t *testing.T) {
+	t.Parallel()
+	validator := &heldMCPOAuthValidator{entered: make(chan struct{}, 64), release: make(chan struct{})}
+	router := newVaultTestRouterWithVaultOptions(t, vault.WithMCPOAuthValidator(validator))
+	vaultID := createVaultViaHTTP(t, router, "", `{"display_name":"limited-validation"}`)
+	credential := func(host string) string {
+		return createCredentialViaHTTP(t, router, "", vaultID, `{"auth":{"type":"mcp_oauth","mcp_server_url":"https://`+host+`.example.com/mcp","access_token":"limited-validation-token","expires_at":"2099-01-01T00:00:00Z"}}`)
+	}
+	credentials := []string{credential("first"), credential("second"), credential("third")}
+	validate := func(credentialID string) *httptest.ResponseRecorder {
+		return vaultRequest(t, router, http.MethodPost, "/v1/vaults/"+vaultID+"/credentials/"+credentialID+"/mcp_oauth_validate", "", "")
+	}
+	refused := func(recorder *httptest.ResponseRecorder) bool {
+		return recorder.Code == http.StatusTooManyRequests && recorder.Header().Get("Retry-After") == "60" &&
+			strings.Contains(recorder.Body.String(), `"type":"rate_limit_error"`) && strings.Contains(recorder.Body.String(), "credential validation rate exceeded; retry after 60 seconds")
+	}
+
+	running := make(chan int, 2)
+	for _, credentialID := range credentials[:2] {
+		go func() { running <- validate(credentialID).Code }()
+	}
+	<-validator.entered
+	<-validator.entered
+	if third := validate(credentials[2]); !refused(third) || validator.calls.Load() != 2 {
+		t.Fatalf("a third validation beside two running ones: %d %s after %d calls of a server; want 429 rate_limit_error with Retry-After 60 and still 2 calls", third.Code, third.Body.String(), validator.calls.Load())
+	}
+	close(validator.release)
+	if first, second := <-running, <-running; first != http.StatusOK || second != http.StatusOK {
+		t.Fatalf("the two running validations ended %d and %d; want both 200", first, second)
+	}
+
+	for index := range httpapi.CredentialValidationsPerMinuteOfAWorkspace - 2 {
+		if answered := validate(credentials[index%3]); answered.Code != http.StatusOK {
+			t.Fatalf("validation %d of the minute: %d %s; want 200", index+3, answered.Code, answered.Body.String())
+		}
+	}
+	before := vaultRequest(t, router, http.MethodGet, "/v1/vaults/"+vaultID+"/credentials/"+credentials[0], "", "").Body.String()
+	if eleventh := validate(credentials[0]); !refused(eleventh) || validator.calls.Load() != httpapi.CredentialValidationsPerMinuteOfAWorkspace {
+		t.Fatalf("validation 11 of the minute: %d %s after %d calls of a server; want 429 rate_limit_error and %d calls", eleventh.Code, eleventh.Body.String(), validator.calls.Load(), httpapi.CredentialValidationsPerMinuteOfAWorkspace)
+	}
+	if after := vaultRequest(t, router, http.MethodGet, "/v1/vaults/"+vaultID+"/credentials/"+credentials[0], "", "").Body.String(); after != before {
+		t.Fatalf("the refused validation changed the credential from %s to %s", before, after)
 	}
 }
 

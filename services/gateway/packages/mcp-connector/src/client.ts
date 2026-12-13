@@ -125,6 +125,16 @@ export class McpTransportError extends Error {
   }
 }
 
+export const MCP_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
+
+export class McpResponseTooLargeError extends McpTransportError {
+  constructor(readonly limit: number) {
+    super();
+    this.name = "McpResponseTooLargeError";
+    this.message = `the MCP server's response is larger than ${limit} bytes`;
+  }
+}
+
 export class McpSDKClient implements McpClient {
   readonly #connections = new Map<string, ConnectionEntry>();
   readonly #clientEntries = new Map<SDKClientLike, ConnectionEntry>();
@@ -214,6 +224,11 @@ export class McpSDKClient implements McpClient {
       if (error instanceof McpDiscoveryError) {
         try { this.options.logger?.error(mcpDiscoveryPaginationFailureLogRecord(input, error.reason, error.pages, error.toolCount)); } catch { }
         if (!listing) throw new McpConnectorError("mcp_connection_failed", MCP_TOOL_LIST_UNREADABLE_MESSAGE, "terminal", { cause: error });
+      }
+      const tooLarge = responseTooLarge(error);
+      if (tooLarge !== undefined) {
+        if (!listing && options?.progress?.sent === true) throw new McpConnectorError("mcp_result_too_large", `MCP tool result is too large: the server's response is larger than ${tooLarge.limit} bytes.`, "terminal", { cause: error });
+        throw new McpConnectorError("mcp_connection_failed", MCP_TOOL_LIST_UNREADABLE_MESSAGE, "terminal", { cause: error });
       }
       if (isTransportError(error)) {
         throw new McpConnectorError("mcp_connection_failed", options?.progress?.sent === true && options.progress.answered !== true ? "The MCP connection closed before the tool answered." : MCP_SERVER_UNREACHABLE_MESSAGE, "terminal", { cause: error });
@@ -685,7 +700,7 @@ export function streamableHTTPTransportOptions(input: Omit<McpTransportInput, "u
   };
 }
 
-export function guardedFetch(base: FetchLike): FetchLike {
+export function guardedFetch(base: FetchLike, limit: number = MCP_RESPONSE_MAX_BYTES): FetchLike {
   return async (url, init) => {
     let response: Response;
     try {
@@ -695,6 +710,12 @@ export function guardedFetch(base: FetchLike): FetchLike {
       throw new McpTransportError({ cause: error });
     }
     if (response.body === null) return response;
+    const events = (response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/event-stream");
+    if (!events && Number(response.headers.get("content-length") ?? "") > limit) {
+      await response.body.cancel().catch(() => undefined);
+      throw new McpResponseTooLargeError(limit);
+    }
+    const measured = events ? largestEvent() : wholeBody();
     const reader = response.body.getReader();
     const body = new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -705,8 +726,14 @@ export function guardedFetch(base: FetchLike): FetchLike {
           controller.error(init?.signal?.aborted === true ? error : new McpTransportError({ cause: error }));
           return;
         }
-        if (part.done) controller.close();
-        else controller.enqueue(part.value);
+        if (part.done) {
+          controller.close();
+        } else if (measured(part.value) > limit) {
+          await reader.cancel().catch(() => undefined);
+          controller.error(new McpResponseTooLargeError(limit));
+        } else {
+          controller.enqueue(part.value);
+        }
       },
       cancel(reason) {
         return reader.cancel(reason);
@@ -714,6 +741,49 @@ export function guardedFetch(base: FetchLike): FetchLike {
     });
     return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
   };
+}
+
+function wholeBody(): (part: Uint8Array) => number {
+  let size = 0;
+  return (part) => {
+    size += part.byteLength;
+    return size;
+  };
+}
+
+function largestEvent(): (part: Uint8Array) => number {
+  let size = 0;
+  let emptyLine = true;
+  let afterReturn = false;
+  return (part) => {
+    let largest = 0;
+    for (let index = 0; index < part.byteLength; index += 1) {
+      const byte = part[index];
+      if (byte === 10 && afterReturn) {
+        afterReturn = false;
+        continue;
+      }
+      afterReturn = byte === 13;
+      size += 1;
+      if (byte !== 10 && byte !== 13) {
+        emptyLine = false;
+        continue;
+      }
+      if (emptyLine) {
+        if (size > largest) largest = size;
+        size = 0;
+      }
+      emptyLine = true;
+    }
+    return size > largest ? size : largest;
+  };
+}
+
+function responseTooLarge(error: unknown): McpResponseTooLargeError | undefined {
+  for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; current = (current as { cause?: unknown }).cause, depth += 1) {
+    if (current instanceof McpResponseTooLargeError) return current;
+  }
+  return undefined;
 }
 
 export function mcpToolsListChangedFailureLogRecord(identity: McpIdentity, failure: ToolsListChangedFailure, cause: FailureCause): McpLogRecord {

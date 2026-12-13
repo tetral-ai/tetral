@@ -132,6 +132,10 @@ Caddy and an Nginx template that put TLS in front of it and keep what the
 API needs: no buffering of responses (event streams), no read timeout on a
 stream, bodies up to 512 MB (drive uploads), and `X-Forwarded-For` set to
 the address the proxy itself saw, replacing whatever the client sent.
+`TETRAL_TRUSTED_PROXIES` names the proxy's own address to the entry
+(`127.0.0.1,::1` when the proxy runs on the same server); the entry then
+limits token exchanges by the address the proxy forwarded, and without it by
+the proxy's address, so that every client shares one budget.
 `TETRAL_COMPUTER_HUB_SERVER_URL` is the public `https://` address; the entry
 hands it to machines, so that they connect through the proxy and not to the
 listening address.

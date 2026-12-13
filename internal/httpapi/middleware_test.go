@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
 )
 
-// newTestLogger captures the records the API service's writer writes.
 func newTestLogger(t *testing.T, buffer *bytes.Buffer) *slog.Logger {
 	return workloadtest.Logger(t, buffer, "entry", "../../services/entry/observability/observability.json")
 }
@@ -53,8 +53,6 @@ func TestRequestIDMiddlewareInjectsUniquePrefixedIDs(t *testing.T) {
 	}
 }
 
-// newRecordedRouter mounts handlers on a chi router behind the request
-// boundary, as the public routers do, and records spans synchronously.
 func newRecordedRouter(t *testing.T, buffer *bytes.Buffer, metrics RequestMetricsRecorder, options ...RequestLogOption) (*chi.Mux, *tracetest.InMemoryExporter) {
 	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()
@@ -226,7 +224,7 @@ func TestRequestBoundaryObservesALongRouteInTheStreamHistogramOnly(t *testing.T)
 
 func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
 	t.Parallel()
-	databaseDSNSentinel := "postgres://user:pass@db.internal/tetral" //nolint:gosec // G101: synthetic DSN sentinel for boundary-log redaction proof.
+	databaseDSNSentinel := "postgres://user:pass@db.internal/tetral" //nolint:gosec
 	for _, test := range []struct {
 		name        string
 		body        string
@@ -294,7 +292,7 @@ func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
 
 func TestAdmissionRecordsFailuresWithoutSecretMaterial(t *testing.T) {
 	t.Parallel()
-	const secret = "tetral_sk_admissionsentinel000000000000000000000000000" //nolint:gosec // G101: synthetic key that must reach no record or answer.
+	const secret = "tetral_sk_admissionsentinel000000000000000000000000000" //nolint:gosec
 	for _, test := range []struct {
 		name, header, value, record, code string
 		admission                         auth.Admitter
@@ -327,6 +325,52 @@ func TestAdmissionRecordsFailuresWithoutSecretMaterial(t *testing.T) {
 			}
 			t.Fatalf("records = %s; want one %s", buffer.String(), test.record)
 		})
+	}
+}
+
+func TestASecretInAPanicOrInAHandlersWrappedOrOverlongErrorReachesNeitherTheRecordsNorTheAnswerWhileTheCodeAndTheRequestDo(t *testing.T) {
+	t.Parallel()
+	const canary = "CANARY4be88e63ed7ff1a3f62025bb"
+	secrets := "map[Authorization:[Bearer " + canary + "] X-Api-Key:[tetral_sk_" + canary + "]] access_token=" + canary + " sk-ant-api03-" + canary
+	for _, row := range []struct {
+		name   string
+		fail   func(http.ResponseWriter, *http.Request)
+		record string
+	}{
+		{"a panic", func(http.ResponseWriter, *http.Request) { panic("call failed with " + secrets) }, "http.panic"},
+		{"a wrapped error", func(w http.ResponseWriter, r *http.Request) {
+			err := fmt.Errorf("refresh the credential: %w", fmt.Errorf("the issuer answered: %w", errors.New(secrets)))
+			NoteRequestFailure(r, err)
+			WriteError(w, r, err)
+		}, "http.request.failed"},
+		{"an error the limit cuts inside a secret", func(w http.ResponseWriter, r *http.Request) {
+			err := errors.New(strings.Repeat("x", 1000) + " Bearer " + canary + canary + " " + secrets)
+			NoteRequestFailure(r, err)
+			WriteError(w, r, err)
+		}, "http.request.failed"},
+	} {
+		var buffer bytes.Buffer
+		logger := newTestLogger(t, &buffer)
+		handler := RequestIDMiddleware(RequestLogMiddleware(logger)(recoveryMiddleware(logger)(http.HandlerFunc(row.fail))))
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/sessions", nil))
+		var response errorResponse
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || recorder.Code != http.StatusInternalServerError || response.Error.Message != "internal error" || response.RequestID == "" {
+			t.Fatalf("%s: answered %d %s; want 500 internal error with a request id", row.name, recorder.Code, recorder.Body.String())
+		}
+		if strings.Contains(buffer.String()+recorder.Body.String(), "CANARY") {
+			t.Fatalf("%s: a secret reached the records or the answer: %s %s", row.name, buffer.String(), recorder.Body.String())
+		}
+		var found map[string]any
+		for _, fields := range decodeHTTPLogLines(t, buffer.String()) {
+			if fields["msg"] == row.record {
+				found = fields
+			}
+		}
+		message, _ := found["error.message"].(string)
+		if found == nil || found["error.code"] == nil || found["request.id"] != response.RequestID || found["service.version"] == nil || !strings.Contains(message, "[REDACTED]") {
+			t.Fatalf("%s: the %s record is %v; want its code, the request %s, the release and a cause that shows where a secret stood", row.name, row.record, found, response.RequestID)
+		}
 	}
 }
 
@@ -384,8 +428,6 @@ func TestStatusTrackingWriterForwardsFlushThroughResponseController(t *testing.T
 	handler := RequestIDMiddleware(RequestLogMiddleware(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte("partial"))
-		// http.ResponseController walks the Unwrap chain to reach Flush; without
-		// statusTrackingWriter.Unwrap this returns http.ErrNotSupported.
 		flushErr = http.NewResponseController(w).Flush()
 	})))
 
@@ -401,8 +443,6 @@ func TestStatusTrackingWriterForwardsFlushThroughResponseController(t *testing.T
 	if recorder.Body.String() != "partial" {
 		t.Fatalf("body = %q; want partial", recorder.Body.String())
 	}
-	// Status tracking is unaffected by the Unwrap forwarding: the boundary log
-	// still records the 500 the handler wrote.
 	fields := decodeHTTPLogLines(t, buffer.String())[0]
 	if fields["msg"] != "http.request.completed" || fields["http.response.status_code"].(float64) != 500 {
 		t.Fatalf("status tracking drifted after Unwrap: %#v", fields)

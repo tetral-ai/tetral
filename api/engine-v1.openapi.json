@@ -7089,7 +7089,7 @@
             ]
           },
           "429": {
-            "description": "This Auth process's exchange limiter is full (concurrency or per-minute budget).",
+            "description": "The caller's address has used its exchanges of the minute or holds its share of running ones, or the whole entry has.",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/Cache-Control"
@@ -12755,6 +12755,27 @@
               "not_found_error"
             ],
             "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            }
+          },
+          "429": {
+            "description": "The Workspace has asked for its validations of the minute, or two of its validations are running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "rate_limit_error"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
               "request-id": {
                 "$ref": "#/components/headers/request-id"
               }

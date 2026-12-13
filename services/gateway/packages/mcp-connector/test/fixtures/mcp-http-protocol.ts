@@ -6,6 +6,8 @@ export type FixtureResult = "valid" | "wrong-type" | "missing" | "plain-text" | 
 export interface ProtocolCounts { initialize: number; list: number; call: number; effects: number; cancelledCalls: number; notifications: number }
 export interface ProtocolRequest { method: string; session: string; origin: string; protocolVersion?: string; accept: string; contentType: string; cursor?: string; nonce?: string; tool?: string; credentialLabel: string; toolset?: string }
 
+export const loopback = (url: string | URL, init?: RequestInit): Promise<Response> => fetch(url, init);
+
 export class McpHTTPProtocolFixture {
 	readonly counts: ProtocolCounts = { initialize: 0, list: 0, call: 0, effects: 0, cancelledCalls: 0, notifications: 0 };
 	readonly requests: ProtocolRequest[] = [];

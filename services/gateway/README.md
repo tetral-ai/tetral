@@ -947,6 +947,32 @@ late joiners; a new independent operation on a ready entry gets a fresh operatio
 allowance. OAuth uses the configured token endpoint and confidential-client
 policy. An HTTP-200 `{ok:false}` token response fails without row mutation.
 
+#### Requests that leave for an MCP server or its issuer (`packages/mcp-connector/src/http-fetch.ts`)
+
+`createMcpFetch` sends every request to an MCP server and every token refresh
+to an issuer, and refuses one with `McpDestinationError` before anything is
+sent unless its URL is `https`, carries no userinfo, names no `localhost`
+name, and every address its host resolves to is public. The public rule is
+the entry's (`internal/vault`), and both are tested with
+`internal/vault/testdata/public-destinations.json`. The request is dialed to
+the first resolved address itself, with the asked name as `Host` and as the
+TLS server name, so a second answer of the name's resolver cannot move it. A
+redirect is never followed: the response is handed back as it is.
+
+| Response | Limit | Over the limit |
+| --- | --- | --- |
+| MCP JSON answer | `MCP_RESPONSE_MAX_BYTES` (16 MiB) of body | after the call was sent `mcp_result_too_large`, terminal; before it `mcp_connection_failed` |
+| MCP event stream | `MCP_RESPONSE_MAX_BYTES` for each event | the stream ends as a connection failure |
+| MCP OAuth token answer | `MCP_OAUTH_RESPONSE_MAX_BYTES` (64 KiB) | `refresh_failed`, the row as it was |
+| OpenAI OAuth token answer | `OPENAI_OAUTH_RESPONSE_MAX_BYTES` (64 KiB) | the refresh fails, the row as it was |
+
+A declared `Content-Length` over the limit is refused before the body is
+read; a body of unknown length is counted as it arrives and its reader
+canceled at the limit (`readBoundedBody` in `packages/protocol`). A token
+answer that is not a JSON object fails the same way, and an answer that
+stalls ends at the operation's own deadline. The next call or refresh after
+any of these is served.
+
 #### MCP client connection (`packages/mcp-connector/src/client.ts`)
 
 `McpSDKClient` uses the pinned SDK's `StreamableHTTPClientTransport`, whose
@@ -1268,9 +1294,10 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   ceiling, and the initializer aborts when its last waiter leaves. Reconnect
   exhaustion is synthesized by the connector and settles every in-flight call
   exactly once; SDK message wording never establishes authentication provenance.
-  The transport's fetch is the one module `http-fetch.ts`; the Gateway test
-  bundle of `integration/fakeprovider` replaces that module alone to reach its
-  fake MCP servers ([its README](../../integration/fakeprovider/README.md)).
+  The transport's fetch and the refresh path's fetch are the one module
+  `http-fetch.ts`; the Gateway test bundle of `integration/fakeprovider` fills
+  that module's two seams to reach its fake MCP servers and keeps its checks
+  ([its README](../../integration/fakeprovider/README.md)).
 - **Conformance.** `adapter-routing.test.ts`, `client.test.ts`,
   `client-readiness.test.ts`, `discovery.test.ts`, `execution-budget.test.ts`,
   `manifest-cache.test.ts`, `rpc-readiness.test.ts` and
@@ -1339,6 +1366,7 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 | `server-resolver-postgresql.test.ts` | `agent_name` resolution against a database: the Session's copy, the Session's own Agent, a listed Agent's version, an unlisted name refused |
 | `bounds.test.ts` | Request/response envelope validation |
 | `client.test.ts` | Connection cache keying, idle close, reconnect backoff, auth-retry, terminal-exhaustion settlement and cache eviction |
+| `destination.test.ts`, `credential-refresh-postgresql.test.ts` | Over real TLS sockets: the shared address vectors, refusal before anything is sent, the dial pinned to the resolved address, a redirect handed back, the byte limits of sized, unsized, event and stalled answers, and a refresh that redirects, is too large, is not JSON, stalls or resolves inward leaving the row as it was |
 | `credential.test.ts`, `credential-postgresql.test.ts` | The full match/fail-closed enumeration, single-flight refresh, rotation write-back, and the `mcp-credential-vectors.json` set |
 | `agent-controller-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
 | `formatter.test.ts` | The kept result, both bounds at their exact limit, stored images and blobs, the image limits, omission texts, image headers |

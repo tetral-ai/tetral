@@ -224,9 +224,20 @@ from the event's declaration of the code, never from the caller.
   source is refused when it is registered.
 - **Shaping.** The entry keeps of each URL in a cause its scheme, host and
   path, and drops its userinfo and query; turns each control character into a
-  space; and keeps the first 1,024 UTF-8 bytes, cut at a character boundary
-  and followed by `[TRUNCATED]`. The TypeScript library shapes a cause with
-  the same function, and both are tested with the rows of
+  space; replaces each credential with `[REDACTED]`; and keeps the first
+  1,024 UTF-8 bytes, cut at a character boundary and followed by
+  `[TRUNCATED]`. A credential is the value that follows a name such as
+  `Authorization`, `X-Api-Key`, `api_key`, `access_token`, `refresh_token`,
+  `client_secret`, `password` or `secret` and a `:` or `=`, of which the name
+  stays; eight or more token characters after `Bearer` or `Basic`, of which
+  the scheme stays; what follows a key prefix (`tetral_xx_`, `sk-`,
+  `sk-ant-`, `sk-proj-`, `ghp_` and its siblings, `github_pat_`, `xoxb-` and
+  its siblings, `AIza`), of which the prefix stays; and a three-part signed
+  token that starts with `eyJ`. Credentials are replaced before the cut, so
+  the cut never leaves the head of one. A plain word of eight or more letters
+  after `Bearer` or `Basic` is replaced too. The TypeScript and Rust
+  libraries shape a cause by the same rules, and all three are tested with
+  the rows of
   [`cause-shaping.json`](../ts-observability/test-support/cause-shaping.json).
 - **Checks.** In a test binary the writer fails on a failure record that did
   not come through the entry, on a code its event does not declare, on a

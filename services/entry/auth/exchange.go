@@ -6,27 +6,39 @@ import (
 	"mime"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/clientip"
+	"github.com/tetral-ai/tetral/internal/ratelimit"
 )
 
 type ExchangeLimits struct {
-	BodyBytes          int
-	ConcurrentRequests int
-	RequestsPerMinute  int
-	BodyReadTimeout    time.Duration
+	BodyBytes                int
+	ConcurrentRequests       int
+	RequestsPerMinute        int
+	SourceConcurrentRequests int
+	SourceRequestsPerMinute  int
+	BodyReadTimeout          time.Duration
 }
 
 func DefaultExchangeLimits() ExchangeLimits {
-	return ExchangeLimits{BodyBytes: 32 * 1024, ConcurrentRequests: 32, RequestsPerMinute: 60, BodyReadTimeout: 5 * time.Second}
+	return ExchangeLimits{BodyBytes: 32 * 1024, ConcurrentRequests: 32, RequestsPerMinute: 600, SourceConcurrentRequests: 8, SourceRequestsPerMinute: 60, BodyReadTimeout: 5 * time.Second}
 }
 func (l ExchangeLimits) Validate() error {
-	if l.BodyBytes < 1024 || l.BodyBytes > 64*1024 || l.ConcurrentRequests < 1 || l.ConcurrentRequests > 32 || l.RequestsPerMinute < 1 || l.RequestsPerMinute > 6000 || l.BodyReadTimeout < 100*time.Millisecond || l.BodyReadTimeout > 5*time.Second {
+	if l.BodyBytes < 1024 || l.BodyBytes > 64*1024 || l.ConcurrentRequests < 1 || l.ConcurrentRequests > 32 || l.RequestsPerMinute < 1 || l.RequestsPerMinute > 6000 ||
+		l.SourceConcurrentRequests < 1 || l.SourceConcurrentRequests > 32 || l.SourceRequestsPerMinute < 1 || l.SourceRequestsPerMinute > 6000 ||
+		l.BodyReadTimeout < 100*time.Millisecond || l.BodyReadTimeout > 5*time.Second {
 		return &auth.ValidationError{Message: "invalid token exchange limits"}
 	}
 	return nil
+}
+
+func (l ExchangeLimits) limiter() *ratelimit.Limiter {
+	return ratelimit.New(
+		ratelimit.Budget{PerMinute: l.RequestsPerMinute, Concurrent: l.ConcurrentRequests},
+		ratelimit.Budget{PerMinute: l.SourceRequestsPerMinute, Concurrent: l.SourceConcurrentRequests},
+	)
 }
 
 //nolint:gosec
@@ -40,39 +52,6 @@ type exchangeRequest struct {
 	WorkspaceID      string `json:"workspace_id,omitempty"`
 	ServiceAccountID string `json:"service_account_id,omitempty"`
 }
-
-type exchangeLimiter struct {
-	active            chan struct{}
-	mu                sync.Mutex
-	start             time.Time
-	count             int
-	requestsPerMinute int
-}
-
-func newExchangeLimiter(limits ExchangeLimits) *exchangeLimiter {
-	return &exchangeLimiter{active: make(chan struct{}, limits.ConcurrentRequests), requestsPerMinute: limits.RequestsPerMinute}
-}
-func (l *exchangeLimiter) acquire() bool {
-	select {
-	case l.active <- struct{}{}:
-	default:
-		return false
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	if l.start.IsZero() || !now.Before(l.start.Add(time.Minute)) {
-		l.start = now
-		l.count = 0
-	}
-	if l.count >= l.requestsPerMinute {
-		<-l.active
-		return false
-	}
-	l.count++
-	return true
-}
-func (l *exchangeLimiter) release() { <-l.active }
 
 type exchangeHandler struct{ cfg RouterConfig }
 
@@ -97,23 +76,22 @@ func (cfg RouterConfig) exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, int64(cfg.ExchangeLimits.BodyBytes))
-	acquired := false
+	release, admitted := cfg.exchangeLimiter.Acquire(clientip.Key(cfg.ClientIP.Of(r)))
 	defer func() {
 		_ = r.Body.Close()
-		if acquired {
-			cfg.exchangeLimiter.release()
+		if admitted {
+			release()
 			_ = controller.SetReadDeadline(time.Time{})
 		}
 	}()
 
-	if !cfg.exchangeLimiter.acquire() {
+	if !admitted {
 		w.Header().Set("Connection", "close")
 		_ = controller.SetReadDeadline(time.Now())
 		w.Header().Set("Retry-After", "60")
 		deny(exchangeRateError{})
 		return
 	}
-	acquired = true
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		deny(&auth.ValidationError{Message: "token exchange requires application/json"})

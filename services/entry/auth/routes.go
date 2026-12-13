@@ -11,7 +11,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/clientip"
 	"github.com/tetral-ai/tetral/internal/httpapi"
+	"github.com/tetral-ai/tetral/internal/ratelimit"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	"github.com/tetral-ai/tetral/services/entry/observability"
@@ -23,7 +25,8 @@ type RouterConfig struct {
 	ExchangeLimits    ExchangeLimits
 	Resolver          *auth.AuthorityResolver
 	AssertionVerifier *auth.AssertionVerifier
-	exchangeLimiter   *exchangeLimiter
+	ClientIP          clientip.Rule
+	exchangeLimiter   *ratelimit.Limiter
 	Store             *auth.APIKeyStore
 	Workspaces        *auth.WorkspaceStore
 	Admission         auth.Admitter
@@ -69,7 +72,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	if err := cfg.ExchangeLimits.Validate(); err != nil {
 		panic(err)
 	}
-	cfg.exchangeLimiter = newExchangeLimiter(cfg.ExchangeLimits)
+	cfg.exchangeLimiter = cfg.ExchangeLimits.limiter()
 	r := chi.NewRouter()
 	logger := cfg.Logger
 	if logger == nil {

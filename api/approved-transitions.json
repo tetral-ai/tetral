@@ -2,7 +2,7 @@
   "transitions": [
     {
       "from_sha256": "bbc1495149b68e5d3eeccacae4bca68531d5a43ccca1ddf3fd0d27fc21a5ab31",
-      "to_sha256": "885e3df8715fc6f5d345e2a47bb64e709c15d54685c8f2624daa51c2a4172c82",
+      "to_sha256": "10e9cb3cba4053b202dbe3a1c9c77aafb52357cff821cc891c639faf22a2f479",
       "reason": "the first version of the v1 contract replaces the pre-release file: one workspace header, no beta marker, no field that was always null, paged models, plain schema names"
     }
   ]

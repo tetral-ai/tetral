@@ -4,14 +4,14 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { McpSDKClient, streamableHTTPTransportOptions } from "../../src/client.js";
 import type { McpSDKClientOptions } from "../../src/client.js";
 import type { McpCallProgress } from "../../src/service.js";
-import { McpHTTPProtocolFixture, fixtureTools, until } from "../fixtures/mcp-http-protocol.js";
+import { McpHTTPProtocolFixture, fixtureTools, until, loopback } from "../fixtures/mcp-http-protocol.js";
 import { fixtureServerResolver } from "../fixtures/registered-server.js";
 
 const identity = { workspaceId: "wksp_cache", sessionId: "sesn_cache", mcpServerName: "github" };
 const call = { ...identity, sessionThreadId: "thrd_cache", input: { nonce: "cache-control" } };
 
 function component(peer: McpHTTPProtocolFixture, options: Partial<McpSDKClientOptions> = {}): McpSDKClient {
-  return new McpSDKClient({
+  return new McpSDKClient({fetch:loopback,
     serverResolver: fixtureServerResolver,
     credentialResolver: { async resolve() { return { ok: true, mode: "bearer", token: "cache-token", tokenHash: "cache-token", vaultId: "v", credentialId: "c" }; }, async refresh() { throw new Error("Unexpected refresh"); } },
     createTransport: (input) => new StreamableHTTPClientTransport(peer.url, streamableHTTPTransportOptions(input)),

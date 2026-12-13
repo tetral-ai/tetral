@@ -109,10 +109,14 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 	}
 
 	const said, reply = "words only the developer may read", "a reply only the developer may read"
+	const canary = "CANARY8c41d0a97e5f4b12c6"
 	session := c.createSession(v.key, v.agent)
+	v.provider.expect(providerExpectation{ID: "broken", Contains: said, Answer: providerAnswer{Kind: "error", Status: 500,
+		Message: "the request with Authorization: Bearer " + canary + " and the keys tetral_sk_" + canary + " and sk-ant-api03-" + canary + " broke the provider"}})
 	v.provider.answers("only", said, reply)
 	c.sendMessage(v.key, session, said)
-	c.awaitAnswered(v.key, session, said, reply)
+	c.awaitTranscript(v.key, session, 60*time.Second, with([]string{"session.thread_created", "user.message " + said, "session.status_running"},
+		with(failedRequest(), "session.status_rescheduled", "span.model_request_start", "agent.message "+reply, "span.model_request_end is_error=false", "session.status_idle end_turn")...)...)
 	drive, _ := objectOf(t, "create a drive", c.call(http.MethodPost, "/v1/drives", apiKey(v.key), map[string]any{}), http.StatusCreated)["id"].(string)
 	objectOf(t, "upload a file", c.callForm("/v1/drives/"+drive+"/files", v.key, map[string]string{"path": "notes/a.txt"}, map[string][]byte{"file": []byte("bytes the restore must still hold")}), http.StatusCreated)
 
@@ -143,10 +147,14 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 			t.Fatalf("the export holds a record that does not name the Session: %.200s", record)
 		}
 	}
-	for _, private := range []string{said, reply, v.key, anthropicPlatformKey} {
+	for _, private := range []string{said, reply, v.key, anthropicPlatformKey, canary} {
 		if strings.Contains(exported, private) {
 			t.Fatalf("the export holds %q, which only the developer or the provider may read", private)
 		}
+	}
+	c.noLogOrOutputHolds("a secret of the provider's failure", canary)
+	if failed := c.recordsOf("provider_request_streamed_failed"); !strings.Contains(failed, session) || !strings.Contains(failed, `"provider.status_code":500`) {
+		t.Fatalf("the Gateway's record of the provider's failure is %q; want the Session and the status", failed)
 	}
 	if refused := c.refused("export", "sesn_unknown"); !strings.Contains(refused, "no workspace holds the Session sesn_unknown") {
 		t.Fatalf("the export of an unknown Session was refused with %q", refused)

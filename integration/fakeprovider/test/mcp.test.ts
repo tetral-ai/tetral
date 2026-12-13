@@ -6,7 +6,6 @@ import { scriptedProvider } from "./support.ts";
 import type { Scripted } from "./support.ts";
 import { McpSDKClient } from "../../../services/gateway/packages/mcp-connector/src/client.ts";
 import { adapterByEndpoint } from "../../../services/gateway/packages/mcp-connector/src/adapters/registry.ts";
-import { createMcpFetch } from "../../../services/gateway/packages/mcp-connector/src/http-fetch.ts";
 import type { McpCallProgress } from "../../../services/gateway/packages/mcp-connector/src/service.ts";
 
 let fake: Scripted;
@@ -41,7 +40,7 @@ beforeEach(async () => {
       async resolve(input) { return { ok: true, mode: "bearer", token: `token-of-${input.mcpServerName}`, tokenHash: "hash", vaultId: "vlt_fake", credentialId: "cred_fake" }; },
       async refresh() { throw new Error("a static token is never refreshed"); },
     },
-    fetch: mcpThroughLoopback(createMcpFetch(), () => JSON.stringify(addresses)),
+    fetch: mcpThroughLoopback(() => JSON.stringify(addresses)),
   });
   await send("PUT", "/github/tools", { tools: [tool("search")] });
   await send("PUT", "/slack/tools", { tools: [tool("post")] });

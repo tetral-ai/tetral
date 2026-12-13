@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   MAX_FOLLOWED_REDIRECTS,
+  OPENAI_OAUTH_RESPONSE_MAX_BYTES,
   OpenAIOAuthRefreshSkewMs,
   SQLOpenAIOAuthCredentialRefreshWriter,
   openAIOAuthCredentialRefreshDue,
@@ -252,6 +253,51 @@ describe("OpenAI OAuth refresh boundary", () => {
     expect(writeFailureSQL.updateCount).toBe(0);
   });
 
+  test("reads the issuer's answer from its socket up to the limit: at the limit it rotates the credential, and above it, without a length, not JSON or stalled it writes nothing", async () => {
+    const stalled = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    const rotated = (bytes: number): string => {
+      const body = { access_token: "oauth-access-rotated", refresh_token: "oauth-refresh-rotated", expires_in: 3600, padding: "" };
+      return JSON.stringify({ ...body, padding: "a".repeat(bytes - JSON.stringify(body).length) });
+    };
+    const issuer = Bun.serve({
+      hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+      fetch: (request) => {
+        const json = { "content-type": "application/json" };
+        switch (new URL(request.url).pathname) {
+          case "/above": return new Response(rotated(OPENAI_OAUTH_RESPONSE_MAX_BYTES + 1), { headers: json });
+          case "/unsized": {
+            const body = new TextEncoder().encode(rotated(OPENAI_OAUTH_RESPONSE_MAX_BYTES * 4));
+            return new Response(new ReadableStream<Uint8Array>({ start(controller) { for (let sent = 0; sent < body.byteLength; sent += 8192) controller.enqueue(body.subarray(sent, sent + 8192)); controller.close(); } }), { headers: json });
+          }
+          case "/malformed": return new Response('{"access_token":', { headers: json });
+          case "/stalled": return new Response(new ReadableStream<Uint8Array>({ start(controller) { stalled.add(controller); controller.enqueue(new TextEncoder().encode('{"access_token":"')); } }), { headers: json });
+          default: return new Response(rotated(OPENAI_OAUTH_RESPONSE_MAX_BYTES), { headers: json });
+        }
+      },
+    });
+    try {
+      const refreshed = async (path: string, abortSignal: AbortSignal = NeverAbort) => {
+        const sql = await lockedCredentialSQL(await encryptedAuth(expiredStoredAuth()));
+        const writer = new SQLOpenAIOAuthCredentialRefreshWriter({
+          sql, masterKeyHex: MasterKeyHex, now: () => Now,
+          fetch: pinnedOpenAIIssuerFetch((_input, init) => fetch(new URL(path, issuer.url), init)),
+        });
+        const result = await writer.refreshOpenAIOAuthCredential({ workspaceId: "wksp_1", credential: expiredCredential(), abortSignal });
+        return [path, result.ok, sql.updateCount];
+      };
+      expect(await Promise.all([refreshed("/above"), refreshed("/unsized"), refreshed("/malformed")])).toEqual([["/above", false, 0], ["/unsized", false, 0], ["/malformed", false, 0]]);
+      const ending = new AbortController();
+      const held = refreshed("/stalled", ending.signal);
+      while (stalled.size === 0) await new Promise((resolve) => setImmediate(resolve));
+      ending.abort(new DOMException("the request ended", "AbortError"));
+      expect(await held).toEqual(["/stalled", false, 0]);
+      expect(await refreshed("/at-the-limit")).toEqual(["/at-the-limit", true, 1]);
+    } finally {
+      for (const controller of stalled) { try { controller.close(); } catch { } }
+      await issuer.stop(true);
+    }
+  });
+
   test.each([
     ["caller cancellation", () => {
       const controller = new AbortController();
@@ -282,7 +328,6 @@ describe("OpenAI OAuth refresh boundary", () => {
       credential: expiredCredential(),
       abortSignal: signalFactory(),
     });
-    // The issuer call's own abort is the cause the refusal carries to its record.
     expect(refreshed).toEqual({ ok: false, error: "credential_required", cause: observedSignal?.reason });
     expect(observedSignal?.aborted).toBe(true);
     expect(sql.updateCount).toBe(0);

@@ -34,6 +34,7 @@ func TestAuthDiagnosticsBoundedFailuresAndSinkIsolation(t *testing.T) {
 			defer owner.CloseWithBudget()
 			cfg := RouterConfig{Logger: owner.Logger, ExchangeLimits: DefaultExchangeLimits()}
 			cfg.ExchangeLimits.RequestsPerMinute = 6000
+			cfg.ExchangeLimits.SourceRequestsPerMinute = 6000
 			router := NewRouter(cfg)
 			for n := 0; n < 100; n++ {
 				request := httptest.NewRequest(http.MethodPost, "/v1/oauth/token?workspace_id=PRIVATE_SELECTOR_SENTINEL", strings.NewReader(`{"assertion":"PRIVATE_ASSERTION_SENTINEL","unexpected":"PRIVATE_BODY_SENTINEL"}`))

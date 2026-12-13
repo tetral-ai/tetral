@@ -1,5 +1,3 @@
-// Layer 2: the database client, its transactions and its diagnostics against a
-// real PostgreSQL, or against none where a test needs no server.
 package dbconnect
 
 import (
@@ -101,7 +99,6 @@ func TestOpenPlainDSNEmptyAndMalformedAreDiagnostics(t *testing.T) {
 				t.Fatalf("descriptor = %+v; want unknown fields", diagnostic.Descriptor)
 			}
 			assertPublicSafe(t, err, tc.dsn, sensitivePlainDSNSentinel)
-			// The recorded cause becomes the failure record's error.message.
 			assertPublicSafe(t, diagnostic.RecordedCause(), tc.dsn, "ab9Q", "%zz", sensitivePlainDSNSentinel)
 		})
 	}
@@ -255,8 +252,6 @@ func TestStartupHelpersMapStorageErrorsToDiagnostics(t *testing.T) {
 		t.Fatalf("diagnostic must unwrap missing SchemaMigrationError, got %#v", migrationErr)
 	}
 
-	// A database that refuses the schema read is not ready; the startup
-	// record says so whatever the caller marks the step.
 	if _, err := emptyAdmin.Exec(`CREATE FUNCTION refuse_history() RETURNS bigint LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'busy' USING ERRCODE = '53300'; END $$;
 		CREATE VIEW tetral_schema_migrations AS SELECT refuse_history() AS version, ''::text AS checksum`); err != nil {
 		t.Fatal(err)
@@ -773,8 +768,6 @@ func TestWithWorkspaceTxAndCleanupSemantics(t *testing.T) {
 	}
 }
 
-// A transaction ends through database/sql: when it commits or rolls back, its
-// connection is back in the pool.
 func TestTransactionsGiveTheirConnectionBackWhenTheyEnd(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("rollback sentinel")
@@ -813,6 +806,129 @@ func TestTransactionsGiveTheirConnectionBackWhenTheyEnd(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOneConnectionServesAWorkspaceOnlyItsRowsAfterACommitARollbackAndACancelOfAnothersAndWithNoWorkspaceNone(t *testing.T) {
+	t.Parallel()
+	db, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	db.SetMaxOpenConns(1)
+	client := newTestClient(db)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	seedWorkspaceAndVault(t, admin, "workspace_one", "vlt_one")
+	seedWorkspaceAndVault(t, admin, "workspace_two", "vlt_two")
+
+	var super, bypass bool
+	if err := db.QueryRowContext(ctx, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&super, &bypass); err != nil || super || bypass {
+		t.Fatalf("the serving role is superuser=%t bypassrls=%t (%v); want neither", super, bypass, err)
+	}
+	const insertVault = `INSERT INTO vaults (workspace_id, id, display_name, created_at, updated_at) VALUES ($1, $2, $2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+	refusedByPolicy := func(what string, err error) {
+		t.Helper()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatalf("%s ended with %v; want it refused by the row policy", what, err)
+		}
+	}
+	type seen struct {
+		Vaults  string
+		Setting string
+	}
+	const look = `SELECT COALESCE(string_agg(id, ',' ORDER BY id), ''), COALESCE(current_setting('tetral.workspace_id', true), '') || COALESCE(current_setting('tetral.attachment_gc', true), '') || COALESCE(current_setting('tetral.auth_lookup', true), '') FROM vaults`
+	unscoped := func(after string) int {
+		t.Helper()
+		var got seen
+		var backend int
+		if err := db.QueryRowContext(ctx, look).Scan(&got.Vaults, &got.Setting); err != nil || got != (seen{}) {
+			t.Fatalf("with no workspace after %s the connection sees %+v (%v); want no row and no setting", after, got, err)
+		}
+		_, err := db.ExecContext(ctx, insertVault, "workspace_one", "vlt_unscoped")
+		refusedByPolicy("a write with no workspace after "+after, err)
+		if err := db.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&backend); err != nil {
+			t.Fatalf("read the connection after %s: %v", after, err)
+		}
+		return backend
+	}
+	scoped := func(workspace, want string, end error, do func(*Tx) error) int {
+		t.Helper()
+		var backend int
+		err := client.WithWorkspaceTx(ctx, workspace, "dbconnect.scope_reuse", func(tx *Tx) error {
+			var got seen
+			if err := tx.QueryRow(ctx, look).Scan(&got.Vaults, &got.Setting); err != nil {
+				return err
+			}
+			if got != (seen{Vaults: want, Setting: workspace}) {
+				t.Fatalf("%s sees %+v; want its own rows %q and only its own setting", workspace, got, want)
+			}
+			if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&backend); err != nil {
+				return err
+			}
+			return do(tx)
+		})
+		if !errors.Is(err, end) {
+			t.Fatalf("the transaction of %s ended with %v; want %v", workspace, err, end)
+		}
+		return backend
+	}
+	crossing := func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('tetral.attachment_gc', 'true', true), set_config('tetral.auth_lookup', 'true', true)`); err != nil {
+			return err
+		}
+		var vaults string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(string_agg(id, ',' ORDER BY id), '') FROM vaults`).Scan(&vaults); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(vaults, "vlt_one") || strings.Contains(vaults, "vlt_two") {
+			t.Fatalf("with the settings of the collectors set the workspace sees %q; want its own rows still", vaults)
+		}
+		return nil
+	}
+
+	first := unscoped("the connection opened")
+	committed := scoped("workspace_one", "vlt_one", nil, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, `SAVEPOINT other`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, insertVault, "workspace_two", "vlt_crossed")
+		refusedByPolicy("a write of another workspace's row", err)
+		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT other`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, insertVault, "workspace_one", "vlt_one_more"); err != nil {
+			return err
+		}
+		return crossing(tx)
+	})
+	afterCommit := unscoped("a commit")
+	scoped("workspace_two", "vlt_two", nil, func(*Tx) error { return nil })
+
+	sentinel := errors.New("rolled back")
+	scoped("workspace_one", "vlt_one,vlt_one_more", sentinel, func(tx *Tx) error {
+		if err := crossing(tx); err != nil {
+			return err
+		}
+		return sentinel
+	})
+	afterRollback := unscoped("a rollback")
+	scoped("workspace_two", "vlt_two", nil, func(*Tx) error { return nil })
+	if first != committed || committed != afterCommit || afterCommit != afterRollback {
+		t.Fatalf("the backends were %d, %d, %d and %d; want one connection used again throughout", first, committed, afterCommit, afterRollback)
+	}
+
+	scoped("workspace_one", "vlt_one,vlt_one_more", context.DeadlineExceeded, func(tx *Tx) error {
+		if err := crossing(tx); err != nil {
+			return err
+		}
+		short, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer stop()
+		_, err := tx.Exec(short, `SELECT pg_sleep(60)`)
+		return err
+	})
+	unscoped("a cancel")
+	scoped("workspace_two", "vlt_two", nil, func(*Tx) error { return nil })
+	scoped("workspace_one", "vlt_one,vlt_one_more", nil, func(*Tx) error { return nil })
+	assertVaultCount(t, admin, "vlt_crossed", 0)
+	assertVaultCount(t, admin, "vlt_unscoped", 0)
 }
 
 func assertWorkspaceCount(t *testing.T, db *sql.DB, workspaceID string, want int) {

@@ -6,7 +6,6 @@ import causeShaping from "@tetral/ts-observability/test-support/cause-shaping.js
 import redaction from "@tetral/ts-observability/test-support/redaction.json";
 
 const failureFields = { "error.class": "string", "error.code": "string", "error.message_safe": "string", "error.message": "string", "session.id": "string", phase: "string", component: "string", reason: "string" };
-// The Go library's failure_test.go declares the same events and codes.
 const failureTable = serviceDeclarations({
   service: "failure-test",
   events: {
@@ -22,7 +21,6 @@ const failureTable = serviceDeclarations({
 const refusedText = "dial tcp 10.0.0.7:5432: connection refused";
 const refused = causeOf(new Error(refusedText));
 
-/** Writes with a failure-test logger and returns the rule failures of a test run and the records then written, which are production's. */
 function failureRecords(write: (logger: ReturnType<typeof createTetralJsonLogger>) => void): { readonly problems: readonly Error[]; readonly records: readonly Record<string, unknown>[] } {
   const lines: string[] = [], problems: Error[] = [];
   const logger = createTetralJsonLogger({ write: (line) => lines.push(line), serviceName: "failure-test", declarations: failureTable, undeclared: "throw", ruleFailure: (error) => problems.push(error) });
@@ -254,10 +252,8 @@ describe("shared process diagnostics", () => {
     } finally { release?.(); stream.destroy(); }
   });
 
-  // The Go library's TestFailureRecordAgreesWithItsCodeDeclaration holds the same rows.
   test("a failure record agrees with its code's declaration", () => {
     const fields = (errorCode: string, cause: ReturnType<typeof causeOf>): TetralLogRecord => ({ event: "dependency.failed", ...semanticErrorFields({ errorCode, cause }) });
-    // The record type refuses the rows a site cannot write; they reach the writer as untyped code would send them.
     const untyped = (record: Record<string, unknown>): TetralLogRecord => record as unknown as TetralLogRecord;
     const rows: readonly { readonly name: string; readonly level: "error" | "warn" | "debug"; readonly record: TetralLogRecord; readonly problem?: string; readonly written?: Record<string, unknown>; readonly absent?: readonly string[] }[] = [
       { name: "declared with a cause, written with one", level: "error", record: fields("unavailable", refused),
@@ -291,15 +287,12 @@ describe("shared process diagnostics", () => {
         expect(problems, row.name).toHaveLength(1);
         expect(problems[0], row.name).toBeInstanceOf(FailureRecordError);
         expect(problems[0]!.message, row.name).toContain(row.problem);
-        // Every problem names its writing site, which is this file.
         expect(problems[0]!.message, row.name).toMatch(/; written at \S+shared-observability\.test\.ts:\d+$/);
       }
-      // A row without a record is written below the level set.
       if (row.written === undefined) { expect(records, row.name).toEqual([]); continue; }
       expect(records, row.name).toHaveLength(1);
       const record = records[0]!;
       expect(record, row.name).toMatchObject(row.written);
-      // A field name is one key: as a string, its dots would be read as a path.
       for (const field of row.absent ?? []) expect(record, row.name).not.toHaveProperty([field]);
     }
   });
@@ -317,12 +310,10 @@ describe("shared process diagnostics", () => {
     expect(problems.map((problem) => problem.message)).toEqual([
       expect.stringMatching(/^event "lookup\.failed", error code "operation_failed": the code is declared without a cause and was written with one; written at \S+shared-observability\.test\.ts:\d+$/),
     ]);
-    // A native array method that calls the logger puts its own frame before this file's.
     const { problems: handed } = failureRecords((logger) => [{ event: "dependency.failed", phase: "connect" } as unknown as TetralLogRecord].forEach(logger.error));
     expect(handed.map((problem) => problem.message)).toEqual([expect.stringMatching(/; written at \S+shared-observability\.test\.ts:\d+$/)]);
   });
 
-  // The Go library's TestFailureRecordShapesItsCause runs the same rows.
   test("the entry shapes a failure's cause", () => {
     expect(causeShaping.rows.length).toBeGreaterThan(0);
     for (const row of causeShaping.rows) {
@@ -330,5 +321,22 @@ describe("shared process diagnostics", () => {
       expect(problems, row.name).toEqual([]);
       expect(records.map((record) => record["error.message"]), row.name).toEqual([row.want]);
     }
+  });
+
+  test("a secret in an error, in the error that caused it or past the cut reaches no line the logger writes, and the line keeps its code and its service", () => {
+    const canary = "CANARY4be88e63ed7ff1a3f62025bb";
+    const secrets = `{"authorization":"Bearer ${canary}","x-api-key":"tetral_sk_${canary}"} access_token=${canary} sk-ant-api03-${canary}`;
+    const lines: string[] = [];
+    for (const error of [
+      new Error(`the request failed with ${secrets}`),
+      new Error("the refresh failed", { cause: new Error(`the issuer answered ${secrets}`) }),
+      new Error(`${"x".repeat(1000)} Bearer ${canary}${canary} ${secrets}`),
+    ]) {
+      const logger = createTetralJsonLogger({ write: (line) => lines.push(line), serviceName: "failure-test", serviceVersion: "v9.9.9", declarations: failureTable, undeclared: "throw" });
+      try { logger.error({ event: "dependency.failed", "session.id": "sesn_canary", ...semanticErrorFields({ errorCode: "unavailable", cause: causeOf(error) }) }); } finally { logger.close(); }
+    }
+    expect(lines.join("\n")).not.toContain("CANARY");
+    expect(lines.map((line) => JSON.parse(line) as Record<string, unknown>).map((record) => [record["error.code"], record["session.id"], record["service.version"], String(record["error.message"]).includes("[REDACTED]")]))
+      .toEqual([["unavailable", "sesn_canary", "v9.9.9", true], ["unavailable", "sesn_canary", "v9.9.9", true], ["unavailable", "sesn_canary", "v9.9.9", true]]);
   });
 });

@@ -13,7 +13,7 @@ const swaps = [
     filter: /transport\.(js|ts)$/,
     production: resolve(gateway, "packages/provider-gateway/src/providers/transport.ts"),
     replacement: resolve(import.meta.dir, "loopback-transport.ts"),
-    importer: resolve(gateway, "packages/provider-gateway/src/dependencies.ts"),
+    importers: [resolve(gateway, "packages/provider-gateway/src/dependencies.ts")],
     replaced: [] as string[],
   },
   {
@@ -21,7 +21,7 @@ const swaps = [
     filter: /http-fetch\.(js|ts)$/,
     production: resolve(gateway, "packages/mcp-connector/src/http-fetch.ts"),
     replacement: resolve(import.meta.dir, "mcp-loopback-fetch.ts"),
-    importer: resolve(gateway, "packages/mcp-connector/src/client.ts"),
+    importers: [resolve(gateway, "packages/mcp-connector/src/client.ts"), resolve(gateway, "packages/mcp-connector/src/credential-update-path.ts")],
     replaced: [] as string[],
   },
 ];
@@ -48,8 +48,8 @@ if (!built.success) {
   process.exit(1);
 }
 for (const swap of swaps) {
-  if (swap.replaced.length !== 1 || swap.replaced[0] !== swap.importer) {
-    console.error(`the production ${swap.name} was replaced for ${JSON.stringify(swap.replaced)}; want only ${swap.importer}`);
+  if (JSON.stringify([...swap.replaced].sort()) !== JSON.stringify([...swap.importers].sort())) {
+    console.error(`the production ${swap.name} was replaced for ${JSON.stringify(swap.replaced)}; want only ${JSON.stringify(swap.importers)}`);
     process.exit(1);
   }
 }

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { SQLGatewayCredentialStore } from "../../src/providers/credentials.js";
+import { setWorkspaceRLS, SQLGatewayCredentialStore } from "../../src/providers/credentials.js";
 import type { GatewayCredentialSQL } from "../../src/providers/credentials.js";
 
 const databaseURL = process.env.TETRAL_TEST_DATABASE_URL;
 
-test.skipIf(databaseURL === undefined)("session credential lookup is scoped through forced workspace RLS", async () => {
+test.skipIf(databaseURL === undefined)("one connection reads a workspace's credential only for that workspace, and none with no workspace, after a commit and after a rollback", async () => {
   const suffix = randomBytes(6).toString("hex");
   const role = `gateway_rls_${suffix}`;
   const schema = `gateway_rls_${suffix}`;
@@ -53,6 +53,20 @@ test.skipIf(databaseURL === undefined)("session credential lookup is scoped thro
       { providerId: "anthropic", credentialId: "cred_rls", archived: false, revoked: false },
     );
     await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_other", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toBeUndefined();
+    const seen = async (sql: Bun.SQL) => ({ ...(await sql`SELECT count(*)::int AS rows, COALESCE(current_setting('tetral.workspace_id', true), '') AS setting, pg_backend_pid() AS backend FROM credentials`)[0] }) as { rows: number; setting: string; backend: number };
+    const afterCommit = await seen(app);
+    expect([afterCommit.rows, afterCommit.setting]).toEqual([0, ""]);
+    await expect(app.begin(async (tx) => {
+      await setWorkspaceRLS(tx as unknown as GatewayCredentialSQL, "wksp_rls");
+      const inside = await seen(tx as unknown as Bun.SQL);
+      expect([inside.rows, inside.setting, inside.backend]).toEqual([1, "wksp_rls", afterCommit.backend]);
+      throw new Error("rolled back");
+    })).rejects.toThrow("rolled back");
+    const afterRollback = await seen(app);
+    expect([afterRollback.rows, afterRollback.setting, afterRollback.backend]).toEqual([0, "", afterCommit.backend]);
+    await expect(app`INSERT INTO credentials (workspace_id, vault_id, id) VALUES ('wksp_rls', 'vlt_rls', 'cred_unscoped')`).rejects.toMatchObject({ errno: "42501" });
+    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_other", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toBeUndefined();
+    await expect(store.loadActiveSessionProviderAuth({ workspaceId: "wksp_rls", sessionId: "sesn_rls", providerId: "anthropic" })).resolves.toMatchObject({ credentialId: "cred_rls" });
   } finally {
     if (app !== undefined) {
       await app.close();
