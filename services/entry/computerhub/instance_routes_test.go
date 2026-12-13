@@ -95,15 +95,43 @@ type hubReplica struct {
 
 type statementPause struct {
 	match   string
+	covers  int64
 	reached chan struct{}
 	release chan struct{}
 	once    sync.Once
 }
 
 func (f *hubFixture) pauseOn(match string) *statementPause {
-	pause := &statementPause{match: match, reached: make(chan struct{}), release: make(chan struct{})}
+	return f.pauseOnReadCovering(match, 0)
+}
+
+func (f *hubFixture) pauseOnReadCovering(match string, issueSeq int64) *statementPause {
+	pause := &statementPause{match: match, covers: issueSeq, reached: make(chan struct{}), release: make(chan struct{})}
 	f.pause.Store(pause)
 	return pause
+}
+
+func (p *statementPause) awaitReached(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-p.reached:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not read the unreported instructions up to %d within 10 seconds", what, p.covers)
+	}
+}
+
+func (p *statementPause) holds(data pgx.TraceQueryStartData) bool {
+	if !strings.Contains(data.SQL, p.match) {
+		return false
+	}
+	if p.covers == 0 {
+		return true
+	}
+	if len(data.Args) == 0 {
+		return false
+	}
+	bound, ok := data.Args[len(data.Args)-1].(int64)
+	return ok && bound >= p.covers
 }
 
 type statementFault struct {
@@ -194,7 +222,7 @@ type hubTracer struct{ f *hubFixture }
 type limitCountKey struct{}
 
 func (h hubTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if pause := h.f.pause.Load(); pause != nil && strings.Contains(data.SQL, pause.match) && h.f.pause.CompareAndSwap(pause, nil) {
+	if pause := h.f.pause.Load(); pause != nil && pause.holds(data) && h.f.pause.CompareAndSwap(pause, nil) {
 		pause.once.Do(func() { close(pause.reached) })
 		<-pause.release
 	}

@@ -756,19 +756,29 @@ func TestReportedInstructionStillRecordsItsSuccessfulWrite(t *testing.T) {
 	defer span.End()
 	traceparent := workload.ContextTraceparent(traced)
 	const selection = "reported_at IS NULL AND issue_seq<="
-	writing := f.pauseOn(selection)
+	next := int64(f.count(`SELECT last_issue_seq FROM instance_connections WHERE id=$1`, stream.connectionID)) + 1
+	writing := f.pauseOnReadCovering(selection, next)
+	releaseWriting := sync.OnceFunc(func() { close(writing.release) })
+	defer releaseWriting()
+	if err := f.client.WithWorkspaceTx(f.ctx, string(f.ws), "computer_hub.test_notice", func(tx *dbconnect.Tx) error {
+		return instance.NotifyConnection(f.ctx, tx, f.ws, stream.connectionID)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	instruction := f.issueInstruction(traced, stream.connectionID, "sess_reported")
-	<-writing.reached
+	writing.awaitReached(t, "the pass that writes the instruction")
 
-	recording := f.pauseOn(selection)
-	close(writing.release)
+	recording := f.pauseOnReadCovering(selection, next)
+	releaseRecording := sync.OnceFunc(func() { close(recording.release) })
+	defer releaseRecording()
+	releaseWriting()
 	f.requireInstructions(stream, instruction)
-	<-recording.reached
+	recording.awaitReached(t, "the pass that records the write")
 	f.markReported(stream.connectionID, instruction)
 	if f.count(`SELECT count(*) FROM connection_instructions WHERE message_id=$1 AND first_written_at IS NOT NULL`, instruction) != 0 {
 		t.Fatal("the write was recorded before the report was stored")
 	}
-	close(recording.release)
+	releaseRecording()
 	sentinel := f.issueInstruction(traced, stream.connectionID, "sess_after_report")
 	f.requireInstructions(stream, sentinel)
 	awaitDeliverySpan(t, spans, sentinel)

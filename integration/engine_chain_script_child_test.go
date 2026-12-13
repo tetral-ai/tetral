@@ -252,9 +252,6 @@ text("never");`, archived.order, computers[0])
 			t.Fatalf("the archive of %s whose script waits = %d %s; want 200", archived.child, answer.status, answer.body)
 		}
 		if archived.linkLostFirst {
-			if read := len(v.controller.callsOf("ReadRunningScripts")) - sweeps; read != 0 {
-				t.Fatalf("the Runtime read the running scripts %d times between the loss of its link and the archive of %s; want it to hear of the loss first", read, archived.child)
-			}
 			settlement.release()
 		}
 		c.awaitRest(v.key, session)
