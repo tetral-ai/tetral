@@ -93,12 +93,12 @@ delivered input
   -> idle (end_turn | retries_exhausted), or one termination of the thread
 ```
 
-`ContextManager` is adjacent to, not inside, the turn state machine. It supplies
-provider-visible context after durable ACKs. A model Request ID identifies the
-provider attempt, an Event ID identifies a durable lifecycle fact, and a Runtime
-write ID identifies one in-flight idempotent write. A write ID may live in the
-stack-local operation and Agent Controller receipt, but never in `ContextManager`, the
-checkpoint, provider history, Tool payloads or a later turn.
+The context a model is sent is built from what durable ACKs confirmed, outside
+the turn state machine. A model Request ID identifies the provider attempt, an
+Event ID identifies a durable lifecycle fact, and a Runtime write ID
+(`WriteId`) identifies one in-flight idempotent write. A write ID may live in
+the stack-local operation and Agent Controller receipt, but never in that
+context, provider history, Tool payloads or a later turn.
 
 ### Durable-ACK gates
 
@@ -109,7 +109,7 @@ state are awaited, never detached background work.
 | --- | --- |
 | `CommitInputs` | apply the caller-held accepted-input context drafts at the Agent Controller-assigned sequences after the committed result (including idempotent replay) |
 | `WriteEvent` | apply the closed event result and its optional Assistant context append; open or resolve pending waits |
-| `WriteRequestEnd` | validate current custody, append any trailing reasoning, and acknowledge the durable request outcome; committed Assistant content stays addressable for pending tools. An interrupt during an open provider request also applies the identity-matched input commit returned by the same transaction before acknowledging the interrupt; only then update `lastRequestUsage` and close the request turn |
+| `WriteRequestEnd` | validate current custody, append any trailing reasoning, and acknowledge the durable request outcome; committed Assistant content stays addressable for pending tools. An interrupt during an open provider request also applies the identity-matched input commit returned by the same transaction before acknowledging the interrupt; only then close the request turn |
 | `FinishIdle` | enter local idle (after status) |
 | `CommitRuntimeTermination` | under the current durable-turn identity, persist loop-authored current-thread cancellations and any abnormal child completion envelope; apply the closed termination result before removing pending tools or releasing the turn |
 
@@ -120,25 +120,10 @@ paths; a stale result stops further writes, and a committed result that cannot
 be applied evicts the invalid resident projection for cold reconstruction.
 Already-closed requests do not receive a second End.
 
-Message and Thinking writes carry frozen preallocated event IDs and framed stable
-write keys. Committed and duplicate receipts must return that exact ID. A receipt
-that cannot be coherently applied invalidates residency and fences subsequent
-members. Reasoning prefixes are committed once with the next text/tool/invalid
-repair or the successful End transaction; empty text creates no Assistant member.
-Cold loads carry `messages` and an explicit nullable `currentRequestMessage`
-reference. Runtime validates it against the selected durable request, stages
-content and pending controls, and checks the full reducer/route projection before
-publishing residency. It never restores the retired split draft envelope.
-
-An interrupt delivery attempt reports a retryable Request-End failure through
-the current `ThreadRunSlot`; retryable attempt state is never promoted into the
-terminal replay memo. A joined duplicate is different: the durable operation
-already committed, so it completes only the matching resident interrupt fence
-and asks ordinary Reducer readiness whether one successor run must wake. Joined
-without a matching fence is a successful no-op; stale custody keeps its discard
-semantics. If a completed `ThreadRunSlot` is still retained as a custody fence,
-the matching settlement releases that exact slot before starting the successor;
-an active or replaced slot is never displaced by the wake.
+A cold load is `LoadContext`: the thread's stored entries, its open requests,
+the latest ended and completed ones, its waiting and machine calls and its
+inputs. How a loaded thread runs, takes an interrupt and answers a stale one is
+the [core crate's thread level](crates/core/README.md#thread-level).
 
 ### Compaction
 

@@ -400,7 +400,7 @@ reach it as the `verify` skill (`.claude/skills/verify`,
 | `services/gateway/` | `make lint-gateway`, `bun test` of each changed package, and `make test-gateway-db` when a store changed |
 | `cli/`, `protocol/` | `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>` with the profiles of [the CLI's tests](#the-clis-tests) |
 
-**2. The four processes, once.** Any change of Engine's processes builds them
+**2. The five processes, once.** Any change of Engine's processes builds them
 and runs a whole-system test: the tests of the changed path when it has any,
 and in every case the shortest one, about 3 s:
 

@@ -27,8 +27,13 @@ own contract is its README; this document is the map between them.
                   ┌──┴───────────────────▼──┐        ┌──────────────────┐
                   │  tetral-agent-runtime   │──gRPC─▶│     gateway      │─▶ model providers
                   │  (one or more)          │        │ provider-gateway │─▶ MCP servers
-                  └─────────────────────────┘        │ · mcp-connector  │
-                                                     └──────────────────┘
+                  └────────────┬────────────┘        │ · mcp-connector  │
+                               │ gRPC                └──────────────────┘
+                               ▼
+                  ┌─────────────────────────┐
+                  │   tetral-script-host    │  scripts a model writes:
+                  │  codex-code-mode-host   │  no key, no role token,
+                  └─────────────────────────┘  no database address
 ```
 
 | # | Process | Program | Language | Holds | README |
@@ -37,13 +42,14 @@ own contract is its README; this document is the map between them.
 | 2 | Public entry | `tetral-entry` | Go | every public route | [entry](../services/entry/README.md) |
 | 3 | Agent Controller | `tetral-agent-controller` | Go | everything between the database and the Runtimes | [agent-controller](../services/agent-controller/README.md) |
 | 4 | Gateway | `gateway.js` under Bun | TypeScript | everything that calls out: provider-gateway lowers a model request to a provider and raises its stream; mcp-connector calls MCP servers | [gateway](../services/gateway/README.md) |
+| 5 | Script Host | `tetral-script-host`, which starts one `codex-code-mode-host` for each Engine Session | Rust | the scripts a model writes in code mode, which it runs for a Runtime and nothing else | [script-host](../services/script-host/README.md) |
 
-`tetral-server` ([launcher](../internal/launcher/README.md)) starts these four
+`tetral-server` ([launcher](../internal/launcher/README.md)) starts these five
 from one home folder: `init`, `start`, `stop`. It is separate from the
 `tetral` CLI, which runs on a developer's machines.
 
-Outside the four: PostgreSQL, reached by **one ordinary account for all of
-them**; an object store, a folder on the machine by default; NATS, optional.
+Outside the five: PostgreSQL, reached by **one ordinary account for all of
+them but the Script Host**, which has no database address; an object store, a folder on the machine by default; NATS, optional.
 There is no platform: no cluster, no images, no chart. A process finds another
 by an address in its settings. More Runtimes are more Runtime files in the
 home and more processes.
@@ -58,8 +64,10 @@ two parts of the gateway are both TypeScript and are one process.
 
 Each process carries a role token signed with a key that `tetral-server init`
 makes; the callee checks the signature and the role
-(`internal/roletoken`). There are four roles, one for each process: `entry`,
-`agent-controller`, `runtime`, `gateway`. A role token opens no public
+(`internal/roletoken`). There are four roles, one for each process but the
+Script Host: `entry`, `agent-controller`, `runtime`, `gateway`. The Script
+Host runs code that is not trusted, so it holds no token and no key; it
+checks that its caller carries the role `runtime`. A role token opens no public
 route, and a developer's credential opens no call between processes. Calls
 between processes are not encrypted: they are meant for one machine or a
 private network.
@@ -238,6 +246,6 @@ of Neon (`storage_controller`, `control_plane`, `test_runner`) and Temporal
 ## What is not proven yet
 
 The control side of every path is written. A path is proven when one
-whole-system test drives it through the four processes. The paths that wait
+whole-system test drives it through the five processes. The paths that wait
 for the Runtime, and the check that proves each, are the table in
 [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).

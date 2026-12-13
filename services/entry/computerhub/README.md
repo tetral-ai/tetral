@@ -750,16 +750,15 @@ or dies. `tetral-server start` runs one, `entry-1`.
   `Run` listens for connection and drive notices and whose `StreamClock`
   tests drive, and the transfer routes over a `drive.Service` and the
   Workspaces' `drive.UploadBudget`;
-  `BuildHTTPHandler` adds health and readiness. Tests mint principals with
-  `auth.InternalPrincipalSigner` and send them here directly.
-- `Run(ctx, cfg, Runtime)` serves the two listeners over a verified database
-  client.
+  tests mint principals with `auth.InternalPrincipalSigner` and send them
+  here directly.
+- `Build(cfg, Dependencies)` assembles the router, the metrics collectors and
+  the streams into an `Application`, which the entry process
+  (`services/entry/run.go`) serves.
 
 ## Testing guide
 
 - `config_test.go`: the required settings, overrides and each rejected setting.
-- `run_test.go`: `Run` assembles the service and hands its public and metrics
-  listeners, each answering readiness, to the workload runner.
 - `instance_routes_test.go`, over HTTP as the `computer_hub` role with minted
   principals: a lost creation response replayed without a second instance and
   a changed request refused; the name and `Idempotency-Key` bounds, a refused

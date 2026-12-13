@@ -163,7 +163,7 @@ stream of events. `GrpcGatewayClient` implements it over a codec that sends
 the request's bytes as they are, and the testkit's fake implements it in
 memory. `EncodedProviderRequest::of` is the only way to make one: it encodes
 the request once and refuses one above the Gateway's send bound
-(`maxProviderRequestMessageBytes` of the content limits), so a request above
+(`MaxProviderRequestMessageBytes` of the content limits), so a request above
 the bound reaches no Gateway.
 
 `GatewayModel` implements `ModelPort` over the two seams. For each request it

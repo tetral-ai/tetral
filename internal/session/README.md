@@ -100,9 +100,9 @@ value means.
   Session may use, and each such model's provider has an entry or is
   platform-hosted (`validateProviderSelectors`, `service.go`). Each entry
   becomes one `session_provider_auth` row.
-- Deleting a Session revokes its Runtime delivery authority under the Session
-  arbitration lock
-  (`cancelSessionRuntimeCustodyForDelete`, `postgresql_store.go`).
+- Deleting a Session, under its row lock, cancels its Runtime inputs
+  (`runtimecontrol.VoidSessionInputsTx`) in the transaction that marks it
+  deleted (`DeleteSession`, `postgresql_store.go`).
 
 ## The agent a thread runs as
 
@@ -147,7 +147,7 @@ still on its way inside.
 | commit | When the copy changes, `config_generation` advances by one and `delivery` is woken (`advanceConfigGeneration`, which a drive change uses too). The same statement sets `config_after_accept_order`: the latest `accept_order` of the Session's inputs when this change makes a bound Session owe one, the number already there when the binding had not caught up with an earlier change, and 0 for a Session with no binding; an equal copy changes nothing. Two copies are equal when each tool and MCP server is the same JSON value: object keys in any order, arrays in their order, numbers by their exact decimal value (`10.50` equals `10.5`, `1e2` equals `100`, and `12345678901234567890` differs from `12345678901234567891`; no number is rounded to a float). | `UpdateSession` (`postgresql_store.go`), `runtimeAgentConfigEqual` (`runtime_agent_config.go`) |
 
 The Agent Controller delivers the text `runtimeconfig.BuildSessionConfigTx` builds
-at delivery (`services/agent-controller/delivery/runtime_delivery.go`).
+at delivery (`internal/deliverystore/store.go`).
 
 ## Drive bindings
 

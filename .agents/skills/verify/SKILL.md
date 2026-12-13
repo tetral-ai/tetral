@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Run before a push. Checks what the change touched, starts the four Engine processes once through a whole-system test, confirms nothing is left running, and records what ran for the pull request.
+description: Run before a push. Checks what the change touched, starts the five Engine processes once through a whole-system test, confirms nothing is left running, and records what ran for the pull request.
 ---
 
 # Verify
@@ -8,7 +8,7 @@ description: Run before a push. Checks what the change touched, starts the four 
 The procedure lives in [docs/testing.md](../../../docs/testing.md#before-a-push)
 at the repository root, so that every contributor and every coding agent reads
 the same text. Read it there and follow its three steps: the cheapest checks
-of what changed, the four processes once, and the record for the pull
+of what changed, the five processes once, and the record for the pull
 request's `Tests` heading. A change under `cli/` or `protocol/` runs the
 profiles of `scripts/verify-cli.py` for its system: on Linux `functional`,
 `release`, `task-capacity` and `reference`, on macOS `functional`, `release`,

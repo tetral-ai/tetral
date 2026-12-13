@@ -549,7 +549,11 @@ it preserves the stated invariants and passes the named suites.
 - **Lifecycle.** One credential read per turn; the single sanctioned durable
   write is OAuth rotation write-back
   (`providers/openai-oauth-refresh.ts`) under a row-level single-flight lock with
-  a compare-and-set precondition.
+  a compare-and-set precondition. An expiry is stored as the Vault writes it,
+  UTC to the millisecond (`2006-01-02T15:04:05.000Z`,
+  `internal/vault/postgresql_store.go`); `providers/openai-oauth-expiry.ts`
+  turns the issuer's RFC 3339 time into that form, checks the calendar date
+  before it applies the offset, and reads back only that exact form.
 - **Invariants.** The full fail-closed enumeration —
   missing/revoked/archived/wrong-provider/undecryptable/expired-refresh-failed,
   rotation write-back permanently failed, and no-credential on a non-hosted
@@ -1165,7 +1169,6 @@ execution supply separate live evidence.
 | --- | --- |
 | Definition | MCP `name`, `title`, `description`, `inputSchema`, `outputSchema` and the four annotation hints, verbatim |
 | Route | `gateway`, `kind = mcp` |
-| Scheduler | `parallel_safe`, no conflict key (server-side effects remain the external service's concurrency domain) |
 | Name collision | the connector filters platform-tool collisions into `omitted_tools` and logs a warning; it does not know the Session's builtin family and filters no family-builtin collision |
 | Schema | the same per-provider schema transform every tool gets in lowering; no MCP-specific branch |
 

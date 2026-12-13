@@ -104,11 +104,9 @@ systemctl enable tetral.target tetral-agent-controller tetral-gateway tetral-scr
 ```
 
 `init` writes the home `/var/lib/tetral`: `settings.json` with the database
-address, the five keys in `secrets/`, and the first Runtime's file. Then the
-accounts, as on a developer's machine: `workspace create`, `provider-key add`
-for each model provider, a vault and its credentials through the API, and a
-machine connected with the CLI ([README](../README.md#getting-started),
-[`protocol/README.md`](../protocol/README.md)).
+address, the five keys in `secrets/`, and the first Runtime's file. The
+accounts, the model keys and the first machine follow once the units serve
+([The first Session](#the-first-session)).
 
 ## The units
 
@@ -161,6 +159,52 @@ the proxy's address, so that every client shares one budget.
 `TETRAL_COMPUTER_HUB_SERVER_URL` is the public `https://` address; the entry
 hands it to machines, so that they connect through the proxy and not to the
 listening address.
+
+## The first Session
+
+With the units running and the proxy in front, one Session proves the server
+from end to end. `$ENGINE` is the public address and `$KEY` the workspace's
+API key, which every request carries as `X-Api-Key`.
+
+1. **A workspace.** `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral workspace create my-team`
+   prints the workspace's first API key, once; it is stored nowhere readable.
+2. **A model's key.** The platform key pool serves the platform-hosted
+   providers (`anthropic`, `openai`, `deepseek`) for every workspace:
+   `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral provider-key add openai < openai-key.txt`.
+   A workspace that brings its own key, which any other provider needs, puts
+   it in a vault:
+
+   ```bash
+   curl -s "$ENGINE/v1/vaults" -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
+     -d '{"display_name":"models"}'
+   curl -s "$ENGINE/v1/vaults/$VAULT/credentials" -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
+     --data-binary @credential.json
+   ```
+
+   where `credential.json` is
+   `{"display_name":"zai","auth":{"type":"provider_api_key","provider_id":"zai","access_mode":"user_api_key","token":"…"}}`,
+   a file so that the key stays off the command line. The answer shows no
+   secret, then or later.
+3. **A computer.** `POST /v1/instances` with
+   `{"name":"build-1","isolation":"sandboxed","credential":{}}` registers a
+   machine and answers its `instance` and a `credential` whose
+   `connection_key` it shows once. On the machine, the CLI reads the
+   bootstrap `{"server_url","instance_id","credential_id","connection_key","expires_at"}`
+   on its standard input, `server_url` being `TETRAL_COMPUTER_HUB_SERVER_URL`:
+   `tetral run --from-stdin < bootstrap.json` keeps it and serves until
+   stopped ([`cli/crates/tetral`](../cli/crates/tetral/README.md)). On Linux,
+   `sandboxed` runs each command under the `bwrap` that the CLI's release
+   carries beside `tetral` ([`cli/README.md`](../cli/README.md)).
+4. **An Agent and a Session.** `POST /v1/agents` with
+   `{"name":"first","model":"openai/gpt-6.2-sol"}`, then `POST /v1/sessions` with
+   `{"agent":"<agent id>","vault_ids":[],"computers":[{"instance_id":"<instance id>"}]}`.
+   A model of a provider the platform does not host needs
+   `"vault_ids":["<vault id>"]` and `"providers":{"zai":{"credential_id":"<credential id>"}}`.
+5. **A message.** `POST /v1/sessions/$SESSION/events` with
+   `{"events":[{"type":"user.message","content":[{"type":"text","text":"Run uname -a and tell me the kernel."}]}]}`.
+   `GET /v1/sessions/$SESSION/events` then lists the command's call and
+   result, an `agent.message` and `session.status_idle`. A Session that does
+   not reach idle is read as [below](#a-session-that-does-not-move).
 
 ## Upgrade and rollback
 

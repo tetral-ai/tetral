@@ -29,7 +29,7 @@ package.
 
 Before a push, run the check of
 [Before a push](docs/testing.md#before-a-push): the cheapest checks of what
-changed, the four processes once, and the record of what ran under `Tests`.
+changed, the five processes once, and the record of what ran under `Tests`.
 See [docs/testing.md](docs/testing.md) for the test layers and each command.
 On GitHub the workflows of [CI](docs/testing.md#ci) run the commands again;
 a red workflow is read, never run again in the hope it turns green.

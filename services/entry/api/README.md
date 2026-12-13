@@ -228,7 +228,7 @@ operator key.
 - `drives.files.upload` refuses a declared `Content-Length` above 501,000,000
   bytes with `413` before it takes from the upload budget, then takes the
   budget (`429 rate_limit_error` with `Retry-After` when refused), then streams
-  the `file` part into the drive and writes it in one `all_or_nothing` commit.
+  the `file` part into the drive and writes it in one `drive.ModeAllOrNothing` commit.
 - `drives.skills.upload` (`internal/httpapi/drive_skill_handler.go`) refuses
   a declared `Content-Length` above 32,505,856 bytes the same way, then takes
   the budget, stages the one part `archive` (at most 30,000,000 bytes) and
@@ -236,7 +236,7 @@ operator key.
   Skill's `SKILL.md`. Common ZIP comments, extra fields and DOS attributes are
   accepted; raw UTF-8 names and file types remain validated, with Unix owner
   execute bits preserved. See its [behavior table](../../../internal/drive/skillpackage/README.md). A valid archive replaces `<skills_path><name>/` in one
-  `all_or_nothing` commit. `drives.skills.list` and `drives.skills.retrieve`
+  `drive.ModeAllOrNothing` commit. `drives.skills.list` and `drives.skills.retrieve`
   check each Skill's `SKILL.md` when they read it and report a failed rule in
   `error`.
 - `drives.changes.stream` is SSE: each API process holds one LISTEN connection on
@@ -368,10 +368,10 @@ as it was.
 | missing or invisible | `404 not_found_error` |
 
 A thread's archive takes the Session's lock before the thread's row, the order
-a Runtime's writes take them in, so an archive and a Runtime's commit of that
-thread's input at the same moment are stored one after the other and neither
+a Runtime's writes take them in, so an archive and a Runtime's start of a run
+on that thread at the same moment are stored one after the other and neither
 ends in an internal error
-(`TestEngineChainAThreadArchiveAndARuntimesCommitAtTheSameTimeBothEndWithNoInternalError`).
+(`TestEngineChainAThreadArchiveAndARuntimesStartOfARunAtTheSameTimeBothEndWithNoInternalError`).
 
 Once the primary thread is archived its input lane is closed: `user.message`
 admission targeting an archived `main_thread_id` is rejected at the session
@@ -568,7 +568,7 @@ referenced by any un-GC'd session cannot be deleted (mapped
 - **Invariant a replacement must preserve.** No public handler may read identity
   from the request body or from client-supplied `X-Tetral-*` headers. Workspace
   authority is the admitted principal alone.
-- **Conformance.** `internal/httpapi/router_test.go` exercises the
+- **Conformance.** `internal/httpapi/public_authorization_test.go` exercises the
   authenticated path; `auth` owns admission.
 
 ### SDK-compatibility surface
@@ -592,11 +592,9 @@ referenced by any un-GC'd session cannot be deleted (mapped
   `{"type":"error","error":{"type","message"},"request_id"}`, with the HTTP
   status chosen independently of the error `type`. The authoritative error set
   and status mapping are in `internal/httpapi/errors.go`, including the typed
-  computer and Drive errors. Two pagination families
-  exist and a route keeps its SDK family: the `Page` shape
-  (`has_more`/`first_id`/`last_id`, plain id cursors) and the `PageCursor` shape
-  (`next_page`/`page`, signed opaque cursors bound to workspace, filters,
-  ordering, and view). An empty `page`, which is how the SDK sends a null
+  computer and Drive errors. A list pages with `next_page`/`page`, signed
+  opaque cursors bound to workspace, filters, ordering, and view; the drive
+  change list alone pages with `after`/`after_index` and answers `has_more`. An empty `page`, which is how the SDK sends a null
   cursor, asks for the first page; any other empty query value returns 400.
 - **Invariant.** Unsupported SDK *routes* (`/v1/messages`, user profiles,
   webhooks, deployments and deployment runs) are
@@ -611,9 +609,8 @@ referenced by any un-GC'd session cannot be deleted (mapped
   Session takes the block from its pinned Agent version for life, refuses it on
   update, and returns each listed Agent's whole definition at its pinned
   version.
-- **Conformance.** `internal/session/sdk_compatibility_test.go`,
-  `internal/vault/sdk_compatibility_test.go`, and
-  `internal/httpapi/sdk_compatibility_session_test.go` pin the wire shapes;
+- **Conformance.** `internal/vault/sdk_compatibility_test.go` and
+  `internal/httpapi/sdk_compatibility_session_integration_test.go` pin the wire shapes;
   `internal/session/pagination_test.go` pins the cursor binding.
 
 ### Admission fence (owner: this service)
@@ -651,8 +648,7 @@ the close fence rejects admission without persisting an event or a mailbox row.
   response or log. The redacted response keeps routing metadata only (`type`,
   `mcp_server_url`, non-secret `refresh` fields) and omits every secret
   (`access_token`, `refresh_token`, `client_secret`, `token`).
-- **Conformance.** `internal/vault/encryption_boundary_test.go`,
-  `internal/vault/validation_security_test.go`,
+- **Conformance.** `internal/vault/validation_security_test.go`,
   `internal/encryption/aesgcm_test.go`.
 
 ### Event boundary (owner: event-stream)
@@ -675,16 +671,15 @@ the close fence rejects admission without persisting an event or a mailbox row.
 
 | Suite | Proves |
 | --- | --- |
-| `internal/httpapi/router_test.go`, `internal/httpapi/session_handler_test.go` | routing, principal-gated admission, per-route status/error mapping |
-| `internal/httpapi/sdk_compatibility_session_test.go`, `.../sdk_compatibility_session_integration_test.go` | the public Session wire shape matches the SDK |
-| `internal/session/sdk_compatibility_test.go` | Session DTO/field/immutability rules (`vault_ids` and `providers` create-time-only) |
-| `internal/session/pagination_test.go`, `internal/httpapi/session_page_token_integration_test.go` | signed `PageCursor` binding and list filters |
-| `internal/vault/sdk_compatibility_test.go`, `internal/vault/encryption_boundary_test.go`, `internal/vault/validation_security_test.go` | credential wire shape, write-only secret redaction, encryption at rest |
+| `internal/httpapi/public_authorization_test.go`, `internal/httpapi/middleware_test.go`, `internal/httpapi/contract_error_types_test.go` | every public operation's route and query names, principal-gated admission, the request boundary's records, and the answer of each contract error type |
+| `internal/httpapi/sdk_compatibility_session_integration_test.go`, `internal/httpapi/session_integration_test.go` | the public Session wire shape and its null clears through service and store; create, list, read, update, archive and delete |
+| `internal/session/pagination_test.go`, `internal/httpapi/session_page_token_integration_test.go` | signed `next_page` cursor binding and list filters |
+| `internal/vault/sdk_compatibility_test.go`, `internal/vault/validation_security_test.go`, `internal/httpapi/vault_handler_test.go` | credential wire shape and validation, write-only secrets, the OAuth validator's destinations |
 | `internal/drive/commit_test.go`, `.../redact_test.go`, `.../retention_test.go`, `.../upload_budget_test.go`, `internal/httpapi/drive_handler_test.go` | the developer drive API: commits and path rules, version reads and redaction, restore, the change list and its stream, retention and the upload budget |
 | `internal/httpapi/drive_skill_handler_test.go` | Skills published from a drive: archive rules, entries and republishing |
 | `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation (none listed, persistent only, several ephemeral), removal down to none, one `session.prepare` for an online persistent computer and the `session.prepare` size limit |
 | `internal/httpapi/removed_surface_integration_test.go` | removed routes, members and the `web` tool config answer as their unknown neighbours; a custom tool and an MCP toolset still reach the Session; usage has no web member |
-| `internal/httpapi/session_event_handler_test.go` | batch-atomic event admission, per-type rejection, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
+| `internal/httpapi/public_request_refusals_integration_test.go`, `internal/httpapi/custom_tool_result_integration_test.go` | event admission: a body over the cap, a batch over the count and a request outside the contract are refused with no effect; a custom tool result is admitted all or nothing and replayed under its `Idempotency-Key` |
 | `services/entry/api/startup_config_error_test.go`, `config_validators_test.go`, `data_dir_test.go` | invalid startup settings are refused with a message that names the setting and never its value |
 
 If a PR changes the admission fence, a route family's public surface, the
@@ -693,11 +688,6 @@ admission fence, or the event admission caps in this folder,
 it updates the matching section here.
 
 ## Process diagnostics
-
-The entry follows the shared [Go process diagnostic contract](../../../internal/workload/README.md#diagnostics)
-for the restart-only `TETRAL_LOG_*` controls, the default Info level, bounded
-suppression summaries, diagnostic drop and sink-failure metrics, and the
-diagnostic close after listeners and business resources.
 
 HTTP boundary records (`http.request.completed` for every request and
 `http.request.failed` for a 5xx) and authorization

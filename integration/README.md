@@ -8,7 +8,7 @@ rows. A path of the product is proven by one such test.
 | In this folder | What it is |
 | --- | --- |
 | `engine_chain_*_test.go` | the whole-system fixture and its tests (this README) |
-| `static/` | rules of the repository checked without running it: which package may hold what, the census of `runtimeapi`'s calls, the table of unproven delivery paths against the Runtime's handlers |
+| `static/` | rules of the repository checked without running it: which package may hold what, the census of `runtimeapi`'s calls, the table of unproven delivery paths against the Runtime's handlers; `doc.go` is its one file outside the tests, since `go build` with named packages refuses a package of tests alone |
 | `fakeprovider/` | the model provider of these tests and the Gateway's test bundle that reaches it ([its README](fakeprovider/README.md)) |
 | `enginetest/` | test clients of the public API and of the machine protocol, which check every answer against the API file ([its README](enginetest/README.md)) |
 | `transporttest/`, `transport_probe_*`, `protected_*` | connections under faults and with TLS to PostgreSQL and the object store ([its README](transporttest/README.md)) |

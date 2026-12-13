@@ -25,7 +25,7 @@ failure at startup (the database, the schema) is not a `ConfigError`; its
 record carries the dependency's error as its cause. A startup boundary marked
 inside the error, closer to the failure, wins over the caller's mark.
 
-`RunHTTPWorkload` closes a kept connection that has been idle for
+`Run` closes a kept connection that has been idle for
 `IdleTimeout` (2 minutes when unset) and, with `MaxConnections` set, serves
 no more connections than that at once; a further one waits to be accepted.
 

@@ -332,21 +332,10 @@ unsupported or unprepared envelopes retain the ordinary encoder and its errors.
 compaction, idle, and termination retain separate request and result types.
 There is no generic declaration result. Each successful hot-path application
 uses the immutable request plus only newly assigned facts returned by that
-operation. Cold recovery returns one ordered `messages` array of
-`{messageSequence, contextKind, parts}` and direct `turnFacts`. The separate
-`currentRequestMessage` is `{modelRequestId, assistantMessageSequence}` or null;
-it references the unique acknowledged Assistant for the current durable
-request, including sealed requests with unfinished retained tools. The
-selection is a checked projection of Runtime's current-request relation:
-ordinary closed runs and no-content requests have no reference. It does not
-fall back to a historical Assistant. When no durable turn is open, the bounded
-request read includes its actual latest idle or terminal closeout and the exact
-paired terminal failure; the Runtime selection rule remains unchanged.
-A successful reasoning-only End can assign
-the first Assistant sequence; cold loading follows its exact ordinary End
-receipt under the same workspace, Session, Thread, Request and End Event. It
-does not invent a caller retention selection. Immutable inherited context remains in
-`threadContextPrefix.entries`. Messages carry no lifecycle flags or checkpoint,
+operation. Cold recovery is `LoadContext`: its `LoadContextResponse` carries
+the thread, its stored entries, its open requests, the latest ended and the
+latest completed request, its waiting and machine calls, its inputs and the
+copy a forked child inherited (`fork_copy`). Entries carry no lifecycle flags,
 and loading alone starts no tool work.
 
 `LoadContext`, the declared sub-agent prefix and the reviewer-sidecar prefix
@@ -826,8 +815,7 @@ inputs of the open run).
   outcome; a `write_stdin` gets no `tool.cancel`. The RPC does not wait for
   the cancel's reply. At an interrupt the service's closeout does the same with
   cause `interrupt` for each such call that is not consumed, writes its
-  result event (`tool_dispatch_failed` for a call not executed or rejected,
-  `tool_outcome_unknown` otherwise) and consumes the row; a call whose
+  result event (`runtimecontrol.CloseOutCallTx`) and consumes the row; a call whose
   running report the Runtime has not committed also gets its `tool.cancel`.
 - **Reviewer call closeout.** `CloseOutApprovalReviewerCall` ends one call of a
   reviewer thread when the Runtime does not know whether its admission

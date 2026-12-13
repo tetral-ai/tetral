@@ -355,9 +355,7 @@ ReadSessionSignals(ctx, ws, sessionIDs) ([]SessionSignal, error)
   per-viewer query, goroutine or timer; at most one statement in flight per
   workspace and four in the process; a changed or failed result moves or
   fails the shared registration, an unchanged one wakes nobody; `Close`
-  returns only after every worker finished. `WithStreamCompletedCheckLimit` is
-  a test hook that ends a stream after unchanged checks; production never sets
-  it.
+  returns only after every worker finished.
 - **Conformance**: `TestSharedIdleCheckStatementsFollowUniqueSessions`,
   `TestSharedIdleCheckWakesEveryViewerOfASession`,
   `TestIdleViewerWakesOnTheFirstCheckAfterRegistration`,
@@ -415,9 +413,10 @@ of a sub-agent's waiting call and its answer, which
 - **Conformance**:
   `TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative`,
   `TestUnservedStoredKeyNamesAnInternalModelRequestEndField`,
-  `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`,
-  `TestACallOfASubAgentThatAsksTheClientAndItsAnswerAreOnTheSessionsStreamWithTheirThreadAndEveryOtherEventOfItsTurnIsOnItsOwnStreamOnly`
-  (`internal/runtimeapistore`).
+  `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`
+  (`internal/eventwire`),
+  `TestACallOfAChildsScriptThatAClientAnswersIsShownOnTheSessionWithItsThreadAndItsOtherCallsOnTheChildAlone`
+  (`integration`).
 
 ### Attachment rendering
 
@@ -625,11 +624,6 @@ observations. The constant `le` bucket label is the only latency label; these
 observations do not measure provider, broker or client end-to-end latency.
 
 ## Process diagnostics
-
-The entry follows the shared [Go process diagnostic contract](../../../internal/workload/README.md#diagnostics)
-for the restart-only `TETRAL_LOG_*` controls, the default Info level, bounded
-suppression summaries, diagnostic drop and sink-failure metrics, and the
-diagnostic close after listeners and business resources.
 
 Preview diagnostics report the first unavailable/disconnect/recovery transition
 and classified sequence/capacity/write loss, and an admission read that fails

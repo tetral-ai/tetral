@@ -86,7 +86,6 @@ seconds each.
 
 `internal/storage/postgresql_schema.go` (`session_attachments` with its media
 type and page count constraints, `session_attachment_uploads`,
-`session_attachment_objects` and their `attachment_gc` policies), `internal/schemaidentity`, `database/postgresql.json` and
-`database/roles.json`; `internal/runtimeapistore/attachments.go`
+`session_attachment_objects` and their `attachment_gc` policies), `internal/schemaidentity` and `database/postgresql.json`; `internal/runtimeapistore/attachments.go`
 (`ResolveAttachment` and the collection task) and
 `internal/deliverystore/session_delete_cleanup.go` (Session deletion).

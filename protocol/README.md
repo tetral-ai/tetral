@@ -2111,7 +2111,7 @@ result.
 | `success` | Returns `{content, structuredContent, isError}` | `is_error` is `isError`, `false` when absent |
 | Not dispatched because `arguments` exceeds 65,536 bytes | Throws an invalid-input error | `is_error: true` |
 | Not dispatched because the connection's ready did not declare `local_mcp` or the computer's row lists no such tool; `rejected` with `mcp_server_unavailable` | Throws `tool not available on <computer_id>` | `is_error: true` |
-| `rejected` with any other code; `cancelled` with `sent: false` | Throws the not-executed error `tool_dispatch_failed` | `is_error: true` |
+| `rejected` with any other code; `cancelled` with `sent: false` | Throws `The tool call was not executed` with its reason | `is_error: true` |
 | `mcp_error` | Throws with the JSON-RPC `code` and `message` | `is_error: true` |
 | `mcp_timeout`; `mcp_server_exited`; `cancelled` with `sent: true` | Throws `may have run; check effects before retrying` | `is_error: true` |
 | `mcp_result_too_large`; `mcp_invalid_result`; `resource_exhausted` | Throws `ran; result could not be returned: <message>`, with the error's `message` | `is_error: true` |

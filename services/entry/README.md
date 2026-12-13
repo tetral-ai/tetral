@@ -13,7 +13,11 @@ of its own with its own README:
 
 The four share one database handle, one object store, one log, one metrics
 listener and one table of declared records
-(`observability/observability.json`).
+(`observability/observability.json`). The process follows the shared
+[Go process diagnostic contract](../../internal/workload/README.md#diagnostics)
+for the restart-only `TETRAL_LOG_*` controls, the default Info level, bounded
+suppression summaries, diagnostic drop and sink-failure metrics, and the
+diagnostic close after listeners and business resources.
 
 ## Each request
 

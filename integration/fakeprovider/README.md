@@ -2,7 +2,7 @@
 
 The model provider and the remote MCP servers of the whole-system tests. A
 test that needs a model's reply or a remote MCP tool starts this program beside
-the four real processes and tells it, request by request, what to answer. No
+the five real processes and tells it, request by request, what to answer. No
 test reaches a real provider or a real MCP server.
 
 It has two parts.
