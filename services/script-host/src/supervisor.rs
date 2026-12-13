@@ -29,6 +29,8 @@ pub struct Settings {
     pub idle_session_close: Duration,
     pub peer_timeout: Duration,
     pub drain_limit: Duration,
+    pub max_hosts: usize,
+    pub max_host_sessions: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,7 +228,7 @@ impl Supervisor {
     }
 
     pub async fn open(self: &Arc<Self>, tenant: &str) -> Result<(Hold, HostClient), Status> {
-        let (instance, created) = self.acquire(tenant);
+        let (instance, created) = self.acquire(tenant)?;
         let hold = Hold {
             supervisor: Arc::clone(self),
             instance: Arc::clone(&instance),
@@ -254,11 +256,22 @@ impl Supervisor {
         }
     }
 
-    fn acquire(&self, tenant: &str) -> (Arc<Instance>, bool) {
+    fn acquire(&self, tenant: &str) -> Result<(Arc<Instance>, bool), Status> {
         let mut registry = locked(&self.registry);
         if let Some(instance) = registry.get(tenant) {
-            locked(&instance.state).holds += 1;
-            return (Arc::clone(instance), false);
+            let mut state = locked(&instance.state);
+            if state.holds >= self.settings.max_host_sessions {
+                return Err(Status::resource_exhausted(
+                    "the Engine Session holds its limit of code-mode sessions",
+                ));
+            }
+            state.holds += 1;
+            return Ok((Arc::clone(instance), false));
+        }
+        if registry.len() >= self.settings.max_hosts {
+            return Err(Status::resource_exhausted(
+                "the script host holds its limit of Engine Sessions",
+            ));
         }
         let instance = Arc::new(Instance {
             id: self.next_instance.fetch_add(1, Ordering::SeqCst),
@@ -279,7 +292,7 @@ impl Supervisor {
             done: CancellationToken::new(),
         });
         registry.insert(tenant.to_owned(), Arc::clone(&instance));
-        (instance, true)
+        Ok((instance, true))
     }
 
     fn unregister(registry: &mut HashMap<String, Arc<Instance>>, instance: &Instance) {

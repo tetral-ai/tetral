@@ -25,3 +25,10 @@ type GeneratorError struct {
 func (e *GeneratorError) Error() string {
 	return "auth: API key generator failed: " + e.Reason
 }
+
+type LimitError struct {
+	Message           string
+	RetryAfterSeconds int
+}
+
+func (e *LimitError) Error() string { return e.Message }

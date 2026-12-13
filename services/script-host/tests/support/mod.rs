@@ -260,6 +260,8 @@ pub struct Launch {
     pub idle_ms: Option<u64>,
     pub peer_ms: Option<u64>,
     pub drain_ms: Option<u64>,
+    pub max_hosts: Option<u64>,
+    pub max_host_sessions: Option<u64>,
     pub log_burst: Option<u64>,
     pub cwd: Option<PathBuf>,
     pub engine_home: Option<PathBuf>,
@@ -272,6 +274,8 @@ impl Default for Launch {
             idle_ms: None,
             peer_ms: None,
             drain_ms: None,
+            max_hosts: None,
+            max_host_sessions: None,
             log_burst: None,
             cwd: None,
             engine_home: None,
@@ -304,6 +308,11 @@ impl Launch {
             ("TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS", self.idle_ms),
             ("TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS", self.peer_ms),
             ("TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS", self.drain_ms),
+            ("TETRAL_SCRIPT_HOST_MAX_HOSTS", self.max_hosts),
+            (
+                "TETRAL_SCRIPT_HOST_MAX_HOST_SESSIONS",
+                self.max_host_sessions,
+            ),
             ("TETRAL_LOG_BURST", self.log_burst),
         ] {
             if let Some(value) = value {
@@ -620,13 +629,19 @@ pub enum SessionItem {
 }
 
 pub async fn open(client: &Client, limits: Option<proto::SessionCellExecutionLimits>) -> Session {
+    try_open(client, limits).await.expect("open a session")
+}
+
+pub async fn try_open(
+    client: &Client,
+    limits: Option<proto::SessionCellExecutionLimits>,
+) -> Result<Session, Status> {
     let mut client = client.clone();
     let mut events = client
         .open_session(proto::OpenSessionRequest {
             cell_execution_limits: limits,
         })
-        .await
-        .expect("open a session")
+        .await?
         .into_inner();
     let opened = within("SessionOpened", events.message())
         .await
@@ -663,14 +678,14 @@ pub async fn open(client: &Client, limits: Option<proto::SessionCellExecutionLim
             }
         }
     });
-    Session {
+    Ok(Session {
         client,
         id: opened.session_id,
         events: receiver,
         reading,
         reader: reader.abort_handle(),
         calls,
-    }
+    })
 }
 
 pub struct Session {

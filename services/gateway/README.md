@@ -64,6 +64,8 @@ address yet: no Runtime code calls `McpConnectorService`.
 | `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES` | provider-gateway | 15728640 | encoded bytes that replacement brings a request down to; under 13981016 or not under the trigger, the Gateway does not start |
 | `TETRAL_NATS_*` | provider-gateway | off | stream previews |
 | `TETRAL_MCP_CONNECTOR_GRPC_ADDR` | mcp-connector | required | its gRPC listener |
+| `TETRAL_MCP_MAX_CONNECTIONS` | mcp-connector | 256 | MCP connections held at once, open or opening |
+| `TETRAL_MCP_MAX_CALLS` | mcp-connector | 64 | tool calls out at once |
 | `TETRAL_MCP_{CREDENTIAL,CONNECT,CALL,DISCOVERY,EXECUTION,SESSION_IDLE}_TIMEOUT_MS`, `TETRAL_AGENT_CONTROLLER_{CLAIM,COMMIT,RELINQUISH}_MCP_TOOL_RESULT_TIMEOUT_MS` | mcp-connector | see "Process lifecycle" | the time limit of each MCP phase and of each result call |
 
 A setting that is invalid fails the start with a `startup_failed` record that
@@ -987,6 +989,12 @@ endpoint change retires a mismatched ready/pending entry even under the same key
 New credential material also retires superseded pending initialization in that
 scope; its waiters fail with `mcp_connection_failed` without replay, while aliases
 of the same refreshed opening keep their shared ownership and spent allowances.
+At `TETRAL_MCP_MAX_CONNECTIONS` a new opening first closes the ready
+connection that has gone unused longest and has no operation on it; when
+every one is in use the opening is refused. At `TETRAL_MCP_MAX_CALLS` a
+further tool call is refused; a listing is not counted. Either refusal is
+`mcp_connection_failed` before anything is sent, so the claim is relinquished
+and the model is told to call the tool again.
 Concurrent openings coalesce. Each waiter owns its cancellation/deadline; one
 leaving preserves initialization for others, while all leaving aborts it. Failed
 initialization never publishes a ready client. Idle expiry closes and evicts.

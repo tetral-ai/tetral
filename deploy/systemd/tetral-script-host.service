@@ -28,6 +28,14 @@ ProtectSystem=full
 ProtectHome=yes
 PrivateTmp=yes
 LimitNOFILE=65536
+LimitCORE=0
+MemoryHigh=3G
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=4096
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=20000
+OOMPolicy=continue
 
 [Install]
 WantedBy=tetral.target

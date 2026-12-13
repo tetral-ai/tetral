@@ -247,7 +247,8 @@ operator key.
   is above 0, then one per commit notice; notices a slow client has not
   received merge into the highest `seq`. After a LISTEN reconnect every stream
   gets its drive's `last_seq` again. Quiet streams flush comment heartbeats every
-  30 seconds. Comments carry no sequence or change record. Callers reconnect
+  30 seconds, and a write that does not complete within 10 seconds ends the
+  stream. Comments carry no sequence or change record. Callers reconnect
   and list authoritative changes from their last record position after stream
   end or failure; a notice's seq is not a listing cursor.
 - The upload budget's pressure point exports

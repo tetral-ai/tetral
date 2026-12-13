@@ -32,10 +32,12 @@ limit (`MAX_FRAME_BYTES`). `codex-code-mode-host` must lie beside it.
 | `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS` | 7,200,000 | a session with no request, running script or unread result for this long is closed |
 | `TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS` | 120,000 | an Engine Session that sends no request for this long loses its process |
 | `TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS` | 600,000 | how long a stop waits for open sessions |
+| `TETRAL_SCRIPT_HOST_MAX_HOSTS` | 32 | Engine Sessions that have a process at once |
+| `TETRAL_SCRIPT_HOST_MAX_HOST_SESSIONS` | 16 | code-mode sessions one Engine Session holds at once |
 | `TETRAL_SCRIPT_HOST_ENGINE_HOME` | unset | a folder the supervisor must be unable to read; it refuses to start when it can |
 | `TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV` | unset | `1` lets it start without isolation where Linux isolation does not exist |
 
-A time is a positive whole number of milliseconds; any other value stops the
+A time or a count is a positive whole number; any other value stops the
 start with a configuration failure.
 
 ### Callers
@@ -61,6 +63,16 @@ call of that Engine Session goes to that process and to no other, so a session
 or cell ID of another Engine Session ends `NOT_FOUND`. The process ends when
 its last session has closed and no call of it is in flight. Each process is
 reaped by the supervisor.
+
+An `OpenSession` past either limit of the settings is refused
+`RESOURCE_EXHAUSTED` before any process starts, and is taken again once a
+session of that Engine Session, or the last session of another, has closed.
+The Runtime tells its script what it tells it when the host cannot be
+reached. The counts bound processes and sessions, not memory: each code-mode
+session has its own heap limit (the Runtime's
+`TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES`, 256 MiB), and the memory of all
+script processes together is bounded by the unit (`MemoryMax`,
+`docs/bootstrap.md`).
 
 | Event | Its sessions | Its process | Record |
 | --- | --- | --- | --- |

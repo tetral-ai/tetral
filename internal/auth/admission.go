@@ -46,6 +46,14 @@ func AdmissionMiddleware(authenticator Admitter, class CredentialClass, errorWri
 				workspaceID := string(principal.Workspace.ID)
 				holder.Store(&workspaceID)
 			}
+			if gate, ok := ctx.Value(admittedGateKey{}).(AdmittedGate); ok {
+				release, err := gate(principal.Workspace.ID)
+				if err != nil {
+					errorWriter(w, r, err)
+					return
+				}
+				defer release()
+			}
 			ctx = WithPrincipal(ctx, principal)
 			ctx = workspace.WithContext(ctx, principal.Workspace)
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -94,6 +102,14 @@ func publicAdmissionError(err error) error {
 		return &NotFoundError{Message: notFound.Message}
 	}
 	return errors.New("internal error")
+}
+
+type admittedGateKey struct{}
+
+type AdmittedGate func(workspace.ID) (release func(), err error)
+
+func WithAdmittedGate(ctx context.Context, gate AdmittedGate) context.Context {
+	return context.WithValue(ctx, admittedGateKey{}, gate)
 }
 
 type admittedWorkspaceKey struct{}

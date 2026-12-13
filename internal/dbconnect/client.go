@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,6 +19,7 @@ import (
 
 type Client struct {
 	db         *sql.DB
+	listeners  *sql.DB
 	provider   Provider
 	descriptor Descriptor
 
@@ -27,6 +29,10 @@ type Client struct {
 }
 
 var notificationChannelPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+const NotificationBacklog = 1024
+
+var ErrNotificationsNotTaken = errors.New("dbconnect: the listener's notifications were not taken as fast as they arrived")
 
 func newClient(db *sql.DB, provider Provider, descriptor Descriptor) *Client {
 	return &Client{db: db, provider: provider, descriptor: descriptor}
@@ -246,11 +252,16 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 			return errors.New("dbconnect: invalid notification channel")
 		}
 	}
-	conn, err := c.db.Conn(ctx)
+	pool := c.listeners
+	if pool == nil {
+		pool = c.db
+	}
+	conn, err := pool.Conn(ctx)
 	if err != nil {
 		return c.classifyRuntimeError(operation, err)
 	}
-	defer func() { _ = conn.Close() }()
+	release := sync.OnceFunc(func() { discardConn(conn) })
+	defer release()
 
 	if err := conn.Raw(func(raw any) error {
 		_, err := notificationDriverConnection(raw)
@@ -266,6 +277,17 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 	if onReady != nil {
 		onReady()
 	}
+	waiting := make(chan *pgconn.Notification, NotificationBacklog)
+	handed := make(chan struct{})
+	var ended atomic.Bool
+	go func() {
+		defer close(handed)
+		for notification := range waiting {
+			if onNotification != nil && !ended.Load() {
+				onNotification(notification.Channel, notification.Payload)
+			}
+		}
+	}()
 	err = conn.Raw(func(raw any) error {
 		stdlibConn, err := notificationDriverConnection(raw)
 		if err != nil {
@@ -276,11 +298,17 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 			if waitErr != nil {
 				return waitErr
 			}
-			if onNotification != nil {
-				onNotification(notification.Channel, notification.Payload)
+			select {
+			case waiting <- notification:
+			default:
+				return ErrNotificationsNotTaken
 			}
 		}
 	})
+	ended.Store(true)
+	close(waiting)
+	release()
+	<-handed
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
@@ -576,6 +604,9 @@ func (c *Client) Stats() sql.DBStats {
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		c.closeErr = c.db.Close()
+		if c.listeners != nil {
+			c.closeErr = errors.Join(c.closeErr, c.listeners.Close())
+		}
 		if c.closeResources != nil {
 			c.closeErr = errors.Join(c.closeErr, c.closeResources())
 		}

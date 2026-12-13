@@ -179,6 +179,12 @@ operations `instances.*` and `instance_credentials.*`.
   channel (`InstanceEvents.Run`, reconnecting after a failure, which writes
   `instance_events.listener_disconnected`), reads the instance object of each
   notice and queues the event for its own subscribers in that workspace.
+  A notice is handled off the connection that listens (`internal/dbconnect`
+  hands it over through its buffer), and its instance is read only when the
+  Workspace has a subscriber, so a slow read never holds the listener. With
+  no event the stream writes `: heartbeat`
+  every 30 s, and a write that does not complete within 10 s ends the stream
+  (`workspace_events.go`, shared with the request stream).
   Delivery is best effort: a subscriber more than 64 events behind is closed,
   a reconnecting subscriber gets no backlog, every stream ends at shutdown,
   and every open stream ends when the replica listens again after a failure,

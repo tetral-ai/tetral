@@ -12,6 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/hubflow"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
+	"github.com/tetral-ai/tetral/internal/quota"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -56,6 +57,9 @@ func (s *Store) CreateInstance(ctx context.Context, ws workspace.ID, scope insta
 		expiresAt, ok := instance.ResolveExpiry(now, requested, s.MaxCredentialLifetime)
 		if !ok {
 			return s.expiryError()
+		}
+		if err := quota.Admit(ctx, tx.Exec, ws, quota.Instances); err != nil {
+			return err
 		}
 		created, err := instance.CreatePersistentInstance(ctx, tx, ws, name, isolation)
 		if err != nil {

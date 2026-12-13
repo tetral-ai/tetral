@@ -56,7 +56,7 @@
     "description": "Before a request is routed, its path is normalized as RFC 3986 allows: a percent-encoded unreserved character is decoded and dot segments are removed. Repeated slashes are then merged into one. The normalized path alone decides which operation receives the request. A path with an escaped slash or backslash (%2F or %5C, in either case) is refused: no operation receives it, and the edge answers 400 (x-edge-answers). A path with an invalid percent-encoding (a % not followed by two hexadecimal digits) is no valid HTTP request: the HTTP server answers 400 in plain text, with no request-id header, before Engine reads the request."
   },
   "x-edge-answers": {
-    "description": "Two answers come from the edge, whatever the operation, and carry none of the operation's other response headers. A request whose path x-path-handling refuses is answered 400. A request that arrives while Engine is stopping is answered 503 with a Retry-After header, the seconds to wait before sending it again; the request was not started, and a stream that is already open is closed without a second status. Each answer is an ErrorResponse of the type `types` gives its status, with a request-id header equal to its request_id.",
+    "description": "Two answers come from the edge, whatever the operation, and carry none of the operation's other response headers. A request whose path x-path-handling refuses is answered 400. A request that arrives while Engine is stopping, or one that would store something new while the server's disk is below its floor of free space, is answered 503 with a Retry-After header, the seconds to wait before sending it again; the request was not started and stored nothing, and a stream that is already open is closed without a second status. With the disk below its floor a read, a delete, an archive, a user.interrupt sent alone and the work of a connected machine are still served. Each answer is an ErrorResponse of the type `types` gives its status, with a request-id header equal to its request_id.",
     "statuses": [
       "400",
       "503"
@@ -2613,6 +2613,27 @@
               }
             }
           },
+          "429": {
+            "description": "The Workspace, or the whole entry, has its limit of open streams. Close one and open this one again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "rate_limit_error"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            }
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -4999,6 +5020,27 @@
               "not_found_error"
             ]
           },
+          "429": {
+            "description": "The Workspace, or the whole entry, has its limit of open streams. Close one and open this one again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "rate_limit_error"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            }
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -5925,6 +5967,27 @@
             "x-error-types": [
               "not_found_error"
             ]
+          },
+          "429": {
+            "description": "The Workspace, or the whole entry, has its limit of open streams. Close one and open this one again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "rate_limit_error"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            }
           },
           "500": {
             "description": "Internal error.",
@@ -9856,6 +9919,27 @@
               }
             }
           },
+          "429": {
+            "description": "The Workspace, or the whole entry, has its limit of open streams. Close one and open this one again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "rate_limit_error"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            }
+          },
           "500": {
             "description": "Internal error.",
             "content": {
@@ -10774,6 +10858,27 @@
               "not_found_error"
             ],
             "headers": {
+              "request-id": {
+                "$ref": "#/components/headers/request-id"
+              }
+            }
+          },
+          "429": {
+            "description": "The Workspace, or the whole entry, has its limit of open streams. Close one and open this one again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "x-error-types": [
+              "rate_limit_error"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              },
               "request-id": {
                 "$ref": "#/components/headers/request-id"
               }

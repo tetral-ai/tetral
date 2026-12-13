@@ -1,4 +1,4 @@
-import { MCP_EXECUTION_TIMEOUT_MS, MCP_FIRST_COMMIT_RESERVE_MS, MCP_CALL_TIMEOUT_MS, MCP_DISCOVERY_TIMEOUT_MS, MCP_SESSION_IDLE_TIMEOUT_MS, MCP_CREDENTIAL_RESOLUTION_TIMEOUT_MS, MCP_CONNECT_TIMEOUT_MS, MCP_CLAIM_LEASE_SECONDS } from "./phase-budgets.js";
+import { MCP_EXECUTION_TIMEOUT_MS, MCP_FIRST_COMMIT_RESERVE_MS, MCP_CALL_TIMEOUT_MS, MCP_DISCOVERY_TIMEOUT_MS, MCP_SESSION_IDLE_TIMEOUT_MS, MCP_CREDENTIAL_RESOLUTION_TIMEOUT_MS, MCP_CONNECT_TIMEOUT_MS, MCP_CLAIM_LEASE_SECONDS, MCP_MAX_CONNECTIONS, MCP_MAX_CALLS } from "./phase-budgets.js";
 
 export interface McpConnectorConfig {
   readonly grpcBindAddress: string;
@@ -25,6 +25,8 @@ export const McpClientPolicyDefaults = Object.freeze({
   connectTimeoutMs: MCP_CONNECT_TIMEOUT_MS,
   idleTimeoutMs: MCP_SESSION_IDLE_TIMEOUT_MS,
   discoveryTimeoutMs: MCP_DISCOVERY_TIMEOUT_MS,
+  maxConnections: MCP_MAX_CONNECTIONS,
+  maxCalls: MCP_MAX_CALLS,
 });
 export type McpAgentControllerPolicies = Readonly<
   Record<keyof typeof McpAgentControllerPolicyDefaults, number>
@@ -43,6 +45,8 @@ const lifecyclePolicyKeys = {
   connectTimeoutMs: "TETRAL_MCP_CONNECT_TIMEOUT_MS",
   idleTimeoutMs: "TETRAL_MCP_SESSION_IDLE_TIMEOUT_MS",
   discoveryTimeoutMs: "TETRAL_MCP_DISCOVERY_TIMEOUT_MS",
+  maxConnections: "TETRAL_MCP_MAX_CONNECTIONS",
+  maxCalls: "TETRAL_MCP_MAX_CALLS",
 } as const;
 function parseLifecyclePolicies(
   env: Readonly<Record<string, string | undefined>>,
@@ -82,6 +86,8 @@ function parseLifecyclePolicies(
       connectTimeoutMs: parsed.connectTimeoutMs!,
       idleTimeoutMs: parsed.idleTimeoutMs!,
       discoveryTimeoutMs: parsed.discoveryTimeoutMs!,
+      maxConnections: parsed.maxConnections!,
+      maxCalls: parsed.maxCalls!,
     },
   };
 }

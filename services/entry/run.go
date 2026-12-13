@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/diskguard"
+	"github.com/tetral-ai/tetral/internal/ratelimit"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
 	tetralapi "github.com/tetral-ai/tetral/services/entry/api"
@@ -107,7 +110,11 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	for name, collector := range hubApp.Collectors {
 		collectors = append(collectors, workload.WithMetricsCollector(name, collector))
 	}
-	public := NewHandler(Parts{Auth: authApp.Handler, API: apiRouter, EventStream: streamApp.Handler, ComputerHub: hubApp.Handler})
+	everyMinute := math.MaxInt
+	disk := diskguard.New(cfg.Disk, nil, logger)
+	disk.Check(ctx)
+	public := NewHandler(Parts{Auth: authApp.Handler, API: apiRouter, EventStream: streamApp.Handler, ComputerHub: hubApp.Handler, Disk: disk, Quotas: cfg.Quotas,
+		Streams: ratelimit.New(ratelimit.Budget{PerMinute: everyMinute, Concurrent: cfg.MaxStreams}, ratelimit.Budget{PerMinute: everyMinute, Concurrent: cfg.MaxWorkspaceStreams})})
 	publicListener, err := workload.ListenTCP(net.Listen, cfg.HTTPAddress)
 	if err != nil {
 		return fail(workload.WithStartupFailureCause(workload.StartupFailureCauseListener, err))
@@ -118,9 +125,9 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 		return fail(workload.WithStartupFailureCause(workload.StartupFailureCauseListener, err))
 	}
 	readiness.MarkReady()
-	return serve(ctx, cfg, logger, readiness, hubApp, httpMetrics.Operations,
-		listening{publicListener, cfg.HTTPAddress, EnvHTTPAddress, public},
-		listening{metricsListener, cfg.MetricsAddress, EnvMetricsAddress, workload.HealthRouter(readiness, collectors...)})
+	return serve(ctx, cfg, logger, readiness, hubApp, disk, httpMetrics.Operations,
+		listening{publicListener, cfg.HTTPAddress, EnvHTTPAddress, public, cfg.MaxConnections},
+		listening{metricsListener, cfg.MetricsAddress, EnvMetricsAddress, workload.HealthRouter(readiness, collectors...), 0})
 }
 
 type listening struct {
@@ -128,11 +135,18 @@ type listening struct {
 	address  string
 	key      string
 	handler  http.Handler
+	limit    int
 }
 
-func serve(ctx context.Context, cfg Config, logger *slog.Logger, readiness *workload.Readiness, hub *computerhub.Application, metrics *workload.OperationMetrics, listeners ...listening) error {
+func serve(ctx context.Context, cfg Config, logger *slog.Logger, readiness *workload.Readiness, hub *computerhub.Application, disk *diskguard.Guard, metrics *workload.OperationMetrics, listeners ...listening) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	diskDone := make(chan struct{})
+	go func() {
+		defer close(diskDone)
+		disk.Run(runCtx)
+	}()
+	defer func() { <-diskDone }()
 	hubDone := make(chan struct{})
 	go func() {
 		defer close(hubDone)
@@ -151,6 +165,8 @@ func serve(ctx context.Context, cfg Config, logger *slog.Logger, readiness *work
 				Listener:              l.listener,
 				Handler:               l.handler,
 				Readiness:             readiness,
+				IdleTimeout:           cfg.IdleTimeout,
+				MaxConnections:        l.limit,
 				ShutdownTimeout:       hub.ShutdownTimeout,
 				Logger:                logger,
 				Metrics:               metrics,

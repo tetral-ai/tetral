@@ -299,6 +299,9 @@ func TestOnTheDatabaseOfTheNextVersionARoleThatBypassesTheRowPoliciesIsRefusedBy
 		}
 		return byGo, strings.TrimSpace(string(output))
 	}
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), "ALTER ROLE "+pgx.Identifier{role}.Sanitize()+" NOBYPASSRLS")
+	})
 	for _, step := range []struct{ change, want string }{
 		{"", "ready"},
 		{"BYPASSRLS", "runtime_role_invalid"},

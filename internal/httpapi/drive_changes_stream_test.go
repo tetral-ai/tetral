@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,8 +61,6 @@ func TestDriveChangeStreamHeartbeatAndListenerRecovery(t *testing.T) {
 	if count := httpapi.DriveChangeSubscriberCountForTest(api.changes, workspace.DefaultID, id); count != 1 {
 		t.Fatalf("active stream subscribers = %d; want one", count)
 	}
-	// Interrupt the real LISTEN connection, not the HTTP client. The same
-	// open stream must resume notifications after the listener reconnects.
 	var pid int
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -89,7 +89,6 @@ func TestDriveChangeStreamHeartbeatAndListenerRecovery(t *testing.T) {
 		}
 	}
 	cancel()
-	// Drain bytes already flushed; the canceled request must then terminate.
 	for {
 		_, err := reader.ReadByte()
 		if err != nil {
@@ -161,5 +160,38 @@ func TestDriveChangeStreamEndsOnHeartbeatWriteFailure(t *testing.T) {
 		}
 	default:
 		t.Fatal("handler returned before heartbeat write")
+	}
+}
+
+func TestADriveChangeStreamWhoseReaderStopsReadingIsEndedByItsWriteTime(t *testing.T) {
+	t.Parallel()
+	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute, httpapi.WithDriveHeartbeatInterval(time.Nanosecond), httpapi.WithDriveStreamWriteTimeout(300*time.Millisecond))
+	id := api.newDrive(`{}`)
+	ended := make(chan struct{})
+	streamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(ended)
+		api.handler.ServeHTTP(w, r)
+	}))
+	conn, err := net.Dial("tcp", streamServer.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = conn.Close()
+		streamServer.Close()
+	})
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.SetReadBuffer(4096)
+	}
+	if _, err := io.WriteString(conn, "GET /v1/drives/"+id+"/changes/stream HTTP/1.1\r\nHost: engine\r\nx-api-key: "+api.env.envKey+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the stream of a reader that reads nothing was not ended")
+	}
+	if count := httpapi.DriveChangeSubscriberCountForTest(api.changes, workspace.DefaultID, id); count != 0 {
+		t.Fatalf("after the stalled stream ended the drive has %d subscribers; want none", count)
 	}
 }

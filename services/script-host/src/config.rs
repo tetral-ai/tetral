@@ -10,6 +10,8 @@ pub const HTTP_ADDRESS: &str = "TETRAL_SCRIPT_HOST_HTTP_ADDR";
 pub const IDLE_SESSION_CLOSE: &str = "TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS";
 pub const PEER_TIMEOUT: &str = "TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS";
 pub const DRAIN_LIMIT: &str = "TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS";
+pub const MAX_HOSTS: &str = "TETRAL_SCRIPT_HOST_MAX_HOSTS";
+pub const MAX_HOST_SESSIONS: &str = "TETRAL_SCRIPT_HOST_MAX_HOST_SESSIONS";
 pub const ENGINE_HOME: &str = "TETRAL_SCRIPT_HOST_ENGINE_HOME";
 pub const ALLOW_UNSANDBOXED: &str = "TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV";
 pub const ROLE_PUBLIC_KEY: &str = "TETRAL_ROLE_PUBLIC_KEY";
@@ -21,6 +23,8 @@ pub const DEFAULT_HTTP_ADDRESS: &str = "127.0.0.1:9464";
 pub const DEFAULT_IDLE_SESSION_CLOSE: Duration = Duration::from_millis(7_200_000);
 pub const DEFAULT_PEER_TIMEOUT: Duration = Duration::from_millis(120_000);
 pub const DEFAULT_DRAIN_LIMIT: Duration = Duration::from_millis(600_000);
+pub const DEFAULT_MAX_HOSTS: usize = 32;
+pub const DEFAULT_MAX_HOST_SESSIONS: usize = 16;
 
 pub struct Config {
     pub grpc_address: SocketAddr,
@@ -28,6 +32,8 @@ pub struct Config {
     pub idle_session_close: Duration,
     pub peer_timeout: Duration,
     pub drain_limit: Duration,
+    pub max_hosts: usize,
+    pub max_host_sessions: usize,
     pub role_key: RoleKey,
     pub engine_home: Option<PathBuf>,
     pub allow_unsandboxed: bool,
@@ -59,6 +65,8 @@ impl Config {
             idle_session_close: milliseconds(IDLE_SESSION_CLOSE, DEFAULT_IDLE_SESSION_CLOSE)?,
             peer_timeout: milliseconds(PEER_TIMEOUT, DEFAULT_PEER_TIMEOUT)?,
             drain_limit: milliseconds(DRAIN_LIMIT, DEFAULT_DRAIN_LIMIT)?,
+            max_hosts: count(MAX_HOSTS, DEFAULT_MAX_HOSTS)?,
+            max_host_sessions: count(MAX_HOST_SESSIONS, DEFAULT_MAX_HOST_SESSIONS)?,
             role_key,
             engine_home: setting(ENGINE_HOME).map(PathBuf::from),
             allow_unsandboxed: setting(ALLOW_UNSANDBOXED).as_deref() == Some("1"),
@@ -79,6 +87,16 @@ fn address(name: &str, default: &str) -> Result<SocketAddr, ConfigError> {
     text.trim()
         .parse()
         .map_err(|_| ConfigError(format!("{name} is not an IP address with a port")))
+}
+
+fn count(name: &str, default: usize) -> Result<usize, ConfigError> {
+    let Some(text) = setting(name) else {
+        return Ok(default);
+    };
+    match text.trim().parse::<usize>() {
+        Ok(value) if value > 0 => Ok(value),
+        _ => Err(ConfigError(format!("{name} is not a positive number"))),
+    }
 }
 
 fn milliseconds(name: &str, default: Duration) -> Result<Duration, ConfigError> {

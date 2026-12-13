@@ -75,22 +75,28 @@ func (h heldWorkspace) WithWorkspaceReadOnlyTx(ctx context.Context, workspaceID,
 	return h.store.database.WithWorkspaceReadOnlyTx(ctx, workspaceID, operation, body)
 }
 
-func (s *PostgreSQLStore) DiscoverOwedSessions(ctx context.Context, afterWorkspaceID, afterSessionID string, limit int) ([][2]string, error) {
-	var page [][2]string
+type OwedSession struct {
+	WorkspaceID string
+	SessionID   string
+	Urgent      bool
+}
+
+func (s *PostgreSQLStore) DiscoverOwedSessions(ctx context.Context, afterWorkspaceID, afterSessionID string, limit int) ([]OwedSession, error) {
+	var page []OwedSession
 	err := s.database.WithReadOnlyTx(ctx, "delivery.discover_owed", func(tx *dbconnect.Tx) error {
 		var after1, after2 any
 		if afterSessionID != "" {
 			after1, after2 = afterWorkspaceID, afterSessionID
 		}
-		rows, err := tx.Query(ctx, `SELECT workspace_id, session_id FROM public.tetral_delivery_due_sessions($1, $2, $3)`, after1, after2, limit)
+		rows, err := tx.Query(ctx, `SELECT workspace_id, session_id, urgent FROM public.tetral_delivery_due_sessions($1, $2, $3)`, after1, after2, limit)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
 		page = page[:0]
 		for rows.Next() {
-			var entry [2]string
-			if err := rows.Scan(&entry[0], &entry[1]); err != nil {
+			var entry OwedSession
+			if err := rows.Scan(&entry.WorkspaceID, &entry.SessionID, &entry.Urgent); err != nil {
 				return err
 			}
 			page = append(page, entry)

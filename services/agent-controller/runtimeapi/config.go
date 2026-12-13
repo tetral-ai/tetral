@@ -42,12 +42,8 @@ func ConfigFromEnv(env Env, shared agentcontroller.Shared) (Config, error) {
 		return Config{}, workload.NewConfigError("environment is required")
 	}
 	cfg := Config{Shared: shared, AttachmentLifetime: runtimeapistore.DefaultAttachmentLifetime, MaxOpenSubagents: runtimeapistore.DefaultMaxOpenSubagents}
-	poolConfig, poolErr := dbconnect.PoolConfigFromEnv(env.Getenv)
-	if poolErr != nil {
+	if _, poolErr := dbconnect.PoolConfigFromEnv(env.Getenv); poolErr != nil {
 		return Config{}, workload.NewConfigError("database pool config invalid: " + poolErr.Error())
-	}
-	if poolConfig.MaxOpenConns < 2 {
-		return Config{}, workload.NewConfigError(dbconnect.EnvDBMaxOpenConns + " must be at least 2 for Agent Controller (one connection is reserved for notifications)")
 	}
 	if raw := strings.TrimSpace(env.Getenv(EnvAttachmentLifetimeSeconds)); raw != "" {
 		seconds, err := strconv.ParseInt(raw, 10, 64)

@@ -220,10 +220,10 @@ operation identity.
 ### Database connection pool configuration
 
 `TETRAL_DB_MAX_OPEN_CONNS` defaults to **20 per process**, shared by the four
-parts of Agent Controller. Two connections are held for the life of the
-process, by the execution-result listener and by the listener that wakes
-`delivery`; the rest serve transactions. An await waiter returns its query
-connection before waiting for a wake.
+parts of Agent Controller, and all of them serve transactions. The
+execution-result listener and the listener that wakes `delivery` each hold a
+connection of their own beside the pool (`internal/dbconnect`). An await
+waiter returns its query connection before waiting for a wake.
 
 ### An input's way
 

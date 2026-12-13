@@ -18,23 +18,21 @@ import (
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/hubflow"
 	"github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/quota"
 )
 
-// InstanceRoutes is what the instance and request routes need: the serving
-// database client, the settings they apply, the process's instance and request
-// event fan-outs and its metrics.
 type InstanceRoutes struct {
 	Database              *dbconnect.Client
 	MaxCredentialLifetime time.Duration
 	PageTokenKey          []byte
-	// RecommendedCLIVersion decides each instance read's
-	// cli_update_available.
 	RecommendedCLIVersion string
-	// ServerURL is the server_url of a claim's bootstrap.
-	ServerURL string
-	Events    *InstanceEvents
-	Requests  *RequestEvents
-	Metrics   *hubMetrics
+	ServerURL             string
+	Events                *InstanceEvents
+	Requests              *RequestEvents
+	Metrics               *hubMetrics
+
+	StreamHeartbeat    time.Duration
+	StreamWriteTimeout time.Duration
 }
 
 const (
@@ -69,8 +67,6 @@ func (h *instanceHandler) register(r chi.Router) {
 		{http.MethodPost, routeRequestRelease, h.releaseRequest},
 		{http.MethodPost, routeRequestFail, h.failRequest},
 	}
-	// Another method on a route path answers 404 through this group, so the
-	// credential class check still runs first.
 	for _, route := range routes {
 		r.Handle(route.pattern, http.HandlerFunc(writeManagementNotFound))
 	}
@@ -110,8 +106,6 @@ func (h *instanceHandler) createInstance(w http.ResponseWriter, r *http.Request)
 func (h *instanceHandler) issueCredential(w http.ResponseWriter, r *http.Request) {
 	ctx, principal := r.Context(), mustPrincipal(r)
 	ws, instanceID := principal.Workspace.ID, chi.URLParam(r, "instance_id")
-	// The instance and the key are checked before the body is read; an
-	// instance row is never deleted, so the transaction finds it again.
 	if err := h.store().InstanceExists(ctx, ws, instanceID); err != nil {
 		h.writeError(w, r, err)
 		return
@@ -238,8 +232,6 @@ func (h *instanceHandler) auditIssue(ctx context.Context, principal auth.Princip
 	}
 }
 
-// writeError answers the API envelope. A failure that is not a request or
-// state error the routes name is a database failure: 500, nothing changed.
 func (h *instanceHandler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var (
 		validation  *httpapi.ValidationError
@@ -251,12 +243,13 @@ func (h *instanceHandler) writeError(w http.ResponseWriter, r *http.Request, err
 		claimed     *computer.RequestAlreadyClaimedError
 		notPending  *computer.RequestNotPendingError
 		notClaimed  *computer.RequestNotClaimedError
+		exceeded    *quota.ExceededError
 	)
 	switch {
 	case errors.Is(err, instance.ErrNotFound), errors.Is(err, computer.ErrNotFound):
 		err = &httpapi.NotFoundError{Message: "not found"}
 	case errors.As(err, &validation), errors.As(err, &tooLarge), errors.As(err, &conflict), errors.As(err, &limit), errors.As(err, &offline), errors.As(err, &unavailable),
-		errors.As(err, &claimed), errors.As(err, &notPending), errors.As(err, &notClaimed):
+		errors.As(err, &claimed), errors.As(err, &notPending), errors.As(err, &notClaimed), errors.As(err, &exceeded):
 	default:
 		httpapi.NoteRequestFailure(r, err)
 		err = &httpapi.InternalError{Cause: "the instance store is unavailable"}
@@ -264,8 +257,6 @@ func (h *instanceHandler) writeError(w http.ResponseWriter, r *http.Request, err
 	httpapi.WriteError(w, r, err)
 }
 
-// idempotencyKey returns the Idempotency-Key header, which must appear
-// exactly once and hold, trimmed, 1 to 255 bytes.
 func idempotencyKey(r *http.Request) (string, error) {
 	values := r.Header.Values("Idempotency-Key")
 	if len(values) != 1 {
@@ -279,7 +270,6 @@ func idempotencyKey(r *http.Request) (string, error) {
 }
 
 func mustPrincipal(r *http.Request) auth.Principal {
-	// The operation gate admitted the request, so the principal is present.
 	principal, _ := auth.PrincipalFromContext(r.Context())
 	return principal
 }

@@ -85,13 +85,23 @@ the periodic scan alone finds the work.
 
 At most `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS` Sessions have calls
 out at once, and a Session is never worked on twice at the same time. Each
-Session found has a worker of its own; the scan never waits, so it goes on
-waking the Sessions already at work. A worker takes a place when it has
-something to send and gives it up when none of its calls is out (`places`):
+Session found has a worker of its own, up to
+`TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_WORKERS` (1024, never below the
+places); the scan never waits, so it goes on waking the Sessions already at
+work. Past that number a Session waits for a later scan, and each scan starts
+the waiting Session of the Workspace with the fewest at work first, so a
+Workspace with thousands owed leaves the others their share. A Session that
+owes an interrupt (`urgent` in the discovery's answer) is started whatever
+the number. A worker takes a place when it has something to send and gives it
+up when none of its calls is out (`places`):
 
-- places are given in the order they were asked for, so a Session whose
-  messages keep coming goes behind the Sessions that waited while its call
-  was out;
+- a freed place goes to a worker with an interrupt to send first, then to
+  the Workspaces in turn, one Session each, and within a Workspace in the
+  order the places were asked for; so a Session whose messages keep coming
+  goes behind the Sessions that waited while its call was out, and a
+  Workspace with many waiting does not hold back another's one;
+- a worker that leaves while it waits takes no place, and one granted at
+  that moment is passed on;
 - while another Session waits for a place, a Session holding one starts
   nothing new but an interrupt; its calls that are out return, and it gives
   the place up;

@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/netutil"
 )
 
 func NewLogger(writer io.Writer, serviceName, deploymentEnvironment, serviceVersion string) *slog.Logger {
@@ -404,6 +406,8 @@ func defaultString(value string, fallback string) string {
 	return value
 }
 
+const DefaultIdleTimeout = 2 * time.Minute
+
 type Config struct {
 	ServiceName           string
 	DeploymentEnvironment string
@@ -415,6 +419,8 @@ type Config struct {
 	Handler               http.Handler
 	Readiness             *Readiness
 	ReadHeaderTimeout     time.Duration
+	IdleTimeout           time.Duration
+	MaxConnections        int
 	ShutdownTimeout       time.Duration
 	Logger                *slog.Logger
 	Metrics               *OperationMetrics
@@ -479,10 +485,17 @@ func Run(ctx context.Context, cfg Config) error {
 	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(signalCtx))
 	defer cancelWork()
 	users := &httpHandlerOwner{}
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = DefaultIdleTimeout
+	}
+	if cfg.MaxConnections > 0 {
+		listener = netutil.LimitListener(listener, cfg.MaxConnections)
+	}
 	server := &http.Server{
 		Handler:           users.wrap(cfg.Handler),
 		BaseContext:       func(net.Listener) context.Context { return workCtx },
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
 		ErrorLog:          log.New(&httpServerDiagnostics{logger: cfg.Logger}, "", 0),
 	}
 	cfg.Logger.Info("workload.started",

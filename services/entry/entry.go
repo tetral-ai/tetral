@@ -7,7 +7,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/diskguard"
+	"github.com/tetral-ai/tetral/internal/httpapi"
+	"github.com/tetral-ai/tetral/internal/quota"
+	"github.com/tetral-ai/tetral/internal/ratelimit"
 	"github.com/tetral-ai/tetral/internal/workload"
+	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 const tokenExchangePath = "/v1/oauth/token" //nolint:gosec
@@ -15,13 +21,20 @@ const tokenExchangePath = "/v1/oauth/token" //nolint:gosec
 var (
 	streamPaths       = []*regexp.Regexp{regexp.MustCompile(`^/v1/sessions/[^/]+/events/stream$`), regexp.MustCompile(`^/v1/sessions/[^/]+/threads/[^/]+/stream$`)}
 	computerHubPrefix = []string{"/v1/client", "/v1/instance_requests", "/v1/instances"}
+	sessionEventsPath = regexp.MustCompile(`^/v1/sessions/[^/]+/events$`)
+	notGrowing        = []string{"/archive", "/claim", "/fail", "/release", "/redact"}
 )
+
+const streamRetryAfterSeconds = 5
 
 type Parts struct {
 	Auth        http.Handler
 	API         http.Handler
 	EventStream http.Handler
 	ComputerHub http.Handler
+	Streams     *ratelimit.Limiter
+	Disk        *diskguard.Guard
+	Quotas      quota.Limits
 }
 
 type Handler struct{ parts Parts }
@@ -50,7 +63,39 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		workload.RefuseHTTP(w, http.StatusNotFound, "not_found_error", "not found")
 		return
 	}
+	r = r.WithContext(quota.WithLimits(r.Context(), h.parts.Quotas))
+	machine := underPrefix(r.URL.Path, "/v1/client")
+	if h.parts.Disk.GrowthStopped() && !machine && grows(r.Method, r.URL.Path) {
+		if !sessionEventsPath.MatchString(r.URL.Path) {
+			httpapi.RefuseGrowth(w)
+			return
+		}
+		r = r.WithContext(httpapi.WithGrowthStopped(r.Context()))
+	}
+	if h.parts.Streams != nil && !machine && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream") {
+		r = r.WithContext(auth.WithAdmittedGate(r.Context(), h.takeStream))
+	}
 	part.ServeHTTP(w, r)
+}
+
+func (h *Handler) takeStream(ws workspace.ID) (func(), error) {
+	release, admitted := h.parts.Streams.Acquire(string(ws))
+	if !admitted {
+		return nil, &auth.LimitError{Message: "the workspace or the server has its limit of open streams; close one and open this one again", RetryAfterSeconds: streamRetryAfterSeconds}
+	}
+	return release, nil
+}
+
+func grows(method, path string) bool {
+	if method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch || path == tokenExchangePath {
+		return false
+	}
+	for _, suffix := range notGrowing {
+		if strings.HasSuffix(path, suffix) {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizedPath(escaped string) (string, bool) {

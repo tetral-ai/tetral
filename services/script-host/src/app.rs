@@ -231,6 +231,8 @@ async fn serve(
             idle_session_close: config.idle_session_close,
             peer_timeout: config.peer_timeout,
             drain_limit: config.drain_limit,
+            max_hosts: config.max_hosts,
+            max_host_sessions: config.max_host_sessions,
         },
         launcher,
         Meters::register(telemetry.registry()),

@@ -19,6 +19,7 @@ import {
   MCP_EXECUTION_TIMEOUT_MS, MCP_CALL_TIMEOUT_MS, MCP_SESSION_IDLE_TIMEOUT_MS,
   MCP_CONNECT_TIMEOUT_MS,
   MCP_CREDENTIAL_RESOLUTION_TIMEOUT_MS,
+  MCP_MAX_CONNECTIONS, MCP_MAX_CALLS,
 } from "./phase-budgets.js";
 import type { McpCallProgress, McpClient, McpClientTool, McpConnectorLogger, McpLogRecord, McpToolList } from "./service.js";
 import type { CallToolResult, CompatibilityCallToolResult, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
@@ -30,6 +31,8 @@ export const MCP_RECONNECT_MAX_RETRIES = 3;
 export const MCP_TOOL_NOT_AVAILABLE_MESSAGE = "tool not available";
 export const MCP_TOOL_LIST_UNREADABLE_MESSAGE = "The MCP server's tool list could not be read.";
 export const MCP_SERVER_UNREACHABLE_MESSAGE = "The MCP server could not be reached.";
+export const MCP_CALLS_FULL_MESSAGE = "The MCP connector is running its limit of tool calls; the call was not sent. Call the tool again.";
+export const MCP_CONNECTIONS_FULL_MESSAGE = "The MCP connector holds its limit of connections and every one is in use; nothing was sent. Call the tool again.";
 export { MCP_DISCOVERY_MAX_PAGES, MCP_DISCOVERY_MAX_TOOLS, MCP_DISCOVERY_MAX_BYTES } from "./discovery.js";
 export { MCP_CONNECT_TIMEOUT_MS, MCP_CREDENTIAL_RESOLUTION_TIMEOUT_MS } from "./phase-budgets.js";
 
@@ -80,6 +83,8 @@ export interface McpSDKClientOptions {
   readonly discoveryMaxTools?: number | undefined;
   readonly discoveryMaxBytes?: number | undefined;
   readonly discoveryTimeoutMs?: number | undefined;
+  readonly maxConnections?: number | undefined;
+  readonly maxCalls?: number | undefined;
   readonly setTimer?: ((callback: () => void, ms: number) => ReturnType<typeof setTimeout>) | undefined;
   readonly clearTimer?: ((timer: ReturnType<typeof setTimeout>) => void) | undefined;
 }
@@ -99,6 +104,7 @@ interface ConnectionEntry {
   readonly client: SDKClientLike;
   readonly identity: McpIdentity;
   readonly inFlight: Set<InFlightCall>;
+  holds: number;
   listing: CachedListing;
   relisting?: Promise<CachedListing> | undefined;
   stale: boolean;
@@ -141,6 +147,7 @@ export class McpSDKClient implements McpClient {
   readonly #lifetime = new AbortController();
   readonly #closing = new Set<Promise<void>>();
   readonly #rawOperations = new Set<Promise<unknown>>();
+  #calls = 0;
   readonly #openingClients = new Set<SDKClientLike>();
   readonly #clientClosures = new WeakMap<SDKClientLike, Promise<void>>();
   readonly #listChanges = new WeakMap<SDKClientLike, number>();
@@ -173,6 +180,20 @@ export class McpSDKClient implements McpClient {
 
   async callTool(input: McpIdentity & { readonly sessionThreadId: string; readonly toolName: string; readonly input: Record<string, unknown> }, options?: OperationOptions): Promise<McpCallToolResult> {
     const progress: McpCallProgress = options?.progress ?? { sent: false };
+    if (this.#calls >= (this.options.maxCalls ?? MCP_MAX_CALLS)) throw new McpConnectorError("mcp_connection_failed", MCP_CALLS_FULL_MESSAGE, "retrying");
+    this.#calls += 1;
+    try {
+      return await this.called(input, options, progress);
+    } finally {
+      this.#calls -= 1;
+    }
+  }
+
+  callCount(): number {
+    return this.#calls;
+  }
+
+  private async called(input: McpIdentity & { readonly sessionThreadId: string; readonly toolName: string; readonly input: Record<string, unknown> }, options: OperationOptions | undefined, progress: McpCallProgress): Promise<McpCallToolResult> {
     return await this.perform(input, { ...options, progress }, false, async (ready, signal, timeout) => {
       const listing = await failedAt("list", (async () => {
         const current = await this.currentListing(ready.entry, signal, timeout);
@@ -194,12 +215,20 @@ export class McpSDKClient implements McpClient {
     const parent = options?.signal === undefined ? this.#lifetime.signal : AbortSignal.any([options.signal, this.#lifetime.signal]);
     const budget: RefreshBudget = {operationSpent: false, refreshTriggered: false, ...(options?.executionObservation===undefined?{}:{observer:options.executionObservation})};
     input = {...input, agentName: input.agentName ?? "", observers: () => budget.observer === undefined ? [] : [budget.observer]};
+    let held: ConnectionEntry | undefined;
+    const hold = (entry: ConnectionEntry | undefined): void => {
+      if (held !== undefined) held.holds -= 1;
+      held = entry;
+      if (held !== undefined) held.holds += 1;
+    };
     try {
       return await withPhaseTimeout(async signal => {
+       try {
         const server = await this.phase(input, "server_resolution", () => withPhaseTimeout(signal => this.ownOperation(this.options.serverResolver.resolve({...input, agentName: input.agentName ?? "", signal})), Math.min(this.#credentialTimeoutMs, this.remaining(deadline)), "MCP server resolution timed out.", signal));
         input = {...input, agentKey: server.agentKey};
         const credential = await this.resolveCredential(input, server, signal, deadline, budget);
         let ready: ReadyConnection = await this.connection(input, server, credential, budget, signal, deadline);
+        hold(ready.entry);
         for (;;) {
           signal.throwIfAborted();
           try {
@@ -213,10 +242,15 @@ export class McpSDKClient implements McpClient {
             budget.operationSpent = true;
             if (options?.progress !== undefined) options.progress.sent = false;
             const refreshed = await this.refreshCredential(input, server, ready.entry, signal, deadline, budget);
+            hold(undefined);
             await this.closeConnection(ready.entry);
             ready = await this.connection(input, server, refreshed, budget, signal, deadline);
+            hold(ready.entry);
           }
         }
+       } finally {
+        hold(undefined);
+       }
       }, total, "MCP operation timed out.", parent);
     } catch (error) {
       if (isTimeoutError(error) || error instanceof DOMException && error.name === "TimeoutError") throw new McpConnectorError("mcp_timeout", listing ? "MCP tool discovery timed out." : "MCP tool call timed out.");
@@ -396,6 +430,7 @@ export class McpSDKClient implements McpClient {
     if (opening !== undefined && opening.endpoint !== server.endpoint) { opening.controller.abort(new Error("MCP installed endpoint changed.")); await opening.promise.catch(() => undefined); opening = undefined; }
     signal.throwIfAborted();
     if (opening === undefined) {
+      this.makeRoom();
       const controller = new AbortController();
       opening = {baseKey, key, endpoint: server.endpoint, controller, waiters: new Set(), handshakeSpent: false, operationSpent: false, promise: undefined!};
       this.#connectionOpenings.set(key, opening);
@@ -427,6 +462,16 @@ export class McpSDKClient implements McpClient {
     }
   }
 
+  private makeRoom(): void {
+    if (this.#connections.size + new Set(this.#connectionOpenings.values()).size < (this.options.maxConnections ?? MCP_MAX_CONNECTIONS)) return;
+    for (const entry of this.#connections.values()) {
+      if (entry.holds > 0 || entry.inFlight.size > 0 || entry.relisting !== undefined) continue;
+      void this.closeConnection(entry).catch(() => undefined);
+      return;
+    }
+    throw new McpConnectorError("mcp_connection_failed", MCP_CONNECTIONS_FULL_MESSAGE, "retrying");
+  }
+
   private async establishConnection(identity: McpIdentity, server: ResolvedMcpServer, original: CredentialMaterial, opening: ConnectionOpening): Promise<{entry: ConnectionEntry; opened: true}> {
     const signal = AbortSignal.any([opening.controller.signal, this.#lifetime.signal]);
     const deadline = this.now() + (this.options.executionTimeoutMs ?? MCP_EXECUTION_TIMEOUT_MS);
@@ -454,7 +499,7 @@ export class McpSDKClient implements McpClient {
         const tools = await this.phase(identity, "readiness", () => withPhaseTimeout(signal => this.ownOperation(failedAt("list", client.listTools(undefined, {timeout: readinessTimeout, signal}))), readinessTimeout, "MCP readiness timed out.", signal));
         signal.throwIfAborted();
         const serverTitle = client.getServerVersion?.()?.title;
-        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), listing: cachedListing(tools, typeof serverTitle === "string" ? serverTitle : ""), stale: this.changesOf(client) !== seen, closed: false};
+        const entry: ConnectionEntry = {endpoint: server.endpoint, baseKey, key, tokenHash: credential.tokenHash, vaultId: credential.vaultId, credentialId: credential.credentialId, client, identity: scope, inFlight: new Set(), holds: 0, listing: cachedListing(tools, typeof serverTitle === "string" ? serverTitle : ""), stale: this.changesOf(client) !== seen, closed: false};
         this.#connections.set(key, entry);
         this.#clientEntries.set(client, entry);
         client.onerror = error => this.handleClientError(client, error);
@@ -568,6 +613,8 @@ export class McpSDKClient implements McpClient {
     if (entry.closed || this.#connections.get(entry.key) !== entry) {
       return;
     }
+    this.#connections.delete(entry.key);
+    this.#connections.set(entry.key, entry);
     if (entry.idleTimer !== undefined) {
       this.#clearTimer(entry.idleTimer);
     }

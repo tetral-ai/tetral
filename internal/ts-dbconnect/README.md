@@ -61,6 +61,11 @@ bounded observer.
   pauses only while that candidate connects and verifies. If the server does
   not yet present such a chain, the store is unavailable until it does; the
   removed CA is not kept in use.
+- **A server that stopped taking writes.** Work that fails with `25006`,
+  `57P03`, or `0A000` whose message says `during recovery` makes the owner
+  build and verify a new generation and drain the one that got the answer, at
+  most once in 5 seconds and never beside another replacement. The work's own
+  failure is thrown as it was.
 - **Invalid updates.** A malformed bundle, a non-CA certificate, a
   not-yet-valid anchor or a bundle without a currently valid anchor leaves the
   active generation in place and reports failure. It cannot broaden trust.

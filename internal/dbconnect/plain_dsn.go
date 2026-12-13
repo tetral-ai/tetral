@@ -126,7 +126,18 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 		cfg.RuntimeParams = make(map[string]string)
 	}
 	cfg.RuntimeParams["statement_timeout"] = strconv.FormatInt(statementTimeoutMilliseconds(poolConfig.StatementTimeout), 10)
+	cfg.OnPgError = noteReadOnlyConnection
 	var connectorOptions []stdlib.OptionOpenDB
+	currentTLS := func(*pgx.Conn) bool { return true }
+	if tlsOwner != nil {
+		currentTLS = func(conn *pgx.Conn) bool { return tlsOwner.IsCurrentTLSConfig(conn.Config().TLSConfig) }
+	}
+	connectorOptions = append(connectorOptions, stdlib.OptionResetSession(func(ctx context.Context, conn *pgx.Conn) error {
+		if !currentTLS(conn) || stillReadOnly(ctx, conn) {
+			return driver.ErrBadConn
+		}
+		return nil
+	}))
 	if tlsOwner != nil {
 		if strings.HasPrefix(cfg.Host, "/") {
 			return OpenResult{}, errors.New("protected PostgreSQL requires a TCP endpoint")
@@ -136,12 +147,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 			return OpenResult{}, err
 		}
 		cfg.Fallbacks = nil
-		connectorOptions = append(connectorOptions, stdlib.OptionResetSession(func(_ context.Context, conn *pgx.Conn) error {
-			if !tlsOwner.IsCurrentTLSConfig(conn.Config().TLSConfig) {
-				return driver.ErrBadConn
-			}
-			return nil
-		}), stdlib.OptionBeforeConnect(func(_ context.Context, config *pgx.ConnConfig) error {
+		connectorOptions = append(connectorOptions, stdlib.OptionBeforeConnect(func(_ context.Context, config *pgx.ConnConfig) error {
 			currentTLS, currentErr := tlsOwner.ClientTLSConfig(serverName)
 			config.TLSConfig = currentTLS
 			config.Fallbacks = nil
@@ -158,7 +164,6 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 	if tlsOwner != nil {
 		client.closeResources = tlsOwner.Close
 		if err := tlsOwner.SetActivationObserver(func() {
-
 			db.SetMaxIdleConns(0)
 			db.SetMaxIdleConns(poolConfig.MaxIdleConns)
 		}); err != nil {
@@ -178,6 +183,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 			err,
 		)
 	}
+	client.listeners = sql.OpenDB(connector)
 	return OpenResult{
 		Client:                       client,
 		Provider:                     provider,

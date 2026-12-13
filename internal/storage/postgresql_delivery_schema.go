@@ -17,7 +17,7 @@ const (
 )
 
 var createPostgreSQLDeliveryDueSessionsFunction = `CREATE FUNCTION public.tetral_delivery_due_sessions(text, text, integer)
-RETURNS TABLE(workspace_id text, session_id text)
+RETURNS TABLE(workspace_id text, session_id text, urgent boolean)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.delivery_discovery','true',true);
@@ -27,7 +27,10 @@ AS $$ BEGIN
  IF $3 IS NULL OR $3 < 1 OR $3 > 256 THEN
   RAISE EXCEPTION 'invalid delivery discovery limit' USING ERRCODE='22023';
  END IF;
- RETURN QUERY SELECT d.workspace_id, d.session_id FROM (
+ RETURN QUERY SELECT d.workspace_id, d.session_id, EXISTS (
+    SELECT 1 FROM public.session_runtime_inbox u
+     WHERE u.workspace_id = d.workspace_id AND u.session_id = d.session_id
+       AND u.status IN ('queued', 'delivering') AND u.input_kind = 'interrupt_control' AND NOT u.delivery_refused) FROM (
    SELECT i.workspace_id, i.session_id FROM public.session_runtime_inbox i
      JOIN public.sessions s ON s.workspace_id = i.workspace_id AND s.id = i.session_id
     WHERE i.status IN ('queued', 'delivering')

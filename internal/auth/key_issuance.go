@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/quota"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -88,6 +90,13 @@ func (s *APIKeyStore) CreateForPrincipal(ctx context.Context, p Principal, name 
 	}
 	if issuer.authority.Kind != p.Authority.Kind || issuer.authority.RuleID != p.Authority.RuleID || issuer.authority.IdentityID != p.Authority.IdentityID || issuer.authority.GrantID != p.Authority.GrantID || issuer.authority.RuleRevision != p.Authority.RuleRevision || issuer.authority.IdentityRevision != p.Authority.IdentityRevision || issuer.authority.GrantRevision != p.Authority.GrantRevision || issuer.authority.PolicyVersion != p.Authority.PolicyVersion || !sameOperations(issuer.authority.Operations, p.Authority.Operations) {
 		return nil, authRejected()
+	}
+	if err = quota.Admit(ctx, tx.ExecContext, p.Workspace.ID, quota.APIKeys); err != nil {
+		var exceeded *quota.ExceededError
+		if errors.As(err, &exceeded) {
+			return nil, &ValidationError{Message: exceeded.Error()}
+		}
+		return nil, err
 	}
 	raw, err := GenerateAPIKey()
 	if err != nil {

@@ -3,142 +3,48 @@ package computerhub
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"sync"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/dbnotify"
-	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// subscriberBuffer bounds the events waiting for one stream; a subscriber
-// that falls this far behind is closed, so delivery never waits on a client.
-const subscriberBuffer = 64
-
-// InstanceEvents fans the instance event notices of EventChannel out to this
-// process's GET /v1/instances/stream subscribers. Delivery is best effort: a
-// subscriber receives only the events noticed while it is connected.
 type InstanceEvents struct {
-	database *dbconnect.Client
-	logger   *slog.Logger
-	// recommendedCLI decides the events' cli_update_available.
+	workspaceEvents
+	database       *dbconnect.Client
+	logger         *slog.Logger
 	recommendedCLI string
-	// listening is closed once the first LISTEN is in place.
-	listening     chan struct{}
-	listeningOnce sync.Once
-
-	mu          sync.Mutex
-	closed      bool
-	subscribers map[workspace.ID]map[*instanceSubscriber]struct{}
 }
 
-type instanceSubscriber struct {
-	events chan instanceEvent
-}
-
-type instanceEvent struct {
-	name string
-	data []byte
-}
-
-// NewInstanceEvents returns the fan-out over database, whose instance
-// objects read cli_update_available against recommendedCLI; Run receives the
-// notices.
 func NewInstanceEvents(database *dbconnect.Client, recommendedCLI string, logger *slog.Logger) *InstanceEvents {
 	if logger == nil {
 		logger = workload.ComponentLogger(ServiceName)
 	}
-	return &InstanceEvents{database: database, logger: logger, recommendedCLI: recommendedCLI, listening: make(chan struct{}), subscribers: map[workspace.ID]map[*instanceSubscriber]struct{}{}}
+	return &InstanceEvents{workspaceEvents: newWorkspaceEvents(), database: database, logger: logger, recommendedCLI: recommendedCLI}
 }
 
-// Run listens on EventChannel, reconnecting after a failure, until ctx ends;
-// then it closes every subscriber. Each time it listens again after a failure
-// it ends every open stream, since the notices sent while it was disconnected
-// are lost: each Controller then reads the instances again.
 func (e *InstanceEvents) Run(ctx context.Context) error {
 	defer e.closeAll()
 	listener := dbnotify.PostgreSQLNotificationListener{Client: e.database, Operation: "computer_hub.instance_events"}
-	onReady := func() {
-		first := false
-		e.listeningOnce.Do(func() { first = true; close(e.listening) })
-		if !first {
-			e.endStreams(false)
-		}
-	}
-	return dbnotify.RunListener(ctx, listener, instance.EventChannel, onReady, func(payload string) { e.deliver(ctx, payload) }, func(err error) {
+	return dbnotify.RunListener(ctx, listener, instance.EventChannel, e.listenedAgain, func(payload string) { e.deliver(ctx, payload) }, func(err error) {
 		workload.WriteFailure(ctx, e.logger, "instance_events.listener_disconnected", "notification_listener_disconnected", workload.CauseOf(err),
 			slog.String("operation", "computer_hub.instance_events"))
 	})
 }
 
-// subscribe adds a subscriber in ws; it returns nil once Run has ended.
-func (e *InstanceEvents) subscribe(ws workspace.ID) (*instanceSubscriber, func()) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed {
-		return nil, nil
-	}
-	subscriber := &instanceSubscriber{events: make(chan instanceEvent, subscriberBuffer)}
-	if e.subscribers[ws] == nil {
-		e.subscribers[ws] = map[*instanceSubscriber]struct{}{}
-	}
-	e.subscribers[ws][subscriber] = struct{}{}
-	return subscriber, func() {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		e.dropLocked(ws, subscriber)
-	}
-}
-
-// dropLocked removes subscriber and closes its channel, once.
-func (e *InstanceEvents) dropLocked(ws workspace.ID, subscriber *instanceSubscriber) {
-	if _, ok := e.subscribers[ws][subscriber]; !ok {
-		return
-	}
-	delete(e.subscribers[ws], subscriber)
-	if len(e.subscribers[ws]) == 0 {
-		delete(e.subscribers, ws)
-	}
-	close(subscriber.events)
-}
-
-func (e *InstanceEvents) closeAll() { e.endStreams(true) }
-
-// endStreams ends every subscriber's stream; with closed, later subscribe
-// calls fail.
-func (e *InstanceEvents) endStreams(closed bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.closed = e.closed || closed
-	for ws, subscribers := range e.subscribers {
-		for subscriber := range subscribers {
-			e.dropLocked(ws, subscriber)
-		}
-	}
-}
-
-// deliver reads the instance a notice names, in the notice's Workspace, and
-// queues the event for each subscriber there. A malformed notice and a notice
-// for a Workspace without subscribers are skipped.
 func (e *InstanceEvents) deliver(ctx context.Context, payload string) {
 	var notice instance.EventNotice
 	if json.Unmarshal([]byte(payload), &notice) != nil || notice.WorkspaceID == "" || (notice.Event != instance.EventCredentialReused && notice.Event != instance.EventUnused) {
 		return
 	}
 	ws := workspace.ID(notice.WorkspaceID)
-	e.mu.Lock()
-	listening := len(e.subscribers[ws]) > 0
-	e.mu.Unlock()
-	if !listening {
+	if !e.listened(ws) {
 		return
 	}
-	var object instance.InstanceObject
 	object, err := e.store().ReadNoticedInstance(ctx, ws, notice)
 	if err != nil {
 		return
@@ -147,49 +53,9 @@ func (e *InstanceEvents) deliver(ctx context.Context, payload string) {
 	if err != nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for subscriber := range e.subscribers[ws] {
-		select {
-		case subscriber.events <- instanceEvent{name: notice.Event, data: data}:
-		default:
-			e.dropLocked(ws, subscriber)
-		}
-	}
+	e.offer(ws, instanceEvent{name: notice.Event, data: data})
 }
 
-// streamInstances answers GET /v1/instances/stream: an SSE response whose
-// events are this Workspace's instance events, until the client leaves, the
-// subscriber falls behind or the process shuts down.
 func (h *instanceHandler) streamInstances(w http.ResponseWriter, r *http.Request) {
-	ws := mustPrincipal(r).Workspace.ID
-	subscriber, unsubscribe := h.Events.subscribe(ws)
-	if subscriber == nil {
-		httpapi.WriteError(w, r, &httpapi.InternalError{Cause: "the instance stream is shutting down"})
-		return
-	}
-	defer unsubscribe()
-	controller := http.NewResponseController(w)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	if err := controller.Flush(); err != nil {
-		return
-	}
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case event, ok := <-subscriber.events:
-			if !ok {
-				return
-			}
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.name, event.data); err != nil {
-				return
-			}
-			if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-				return
-			}
-		}
-	}
+	h.Events.serve(w, r, h.StreamHeartbeat, h.StreamWriteTimeout, "the instance stream is shutting down")
 }

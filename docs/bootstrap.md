@@ -49,7 +49,9 @@ one: the processes hold `LISTEN` connections and session-level advisory
 locks, which a transaction pooler drops. Give `init` the CA with
 `--database-ca` so that every connection verifies the server; the address
 then names the host by the DNS name in its certificate. Leave room for the
-connections of all five processes in `max_connections`.
+connections of all five processes in `max_connections`: 56 with the defaults,
+76 while the Gateway replaces its pool, plus the operator's own
+([`internal/dbconnect`](../internal/dbconnect/README.md)).
 
 ## First installation
 
@@ -62,7 +64,27 @@ install -d -o root -g root /opt/tetral
 tar -xzf tetral-engine-v1.0.0-linux-amd64.tar.gz -C /tmp
 cp /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/tetral.env.example /etc/tetral/tetral.env
 cp /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/*.service /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/tetral.target /etc/systemd/system/
+install -D -m 0644 /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/journald-tetral.conf /etc/systemd/journald.conf.d/tetral.conf
+systemctl restart systemd-journald
 ```
+
+The journal is then held to 2 GiB and 14 days and leaves 4 GiB of its disk
+free. Each unit carries its own budget:
+
+| Unit | `MemoryHigh` / `MemoryMax` | `TasksMax` |
+| --- | --- | --- |
+| `tetral-entry`, `tetral-agent-controller`, each `tetral-agent-runtime@` | 512 MiB / 768 MiB | 1024 |
+| `tetral-gateway` | 768 MiB / 1 GiB | 1024 |
+| `tetral-script-host` (its script processes included) | 3 GiB / 4 GiB | 4096 |
+
+A unit uses no swap, writes no core file, and its journal lines past 20000 in
+30 s are dropped by journald. A unit at `MemoryMax` is ended by the kernel
+and restarted by systemd; in the Script Host the kernel ends one script
+process, whose sessions end as lost, and the service goes on
+(`OOMPolicy=continue`). The limits a server is expected to tune are written out in
+`tetral.env` with their defaults; each is described in the README of the
+process that reads it, the disk and Workspace limits in
+[`services/entry`](../services/entry/README.md).
 
 Edit `/etc/tetral/tetral.env` (mode 0640, group `tetral`): the public address
 clients and machines reach (`TETRAL_COMPUTER_HUB_SERVER_URL`), the object

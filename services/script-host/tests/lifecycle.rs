@@ -539,3 +539,78 @@ async fn cells_settle_to_zero_after_fast_scripts_and_executes_cancelled_before_o
         .await;
     assert_eq!(supervisor.metric("scripthost_cells_in_progress").await, 0.0);
 }
+
+async fn refused_for_the_limit(tenant: &Tenant) -> String {
+    match try_open(&tenant.client, None).await {
+        Ok(_) => panic!("a session beyond the limit was opened"),
+        Err(status) => {
+            assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}");
+            status.message().to_owned()
+        }
+    }
+}
+
+async fn opened_once_there_is_room(tenant: &Tenant) -> Session {
+    within("room for one more session", async {
+        loop {
+            match try_open(&tenant.client, None).await {
+                Ok(session) => return session,
+                Err(status) => assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_at_its_limits_refuses_one_more_session_and_one_more_engine_session_and_takes_each_when_one_goes()
+ {
+    let supervisor = Launch {
+        max_hosts: Some(1),
+        max_host_sessions: Some(2),
+        ..Launch::default()
+    }
+    .start()
+    .await;
+    let first = supervisor.tenant("tenant-first").await;
+    let second = supervisor.tenant("tenant-second").await;
+    let one = first.session().await;
+    let two = first.session().await;
+    assert_eq!(
+        refused_for_the_limit(&first).await,
+        "the Engine Session holds its limit of code-mode sessions"
+    );
+    assert_eq!(
+        refused_for_the_limit(&second).await,
+        "the script host holds its limit of Engine Sessions"
+    );
+    assert_eq!(supervisor.children().len(), 1);
+    assert_eq!(
+        texts(&two.run(r#"text("served at the limit")"#).await),
+        ["served at the limit"]
+    );
+
+    one.close().await;
+    let third = opened_once_there_is_room(&first).await;
+    assert_eq!(
+        refused_for_the_limit(&first).await,
+        "the Engine Session holds its limit of code-mode sessions"
+    );
+    assert_eq!(
+        texts(&third.run(r#"text("served in the freed place")"#).await),
+        ["served in the freed place"]
+    );
+
+    two.close().await;
+    third.close().await;
+    let other = opened_once_there_is_room(&second).await;
+    assert_eq!(
+        texts(&other.run(r#"text("served after the first left")"#).await),
+        ["served after the first left"]
+    );
+    assert_eq!(
+        refused_for_the_limit(&first).await,
+        "the script host holds its limit of Engine Sessions"
+    );
+}

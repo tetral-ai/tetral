@@ -41,7 +41,13 @@ Opens Engine's PostgreSQL connections and wraps them in `Client`, `Tx` and
 - `Listen` and `ListenChannels` hold one dedicated connection until the
   context ends. A notification is a hint only; the callback re-reads its
   durable source. One connection's notifications arrive in commit order across
-  its channels.
+  its channels. A listener's connection is opened beside the query pool and
+  counts in none of its limits, and it is closed, never reused, when the
+  listener ends, so no `LISTEN` survives on a pooled connection. The reader
+  hands notifications to the callback through a buffer of 1024
+  (`NotificationBacklog`); a callback that falls further behind ends the
+  listener with `ErrNotificationsNotTaken`, and its caller listens again and
+  re-reads.
 - `WithAdvisoryLock` and `TryWithAdvisoryLock` hold an advisory lock on a
   dedicated connection, outside any transaction, so a multi-step workflow does
   not keep a transaction open across remote calls.
@@ -49,3 +55,24 @@ Opens Engine's PostgreSQL connections and wraps them in `Client`, `Tx` and
   reuses connections without resetting session state; when the unlock fails or
   does not confirm, or the try-lock's outcome is unknown, the physical
   connection is closed instead of returned to the pool.
+
+## A server that stopped taking writes
+
+After a failover a pooled connection may still reach the old primary. An
+answer `25006` (read-only transaction), `57P03` (cannot connect now) or
+`0A000` whose message says `during recovery` marks its connection; no other
+`0A000` does. When the pool hands that connection out again it is asked
+`transaction_read_only` once: still read-only, or no answer, and the
+connection is closed and a new one opened, which follows the address to the
+new primary. A connection that only ran a read-only transaction answers
+`off` and is kept. The statement that got the answer fails as it always did;
+nothing is retried here.
+
+## Connections a process holds
+
+`TETRAL_DB_MAX_OPEN_CONNS` (20) bounds the query pool of one process. Beside
+it the entry holds 4 listener connections and Agent Controller 2. The Gateway
+holds its own pool (`internal/ts-dbconnect`, 10). One installation with the
+defaults therefore needs 56 connections, 20 more while the Gateway replaces a
+pool, and `max_connections` must leave room past that for the operator and
+for a migration.

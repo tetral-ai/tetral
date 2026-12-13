@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -241,7 +240,7 @@ func (p separateProcess) answers() bool {
 	return true
 }
 
-func (c *engineChain) startSeparateEntry() separateProcess {
+func (c *engineChain) startSeparateEntry(settings ...string) separateProcess {
 	t := c.t
 	t.Helper()
 	public, private, err := roletoken.GenerateKey()
@@ -271,6 +270,7 @@ func (c *engineChain) startSeparateEntry() separateProcess {
 		roletoken.EnvToken + "=" + token, roletoken.EnvPublicKey + "=" + roletoken.EncodePublicKey(public),
 		"TETRAL_DEPLOYMENT_ENVIRONMENT=test", "TETRAL_SERVICE_VERSION=test",
 	}
+	cmd.Env = append(cmd.Env, settings...)
 	if at := slices.Index(c.initArgs, "--database-ca"); at >= 0 {
 		address, err := url.Parse(c.databaseURL)
 		if err != nil {
@@ -278,21 +278,27 @@ func (c *engineChain) startSeparateEntry() separateProcess {
 		}
 		cmd.Env = append(cmd.Env, "TETRAL_DATABASE_TLS_CA_PATH="+c.initArgs[at+1], "TETRAL_DATABASE_TLS_SERVER_NAME="+address.Hostname())
 	}
-	var output bytes.Buffer
-	cmd.Stderr = &output
+	records := filepath.Join(c.home, "logs", "entry-at-"+strings.ReplaceAll(addresses[0], ":", "-")+".log")
+	output, err := os.Create(records) //nolint:gosec
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		_ = cmd.Wait()
+		_ = output.Close()
 	})
 	p := separateProcess{address: addresses[0]}
 	for deadline := time.Now().Add(20 * time.Second); !p.answers(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Signal(syscall.SIGQUIT)
 			_ = cmd.Wait()
-			t.Fatalf("the separate entry did not listen:\n%s", strings.ReplaceAll(output.String(), c.databaseURL, "<database address>"))
+			written, _ := os.ReadFile(records) //nolint:gosec
+			t.Fatalf("the separate entry did not listen:\n%s", strings.ReplaceAll(string(written), c.databaseURL, "<database address>"))
 		}
 	}
 	return p

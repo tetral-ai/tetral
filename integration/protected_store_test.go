@@ -445,11 +445,11 @@ func testProtectedNotificationLifecycle(ctx context.Context, t *testing.T, p *tr
 	listenerPID := func() int {
 		var pid int
 		var secure bool
-		if err := admin.QueryRowContext(ctx, "SELECT activity.pid, transport.ssl FROM pg_stat_activity activity JOIN pg_stat_ssl transport USING(pid) WHERE application_name=$1", application).Scan(&pid, &secure); err != nil || !secure {
+		if err := admin.QueryRowContext(ctx, "SELECT activity.pid, transport.ssl FROM pg_stat_activity activity JOIN pg_stat_ssl transport USING(pid) WHERE application_name=$1 AND activity.query=$2", application, "LISTEN "+channel).Scan(&pid, &secure); err != nil || !secure {
 			t.Fatalf("listener connection is not independently observed TLS: ssl=%t err=%v", secure, err)
 		}
-		if opened.Client.Stats().InUse != 1 {
-			t.Fatal("listener did not hold exactly one counted pool lease")
+		if opened.Client.Stats().InUse != 0 {
+			t.Fatal("listener took a lease of the query pool")
 		}
 		return pid
 	}
@@ -463,15 +463,12 @@ func testProtectedNotificationLifecycle(ctx context.Context, t *testing.T, p *tr
 	p.Trust(t, trust, "overlap", append(append([]byte{}, p.Authority.PEM...), replacement.PEM...))
 
 	awaitStore(t, 5*time.Second, func() bool { return !exists(idlePID) })
-	if !exists(oldPID) || opened.Client.Stats().InUse != 1 {
+	if !exists(oldPID) {
 		t.Fatal("valid trust activation terminated the admitted listener")
 	}
 	notify(first, "after-trust-update")
 	stop(first)
 	awaitStore(t, 3*time.Second, func() bool { return !exists(oldPID) })
-	if opened.Client.Stats().InUse != 0 {
-		t.Fatal("cancelled listener retained its pool lease")
-	}
 	second := start()
 	newPID := listenerPID()
 	if newPID == oldPID || newPID == idlePID {

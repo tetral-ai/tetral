@@ -829,6 +829,85 @@
         }
       }
     },
+    "disk.growth_resumed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "disk.free_bytes": "integer",
+        "disk.path": "string",
+        "disk.total_bytes": "integer",
+        "disk.used_percent": "integer"
+      }
+    },
+    "disk.growth_stopped": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "disk.free_bytes": "integer",
+        "disk.path": "string",
+        "disk.total_bytes": "integer",
+        "disk.used_percent": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string"
+      },
+      "errors": {
+        "disk_growth_stopped": {
+          "class": "resource_exhausted",
+          "message_safe": "a disk is below its floor; requests that store are refused",
+          "cause": true
+        }
+      }
+    },
+    "disk.measure_failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "disk.path": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string"
+      },
+      "errors": {
+        "disk_measure_failed": {
+          "class": "dependency_unavailable",
+          "message_safe": "a disk could not be measured",
+          "cause": true
+        }
+      }
+    },
+    "disk.space_low": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "disk.free_bytes": "integer",
+        "disk.path": "string",
+        "disk.total_bytes": "integer",
+        "disk.used_percent": "integer"
+      }
+    },
+    "disk.space_recovered": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "disk.free_bytes": "integer",
+        "disk.path": "string",
+        "disk.total_bytes": "integer",
+        "disk.used_percent": "integer"
+      }
+    },
     "drive.transfer_refused": {
       "level": "WARN",
       "log_type": "app",

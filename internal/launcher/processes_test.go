@@ -162,3 +162,76 @@ func TestARuntimeIsStartedWithEachSettingOfTheApprovalReviewOfTheContextCompacti
 		t.Fatalf("the started program holds TETRAL_RUNTIME_ID=%q; want it started as the Runtime runtime-1", held["TETRAL_RUNTIME_ID"])
 	}
 }
+
+var limitsOfEachProgram = map[string][]string{
+	"entry": {
+		"TETRAL_ENTRY_MAX_STREAMS", "TETRAL_ENTRY_MAX_WORKSPACE_STREAMS", "TETRAL_ENTRY_HTTP_MAX_CONNECTIONS", "TETRAL_ENTRY_HTTP_IDLE_TIMEOUT_MS",
+		"TETRAL_DISK_PATHS", "TETRAL_DISK_WARN_USED_PERCENT", "TETRAL_DISK_WARN_FREE_BYTES", "TETRAL_DISK_STOP_FREE_BYTES",
+		"TETRAL_WORKSPACE_MAX_SESSIONS", "TETRAL_WORKSPACE_MAX_AGENTS", "TETRAL_WORKSPACE_MAX_VAULTS", "TETRAL_WORKSPACE_MAX_API_KEYS", "TETRAL_WORKSPACE_MAX_INSTANCES",
+	},
+	"agent-controller": {"TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS", "TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_WORKERS"},
+	"gateway":          {"TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS", "TETRAL_MCP_MAX_CONNECTIONS", "TETRAL_MCP_MAX_CALLS"},
+	"script-host":      {"TETRAL_SCRIPT_HOST_MAX_HOSTS", "TETRAL_SCRIPT_HOST_MAX_HOST_SESSIONS"},
+}
+
+var poolSizes = []string{"TETRAL_DB_MAX_OPEN_CONNS", "TETRAL_DATABASE_POOL_MAX"}
+
+func TestEachProgramIsGivenTheLimitsItReadsFromTheLaunchersEnvironmentNoOtherProgramIsGivenThemAndEachWithTheDatabaseIsGivenThePoolSizes(t *testing.T) {
+	t.Parallel()
+	given := map[string]string{"TETRAL_A_SETTING_THAT_IS_NOT_LISTED": "not listed"}
+	for _, names := range limitsOfEachProgram {
+		for _, name := range names {
+			given[name] = "the value of " + name
+		}
+	}
+	for _, name := range poolSizes {
+		given[name] = "the value of " + name
+	}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan{home: Home{Dir: t.TempDir()}, binDir: t.TempDir(), bun: "bun", settings: Settings{DatabaseURL: "postgres://127.0.0.1:1/none", PortBase: 7900},
+		secrets: Secrets{RolePrivateKey: private, RolePublicKey: base64.StdEncoding.EncodeToString(public)},
+		lookup: func(name string) (string, bool) {
+			value, set := given[name]
+			return value, set
+		}}
+	found := map[string]bool{}
+	for _, prog := range p.programs([]RuntimeFile{{ID: "runtime-1", GRPCAddress: "127.0.0.1:7940", HTTPAddress: "127.0.0.1:7941", Capacity: 1}}) {
+		built, err := p.environment(prog)
+		if err != nil {
+			t.Fatalf("the environment of %s: %v", prog.name, err)
+		}
+		held := variables(built)
+		found[prog.name] = true
+		if value, leaked := held["TETRAL_A_SETTING_THAT_IS_NOT_LISTED"]; leaked {
+			t.Fatalf("the environment of %s holds a setting that is not listed, %q", prog.name, value)
+		}
+		for owner, names := range limitsOfEachProgram {
+			for _, name := range names {
+				value, holds := held[name]
+				if owner == prog.name && value != given[name] {
+					t.Fatalf("the environment of %s holds %s=%q; want %q", prog.name, name, value, given[name])
+				}
+				if owner != prog.name && holds {
+					t.Fatalf("the environment of %s holds %s=%q; want it given to %s only", prog.name, name, value, owner)
+				}
+			}
+		}
+		_, withDatabase := held["TETRAL_DATABASE_URL"]
+		for _, name := range poolSizes {
+			if value, holds := held[name]; holds != withDatabase || (holds && value != given[name]) {
+				t.Fatalf("the environment of %s, given the database %t, holds %s=%q (%t); want the pool sizes given to each program with the database and to no other", prog.name, withDatabase, name, value, holds)
+			}
+		}
+	}
+	for owner := range limitsOfEachProgram {
+		if !found[owner] {
+			t.Fatalf("the launcher plans no program named %s; the programs it plans: %v", owner, found)
+		}
+	}
+	if !found["runtime-1"] {
+		t.Fatalf("the launcher plans no Runtime; the programs it plans: %v", found)
+	}
+}

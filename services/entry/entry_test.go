@@ -2,14 +2,19 @@ package entry
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tetral-ai/tetral/internal/diskguard"
 )
 
 func recordingPart(name string) http.Handler {
@@ -134,6 +139,72 @@ func TestTheEntryNormalizesAPathBeforeItChoosesThePartThatServesIt(t *testing.T)
 		answer := overTheWire(t, address, "GET", target)
 		if answer.status != http.StatusBadRequest || answer.header.Get("Content-Type") != "text/plain; charset=utf-8" || answer.header.Get("Request-Id") != "" || strings.Contains(string(answer.body), "{") {
 			t.Errorf("GET %s = %d %v %s; want the HTTP server's own 400 in plain text, before any part or request ID", target, answer.status, answer.header, answer.body)
+		}
+	}
+}
+
+func TestWhileADiskIsBelowItsFloorTheEntryRefusesWhatGrowsAndServesTheRestAndServesAllAgainOnceTheSpaceIsWellBack(t *testing.T) {
+	t.Parallel()
+	var free atomic.Uint64
+	free.Store(500)
+	guard := diskguard.New(diskguard.Config{Paths: []string{"/data"}, WarnUsedPercent: 80, WarnFreeBytes: 100, StopFreeBytes: 20}, func(string) (diskguard.Space, error) {
+		return diskguard.Space{TotalBytes: 1000, FreeBytes: free.Load()}, nil
+	}, slog.New(slog.DiscardHandler))
+	server := httptest.NewServer(NewHandler(Parts{Auth: recordingPart("auth"), API: recordingPart("api"), EventStream: recordingPart("stream"), ComputerHub: recordingPart("hub"), Disk: guard}))
+	t.Cleanup(server.Close)
+	address := server.Listener.Addr().String()
+	rows := []struct {
+		method, target string
+		grows          bool
+	}{
+		{"POST", "/v1/agents", true},
+		{"POST", "/v1/agents/agent_1", true},
+		{"POST", "/v1/sessions", true},
+		{"POST", "/v1/sessions/s1/drives", true},
+		{"POST", "/v1/vaults/v1/credentials", true},
+		{"POST", "/v1/drives", true},
+		{"PUT", "/v1/drives/d1/files/content?path=a", true},
+		{"PATCH", "/v1/drives/d1", true},
+		{"POST", "/v1/api_keys", true},
+		{"POST", "/v1/instances", true},
+		{"POST", "/v1/agents/../sessions", true},
+		{"POST", "/v1/sessions/s1/events", false},
+		{"POST", "/v1/sessions/s1/archive", false},
+		{"POST", "/v1/agents/agent_1/archive", false},
+		{"POST", "/v1/instance_requests/r1/claim", false},
+		{"POST", "/v1/instance_requests/r1/fail", false},
+		{"POST", "/v1/instance_requests/r1/release", false},
+		{"POST", "/v1/oauth/token", false},
+		{"POST", "/v1/client/ready", false},
+		{"GET", "/v1/sessions/s1", false},
+		{"GET", "/v1/sessions/s1/events/stream", false},
+		{"DELETE", "/v1/sessions/s1", false},
+		{"DELETE", "/v1/api_keys/ak_1", false},
+	}
+	for _, step := range []struct {
+		free    uint64
+		stopped bool
+	}{{500, false}, {19, true}, {29, true}, {30, false}} {
+		free.Store(step.free)
+		guard.Check(context.Background())
+		for _, row := range rows {
+			answer := overTheWire(t, address, row.method, row.target)
+			if step.stopped && row.grows {
+				var refused struct {
+					Type  string `json:"type"`
+					Error struct {
+						Type string `json:"type"`
+					} `json:"error"`
+				}
+				if err := json.Unmarshal(answer.body, &refused); err != nil || answer.status != http.StatusServiceUnavailable || refused.Type != "error" || refused.Error.Type != "api_error" || answer.header.Get("Retry-After") != "60" {
+					t.Errorf("with %d bytes free %s %s = %d %s with Retry-After %q; want 503 api_error with Retry-After 60", step.free, row.method, row.target, answer.status, answer.body, answer.header.Get("Retry-After"))
+				}
+				continue
+			}
+			var served struct{ Part string }
+			if err := json.Unmarshal(answer.body, &served); err != nil || answer.status != http.StatusOK || served.Part == "" {
+				t.Errorf("with %d bytes free %s %s = %d %s; want it served", step.free, row.method, row.target, answer.status, answer.body)
+			}
 		}
 	}
 }

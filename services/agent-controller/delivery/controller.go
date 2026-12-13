@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,7 +22,7 @@ import (
 )
 
 type OwedWorkStore interface {
-	DiscoverOwedSessions(ctx context.Context, afterWorkspaceID, afterSessionID string, limit int) ([][2]string, error)
+	DiscoverOwedSessions(ctx context.Context, afterWorkspaceID, afterSessionID string, limit int) ([]deliverystore.OwedSession, error)
 	ReadOwedWork(ctx context.Context, workspaceID, sessionID string) ([]deliverystore.OwedWork, error)
 	SettleOwedWork(ctx context.Context, owed deliverystore.OwedWork) error
 }
@@ -50,31 +52,54 @@ type Controller struct {
 type places struct {
 	mu      sync.Mutex
 	free    int
-	waiting []chan struct{}
+	urgent  []*placeWaiter
+	waiting map[string][]*placeWaiter
+	turn    []string
 }
 
-func (p *places) take(ctx context.Context) bool {
+type placeWaiter struct {
+	granted chan struct{}
+}
+
+func (p *places) take(ctx context.Context, workspaceID string, urgent bool) bool {
 	p.mu.Lock()
-	if p.free > 0 && len(p.waiting) == 0 {
+	if p.free > 0 && len(p.urgent) == 0 && len(p.turn) == 0 {
 		p.free--
 		p.mu.Unlock()
 		return true
 	}
-	granted := make(chan struct{})
-	p.waiting = append(p.waiting, granted)
+	waiter := &placeWaiter{granted: make(chan struct{})}
+	switch {
+	case urgent:
+		p.urgent = append(p.urgent, waiter)
+	default:
+		if p.waiting == nil {
+			p.waiting = map[string][]*placeWaiter{}
+		}
+		if len(p.waiting[workspaceID]) == 0 {
+			p.turn = append(p.turn, workspaceID)
+		}
+		p.waiting[workspaceID] = append(p.waiting[workspaceID], waiter)
+	}
 	p.mu.Unlock()
 	select {
-	case <-granted:
+	case <-waiter.granted:
 		return true
 	case <-ctx.Done():
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for index, waiter := range p.waiting {
-		if waiter == granted {
-			p.waiting = append(p.waiting[:index], p.waiting[index+1:]...)
-			return false
+	if at := slices.Index(p.urgent, waiter); at >= 0 {
+		p.urgent = slices.Delete(p.urgent, at, at+1)
+		return false
+	}
+	if at := slices.Index(p.waiting[workspaceID], waiter); at >= 0 {
+		p.waiting[workspaceID] = slices.Delete(p.waiting[workspaceID], at, at+1)
+		if len(p.waiting[workspaceID]) == 0 {
+			delete(p.waiting, workspaceID)
+			p.turn = slices.DeleteFunc(p.turn, func(waits string) bool { return waits == workspaceID })
 		}
+		return false
 	}
 	p.giveLocked()
 	return false
@@ -87,18 +112,30 @@ func (p *places) give() {
 }
 
 func (p *places) giveLocked() {
-	if len(p.waiting) == 0 {
+	if len(p.urgent) > 0 {
+		close(p.urgent[0].granted)
+		p.urgent = p.urgent[1:]
+		return
+	}
+	if len(p.turn) == 0 {
 		p.free++
 		return
 	}
-	close(p.waiting[0])
-	p.waiting = p.waiting[1:]
+	workspaceID := p.turn[0]
+	p.turn = p.turn[1:]
+	close(p.waiting[workspaceID][0].granted)
+	p.waiting[workspaceID] = p.waiting[workspaceID][1:]
+	if len(p.waiting[workspaceID]) == 0 {
+		delete(p.waiting, workspaceID)
+		return
+	}
+	p.turn = append(p.turn, workspaceID)
 }
 
 func (p *places) contended() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return len(p.waiting) > 0
+	return len(p.urgent) > 0 || len(p.turn) > 0
 }
 
 type pause struct {
@@ -175,34 +212,82 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 }
 
 func (c *Controller) scan(ctx context.Context) error {
+	maxWorkers := c.Config.MaxWorkers
+	if maxWorkers <= 0 {
+		maxWorkers = defaultMaxWorkers
+	}
 	afterWorkspaceID, afterSessionID := "", ""
+	waiting := map[string][][2]string{}
+	var order []string
 	for {
 		page, err := c.Store.DiscoverOwedSessions(ctx, afterWorkspaceID, afterSessionID, discoveryPageSize)
 		if err != nil {
 			return err
 		}
-		for _, session := range page {
-			c.start(ctx, session)
+		for _, owed := range page {
+			session := [2]string{owed.WorkspaceID, owed.SessionID}
+			switch {
+			case c.wake(session):
+			case owed.Urgent:
+				c.start(ctx, session, math.MaxInt)
+			case len(waiting[owed.WorkspaceID]) < maxWorkers:
+				if len(waiting[owed.WorkspaceID]) == 0 {
+					order = append(order, owed.WorkspaceID)
+				}
+				waiting[owed.WorkspaceID] = append(waiting[owed.WorkspaceID], session)
+			}
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if len(page) < discoveryPageSize {
+			break
+		}
+		afterWorkspaceID, afterSessionID = page[len(page)-1].WorkspaceID, page[len(page)-1].SessionID
+	}
+	working := map[string]int{}
+	c.mu.Lock()
+	for session := range c.active {
+		working[session[0]]++
+	}
+	c.mu.Unlock()
+	for {
+		next := ""
+		for _, workspaceID := range order {
+			if len(waiting[workspaceID]) > 0 && (next == "" || working[workspaceID] < working[next]) {
+				next = workspaceID
+			}
+		}
+		if next == "" || !c.start(ctx, waiting[next][0], maxWorkers) {
 			return nil
 		}
-		afterWorkspaceID, afterSessionID = page[len(page)-1][0], page[len(page)-1][1]
+		waiting[next] = waiting[next][1:]
+		working[next]++
 	}
 }
 
-func (c *Controller) start(ctx context.Context, session [2]string) {
+func (c *Controller) wake(session [2]string) bool {
 	c.mu.Lock()
-	if again, working := c.active[session]; working {
-		c.mu.Unlock()
+	again, working := c.active[session]
+	c.mu.Unlock()
+	if working {
 		select {
 		case again <- struct{}{}:
 		default:
 		}
-		return
+	}
+	return working
+}
+
+func (c *Controller) start(ctx context.Context, session [2]string, maxWorkers int) bool {
+	c.mu.Lock()
+	if _, working := c.active[session]; working {
+		c.mu.Unlock()
+		return true
+	}
+	if len(c.active) >= maxWorkers {
+		c.mu.Unlock()
+		return false
 	}
 	again := make(chan struct{}, 1)
 	c.active[session] = again
@@ -227,6 +312,7 @@ func (c *Controller) start(ctx context.Context, session [2]string) {
 				slog.String("workspace.id", session[0]), slog.String("session.id", session[1]))
 		}
 	}()
+	return true
 }
 
 func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, again <-chan struct{}) error {
@@ -283,7 +369,8 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 				c.forgetPauses(prefix, owedWork)
 			}
 			if len(next) > 0 && !holding {
-				if !c.places.take(ctx) {
+				urgent := slices.ContainsFunc(next, func(start startable) bool { return start.owed.InputKind == "interrupt_control" })
+				if !c.places.take(ctx, workspaceID, urgent) {
 					return failure
 				}
 				holding = true

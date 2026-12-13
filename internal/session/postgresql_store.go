@@ -16,6 +16,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/quota"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
@@ -308,6 +309,9 @@ func (t *postgresqlTransaction) CreateSession(ctx context.Context, sess *Session
 	}
 	if sess.WorkspaceID != t.workspaceID {
 		return &ValidationError{Message: "workspace_id mismatch"}
+	}
+	if err := quota.Admit(ctx, t.tx.Exec, t.workspaceID, quota.Sessions); err != nil {
+		return err
 	}
 	if sess.Type == "" {
 		sess.Type = "session"

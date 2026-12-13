@@ -60,7 +60,8 @@ committed fact.
   owed input (a notice of a Session with no binding only once a try of it is
   spent), a recovery or an interrupted run, a configuration later than their
   binding's, or an unfinished deletion cleanup, in
-  `(workspace_id, session_id)` order.
+  `(workspace_id, session_id)` order, each with `urgent`: whether it owes an
+  interrupt that is still to be delivered and was not refused.
 - The global due index serves discovery in `(cleanup_after, session_id)` order;
   its predicate repeats the due predicate, and Session IDs are globally unique,
   so the pair is a total order. Each paged discovery has a separate first and

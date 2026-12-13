@@ -51,14 +51,23 @@ const (
 )
 
 type DriveHandler struct {
-	drives            *drive.Service
-	budget            *drive.UploadBudget
-	changes           *DriveChanges
-	pageKey           []byte
-	heartbeatInterval time.Duration
+	drives             *drive.Service
+	budget             *drive.UploadBudget
+	changes            *DriveChanges
+	pageKey            []byte
+	heartbeatInterval  time.Duration
+	streamWriteTimeout time.Duration
 }
 
 type DriveHandlerOption func(*DriveHandler)
+
+func WithDriveStreamWriteTimeout(timeout time.Duration) DriveHandlerOption {
+	return func(h *DriveHandler) {
+		if timeout > 0 {
+			h.streamWriteTimeout = timeout
+		}
+	}
+}
 
 func WithDriveHeartbeatInterval(interval time.Duration) DriveHandlerOption {
 	return func(h *DriveHandler) {
@@ -69,7 +78,7 @@ func WithDriveHeartbeatInterval(interval time.Duration) DriveHandlerOption {
 }
 
 func NewDriveHandler(drives *drive.Service, budget *drive.UploadBudget, changes *DriveChanges, pageKey []byte, options ...DriveHandlerOption) *DriveHandler {
-	h := &DriveHandler{drives: drives, budget: budget, changes: changes, pageKey: pageKey, heartbeatInterval: 30 * time.Second}
+	h := &DriveHandler{drives: drives, budget: budget, changes: changes, pageKey: pageKey, heartbeatInterval: 30 * time.Second, streamWriteTimeout: 10 * time.Second}
 	for _, option := range options {
 		option(h)
 	}
@@ -1033,6 +1042,16 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 	if err := controller.Flush(); err != nil {
 		return
 	}
+	send := func(frame string) bool {
+		if err := controller.SetWriteDeadline(time.Now().Add(h.streamWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		if _, err := io.WriteString(w, frame); err != nil {
+			return false
+		}
+		err := controller.Flush()
+		return err == nil || errors.Is(err, http.ErrNotSupported)
+	}
 	ticker := time.NewTicker(h.heartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -1042,10 +1061,7 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 		case <-subscriber.done:
 			return
 		case <-ticker.C:
-			if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
-				return
-			}
-			if err := controller.Flush(); err != nil {
+			if !send(": heartbeat\n\n") {
 				return
 			}
 		case <-subscriber.wake:
@@ -1057,10 +1073,7 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 				DriveID string `json:"drive_id"`
 				Seq     int64  `json:"seq"`
 			}{driveID, seq})
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", driveChangeEvent, data); err != nil {
-				return
-			}
-			if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			if !send(fmt.Sprintf("event: %s\ndata: %s\n\n", driveChangeEvent, data)) {
 				return
 			}
 		}

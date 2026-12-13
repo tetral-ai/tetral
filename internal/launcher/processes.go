@@ -79,6 +79,7 @@ type plan struct {
 	secrets  Secrets
 	binDir   string
 	bun      string
+	lookup   func(string) (string, bool)
 }
 
 func (p plan) addr(offset int) string { return loopback(p.settings.PortBase + offset) }
@@ -98,6 +99,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL",
 			"TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS",
 			"TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS",
+			"TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_WORKERS",
 			"TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS",
 			"TETRAL_PROVIDER_RESCHEDULE_BUDGET",
 			"TETRAL_COMPACTION_RESCHEDULE_BUDGET",
@@ -111,6 +113,8 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_MCP_CALL_TIMEOUT_MS",
 			"TETRAL_MCP_EXECUTION_TIMEOUT_MS",
 			"TETRAL_MCP_DISCOVERY_TIMEOUT_MS",
+			"TETRAL_MCP_MAX_CONNECTIONS",
+			"TETRAL_MCP_MAX_CALLS",
 		}, env: map[string]string{
 			"TETRAL_GATEWAY_HTTP_ADDR":              p.addr(portGatewayHTTP),
 			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR":     p.addr(portProviderGatewayGRPC),
@@ -123,6 +127,8 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS",
 			"TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS",
 			scriptHostDrainLimitSetting,
+			"TETRAL_SCRIPT_HOST_MAX_HOSTS",
+			"TETRAL_SCRIPT_HOST_MAX_HOST_SESSIONS",
 			"TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV",
 		}, env: map[string]string{
 			"TETRAL_SCRIPT_HOST_GRPC_ADDR":   p.addr(portScriptHostGRPC),
@@ -170,7 +176,12 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_MCP_CONNECTOR_GRPC_ADDR":    p.addr(portMCPConnectorGRPC),
 		}})
 	}
-	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", inherit: []string{"TETRAL_OPERATOR_API_KEY", "TETRAL_COMPUTER_HUB_MIN_CLI_VERSION", "TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION", "TETRAL_TRUSTED_PROXIES"}, env: map[string]string{
+	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", inherit: []string{
+		"TETRAL_OPERATOR_API_KEY", "TETRAL_COMPUTER_HUB_MIN_CLI_VERSION", "TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION", "TETRAL_TRUSTED_PROXIES",
+		"TETRAL_ENTRY_MAX_STREAMS", "TETRAL_ENTRY_MAX_WORKSPACE_STREAMS", "TETRAL_ENTRY_HTTP_MAX_CONNECTIONS", "TETRAL_ENTRY_HTTP_IDLE_TIMEOUT_MS",
+		"TETRAL_DISK_PATHS", "TETRAL_DISK_WARN_USED_PERCENT", "TETRAL_DISK_WARN_FREE_BYTES", "TETRAL_DISK_STOP_FREE_BYTES",
+		"TETRAL_WORKSPACE_MAX_SESSIONS", "TETRAL_WORKSPACE_MAX_AGENTS", "TETRAL_WORKSPACE_MAX_VAULTS", "TETRAL_WORKSPACE_MAX_API_KEYS", "TETRAL_WORKSPACE_MAX_INSTANCES",
+	}, env: map[string]string{
 		"TETRAL_ENTRY_HTTP_ADDR":         p.addr(portEntry),
 		"TETRAL_ENTRY_METRICS_ADDR":      p.addr(portEntryMetrics),
 		"TETRAL_ENTRY_PAGE_TOKEN_KEY":    s.PageTokenKey,
@@ -189,7 +200,7 @@ func (p plan) environment(prog program) ([]string, error) {
 			"TETRAL_SERVICE_VERSION":     buildinfo.Version,
 			"TETRAL_ROLE_PUBLIC_KEY":     p.secrets.RolePublicKey,
 		}
-		return assemble(values, append([]string{"TETRAL_LOG_LEVEL", deploymentEnvironmentSetting}, prog.inherit...), prog.env), nil
+		return p.assemble(values, append([]string{"TETRAL_LOG_LEVEL", deploymentEnvironmentSetting}, prog.inherit...), prog.env), nil
 	}
 	token, err := roletoken.Sign(p.secrets.RolePrivateKey, prog.role)
 	if err != nil {
@@ -202,7 +213,7 @@ func (p plan) environment(prog program) ([]string, error) {
 		"TETRAL_ROLE_PUBLIC_KEY":     p.secrets.RolePublicKey,
 		"TETRAL_ROLE_TOKEN":          token,
 	}
-	inherit := append([]string{}, sharedSettings...)
+	inherit := append([]string{"TETRAL_DB_MAX_OPEN_CONNS", "TETRAL_DATABASE_POOL_MAX"}, sharedSettings...)
 	if os.Getenv(objectStoreBucketSetting) != "" {
 		inherit = append(inherit, objectStoreSettings...)
 	} else {
@@ -216,7 +227,7 @@ func (p plan) environment(prog program) ([]string, error) {
 		values["TETRAL_DATABASE_TLS_CA_PATH"] = p.settings.DatabaseCAPath
 		values["TETRAL_DATABASE_TLS_SERVER_NAME"] = serverName
 	}
-	return assemble(values, append(inherit, prog.inherit...), prog.env), nil
+	return p.assemble(values, append(inherit, prog.inherit...), prog.env), nil
 }
 
 func deploymentEnvironment() string {
@@ -233,9 +244,13 @@ func (p plan) publicURL() string {
 	return p.url(portEntry)
 }
 
-func assemble(values map[string]string, inherit []string, fixed map[string]string) []string {
+func (p plan) assemble(values map[string]string, inherit []string, fixed map[string]string) []string {
+	lookup := p.lookup
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
 	for _, key := range inherit {
-		if value, ok := os.LookupEnv(key); ok {
+		if value, ok := lookup(key); ok {
 			values[key] = value
 		}
 	}

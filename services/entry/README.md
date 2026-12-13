@@ -49,6 +49,52 @@ listener and one table of declared records
    `POST /v1/oauth/token` is the one route with no admission, and reaches Auth
    without any `Authorization` or `X-Api-Key` header.
 
+## Limits
+
+The entry holds these limits itself, before a part does any work, so that one
+Workspace cannot take what the others need:
+
+| Limit | Setting (default) | At the limit |
+| --- | --- | --- |
+| connections of the public listener | `TETRAL_ENTRY_HTTP_MAX_CONNECTIONS` (8192) | a further connection waits to be accepted until one closes |
+| idle time of a kept connection | `TETRAL_ENTRY_HTTP_IDLE_TIMEOUT_MS` (120000) | the connection is closed |
+| open streams of one Workspace, and of all together | `TETRAL_ENTRY_MAX_WORKSPACE_STREAMS` (64), `TETRAL_ENTRY_MAX_STREAMS` (2048, below the connections) | `429 rate_limit_error` with `Retry-After: 5`; nothing is opened |
+| what a Workspace holds: Sessions not archived or deleted, Agents and Vaults not archived, API keys not revoked or expired, registered persistent Instances | `TETRAL_WORKSPACE_MAX_SESSIONS` (100000), `_AGENTS` (10000), `_VAULTS` (100000), `_API_KEYS` (1000), `_INSTANCES` (1000) | `400 invalid_request_error` that names the limit; nothing is stored |
+
+A stream is a `GET` of a path ending `/stream` outside `/v1/client`. Its place
+is taken once its credential is admitted and given back when its handler
+returns, so a closed stream makes room at once. A machine's own stream under
+`/v1/client` is not counted here; its instance is.
+
+The count of a kind and the insert are one transaction under an advisory lock
+of that Workspace and kind (`internal/quota`), so creates sent at once never
+pass the limit together. Only a request that came through the entry is
+counted; what the Engine creates for itself is not.
+
+### A disk that is filling
+
+Every 15 s the entry measures the file system of its data folder and of each
+folder in `TETRAL_DISK_PATHS` (comma separated; folders of this host, such as
+the journal's and, when PostgreSQL runs here, its data folder)
+(`internal/diskguard`):
+
+- a disk at least `TETRAL_DISK_WARN_USED_PERCENT` (80) full that also has
+  fewer than `TETRAL_DISK_WARN_FREE_BYTES` (10 GiB) free writes
+  `disk.space_low` once, and `disk.space_recovered` once either holds no
+  longer;
+- a disk with fewer than `TETRAL_DISK_STOP_FREE_BYTES` (2 GiB) free writes
+  `disk.growth_stopped`. Until it has one and a half times that floor free
+  again (`disk.growth_resumed`), a `POST`, `PUT` or `PATCH` outside
+  `/v1/client` is answered `503 api_error` with `Retry-After: 60` and stores
+  nothing. Still served: every read and delete, `POST /v1/oauth/token`, a path
+  ending `/archive`, `/claim`, `/fail`, `/release` or `/redact`, a Session's
+  events when every one of them is `user.interrupt`, and the machines;
+- a folder that cannot be measured keeps its last standing and writes
+  `disk.measure_failed` once for each time it starts to fail.
+
+The floor must not be above the warning's free bytes. A database on another
+host is watched there.
+
 ## Settings
 
 `TETRAL_ENTRY_HTTP_ADDR` (public), `TETRAL_ENTRY_METRICS_ADDR` (`/ready`,

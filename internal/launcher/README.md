@@ -70,7 +70,12 @@ secrets stay valid.
   `PATH`, `HOME`, `TMPDIR`, `LANG`, `TETRAL_LOG_LEVEL`,
   `OTEL_EXPORTER_OTLP_ENDPOINT`, `TETRAL_TRACE_SAMPLE_RATIO` and
   `TETRAL_DEPLOYMENT_ENVIRONMENT` (`local` when unset), with the version its
-  build was stamped with as `TETRAL_SERVICE_VERSION`. When
+  build was stamped with as `TETRAL_SERVICE_VERSION`. Each process with a
+  database also gets `TETRAL_DB_MAX_OPEN_CONNS` and
+  `TETRAL_DATABASE_POOL_MAX`, and each process the limits its own README
+  names (the entry's streams, connections, disk and Workspace limits, Agent
+  Controller's places and workers, the Gateway's turns and MCP limits, the
+  Script Host's two counts); a setting no list names reaches no process. When
   `TETRAL_BLOB_BUCKET` is set, each process with a database also gets every
   `TETRAL_BLOB_*` setting of an S3 store (`internal/blob`) in place of the
   home's `objects/` folder. The entry sends remote machines to

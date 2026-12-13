@@ -95,6 +95,10 @@ func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.
 		writeError(w, r, err)
 		return
 	}
+	if growthStopped(r.Context()) && !onlyInterrupts(request) {
+		RefuseGrowth(w)
+		return
+	}
 	workspaceID, err := requestWorkspace(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -127,6 +131,15 @@ func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.
 		event.Payload = rendered
 	}
 	WriteJSON(w, r, http.StatusOK, publicSessionEventHTTPResponse{Data: responseEvents})
+}
+
+func onlyInterrupts(request sessionevent.AppendRequest) bool {
+	for _, event := range request.Events {
+		if event.Type != sessionevent.EventTypeUserInterrupt {
+			return false
+		}
+	}
+	return len(request.Events) > 0
 }
 
 func admittedAttachments(admitted map[string]eventwire.ResolvedAttachment) eventwire.AttachmentResolver {

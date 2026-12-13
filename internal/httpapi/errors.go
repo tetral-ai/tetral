@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	agentErrors "github.com/tetral-ai/tetral/internal/agent"
 	authErrors "github.com/tetral-ai/tetral/internal/auth"
@@ -12,9 +14,11 @@ import (
 	driveErrors "github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/drive/skillpackage"
 	instanceErrors "github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/quota"
 	sessionErrors "github.com/tetral-ai/tetral/internal/session"
 	sessionEventErrors "github.com/tetral-ai/tetral/internal/sessionevent"
 	vaultErrors "github.com/tetral-ai/tetral/internal/vault"
+	"github.com/tetral-ai/tetral/internal/workload"
 	workspaceErrors "github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -75,8 +79,30 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	WriteError(w, r, err)
 }
 
+type growthStoppedKey struct{}
+
+const growthStoppedRetryAfter = "60"
+
+func WithGrowthStopped(ctx context.Context) context.Context {
+	return context.WithValue(ctx, growthStoppedKey{}, true)
+}
+
+func growthStopped(ctx context.Context) bool {
+	stopped, _ := ctx.Value(growthStoppedKey{}).(bool)
+	return stopped
+}
+
+func RefuseGrowth(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", growthStoppedRetryAfter)
+	workload.RefuseHTTP(w, http.StatusServiceUnavailable, "api_error", "the service is temporarily unavailable; send the request again after the time Retry-After gives")
+}
+
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	classification := classifyError(err)
+	var limited *authErrors.LimitError
+	if errors.As(err, &limited) && limited.RetryAfterSeconds > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(limited.RetryAfterSeconds))
+	}
 	if classification.status >= http.StatusInternalServerError {
 		NoteRequestFailure(r, err)
 	}
@@ -162,6 +188,8 @@ func classifyError(err error) errorClassification {
 
 	var driveRejected *driveErrors.CommitRejectedError
 	var driveRefused *driveErrors.UploadRefusedError
+	var limited *authErrors.LimitError
+	var exceeded *quota.ExceededError
 	var skillInvalid *skillpackage.ValidationError
 
 	switch {
@@ -245,6 +273,10 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusConflict, "request_not_claimed_error", requestNotClaimed.Error())
 	case errors.As(err, &driveRejected):
 		return classifyDriveRejection(driveRejected)
+	case errors.As(err, &exceeded):
+		return classified(http.StatusBadRequest, "invalid_request_error", exceeded.Error())
+	case errors.As(err, &limited):
+		return classified(http.StatusTooManyRequests, "rate_limit_error", limited.Message)
 	case errors.Is(err, errCredentialValidationRate):
 		return classified(http.StatusTooManyRequests, "rate_limit_error", "credential validation rate exceeded; retry after 60 seconds")
 	case errors.As(err, &driveRefused):

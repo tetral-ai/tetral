@@ -15,6 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/endpointurl"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/quota"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -42,6 +43,9 @@ func (s *PostgreSQLVaultStore) Create(ctx context.Context, ws workspace.ID, requ
 		return nil, err
 	}
 	if err := s.client.WithWorkspaceTx(ctx, string(ws), "vault.transaction", func(tx *dbconnect.Tx) error {
+		if err := quota.Admit(ctx, tx.Exec, ws, quota.Vaults); err != nil {
+			return err
+		}
 		_, execErr := tx.Exec(ctx,
 			`INSERT INTO vaults (id, workspace_id, display_name, metadata_json, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)`,
 			vaultID, string(ws), normalized.DisplayName, string(metadataJSON), now.Format(time.RFC3339),
@@ -333,7 +337,7 @@ func (s *PostgreSQLCredentialStore) Create(ctx context.Context, ws workspace.ID,
 	if err != nil {
 		return nil, err
 	}
-	authJSON, err := json.Marshal(normalized.Auth) //nolint:gosec // intentional: marshaling secrets for encryption at rest
+	authJSON, err := json.Marshal(normalized.Auth) //nolint:gosec
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +661,7 @@ func (s *PostgreSQLCredentialStore) Update(ctx context.Context, ws workspace.ID,
 		if err != nil {
 			return err
 		}
-		authJSON, err := json.Marshal(nextSecret) //nolint:gosec // intentional: marshaling secrets for encryption at rest
+		authJSON, err := json.Marshal(nextSecret) //nolint:gosec
 		if err != nil {
 			return err
 		}
@@ -764,7 +768,7 @@ func (s *PostgreSQLCredentialStore) UpdateWithLockedCredential(ctx context.Conte
 		if err != nil {
 			return err
 		}
-		authJSON, err := json.Marshal(nextSecret) //nolint:gosec // intentional: marshaling secrets for encryption at rest
+		authJSON, err := json.Marshal(nextSecret) //nolint:gosec
 		if err != nil {
 			return err
 		}
