@@ -146,7 +146,11 @@ binding stored it. Named terminal receipts and cooperative release use their
 separately persisted old-owner proofs.
 
 `ReleaseRuntimeBinding` requires the old current process's acknowledged draining
-phase. Under Session arbitration it checks every resident Thread's reconstructible
+phase. The release of a Session that is terminated, archived or deleted writes
+no Thread disposition, since the Session owes no work, and removes its binding;
+when the Session's end already removed the binding, the current draining
+process's release is answered with its receipt all the same. Under Session arbitration it
+checks every resident Thread's reconstructible
 checkpoint, hands back ordinary accepted/delivering input custody, preserves
 committed inputs and accepted executor identities, then atomically removes the old
 binding and writes immutable per-Thread `IDLE` or `RECOVER` dispositions. For
@@ -177,6 +181,8 @@ The process sink records `runtime.binding.released` or
 `runtime.binding.release_rejected` with exact operation, binding and process
 correlation. Successful release records its handoff ID, Thread `target.count`
 and returned inbox `input.count`; rejection records the owning `grpc.code`.
+A release, a write or a context load that its Runtime cancelled before the
+answer is no rejection and records none.
 
 ### Lifecycle settings
 

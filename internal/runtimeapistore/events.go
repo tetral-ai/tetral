@@ -34,7 +34,7 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 	} else if delta := request.GetAssistantContextDelta(); delta != nil && len(delta.GetParts()) > 0 && delta.GetParts()[0] != nil {
 		evidence.MessageOrPart = runtimeContextPartKind(delta.GetParts()[0])
 	}
-	defer func() { logRuntimeDeclarationRejected(s.Logger, request.GetScope(), evidence, resultErr) }()
+	defer func() { logRuntimeDeclarationRejected(ctx, s.Logger, request.GetScope(), evidence, resultErr) }()
 	if request.GetRuntimeWriteId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invalid write event request")
 	}

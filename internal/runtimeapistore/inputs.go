@@ -30,7 +30,7 @@ func (s *PostgreSQLStore) CommitInputs(ctx context.Context, request *agentcontro
 		Operation:   runtimecontrol.OperationCommitInputs,
 		OperationID: request.GetRuntimeInputId(),
 	}
-	defer func() { logRuntimeDeclarationRejected(s.Logger, request.GetScope(), evidence, resultErr) }()
+	defer func() { logRuntimeDeclarationRejected(ctx, s.Logger, request.GetScope(), evidence, resultErr) }()
 	if request.GetRuntimeInputId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invalid commit inputs request")
 	}
@@ -211,6 +211,21 @@ func validateApprovalReviewText(text []string) error {
 	return nil
 }
 
+func undeliverableBecause(mailbox runtimecontrol.MailboxRow, found bool) string {
+	switch {
+	case !found:
+		return "it is not stored"
+	case mailbox.Status != "queued":
+		return "it is " + mailbox.Status + " under another binding"
+	case mailbox.BindingID.Valid:
+		return "it is queued under a binding"
+	case !mailbox.RunID.Valid:
+		return "it is queued and no run took it"
+	default:
+		return "it is queued for a run that is not the thread's open run"
+	}
+}
+
 func commitInputDeclarationTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -240,7 +255,7 @@ func commitInputDeclarationTx(
 		return nil, runtimecontrol.ErrRuntimeInputVoided
 	}
 	if !boundHere && !heldByRun {
-		return nil, status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
+		return nil, status.Error(codes.FailedPrecondition, "runtime input is not deliverable: "+undeliverableBecause(mailbox, ok))
 	}
 	if mailbox.SessionThreadID != scope.GetSessionThreadId() || mailbox.InputKind != inputKind {
 		return nil, status.Error(codes.AlreadyExists, "commit inputs target conflicts with runtime inbox")

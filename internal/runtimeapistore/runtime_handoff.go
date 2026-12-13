@@ -37,7 +37,7 @@ func (s *PostgreSQLStore) ReleaseRuntimeBinding(ctx context.Context, request *ag
 	})
 	if err != nil {
 		err = runtimeAPIContextError(ctx, err)
-		if s.Logger != nil {
+		if s.Logger != nil && status.Code(err) != codes.Canceled {
 			workload.WriteFailure(ctx, s.Logger, "runtime.binding.release_rejected", "operation_failed", workload.CauseOf(err), slog.String("operation", "release_runtime_binding"), slog.String("workspace.id", request.GetWorkspaceId()), slog.String("session.id", request.GetSessionId()), slog.String("binding.id", request.GetBindingId()), slog.Int64("binding.generation", request.GetBindingGeneration()), slog.String("runtime.process.id", identity.ID), slog.String("operation.id", request.GetOperationId()), slog.String("grpc.code", status.Code(err).String()))
 		}
 		return nil, runtimeAPIContextError(ctx, err)

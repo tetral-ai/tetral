@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
@@ -42,7 +44,7 @@ const MaxDeveloperMessageBudgetBytes = 16 * 1024 * 1024
 func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrollerv1.LoadContextRequest) (response *agentcontrollerv1.LoadContextResponse, resultErr error) {
 	phase := "request_validation"
 	defer func() {
-		logRuntimeContextLoadRejected(s.Logger, request.GetScope(), phase, resultErr)
+		logRuntimeContextLoadRejected(ctx, s.Logger, request.GetScope(), phase, resultErr)
 	}()
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "load context request is required")
@@ -1414,8 +1416,8 @@ func verifyRuntimeRecoveryLoadAuthorityTx(
 	return nil
 }
 
-func logRuntimeContextLoadRejected(logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, phase string, rejection error) {
-	if logger == nil || rejection == nil {
+func logRuntimeContextLoadRejected(ctx context.Context, logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, phase string, rejection error) {
+	if logger == nil || rejection == nil || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	defer func() { _ = recover() }()
@@ -1460,7 +1462,7 @@ func (s *PostgreSQLStore) RefreshRuntimeBindingToken(ctx context.Context, reques
 func loadSessionRuntimeConfigTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (string, string, error) {
 	config, err := runtimeconfig.BuildSessionConfigTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId())
 	if err != nil {
-		return "", "", status.Error(codes.Internal, "api_error")
+		return "", "", internalgrpc.StatusWithCause(codes.Internal, "api_error", err)
 	}
 	table, err := computer.ReadRuntimeTable(ctx, tx, workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId())
 	if err != nil {

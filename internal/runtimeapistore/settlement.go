@@ -138,7 +138,7 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 	} else if request.GetSyncSummary() != nil {
 		evidence.MessageOrPart = "summary"
 	}
-	defer func() { logRuntimeDeclarationRejected(s.Logger, request.GetScope(), evidence, resultErr) }()
+	defer func() { logRuntimeDeclarationRejected(ctx, s.Logger, request.GetScope(), evidence, resultErr) }()
 	if request.GetRuntimeWriteId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invalid request end write")
 	}

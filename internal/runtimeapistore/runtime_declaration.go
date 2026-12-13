@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -640,8 +641,8 @@ type runtimeDeclarationRejectionEvidence struct {
 	ThreadRole    string
 }
 
-func logRuntimeDeclarationRejected(logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, evidence runtimeDeclarationRejectionEvidence, rejection error) {
-	if logger == nil || rejection == nil {
+func logRuntimeDeclarationRejected(ctx context.Context, logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, evidence runtimeDeclarationRejectionEvidence, rejection error) {
+	if logger == nil || rejection == nil || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	defer func() {

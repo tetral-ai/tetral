@@ -37,21 +37,18 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 	if !dbconnect.IsNoRows(err) {
 		return nil, 0, err
 	}
-	if lifecycle != "active" && lifecycle != "admitted" {
-		return nil, 0, LifecycleError(codes.FailedPrecondition, "RUNTIME_BINDING_STALE", "runtime release Session lifecycle is terminal")
-	}
 	var sessionStatus string
 	if err := tx.QueryRow(ctx, `SELECT status FROM sessions WHERE workspace_id=$1 AND id=$2`, request.GetWorkspaceId(), request.GetSessionId()).Scan(&sessionStatus); err != nil {
 		return nil, 0, err
-	}
-	if sessionStatus == "terminated" {
-		return nil, 0, LifecycleError(codes.FailedPrecondition, "RUNTIME_BINDING_STALE", "runtime release Session is terminal")
 	}
 	binding, found, err := ReadOptionalRuntimeBindingForDeliveryTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId())
 	if err != nil {
 		return nil, 0, err
 	}
-	if !found || binding.BindingID != request.GetBindingId() || binding.BindingGeneration != request.GetBindingGeneration() || binding.RuntimeID != identity.RuntimeID || binding.RuntimeProcessID != identity.ID {
+	owesWork := (lifecycle == "active" || lifecycle == "admitted") && sessionStatus != "terminated"
+	if !found && !owesWork {
+		binding = Binding{BindingID: request.GetBindingId(), BindingGeneration: request.GetBindingGeneration(), RuntimeID: identity.RuntimeID, RuntimeProcessID: identity.ID}
+	} else if !found || binding.BindingID != request.GetBindingId() || binding.BindingGeneration != request.GetBindingGeneration() || binding.RuntimeID != identity.RuntimeID || binding.RuntimeProcessID != identity.ID {
 		return nil, 0, LifecycleError(codes.FailedPrecondition, "RUNTIME_BINDING_STALE", "runtime release binding is stale")
 	}
 	process, err := RequireCurrentProcessTx(ctx, tx, identity, authority)
@@ -61,13 +58,16 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 	if process.Phase != ProcessDraining {
 		return nil, 0, LifecycleError(codes.FailedPrecondition, "RUNTIME_PROCESS_NOT_DRAINING", "runtime process has not acknowledged draining")
 	}
-	threads, err := checkpointThreadsTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId())
-	if err != nil {
-		return nil, 0, err
-	}
-	handedBack, err := HandBackQuiescedRuntimeInputsTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId(), binding, now)
-	if err != nil {
-		return nil, 0, err
+	threads, handedBack := []*agentcontrollerv1.RuntimeHandoffThread{}, 0
+	if owesWork {
+		threads, err = checkpointThreadsTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId())
+		if err != nil {
+			return nil, 0, err
+		}
+		handedBack, err = HandBackQuiescedRuntimeInputsTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId(), binding, now)
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	handoffID = id.New("handoff_")
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_handoffs(workspace_id,session_id,handoff_id,operation_id,operation_digest,binding_id,binding_generation,runtime_id,runtime_process_id)
@@ -92,8 +92,10 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 			return nil, 0, err
 		}
 	}
-	if err := ClearBindingTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId(), binding, now); err != nil {
-		return nil, 0, err
+	if found {
+		if err := ClearBindingTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId(), binding, now); err != nil {
+			return nil, 0, err
+		}
 	}
 	return &agentcontrollerv1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &agentcontrollerv1.RuntimeBindingRef{BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetRuntimeId: identity.RuntimeID, RuntimeProcessId: identity.ID}, Threads: threads}, handedBack, nil
 }

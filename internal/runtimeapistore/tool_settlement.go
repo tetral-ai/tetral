@@ -28,7 +28,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 		OperationID:   settlement.GetToolUseEventId(),
 		MessageOrPart: "tool",
 	}
-	defer func() { logRuntimeDeclarationRejected(s.Logger, request.GetScope(), evidence, resultErr) }()
+	defer func() { logRuntimeDeclarationRejected(ctx, s.Logger, request.GetScope(), evidence, resultErr) }()
 	if settlement == nil || settlement.GetToolUseEventId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "Tool settlement target is required")
 	}
