@@ -234,9 +234,7 @@ where
     let accepted = async {
         start.cold_start.end_phase(ColdStartPhase::Dependencies);
         let registration = lifecycle.register().await?;
-        lifecycle
-            .report(&registration, ReportedPhase::Accepting)
-            .await?;
+        lifecycle.starts_accepting(&registration).await?;
         Ok::<_, LifecycleFailure>(registration)
     }
     .await;

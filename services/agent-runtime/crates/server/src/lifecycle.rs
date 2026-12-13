@@ -73,15 +73,33 @@ impl<P: ProcessPort> Lifecycle<P> {
         })
     }
 
+    pub async fn starts_accepting(
+        &self,
+        registration: &Registration,
+    ) -> Result<(), LifecycleFailure> {
+        self.sends(registration, ProcessPhase::Accepting, true)
+            .await
+    }
+
     pub async fn report(
         &self,
         registration: &Registration,
         phase: ProcessPhase,
     ) -> Result<(), LifecycleFailure> {
+        self.sends(registration, phase, false).await
+    }
+
+    async fn sends(
+        &self,
+        registration: &Registration,
+        phase: ProcessPhase,
+        first: bool,
+    ) -> Result<(), LifecycleFailure> {
         let report = ProcessReport {
             process: registration.process.clone(),
             receipt: registration.receipt.clone(),
             phase,
+            first,
         };
         match self.process_port.report(&self.root, report).await {
             Ok(reported) if reported == phase => Ok(()),

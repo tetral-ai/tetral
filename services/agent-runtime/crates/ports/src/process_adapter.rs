@@ -9,7 +9,7 @@ use tetral_runtime_core::ports::process_port::{
     BindingAddress, BindingPresence, BindingRelease, ProcessPhase, ProcessRegistration,
     ProcessReport,
 };
-use tetral_runtime_kernel::{AttemptEnd, RetryPolicy, Schedule, Spawner, retry};
+use tetral_runtime_kernel::{AttemptEnd, Instant, RetryPolicy, Schedule, Spawner, retry};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
 use crate::agent_controller_adapter::AgentControllerAdapter;
@@ -51,18 +51,23 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
         &self,
         owner: &Spawner,
         request: &M::Request,
+        window: Option<Instant>,
     ) -> Result<M::Response, RuntimeFailure> {
         let Some(deadline) = self.calls.deadline::<M>(request, None) else {
             panic!("the policy row of {} gives the method a deadline", M::NAME);
         };
+        let ends = window.unwrap_or(deadline);
         let policy = RetryPolicy {
             schedule: Schedule::Every {
                 spacing: LIFECYCLE_SPACING,
-                starting_before: deadline,
+                starting_before: ends,
             },
             retries: retries_after_a_transient_failure,
         };
         retry(&owner.signal(), &policy, |_| async {
+            let Some(deadline) = self.calls.deadline::<M>(request, Some(ends)) else {
+                panic!("the policy row of {} gives the method a deadline", M::NAME);
+            };
             let attempt = owner.spawn_durable(
                 LIFECYCLE_COMPONENT,
                 deadline,
@@ -96,7 +101,7 @@ impl<B: AgentControllerCalls> ProcessPort for AgentControllerAdapter<B> {
             },
         };
         let answer = self
-            .lifecycle_operation::<RegisterRuntimeProcess>(owner, &request)
+            .lifecycle_operation::<RegisterRuntimeProcess>(owner, &request, None)
             .await?;
         if answer.runtime_process_id != registration.process.0
             || answer.registration_order < 1
@@ -118,8 +123,14 @@ impl<B: AgentControllerCalls> ProcessPort for AgentControllerAdapter<B> {
             registration_receipt: report.receipt.0,
             phase: phase.into(),
         };
+        let window = if report.first {
+            self.calls
+                .deadline::<RegisterRuntimeProcess>(&Default::default(), None)
+        } else {
+            None
+        };
         let answer = self
-            .lifecycle_operation::<ReportRuntimeProcess>(owner, &request)
+            .lifecycle_operation::<ReportRuntimeProcess>(owner, &request, window)
             .await?;
         if answer.runtime_process_id != report.process.0 || !answer.current {
             return Err(MALFORMED);

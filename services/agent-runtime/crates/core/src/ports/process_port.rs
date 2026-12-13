@@ -26,6 +26,7 @@ pub struct ProcessReport {
     pub process: RuntimeProcessId,
     pub receipt: RegistrationReceipt,
     pub phase: ProcessPhase,
+    pub first: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

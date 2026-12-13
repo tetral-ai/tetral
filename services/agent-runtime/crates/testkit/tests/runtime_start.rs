@@ -421,6 +421,70 @@ fn a_first_report_that_agent_controller_rejects_as_stale_ends_the_start_with_the
     });
 }
 
+#[test]
+fn a_first_report_held_past_its_deadline_is_sent_again_100_ms_later_until_the_5000_ms_of_the_registration_and_one_answered_makes_the_runtime_ready()
+ {
+    let mut got = Vec::new();
+    for answered in [None, Some(1_100)] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        got.push(run(TestClock::Paused, async {
+            let mut runtime = start(&recorded, Ok(runtime_harness_config(&[])));
+            let (state, metrics) = (&mut runtime.state)
+                .await
+                .expect("the level hands out the runtime's state");
+            let http = RuntimeHttp::new(state, metrics);
+            committed_registration(next_call(&mut runtime.agent_controller).await);
+            let mut first = None;
+            let mut attempts = Vec::new();
+            let mut held = Vec::new();
+            let mut end = std::pin::pin!(runtime.started.join());
+            let ended = loop {
+                tokio::select! {
+                    biased;
+                    ended = &mut end => break Some(ended),
+                    call = runtime.agent_controller.next() => {
+                        assert_eq!(call.method, REPORT);
+                        let from = *first.get_or_insert(call.at);
+                        let at = ms(from, call.at);
+                        attempts.push((at, call.remaining.map(|deadline| ms(from, deadline))));
+                        if Some(at) == answered {
+                            report_answer(call);
+                            sleep(Duration::from_millis(1)).await;
+                            break None;
+                        }
+                        held.push(call);
+                    }
+                }
+            };
+            let readiness = ready(&http).await;
+            drop(held);
+            runtime.root.close().await;
+            (attempts, readiness, ended)
+        }));
+    }
+    assert_eq!(
+        got,
+        vec![
+            (
+                vec![
+                    (0, Some(1_000)),
+                    (1_100, Some(2_100)),
+                    (2_200, Some(3_200)),
+                    (3_300, Some(4_300)),
+                    (4_400, Some(5_000)),
+                ],
+                503,
+                Some(failed(
+                    ProcessPhase::Dependency,
+                    &RuntimeFailure::AgentControllerCall(GrpcCode::DeadlineExceeded)
+                )),
+            ),
+            (vec![(0, Some(1_000)), (1_100, Some(2_100))], 200, None),
+        ]
+    );
+}
+
 async fn ready(http: &RuntimeHttp) -> u16 {
     http.route("/ready").status().as_u16()
 }
@@ -639,7 +703,7 @@ fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_reques
             (
                 vec![
                     (0, Some(1_000)),
-                    (100, Some(1_000)),
+                    (100, Some(1_100)),
                     (2_100, Some(3_100)),
                     (2_200, Some(3_100)),
                     (4_100, Some(5_100)),

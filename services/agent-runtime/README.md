@@ -774,9 +774,13 @@ Each boot generates one incarnation ID and registers it with its gRPC address
 (`TETRAL_RUNTIME_CAPACITY`, the number of Sessions it may hold) after its owned
 clients, Runtime Core and listeners are ready. A Agent Controller registration returns a
 receipt and server-assigned order; an ACCEPTING report must commit before
-`/ready` becomes ready. Reports repeat every report interval (two seconds) with
-a one-second timeout. Agent Controller refuses a report from an incarnation whose last
-report is older than the freshness limit (ten seconds) and retires it in that
+`/ready` becomes ready. That first report supersedes an older boot and hands
+back the Sessions it held, so an attempt that times out or finds Agent
+Controller unavailable is sent again 100 ms after it ended, each attempt with
+its own one second, until the registration's five seconds have passed. Reports
+then repeat every report interval (two seconds) with a one-second timeout.
+Agent Controller refuses a report from an incarnation whose last report is
+older than the freshness limit (ten seconds) and retires it in that
 transaction; that refusal, or any explicit stale-process rejection,
 permanently fences this boot and makes the command shut down and exit nonzero,
 without registering another identity. Startup rejection has the same
