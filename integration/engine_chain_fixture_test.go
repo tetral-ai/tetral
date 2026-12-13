@@ -503,6 +503,26 @@ func anyThreadRuns(pid int) bool {
 	return false
 }
 
+func liveThreads(pid int) string {
+	name, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)) //nolint:gosec
+	threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*", pid))
+	counts := map[string]int{}
+	for _, thread := range threads {
+		data, err := os.ReadFile(thread + "/stat") //nolint:gosec
+		if err != nil {
+			continue
+		}
+		stat := string(data)
+		after := strings.LastIndexByte(stat, ')')
+		if after < 0 || len(stat) <= after+2 || stat[after+2] == 'Z' {
+			continue
+		}
+		wait, _ := os.ReadFile(thread + "/wchan") //nolint:gosec
+		counts[string(stat[after+2])+" "+string(wait)]++
+	}
+	return fmt.Sprintf("%s, threads by state and wait %v", strings.TrimSpace(string(name)), counts)
+}
+
 func (c *engineChain) writeRuntime(id string, grpcOffset, httpOffset, capacity int) {
 	c.t.Helper()
 	body, err := json.Marshal(map[string]any{

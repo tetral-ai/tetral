@@ -14,10 +14,14 @@ import (
 )
 
 type targetedLoss struct {
-	method  string
-	point   holdPoint
-	signal  syscall.Signal
-	hold    *heldCall
+	method string
+	point  holdPoint
+	signal syscall.Signal
+	hold   *heldCall
+	seen   *targetedSight
+}
+
+type targetedSight struct {
 	rows    string
 	binding sessionBinding
 	failed  error
@@ -249,17 +253,18 @@ func (l *targetedLosses) disarmsBut(kept *targetedLoss) {
 
 func (l *targetedLosses) armsOnly(target *targetedLoss) {
 	l.armed[target.method] = target
-	target.rows, target.failed, target.session, target.binding = "", nil, "", sessionBinding{}
+	seen := &targetedSight{}
+	target.seen = seen
 	ahead := func(request []byte) {
 		message, err := requestOf(target.method, request)
 		if err != nil {
-			target.failed = err
+			seen.failed = err
 			return
 		}
-		target.session, _ = scopeOf(message)
-		target.binding = l.bindingOf(target.session)
+		seen.session, _ = scopeOf(message)
+		seen.binding = l.bindingOf(seen.session)
 		if target.point == beforeItsAnswer {
-			target.rows, target.failed = l.rowsOf(target.session)
+			seen.rows, seen.failed = l.rowsOf(seen.session)
 		}
 	}
 	target.hold = l.relay.holdAround(target.method, target.point, func(request []byte) bool { return l.takes(target.method, request) }, ahead)
@@ -329,10 +334,10 @@ var answersThatWriteNothing = []string{"stale", "duplicate", "conflict", "barrie
 
 func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 	forwarded, ended, answers := l.relay.stateOf(target.hold)
-	if target.failed != nil {
+	if target.seen.failed != nil {
 		delete(l.armed, target.method)
 		target.hold.release()
-		return false, fmt.Sprintf("the rows around the held %s could not be read: %v", target, target.failed)
+		return false, fmt.Sprintf("the rows around the held %s could not be read: %v", target, target.seen.failed)
 	}
 	decline := func() (bool, string) {
 		l.book.declines(target)
@@ -366,19 +371,19 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 			return decline()
 		}
 	}
-	after, err := l.rowsOf(target.session)
+	after, err := l.rowsOf(target.seen.session)
 	if err != nil {
 		return false, fmt.Sprintf("the rows after the held %s could not be read: %v", target, err)
 	}
-	if after == target.rows {
+	if after == target.seen.rows {
 		return decline()
 	}
 	message, err := requestOf(target.method, target.hold.request())
 	if err != nil {
 		return false, err.Error()
 	}
-	if _, asked := scopeOf(message); asked.bindingID != "" && (asked.bindingID != target.binding.bindingID || asked.generation != target.binding.generation) {
-		return false, fmt.Sprintf("the held %s wrote under the binding %s/%d while the Session was bound as %s/%d", target, asked.bindingID, asked.generation, target.binding.bindingID, target.binding.generation)
+	if _, asked := scopeOf(message); asked.bindingID != "" && (asked.bindingID != target.seen.binding.bindingID || asked.generation != target.seen.binding.generation) {
+		return false, fmt.Sprintf("the held %s wrote under the binding %s/%d while the Session was bound as %s/%d", target, asked.bindingID, asked.generation, target.seen.binding.bindingID, target.seen.binding.generation)
 	}
 	if !l.book.claims(target) {
 		return decline()

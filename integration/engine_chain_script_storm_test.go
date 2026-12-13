@@ -1142,7 +1142,7 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 		s.c.eventually("the lost script host and the processes it started are gone", 20*time.Second, func() (bool, string) {
 			for _, each := range append([]int{pid}, children...) {
 				if anyThreadRuns(each) {
-					return false, strconv.Itoa(each)
+					return false, fmt.Sprintf("after %v to the script host %d, %d runs: %s", signal, pid, each, liveThreads(each))
 				}
 			}
 			return true, ""
@@ -1399,11 +1399,20 @@ func (s *scriptStorm) arrived() int {
 		s.t.Fatal(err)
 	}
 	if violations != 0 {
-		state, err := s.v.provider.stateWithoutBodies()
+		state, err := s.v.provider.state()
 		var asked []string
 		for _, arrival := range state.Arrivals {
 			if arrival.Thread != "main" || arrival.Decision == "" {
 				asked = append(asked, fmt.Sprintf("%d %s %s %s: %s", arrival.Sequence, arrival.Session, arrival.Thread, arrival.Role, arrival.Decision))
+			}
+			if arrival.Session == "" && arrival.Role == "agent" {
+				history := arrival.asked(s.t).history
+				for index, entry := range history {
+					if len(entry) > 300 {
+						history[index] = entry[:300] + "…"
+					}
+				}
+				asked = append(asked, fmt.Sprintf("    %s at %s, its history: %s", arrival.Credential, arrival.URL, strings.Join(history, " ‖ ")))
 			}
 		}
 		s.t.Fatalf("the fake provider recorded %q, %v, after the requests of other threads than a main one\n%s", state.Violations, err, strings.Join(asked, "\n"))
@@ -1986,7 +1995,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	}
 	link := newHostLink(t)
 	v := newRelayedConversationWithPlacesFor(t, len(shapes), "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=10000", fmt.Sprintf("TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS=%d", scriptStormReviewMs),
-		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String())
+		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String(), "TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS=500")
 	c := v.c
 	link.to(c.address(15))
 	s := &scriptStorm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
@@ -2036,6 +2045,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		}
 		if session.ephemeral {
 			on = map[string]any{}
+			shape.agent["system"] = "The work of " + session.marker + "."
 		}
 		vaults := []any{}
 		if session.remote {
