@@ -14,14 +14,14 @@ import (
 )
 
 type targetedLoss struct {
-	method   string
-	point    holdPoint
-	signal   syscall.Signal
-	hold     *heldCall
-	rows     string
-	binding  sessionBinding
-	failed   error
-	session  string
+	method  string
+	point   holdPoint
+	signal  syscall.Signal
+	hold    *heldCall
+	rows    string
+	binding sessionBinding
+	failed  error
+	session string
 }
 
 func (l *targetedLoss) String() string {

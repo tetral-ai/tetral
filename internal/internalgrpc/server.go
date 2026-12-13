@@ -65,7 +65,7 @@ func newLongWaits(methods []string) *longWaits {
 	for _, method := range methods {
 		waits.methods[method] = true
 	}
-	waits.stopping, waits.stop = context.WithCancel(context.Background())
+	waits.stopping, waits.stop = context.WithCancel(context.Background()) //nolint:gosec
 	return waits
 }
 
