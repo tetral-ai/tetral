@@ -1783,6 +1783,7 @@ func (s *scriptStorm) acts(action string) {
 		s.note(action, "the next time the Runtime asks for the end of a call that lost no two such requests, its request is lost")
 	case "server away":
 		open := len(s.atTheServer())
+		s.v.c.expectsErrors("mcp_manifest_discovery_failed")
 		s.mcp.refuse(remoteMcpGitHub)
 		s.pauses()
 		s.mcp.accept(remoteMcpGitHub)
