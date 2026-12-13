@@ -419,6 +419,22 @@ func (c *engineChain) replaces(name string, signal syscall.Signal) int {
 		}
 		return true, ""
 	})
+	locked, held := filepath.Join(c.home, "run", name+".lock"), ""
+	c.eventually("the run lock of "+name+" is free", 2*time.Minute, func() (bool, string) {
+		file, err := os.Open(locked) //nolint:gosec
+		if err != nil {
+			return false, err.Error()
+		}
+		defer func() { _ = file.Close() }()
+		if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec
+			held = strings.Join(holdersOf(locked), ", ")
+			return false, "held by " + held
+		}
+		return true, ""
+	})
+	if held != "" {
+		c.t.Logf("the run lock of %s was held by %s after its process %d ended", name, held, pid)
+	}
 	record, err := os.ReadFile(filepath.Join(c.home, "run", name+".pid")) //nolint:gosec
 	if err != nil {
 		c.t.Fatal(err)
@@ -501,6 +517,19 @@ func anyThreadRuns(pid int) bool {
 		}
 	}
 	return false
+}
+
+func holdersOf(path string) []string {
+	var holders []string
+	links, _ := filepath.Glob("/proc/[0-9]*/fd/*")
+	for _, link := range links {
+		if target, err := os.Readlink(link); err == nil && target == path {
+			pid := strings.Split(link, "/")[2]
+			name, _ := os.ReadFile("/proc/" + pid + "/comm") //nolint:gosec
+			holders = append(holders, pid+" "+strings.TrimSpace(string(name)))
+		}
+	}
+	return holders
 }
 
 func liveThreads(pid int) string {

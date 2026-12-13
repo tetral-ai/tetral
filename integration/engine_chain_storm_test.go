@@ -1424,7 +1424,9 @@ func turnsOutOfRetries(events []map[string]any, status string, ofALoss map[strin
 			}
 			owesItsIdle = false
 		}
-		afterAFailedRequest = failed
+		if kind != "agent.tool_result" && !strings.HasPrefix(kind, "user.") {
+			afterAFailedRequest = failed
+		}
 	}
 	if owesItsIdle {
 		problems = append(problems, "shows the error of a turn out of retries and no rest after it")
@@ -1809,6 +1811,16 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 	}
 	if turns, _, _, problems := turnsOutOfRetries(copied(events), statusOfASession, map[string]bool{"sevt_of_another_run": true}); turns != 1 || len(problems) != 0 {
 		t.Errorf("with a loss that spans another run than that of the turn out of retries the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want one and no problem", turns, problems)
+	}
+	closing := slices.Insert(copied(events), at(events, "session.error", 0), map[string]any{"type": "user.message"}, map[string]any{"type": "agent.tool_result", "is_error": true})
+	if turns, _, _, problems := turnsOutOfRetries(closing, statusOfASession, nil); turns != 1 || len(problems) != 0 {
+		t.Errorf("with a developer's message and the result of a call the failed request left open between that request and the error the storm's judge counted %d turns out of retries and reported %q; want one and no problem", turns, problems)
+	}
+	answeredBetween := slices.Insert(copied(events), at(events, "session.error", 0), map[string]any{"type": "span.model_request_end", "is_error": false}, map[string]any{"type": "agent.tool_result"})
+	if _, _, _, problems := turnsOutOfRetries(answeredBetween, statusOfASession, nil); !slices.ContainsFunc(problems, func(problem string) bool {
+		return strings.Contains(problem, "shows a turn out of retries with no failed request right before its error")
+	}) {
+		t.Errorf("with an answered request and its call's result between the failed request and the error the storm's judge reported %q; want that no failed request stands right before the error", problems)
 	}
 	spannedTurn := func(logged []map[string]any) []string {
 		turns, spanned, _, problems := turnsOutOfRetries(copied(events), statusOfASession, map[string]bool{last: true})
