@@ -803,8 +803,14 @@ inputs of the open run).
   `computer_id`, `sandbox_permissions` or `justification` in the input, or an
   invalid policy, is `InvalidArgument`. A persistent computer without an online
   connection, and a reviewer thread's call to a computer without one, settle
-  at once as not executed (`computer_offline`). Any database or routing
-  failure is `Unavailable`: nothing was admitted or sent.
+  at once as not executed (`computer_offline`). A failure that asking again
+  may meet is `Unavailable`: a changed route, a transient database failure
+  (`dbconnect.Transient`) or another admission of the same call that stored
+  its row first, which the next attempt answers `duplicate`. Any other failure
+  of `AdmitToolCall`, `AdmitToolControl` or `CancelToolCall` is `Internal` and
+  writes the ERROR record `runtimeapi.machine_call.failed` (`internal_error`)
+  with the operation, Session, thread and tool use. Neither admitted or sent
+  anything.
 - **Controls.** `AdmitToolControl` admits a `write_stdin` (route capability
   `machine_control`) for a `task_id` admitted in the Session
   (`InvalidArgument` otherwise). `chars` over 32,768 bytes or a `tool.stdin`
@@ -854,7 +860,9 @@ inputs of the open run).
   exactly `{server, tool, arguments}`, with no policy and no limits; it reads
   no list. It answers `too_large` with the limit `arguments` (65,536 bytes of
   compact arguments), `instruction` (131,072 bytes of the whole `mcp.call`) or
-  `metadata` (65,536), and otherwise routes the call as an `exec_command`.
+  `metadata` (65,536); a call whose server, tool, computer or arguments are
+  not the ones its tool use declared is `InvalidArgument`, with no row and
+  nothing sent; otherwise it routes the call as an `exec_command`.
   The list is checked at each release, and `SettleMachineCallResult` writes
   one `agent.mcp_tool_result` and answers the call's `script_outcome`
   (`internal/runtimecontrol/README.md`, a local MCP call).

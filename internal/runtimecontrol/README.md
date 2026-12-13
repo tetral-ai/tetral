@@ -481,7 +481,10 @@ whose threads it does not repair one by one. A Runtime's own release
 (`ReleaseBindingTx`) does not: it is refused as
 `RUNTIME_NOT_CHECKPOINTED` while any thread holds such work, and the Runtime
 settles it first. A custom tool call that its script's closeout left
-`cancelled` with no result is ended, not such work.
+`cancelled` with no result is ended, not such work, and so is a model's
+`wait` on a cell that no running script holds: nothing runs for it, and the
+next Runtime answers it that no script with that cell is running, or the
+interrupt that ends the turn cancels it.
 
 ## Reschedule budgets (`reschedule_budget.go`)
 
@@ -611,8 +614,12 @@ with the limit `arguments` (65,536) when the compact arguments are longer, then
 connection ID, binding ID and trace context is longer, then `metadata`
 (65,536) when the instruction without its arguments is. The last two cannot
 both pass at exactly 131,072 bytes: an instruction of that size has 65,538
-bytes of metadata. The admission reads no tool list and routes the record as
-an execute record is routed: a persistent computer that is offline settles
+bytes of metadata. It then refuses as `INVALID_ARGUMENT`, before any row, a
+call that is not the one its `agent.mcp_tool_use` declared: the server and the
+tool must be the declared ones, the computer must be the declared input's
+`computer_id`, and the arguments must be the rest of that input, compared
+canonically. The admission reads no tool list and routes the record as an
+execute record is routed: a persistent computer that is offline settles
 "computer offline", an offline ephemeral one is requested.
 
 Each release, at once or after a preparation (`ReleasePreparedTx`), reads the

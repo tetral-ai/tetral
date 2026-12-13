@@ -811,11 +811,22 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		}
 		v.startRuntime()
 	}
+	callsAfterDeclarations := func(lines []string) []string {
+		lines = slices.Clone(lines)
+		for at := 0; at < len(lines); at++ {
+			for at+1 < len(lines) && lines[at] == "agent.custom_tool_use" && strings.HasPrefix(lines[at+1], "agent.tool_use ") {
+				lines[at], lines[at+1] = lines[at+1], lines[at]
+				at++
+			}
+		}
+		return lines
+	}
 
 	asks := map[string]any{"code": `const found = await tools.custom.lookup({order: "A-7"}); text("never");`}
 	asksAgain := map[string]any{"code": `const found = await tools.custom.lookup({order: "B-8"}); text("never");`}
 	queued := map[string]any{"code": `text("queued behind the first");`}
-	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asks), callOf("execute", queued)}}})
+	stale := map[string]any{"cell_id": "999"}
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "where is it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asks), callOf("execute", queued), callOf("wait", stale)}}})
 	v.provider.expect(providerExpectation{ID: "runs again", Contains: "The script stopped before it finished.", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksAgain)}}})
 	c.sendMessage(v.key, session, "where is it")
 	lost := c.customToolUse(v.key, session, 30*time.Second)
@@ -832,6 +843,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 	stopped := "Script terminated\nWall time N seconds\nOutput:\n"
 	told := "Script error:\nThe script was stopped because the turn was interrupted." + scriptStoppedAdvice
 	made := scriptCallsHeading + `1. custom.lookup {"order":"B-8"}: failed` + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
+	noCell := "Script error:\nNo script with cell ID 999 is running."
 	interrupted := []string{
 		"session.thread_created",
 		"user.message where is it",
@@ -839,12 +851,14 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		"span.model_request_start",
 		"agent.tool_use execute allow",
 		"agent.tool_use execute allow",
+		"agent.tool_use wait allow",
 		"span.model_request_end is_error=false",
 		"agent.custom_tool_use",
 		"session.status_idle requires_action",
 		"agent.tool_result error " + failed + "|" + toldLost + "|" + madeLost,
 		"agent.tool_result error " + failed + "|" + toldLost,
 		"session.status_running",
+		"agent.tool_result error " + failed + "|" + noCell,
 		"span.model_request_start",
 		"agent.tool_use execute allow",
 		"span.model_request_end is_error=false",
@@ -855,7 +869,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		"session.status_idle end_turn",
 	}
 	c.eventually("the interrupt ends the script and the Session rests", 20*time.Second, func() (bool, string) {
-		lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+		lines := callsAfterDeclarations(withoutScriptTimes(transcript(c.sessionEvents(v.key, session))))
 		return sameButForALaterEndOfARequest(lines, interrupted), fmt.Sprintf("%q", lines)
 	})
 	drains("the Runtime whose interrupted script left its client's call cancelled", 2)
@@ -884,24 +898,31 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		"user: where is it",
 		callLine("execute", asks),
 		callLine("execute", queued),
+		callLine("wait", stale),
 		resultLine("execute", failed, toldLost, madeLost),
 		resultLine("execute", failed, toldLost),
+		resultLine("wait", failed, noCell),
 		callLine("execute", asksAgain),
 		resultLine("execute", stopped, told, made),
 		"user: and now",
-	})
+	}, callsAfterDeclarations)
 
 	shown := rested
 	scripts := []string{"none lost", "none lost", "none ended"}
 	for at, left := range []struct {
 		message, order, what string
 		linkLostFirst        bool
+		staleWait            bool
 	}{
-		{message: "once more", order: "C-9", what: "the Runtime whose script's interrupt is still on its way to it"},
+		{message: "once more", order: "C-9", what: "the Runtime whose script's interrupt is still on its way to it", staleWait: true},
 		{message: "one last time", order: "D-0", what: "the Runtime that lost its Script Host while its script's interrupt was on its way to it", linkLostFirst: true},
 	} {
 		asksIt := map[string]any{"code": fmt.Sprintf(`const found = await tools.custom.lookup({order: %q}); text("never");`, left.order)}
-		v.provider.expect(providerExpectation{ID: "runs " + left.order, Contains: left.message, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", asksIt)}}})
+		reply, uses, unanswered := []providerReplyEvent{callOf("execute", asksIt)}, []string{"agent.tool_use execute allow"}, 2
+		if left.staleWait {
+			reply, uses, unanswered = append(reply, callOf("wait", stale)), append(uses, "agent.tool_use wait allow"), 3
+		}
+		v.provider.expect(providerExpectation{ID: "runs " + left.order, Contains: left.message, Answer: providerAnswer{Kind: "reply", Events: reply}})
 		c.sendMessage(v.key, session, left.message)
 		last := c.customToolUse(v.key, session, 30*time.Second)
 		onItsWay := toRuntime.hold("Interrupt", beforeTheCall, func(request []byte) bool {
@@ -914,27 +935,26 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		if rows, want := c.interruptRowsOfTheThread(session, c.mainThread(session)), "none delivering"; len(rows) == 0 || rows[len(rows)-1] != want {
 			t.Fatalf("while the interrupt is on its way to the Runtime the thread holds the interrupts %q; want the last %q", rows, want)
 		}
-		waiting := append(slices.Clone(shown),
+		waiting := append(append(slices.Clone(shown),
 			"user.message "+left.message,
 			"session.status_running",
-			"span.model_request_start",
-			"agent.tool_use execute allow",
-			"span.model_request_end is_error=false",
-			"agent.custom_tool_use",
-			"session.status_idle requires_action",
-			"user.interrupt",
-		)
+			"span.model_request_start"),
+			append(uses,
+				"span.model_request_end is_error=false",
+				"agent.custom_tool_use",
+				"session.status_idle requires_action",
+				"user.interrupt")...)
 		running := append(slices.Clone(scripts), "none running")
 		leftToTheInterrupt := func(when string) {
 			t.Helper()
 			if got := c.scriptsOfTheSession(session); !reflect.DeepEqual(got, running) {
 				t.Fatalf("%s the scripts are stored as %q; want %q, the last left to the interrupt that is on its way", when, got, running)
 			}
-			if lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session))); !sameButForALaterEndOfARequest(lines, waiting) {
+			if lines := callsAfterDeclarations(withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))); !sameButForALaterEndOfARequest(lines, waiting) {
 				t.Fatalf("%s the Session shows %q; want %q, no result before the interrupt is committed", when, lines, waiting)
 			}
-			if open := c.openCallsOfTheThread(session, c.mainThread(session)); open != 2 {
-				t.Fatalf("%s the thread holds %d calls with no result; want 2, the script and its call to the client", when, open)
+			if held := c.openCallsOfTheThread(session, c.mainThread(session)); held != unanswered {
+				t.Fatalf("%s the thread holds %d calls with no result; want %d, the script, its call to the client and any wait on a cell that is not running", when, held, unanswered)
 			}
 		}
 		if left.linkLostFirst {
@@ -952,12 +972,13 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		leftToTheInterrupt("after the Runtime handed the Session over with an interrupt on its way")
 		onItsWay.release()
 		made := scriptCallsHeading + fmt.Sprintf(`1. custom.lookup {"order":%q}: failed`, left.order) + "\nThe script ended before this call returned: the call may have run; check effects before retrying."
-		shown = append(slices.Clone(waiting),
-			"agent.tool_result error "+stopped+"|"+told+"|"+made,
-			"session.status_idle end_turn",
-		)
+		shown = append(slices.Clone(waiting), "agent.tool_result error "+stopped+"|"+told+"|"+made)
+		if left.staleWait {
+			shown = append(shown, "agent.tool_result error Tool execution was cancelled; the call took no effect.")
+		}
+		shown = append(shown, "session.status_idle end_turn")
 		c.eventually("the interrupt that arrived after the handover is committed and the Session rests", 30*time.Second, func() (bool, string) {
-			lines := withoutScriptTimes(transcript(c.sessionEvents(v.key, session)))
+			lines := callsAfterDeclarations(withoutScriptTimes(transcript(c.sessionEvents(v.key, session))))
 			return sameButForALaterEndOfARequest(lines, shown), fmt.Sprintf("%q", lines)
 		})
 		scripts = append(scripts, "none ended")

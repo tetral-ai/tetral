@@ -75,6 +75,9 @@ func admitMCPCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission, 
 	if total-len(input.Arguments)+2 > protocol.MetadataJSONBytes {
 		return AdmissionOutcome{Outcome: AdmissionTooLarge, Limit: LimitMetadata, LimitBytes: protocol.MetadataJSONBytes}, nil
 	}
+	if !asDeclared(a, input) {
+		return AdmissionOutcome{}, status.Error(codes.InvalidArgument, "the MCP call is not the one its tool use declared")
+	}
 	computer, attached, err := lockComputerTx(ctx, tx, ws, a.Key.SessionID, a.ComputerID)
 	if err != nil {
 		return AdmissionOutcome{}, err
@@ -104,6 +107,31 @@ func admitMCPCallTx(ctx context.Context, tx *dbconnect.Tx, a ToolCallAdmission, 
 		SessionThreadID: a.Key.SessionThreadID, ToolUseEventID: a.Key.ToolUseEventID, TaskID: taskID, ComputerID: a.ComputerID,
 		PayloadJSON: string(protocol.Encode(payload)), TraceContext: a.Traceparent}
 	return routeAdmittedCallTx(ctx, tx, a, record, computer, routing)
+}
+
+func asDeclared(a ToolCallAdmission, input protocol.McpCallInput) bool {
+	if input.Server != a.Declared.MCPServerName || input.Tool != a.Declared.ToolName {
+		return false
+	}
+	var declared map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(a.Declared.InputJSON), &declared); err != nil {
+		return false
+	}
+	var computer string
+	if err := json.Unmarshal(declared["computer_id"], &computer); err != nil || computer != a.ComputerID {
+		return false
+	}
+	delete(declared, "computer_id")
+	rest, err := json.Marshal(declared)
+	if err != nil {
+		return false
+	}
+	want, err := CanonicalRunToolJSON(string(rest))
+	if err != nil {
+		return false
+	}
+	got, err := CanonicalRunToolJSON(string(input.Arguments))
+	return err == nil && got == want
 }
 
 func releaseMCPCallTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindingID string, connection instance.Connection) error {

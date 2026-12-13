@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
@@ -63,7 +65,7 @@ func TestALocalMCPCallIsSentOnlyWhenTheConnectionDeclaredLocalMCPAndTheComputers
 	}
 	b.notAvailable(unlisted)
 
-	released := b.callsLocal("cua", "click")
+	released := b.callsLocalOn(b.laptop.ComputerID, "cua", "click", `{"x":[1,2],"y":2}`)
 	task := b.admittedLocal(released, localMCPInput("cua", "click", `{ "y": 2, "x": [1, 2] }`))
 	call, err := enginetest.McpCall(b.issued(released))
 	if err != nil {
@@ -124,6 +126,35 @@ func (b *localMCPBench) prepared() {
 	}
 }
 
+func TestALocalMCPCallThatIsNotTheOneItsToolUseDeclaredIsRefusedWithNoRowAndNoInstruction(t *testing.T) {
+	t.Parallel()
+	b := localMCPBenchOf(newEngineBench(t), "local_declared").declaresLocalMCP().runsAScript()
+	b.reportsTools("cua", "click", "scroll")
+	use := b.callsLocalOn(b.laptop.ComputerID, "cua", "click", `{"x":1}`)
+	for _, c := range []struct{ name, computer, input string }{
+		{"another server", b.laptop.ComputerID, localMCPInput("files", "click", `{"x":1}`)},
+		{"another tool", b.laptop.ComputerID, localMCPInput("cua", "scroll", `{"x":1}`)},
+		{"other arguments", b.laptop.ComputerID, localMCPInput("cua", "click", `{"x":2}`)},
+		{"an argument it did not declare", b.laptop.ComputerID, localMCPInput("cua", "click", `{"x":1,"y":1}`)},
+		{"another computer", "comp_elsewhere", localMCPInput("cua", "click", `{"x":1}`)},
+	} {
+		answered, err := b.admitsLocal(use, c.computer, c.input)
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("a call with %s than its tool use declared answered %v, %v; want it refused as invalid", c.name, answered, err)
+		}
+		if rows := b.localRows(use); rows != (localCallRows{}) {
+			t.Fatalf("a call with %s than its tool use declared left the rows %+v; want none", c.name, rows)
+		}
+	}
+	if issued := b.issuedInstructions(); issued != 0 {
+		t.Fatalf("the refused calls issued %d instructions; want none", issued)
+	}
+	b.admittedLocal(use, localMCPInput("cua", "click", `{ "x": 1 }`))
+	if call, err := enginetest.McpCall(b.issued(use)); err != nil || call.Server != "cua" || call.Tool != "click" || string(call.Arguments) != `{"x":1}` {
+		t.Fatalf("the call as declared sent %+v, %v; want cua.click with {\"x\":1}", call, err)
+	}
+}
+
 func TestALocalMCPCallThatWaitedForAPreparationIsReleasedOnlyWhenTheListThenHoldsItsTool(t *testing.T) {
 	t.Parallel()
 	b := localMCPBenchOf(newEngineBench(t), "local_prepared").declaresLocalMCP().runsAScript()
@@ -155,7 +186,7 @@ func TestALocalMCPCallForAnOfflineComputerWaitsOnlyForAnEphemeralOne(t *testing.
 	b := localMCPBenchOf(newEngineBench(t), "local_offline").declaresLocalMCP().runsAScript()
 	b.reportsTools("cua", "click")
 	ephemeral := b.ephemeralComputerThatIsOffline()
-	waiting := b.callsLocal("cua", "click")
+	waiting := b.callsLocalOn(ephemeral, "cua", "click", `{}`)
 	admitted, err := b.admitsLocal(waiting, ephemeral, localMCPInput("cua", "click", `{}`))
 	if err != nil || admitted.GetAdmitted() == nil {
 		t.Fatalf("the admission for the ephemeral computer: %v, %v", admitted, err)
@@ -198,7 +229,7 @@ func TestALocalMCPCallOverItsBoundsIsAnsweredTooLargeWithNoRowAndNoRecord(t *tes
 	b := localMCPBenchOf(newEngineBench(t), "local_bounds").declaresLocalMCP().runsAScript()
 	b.reportsTools("cua", "click")
 
-	atBound := b.callsLocal("cua", "click")
+	atBound := b.callsLocalOn(b.laptop.ComputerID, "cua", "click", argumentsOf(protocol.McpArgumentsJSONBytes))
 	b.admittedLocal(atBound, localMCPInput("cua", "click", argumentsOf(protocol.McpArgumentsJSONBytes)))
 	if call, err := enginetest.McpCall(b.issued(atBound)); err != nil || len(call.Arguments) != protocol.McpArgumentsJSONBytes {
 		t.Fatalf("the call with arguments at the bound sent %d bytes of arguments: %v; want %d", len(call.Arguments), err, protocol.McpArgumentsJSONBytes)

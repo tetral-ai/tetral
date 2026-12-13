@@ -738,6 +738,29 @@
         }
       }
     },
+    "runtimeapi.machine_call.failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "operation": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "tool.use.event.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "internal_error": {
+          "class": "internal_error",
+          "message_safe": "machine call failed",
+          "cause": true
+        }
+      }
+    },
     "runtimeapi.mcp_result_consumed": {
       "level": "INFO",
       "log_type": "app",

@@ -154,6 +154,9 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
       AND EXISTS(SELECT 1 FROM session_scripts script WHERE script.workspace_id=tool.workspace_id AND script.session_id=tool.session_id AND script.session_thread_id=tool.session_thread_id AND script.status='running'
         AND (script.execute_tool_use_event_id=tool.tool_use_event_id OR tool.tool_use_event_id=ANY(script.call_event_ids)
           OR (tool.tool_name='wait' AND tool.route_capability='script' AND tool.model_request_id IS NOT NULL AND tool.canonical_execution_input::jsonb ->> 'cell_id' = script.cell_id))))
+    AND NOT (tool.tool_name='wait' AND tool.route_capability='script' AND tool.model_request_id IS NOT NULL
+      AND NOT EXISTS(SELECT 1 FROM session_scripts script WHERE script.workspace_id=tool.workspace_id AND script.session_id=tool.session_id AND script.session_thread_id=tool.session_thread_id AND script.status='running'
+        AND tool.canonical_execution_input::jsonb ->> 'cell_id' = script.cell_id))
     AND NOT (tool.evaluated_permission='ask' AND (tool.status='pending' OR (tool.status='resolving' AND EXISTS(SELECT 1 FROM session_runtime_inbox answer
       WHERE answer.workspace_id=tool.workspace_id AND answer.session_id=tool.session_id AND answer.session_thread_id=tool.session_thread_id
         AND answer.input_kind IN ('tool_confirmation','custom_tool_result') AND answer.status IN ('queued','delivering','accepted') AND answer.run_id IS NULL

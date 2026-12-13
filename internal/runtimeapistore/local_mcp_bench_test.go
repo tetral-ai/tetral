@@ -116,12 +116,26 @@ func (b *localMCPBench) runsAScript() *localMCPBench {
 
 func (b *localMCPBench) callsLocal(server, tool string) string {
 	b.t.Helper()
+	return b.callsLocalOn(b.laptop.ComputerID, server, tool, `{}`)
+}
+
+func (b *localMCPBench) callsLocalOn(computer, server, tool, arguments string) string {
+	b.t.Helper()
+	var input map[string]any
+	if err := json.Unmarshal([]byte(arguments), &input); err != nil {
+		b.t.Fatal(err)
+	}
+	input["computer_id"] = computer
+	declaredInput, err := json.Marshal(input)
+	if err != nil {
+		b.t.Fatal(err)
+	}
 	b.calls++
 	b.reportsItsProcess()
 	evaluation := `{"type":"always_allow"}`
 	written, err := b.store.WriteEvent(b.caller, &agentcontrollerv1.WriteEventRequest{Scope: b.scope, RuntimeWriteId: b.execution + ":" + strconv.Itoa(b.calls),
 		ToolDeclaration: &agentcontrollerv1.RuntimeToolDeclaration{
-			EventKind: agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_MCP, ToolName: tool, PublicExecutionInputJson: `{"x":1}`,
+			EventKind: agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_MCP, ToolName: tool, PublicExecutionInputJson: string(declaredInput),
 			EvaluatedPermission: "allow", EvaluationJson: &evaluation, RouteCapability: runtimecontrol.RouteMachineMCP, McpServerName: &server,
 			ScriptExecutionId: &b.execution}})
 	if err != nil || written.GetCommitted() == nil {

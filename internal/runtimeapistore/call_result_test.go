@@ -3,6 +3,8 @@ package runtimeapistore
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -127,6 +129,82 @@ func TestAMachineCallHasOneResultThatTheSettlementOfItsCallWritesOnceAndNoOtherW
 			t.Fatalf("the refused result of a call %s left %+v; want %+v", name, rows, was)
 		}
 	}
+}
+
+func TestAnAdmissionTheDatabaseRefusesForGoodIsAnsweredInternalWithAnErrorRecordAndOneItMayMeetOnAskingAgainIsAnsweredUnavailableAndNeitherSendsAnything(t *testing.T) {
+	t.Parallel()
+	h := newEngineBench(t).threadOf("refused")
+	var logged bytes.Buffer
+	h.store.Logger = slog.New(slog.NewJSONHandler(&logged, nil))
+	if _, err := h.admin.ExecContext(h.ctx, `CREATE FUNCTION refuse_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.tool_use_event_id = TG_ARGV[0] THEN
+    RAISE EXCEPTION 'refused' USING ERRCODE = TG_ARGV[1], TABLE = TG_ARGV[2];
+  END IF;
+  RETURN NEW;
+END $$`); err != nil {
+		t.Fatal(err)
+	}
+	for i, refusal := range []struct {
+		state, table string
+		want         codes.Code
+		records      int
+	}{
+		{state: "23514", table: "session_tool_dispatches", want: codes.Internal, records: 1},
+		{state: "23505", table: "session_runtime_tool_results", want: codes.Unavailable},
+		{state: "40001", want: codes.Unavailable},
+	} {
+		use := h.askedWith(commandOn(h.laptop.ComputerID, fmt.Sprintf("toolu_refused_%d", i), "make", "allow"))[0]
+		trigger := fmt.Sprintf("refuse_%d", i)
+		if _, err := h.admin.ExecContext(h.ctx, fmt.Sprintf(`CREATE TRIGGER %s BEFORE INSERT ON session_tool_dispatches FOR EACH ROW EXECUTE FUNCTION refuse_dispatch('%s', '%s', '%s')`,
+			trigger, use, refusal.state, refusal.table)); err != nil {
+			t.Fatal(err)
+		}
+		was := h.rowsOf(use)
+		command := commandFor(use, h.laptop.ComputerID, "make")
+		command.Scope = h.scope
+		admitted, err := h.store.AdmitToolCall(h.caller, command)
+		if status.Code(err) != refusal.want {
+			t.Fatalf("an admission refused by the database with %s answered %v, %v; want %v", refusal.state, admitted, err, refusal.want)
+		}
+		if records := failuresOf(t, &logged, use); records != refusal.records {
+			t.Fatalf("an admission refused by the database with %s wrote %d failure records; want %d", refusal.state, records, refusal.records)
+		}
+		if now := h.rowsOf(use); !reflect.DeepEqual(now, was) {
+			t.Fatalf("an admission refused by the database with %s left the call as %+v; want %+v", refusal.state, now, was)
+		}
+		if sent := h.instructions(use); len(sent) != 0 {
+			t.Fatalf("an admission refused by the database with %s sent %+v; want nothing", refusal.state, sent)
+		}
+		if _, err := h.admin.ExecContext(h.ctx, `DROP TRIGGER `+trigger+` ON session_tool_dispatches`); err != nil {
+			t.Fatal(err)
+		}
+		h.admit(use, h.laptop.ComputerID, "make")
+		if sent := h.instructions(use); len(sent) != 1 {
+			t.Fatalf("the admission of %s once the database takes it sent %+v; want one instruction", refusal.state, sent)
+		}
+	}
+}
+
+func failuresOf(t *testing.T, logged *bytes.Buffer, use string) int {
+	t.Helper()
+	count := 0
+	for _, line := range strings.Split(strings.TrimSpace(logged.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("a record %q: %v", line, err)
+		}
+		if record["msg"] == "runtimeapi.machine_call.failed" && record["tool.use.event.id"] == use {
+			if record["level"] != "ERROR" || record["error.code"] != "internal_error" || record["operation"] != "admit_tool_call" {
+				t.Fatalf("the failure record of %s is %v; want an ERROR internal_error of admit_tool_call", use, record)
+			}
+			count++
+		}
+	}
+	return count
 }
 
 func TestARuntimeThatLostItsSessionIsAnsweredStaleForEveryCallRequestAndChangesNothing(t *testing.T) {

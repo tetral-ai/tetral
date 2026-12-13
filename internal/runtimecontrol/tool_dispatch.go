@@ -75,6 +75,7 @@ type ComputerRouting interface {
 type ToolCallAdmission struct {
 	Key               ToolCallKey
 	ModelToolCallID   string
+	Declared          DurableToolExecution
 	ComputerID        string
 	Tool              string
 	InputJSON         string

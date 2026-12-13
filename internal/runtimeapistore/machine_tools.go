@@ -3,7 +3,10 @@ package runtimeapistore
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -47,6 +50,7 @@ func (s *PostgreSQLStore) AdmitToolCall(ctx context.Context, request *agentcontr
 		outcome, err = runtimecontrol.AdmitToolCallTx(ctx, tx, runtimecontrol.ToolCallAdmission{
 			Key:               machineToolCallKey(scope, request.GetToolUseEventId()),
 			ModelToolCallID:   tool.ModelToolCallID,
+			Declared:          tool,
 			ComputerID:        request.GetComputerId(),
 			Tool:              request.GetTool(),
 			InputJSON:         request.GetInputJson(),
@@ -61,7 +65,7 @@ func (s *PostgreSQLStore) AdmitToolCall(ctx context.Context, request *agentcontr
 			span.SetString("outcome", "stale")
 			return &agentcontrollerv1.AdmitToolCallResponse{Outcome: &agentcontrollerv1.AdmitToolCallResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}, nil
 		}
-		err = machineAdmissionError(ctx, err)
+		err = s.machineCallError(ctx, "admit_tool_call", scope, request.GetToolUseEventId(), err)
 		span.SetFailure("tool_admission_error", internalgrpc.StatusCodeName(status.Code(err)))
 		return nil, err
 	}
@@ -124,7 +128,7 @@ func (s *PostgreSQLStore) AdmitToolControl(ctx context.Context, request *agentco
 		if runtimecontrol.IsScopeSupersededError(err) {
 			return &agentcontrollerv1.AdmitToolControlResponse{Outcome: &agentcontrollerv1.AdmitToolControlResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}, nil
 		}
-		return nil, machineAdmissionError(ctx, err)
+		return nil, s.machineCallError(ctx, "admit_tool_control", scope, request.GetToolUseEventId(), err)
 	}
 	switch outcome.Outcome {
 	case runtimecontrol.AdmissionDuplicate:
@@ -154,7 +158,7 @@ func (s *PostgreSQLStore) CancelToolCall(ctx context.Context, request *agentcont
 		if runtimecontrol.IsScopeSupersededError(err) {
 			return &agentcontrollerv1.CancelToolCallResponse{Outcome: &agentcontrollerv1.CancelToolCallResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}, nil
 		}
-		return nil, machineAdmissionError(ctx, err)
+		return nil, s.machineCallError(ctx, "cancel_tool_call", scope, request.GetToolUseEventId(), err)
 	}
 	return &agentcontrollerv1.CancelToolCallResponse{Outcome: &agentcontrollerv1.CancelToolCallResponse_Cancelled{Cancelled: &agentcontrollerv1.ToolCallCancelled{}}}, nil
 }
@@ -217,12 +221,24 @@ func tooLargeOf(outcome runtimecontrol.AdmissionOutcome) *agentcontrollerv1.Tool
 	return &agentcontrollerv1.ToolCallTooLarge{Limit: outcome.Limit, LimitBytes: int64(outcome.LimitBytes)}
 }
 
-func machineAdmissionError(ctx context.Context, err error) error {
+func (s *PostgreSQLStore) machineCallError(ctx context.Context, operation string, scope *agentcontrollerv1.RuntimeScope, toolUse string, err error) error {
 	err = runtimeAPIContextError(ctx, err)
 	if _, ok := status.FromError(err); ok && !runtimecontrol.IsRouteChanged(err) {
 		return err
 	}
-	return status.Error(codes.Unavailable, errors.Join(errors.New("machine tool admission failed"), err).Error())
+	if runtimecontrol.IsRouteChanged(err) || dbconnect.Transient(err) || admittedMeanwhile(err) {
+		return status.Error(codes.Unavailable, errors.Join(errors.New("machine tool admission failed"), err).Error())
+	}
+	workload.WriteFailure(ctx, s.Logger, "runtimeapi.machine_call.failed", "internal_error", workload.CauseOf(err),
+		slog.String("operation", operation), slog.String("workspace.id", scope.GetWorkspaceId()),
+		slog.String("session.id", scope.GetSessionId()), slog.String("thread.id", scope.GetSessionThreadId()),
+		slog.String("tool.use.event.id", toolUse))
+	return internalgrpc.StatusWithCause(codes.Internal, "machine tool admission failed", err)
+}
+
+func admittedMeanwhile(err error) bool {
+	var pgError *pgconn.PgError
+	return errors.As(err, &pgError) && pgError.Code == "23505" && pgError.TableName == "session_runtime_tool_results"
 }
 
 func (s *PostgreSQLStore) AwaitToolCall(ctx context.Context, request *agentcontrollerv1.AwaitToolCallRequest) (response *agentcontrollerv1.AwaitToolCallResponse, err error) {
