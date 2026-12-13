@@ -37,6 +37,12 @@ func (s *owedSessions) DiscoverOwedSessions(_ context.Context, afterWorkspaceID,
 
 func (s *owedSessions) ReadOwedWork(ctx context.Context, _, sessionID string) ([]deliverystore.OwedWork, error) {
 	s.mu.Lock()
+	select {
+	case <-s.let[sessionID]:
+		s.mu.Unlock()
+		return nil, nil
+	default:
+	}
 	if s.reading++; s.reading > s.most {
 		s.most = s.reading
 	}
