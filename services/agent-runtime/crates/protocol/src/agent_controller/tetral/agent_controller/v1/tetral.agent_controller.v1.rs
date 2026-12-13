@@ -925,63 +925,6 @@ pub struct RuntimeTerminationDuplicate {
 pub struct RuntimeTerminationStale {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct TransientAttachmentRef {
-    #[prost(string, tag="1")]
-    pub attachment_ref: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub mime: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub filename: ::prost::alloc::string::String,
-    #[prost(string, tag="5")]
-    pub source_path: ::prost::alloc::string::String,
-    #[prost(string, tag="6")]
-    pub page_range: ::prost::alloc::string::String,
-    #[prost(string, tag="7")]
-    pub detail: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ResolveTransientAttachmentRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, tag="2")]
-    pub attachment_ref: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ResolvedTransientAttachment {
-    #[prost(string, tag="1")]
-    pub attachment_ref: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub mime: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub filename: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub source_path: ::prost::alloc::string::String,
-    #[prost(string, tag="5")]
-    pub page_range: ::prost::alloc::string::String,
-    #[prost(string, tag="6")]
-    pub detail: ::prost::alloc::string::String,
-    #[prost(bytes="vec", tag="7")]
-    pub data: ::prost::alloc::vec::Vec<u8>,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct TransientAttachmentUnavailable {
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ResolveTransientAttachmentResponse {
-    #[prost(oneof="resolve_transient_attachment_response::Outcome", tags="1, 2")]
-    pub outcome: ::core::option::Option<resolve_transient_attachment_response::Outcome>,
-}
-/// Nested message and enum types in `ResolveTransientAttachmentResponse`.
-pub mod resolve_transient_attachment_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Resolved(super::ResolvedTransientAttachment),
-        #[prost(message, tag="2")]
-        Unavailable(super::TransientAttachmentUnavailable),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ResolveAttachmentRequest {
     #[prost(message, optional, tag="1")]
     pub scope: ::core::option::Option<RuntimeScope>,
@@ -1180,8 +1123,6 @@ pub struct WriteRequestEndRequest {
     pub is_error: bool,
     #[prost(string, tag="8")]
     pub error_kind: ::prost::alloc::string::String,
-    #[prost(string, repeated, tag="9")]
-    pub consumed_attachment_refs: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(message, optional, tag="11")]
     pub reschedule: ::core::option::Option<RequestEndReschedule>,
     #[prost(message, optional, tag="14")]
@@ -1539,31 +1480,6 @@ pub struct AdmitApprovalReviewInputDuplicate {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AdmitApprovalReviewInputStale {
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ResolveChildThreadRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, tag="2")]
-    pub child_thread_id: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ResolveChildThreadResponse {
-    #[prost(oneof="resolve_child_thread_response::Outcome", tags="1")]
-    pub outcome: ::core::option::Option<resolve_child_thread_response::Outcome>,
-}
-/// Nested message and enum types in `ResolveChildThreadResponse`.
-pub mod resolve_child_thread_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Resolved(super::ResolveChildThreadResolved),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ResolveChildThreadResolved {
-    #[prost(message, optional, tag="1")]
-    pub child: ::core::option::Option<ChildThreadFact>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListChildThreadsRequest {

@@ -1068,38 +1068,6 @@ export interface RuntimeTerminationDuplicate {
 export interface RuntimeTerminationStale {
 }
 
-export interface TransientAttachmentRef {
-  attachmentRef: string;
-  mime: string;
-  filename: string;
-  sourcePath: string;
-  pageRange: string;
-  detail: string;
-}
-
-export interface ResolveTransientAttachmentRequest {
-  scope: RuntimeScope | undefined;
-  attachmentRef: string;
-}
-
-export interface ResolvedTransientAttachment {
-  attachmentRef: string;
-  mime: string;
-  filename: string;
-  sourcePath: string;
-  pageRange: string;
-  detail: string;
-  data: Uint8Array;
-}
-
-export interface TransientAttachmentUnavailable {
-}
-
-export interface ResolveTransientAttachmentResponse {
-  resolved?: ResolvedTransientAttachment | undefined;
-  unavailable?: TransientAttachmentUnavailable | undefined;
-}
-
 export interface ResolveAttachmentRequest {
   scope: RuntimeScope | undefined;
   attachmentId: string;
@@ -1213,7 +1181,6 @@ export interface WriteRequestEndRequest {
   turnError: TurnError | undefined;
   isError: boolean;
   errorKind: string;
-  consumedAttachmentRefs: string[];
   reschedule: RequestEndReschedule | undefined;
   trailingContextDelta: RuntimeContextDelta | undefined;
   interruptSettlement: RequestEndInterruptSettlement | undefined;
@@ -1412,19 +1379,6 @@ export interface AdmitApprovalReviewInputDuplicate {
 }
 
 export interface AdmitApprovalReviewInputStale {
-}
-
-export interface ResolveChildThreadRequest {
-  scope: RuntimeScope | undefined;
-  childThreadId: string;
-}
-
-export interface ResolveChildThreadResponse {
-  resolved?: ResolveChildThreadResolved | undefined;
-}
-
-export interface ResolveChildThreadResolved {
-  child: ChildThreadFact | undefined;
 }
 
 export interface ListChildThreadsRequest {
@@ -11553,547 +11507,6 @@ export const RuntimeTerminationStale: MessageFns<RuntimeTerminationStale> = {
   },
 };
 
-function createBaseTransientAttachmentRef(): TransientAttachmentRef {
-  return { attachmentRef: "", mime: "", filename: "", sourcePath: "", pageRange: "", detail: "" };
-}
-
-export const TransientAttachmentRef: MessageFns<TransientAttachmentRef> = {
-  encode(message: TransientAttachmentRef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
-    }
-    if (message.mime !== "") {
-      writer.uint32(18).string(message.mime);
-    }
-    if (message.filename !== "") {
-      writer.uint32(26).string(message.filename);
-    }
-    if (message.sourcePath !== "") {
-      writer.uint32(42).string(message.sourcePath);
-    }
-    if (message.pageRange !== "") {
-      writer.uint32(50).string(message.pageRange);
-    }
-    if (message.detail !== "") {
-      writer.uint32(58).string(message.detail);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): TransientAttachmentRef {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseTransientAttachmentRef();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.attachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.mime = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.filename = reader.string();
-          continue;
-        }
-        case 5: {
-          if (tag !== 42) {
-            break;
-          }
-
-          message.sourcePath = reader.string();
-          continue;
-        }
-        case 6: {
-          if (tag !== 50) {
-            break;
-          }
-
-          message.pageRange = reader.string();
-          continue;
-        }
-        case 7: {
-          if (tag !== 58) {
-            break;
-          }
-
-          message.detail = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): TransientAttachmentRef {
-    return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
-        : "",
-      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
-      filename: isSet(object.filename) ? globalThis.String(object.filename) : "",
-      sourcePath: isSet(object.sourcePath)
-        ? globalThis.String(object.sourcePath)
-        : isSet(object.source_path)
-        ? globalThis.String(object.source_path)
-        : "",
-      pageRange: isSet(object.pageRange)
-        ? globalThis.String(object.pageRange)
-        : isSet(object.page_range)
-        ? globalThis.String(object.page_range)
-        : "",
-      detail: isSet(object.detail) ? globalThis.String(object.detail) : "",
-    };
-  },
-
-  toJSON(message: TransientAttachmentRef): unknown {
-    const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
-    }
-    if (message.mime !== "") {
-      obj.mime = message.mime;
-    }
-    if (message.filename !== "") {
-      obj.filename = message.filename;
-    }
-    if (message.sourcePath !== "") {
-      obj.sourcePath = message.sourcePath;
-    }
-    if (message.pageRange !== "") {
-      obj.pageRange = message.pageRange;
-    }
-    if (message.detail !== "") {
-      obj.detail = message.detail;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<TransientAttachmentRef>, I>>(base?: I): TransientAttachmentRef {
-    return TransientAttachmentRef.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<TransientAttachmentRef>, I>>(object: I): TransientAttachmentRef {
-    const message = createBaseTransientAttachmentRef();
-    message.attachmentRef = object.attachmentRef ?? "";
-    message.mime = object.mime ?? "";
-    message.filename = object.filename ?? "";
-    message.sourcePath = object.sourcePath ?? "";
-    message.pageRange = object.pageRange ?? "";
-    message.detail = object.detail ?? "";
-    return message;
-  },
-};
-
-function createBaseResolveTransientAttachmentRequest(): ResolveTransientAttachmentRequest {
-  return { scope: undefined, attachmentRef: "" };
-}
-
-export const ResolveTransientAttachmentRequest: MessageFns<ResolveTransientAttachmentRequest> = {
-  encode(message: ResolveTransientAttachmentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.scope !== undefined) {
-      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
-    }
-    if (message.attachmentRef !== "") {
-      writer.uint32(18).string(message.attachmentRef);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ResolveTransientAttachmentRequest {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseResolveTransientAttachmentRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.scope = RuntimeScope.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.attachmentRef = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ResolveTransientAttachmentRequest {
-    return {
-      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
-        : "",
-    };
-  },
-
-  toJSON(message: ResolveTransientAttachmentRequest): unknown {
-    const obj: any = {};
-    if (message.scope !== undefined) {
-      obj.scope = RuntimeScope.toJSON(message.scope);
-    }
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ResolveTransientAttachmentRequest>, I>>(
-    base?: I,
-  ): ResolveTransientAttachmentRequest {
-    return ResolveTransientAttachmentRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ResolveTransientAttachmentRequest>, I>>(
-    object: I,
-  ): ResolveTransientAttachmentRequest {
-    const message = createBaseResolveTransientAttachmentRequest();
-    message.scope = (object.scope !== undefined && object.scope !== null)
-      ? RuntimeScope.fromPartial(object.scope)
-      : undefined;
-    message.attachmentRef = object.attachmentRef ?? "";
-    return message;
-  },
-};
-
-function createBaseResolvedTransientAttachment(): ResolvedTransientAttachment {
-  return {
-    attachmentRef: "",
-    mime: "",
-    filename: "",
-    sourcePath: "",
-    pageRange: "",
-    detail: "",
-    data: new Uint8Array(0),
-  };
-}
-
-export const ResolvedTransientAttachment: MessageFns<ResolvedTransientAttachment> = {
-  encode(message: ResolvedTransientAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
-    }
-    if (message.mime !== "") {
-      writer.uint32(18).string(message.mime);
-    }
-    if (message.filename !== "") {
-      writer.uint32(26).string(message.filename);
-    }
-    if (message.sourcePath !== "") {
-      writer.uint32(34).string(message.sourcePath);
-    }
-    if (message.pageRange !== "") {
-      writer.uint32(42).string(message.pageRange);
-    }
-    if (message.detail !== "") {
-      writer.uint32(50).string(message.detail);
-    }
-    if (message.data.length !== 0) {
-      writer.uint32(58).bytes(message.data);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ResolvedTransientAttachment {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseResolvedTransientAttachment();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.attachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.mime = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.filename = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.sourcePath = reader.string();
-          continue;
-        }
-        case 5: {
-          if (tag !== 42) {
-            break;
-          }
-
-          message.pageRange = reader.string();
-          continue;
-        }
-        case 6: {
-          if (tag !== 50) {
-            break;
-          }
-
-          message.detail = reader.string();
-          continue;
-        }
-        case 7: {
-          if (tag !== 58) {
-            break;
-          }
-
-          message.data = reader.bytes();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ResolvedTransientAttachment {
-    return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
-        : "",
-      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
-      filename: isSet(object.filename) ? globalThis.String(object.filename) : "",
-      sourcePath: isSet(object.sourcePath)
-        ? globalThis.String(object.sourcePath)
-        : isSet(object.source_path)
-        ? globalThis.String(object.source_path)
-        : "",
-      pageRange: isSet(object.pageRange)
-        ? globalThis.String(object.pageRange)
-        : isSet(object.page_range)
-        ? globalThis.String(object.page_range)
-        : "",
-      detail: isSet(object.detail) ? globalThis.String(object.detail) : "",
-      data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
-    };
-  },
-
-  toJSON(message: ResolvedTransientAttachment): unknown {
-    const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
-    }
-    if (message.mime !== "") {
-      obj.mime = message.mime;
-    }
-    if (message.filename !== "") {
-      obj.filename = message.filename;
-    }
-    if (message.sourcePath !== "") {
-      obj.sourcePath = message.sourcePath;
-    }
-    if (message.pageRange !== "") {
-      obj.pageRange = message.pageRange;
-    }
-    if (message.detail !== "") {
-      obj.detail = message.detail;
-    }
-    if (message.data.length !== 0) {
-      obj.data = base64FromBytes(message.data);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ResolvedTransientAttachment>, I>>(base?: I): ResolvedTransientAttachment {
-    return ResolvedTransientAttachment.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ResolvedTransientAttachment>, I>>(object: I): ResolvedTransientAttachment {
-    const message = createBaseResolvedTransientAttachment();
-    message.attachmentRef = object.attachmentRef ?? "";
-    message.mime = object.mime ?? "";
-    message.filename = object.filename ?? "";
-    message.sourcePath = object.sourcePath ?? "";
-    message.pageRange = object.pageRange ?? "";
-    message.detail = object.detail ?? "";
-    message.data = object.data ?? new Uint8Array(0);
-    return message;
-  },
-};
-
-function createBaseTransientAttachmentUnavailable(): TransientAttachmentUnavailable {
-  return {};
-}
-
-export const TransientAttachmentUnavailable: MessageFns<TransientAttachmentUnavailable> = {
-  encode(_: TransientAttachmentUnavailable, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): TransientAttachmentUnavailable {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseTransientAttachmentUnavailable();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(_: any): TransientAttachmentUnavailable {
-    return {};
-  },
-
-  toJSON(_: TransientAttachmentUnavailable): unknown {
-    const obj: any = {};
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<TransientAttachmentUnavailable>, I>>(base?: I): TransientAttachmentUnavailable {
-    return TransientAttachmentUnavailable.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<TransientAttachmentUnavailable>, I>>(_: I): TransientAttachmentUnavailable {
-    const message = createBaseTransientAttachmentUnavailable();
-    return message;
-  },
-};
-
-function createBaseResolveTransientAttachmentResponse(): ResolveTransientAttachmentResponse {
-  return { resolved: undefined, unavailable: undefined };
-}
-
-export const ResolveTransientAttachmentResponse: MessageFns<ResolveTransientAttachmentResponse> = {
-  encode(message: ResolveTransientAttachmentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.resolved !== undefined) {
-      ResolvedTransientAttachment.encode(message.resolved, writer.uint32(10).fork()).join();
-    }
-    if (message.unavailable !== undefined) {
-      TransientAttachmentUnavailable.encode(message.unavailable, writer.uint32(18).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ResolveTransientAttachmentResponse {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseResolveTransientAttachmentResponse();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.resolved = ResolvedTransientAttachment.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.unavailable = TransientAttachmentUnavailable.decode(reader, reader.uint32());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ResolveTransientAttachmentResponse {
-    return {
-      resolved: isSet(object.resolved) ? ResolvedTransientAttachment.fromJSON(object.resolved) : undefined,
-      unavailable: isSet(object.unavailable) ? TransientAttachmentUnavailable.fromJSON(object.unavailable) : undefined,
-    };
-  },
-
-  toJSON(message: ResolveTransientAttachmentResponse): unknown {
-    const obj: any = {};
-    if (message.resolved !== undefined) {
-      obj.resolved = ResolvedTransientAttachment.toJSON(message.resolved);
-    }
-    if (message.unavailable !== undefined) {
-      obj.unavailable = TransientAttachmentUnavailable.toJSON(message.unavailable);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ResolveTransientAttachmentResponse>, I>>(
-    base?: I,
-  ): ResolveTransientAttachmentResponse {
-    return ResolveTransientAttachmentResponse.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ResolveTransientAttachmentResponse>, I>>(
-    object: I,
-  ): ResolveTransientAttachmentResponse {
-    const message = createBaseResolveTransientAttachmentResponse();
-    message.resolved = (object.resolved !== undefined && object.resolved !== null)
-      ? ResolvedTransientAttachment.fromPartial(object.resolved)
-      : undefined;
-    message.unavailable = (object.unavailable !== undefined && object.unavailable !== null)
-      ? TransientAttachmentUnavailable.fromPartial(object.unavailable)
-      : undefined;
-    return message;
-  },
-};
-
 function createBaseResolveAttachmentRequest(): ResolveAttachmentRequest {
   return { scope: undefined, attachmentId: "" };
 }
@@ -13934,7 +13347,6 @@ function createBaseWriteRequestEndRequest(): WriteRequestEndRequest {
     turnError: undefined,
     isError: false,
     errorKind: "",
-    consumedAttachmentRefs: [],
     reschedule: undefined,
     trailingContextDelta: undefined,
     interruptSettlement: undefined,
@@ -13968,9 +13380,6 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
     }
     if (message.errorKind !== "") {
       writer.uint32(66).string(message.errorKind);
-    }
-    for (const v of message.consumedAttachmentRefs) {
-      writer.uint32(74).string(v!);
     }
     if (message.reschedule !== undefined) {
       RequestEndReschedule.encode(message.reschedule, writer.uint32(90).fork()).join();
@@ -14061,14 +13470,6 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
           message.errorKind = reader.string();
           continue;
         }
-        case 9: {
-          if (tag !== 74) {
-            break;
-          }
-
-          message.consumedAttachmentRefs.push(reader.string());
-          continue;
-        }
         case 11: {
           if (tag !== 90) {
             break;
@@ -14152,11 +13553,6 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
         : isSet(object.error_kind)
         ? globalThis.String(object.error_kind)
         : "",
-      consumedAttachmentRefs: globalThis.Array.isArray(object?.consumedAttachmentRefs)
-        ? object.consumedAttachmentRefs.map((e: any) => globalThis.String(e))
-        : globalThis.Array.isArray(object?.consumed_attachment_refs)
-        ? object.consumed_attachment_refs.map((e: any) => globalThis.String(e))
-        : [],
       reschedule: isSet(object.reschedule) ? RequestEndReschedule.fromJSON(object.reschedule) : undefined,
       trailingContextDelta: isSet(object.trailingContextDelta)
         ? RuntimeContextDelta.fromJSON(object.trailingContextDelta)
@@ -14207,9 +13603,6 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
     if (message.errorKind !== "") {
       obj.errorKind = message.errorKind;
     }
-    if (message.consumedAttachmentRefs?.length) {
-      obj.consumedAttachmentRefs = message.consumedAttachmentRefs;
-    }
     if (message.reschedule !== undefined) {
       obj.reschedule = RequestEndReschedule.toJSON(message.reschedule);
     }
@@ -14247,7 +13640,6 @@ export const WriteRequestEndRequest: MessageFns<WriteRequestEndRequest> = {
       : undefined;
     message.isError = object.isError ?? false;
     message.errorKind = object.errorKind ?? "";
-    message.consumedAttachmentRefs = object.consumedAttachmentRefs?.map((e) => e) || [];
     message.reschedule = (object.reschedule !== undefined && object.reschedule !== null)
       ? RequestEndReschedule.fromPartial(object.reschedule)
       : undefined;
@@ -17556,208 +16948,6 @@ export const AdmitApprovalReviewInputStale: MessageFns<AdmitApprovalReviewInputS
   },
   fromPartial<I extends Exact<DeepPartial<AdmitApprovalReviewInputStale>, I>>(_: I): AdmitApprovalReviewInputStale {
     const message = createBaseAdmitApprovalReviewInputStale();
-    return message;
-  },
-};
-
-function createBaseResolveChildThreadRequest(): ResolveChildThreadRequest {
-  return { scope: undefined, childThreadId: "" };
-}
-
-export const ResolveChildThreadRequest: MessageFns<ResolveChildThreadRequest> = {
-  encode(message: ResolveChildThreadRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.scope !== undefined) {
-      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
-    }
-    if (message.childThreadId !== "") {
-      writer.uint32(18).string(message.childThreadId);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ResolveChildThreadRequest {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseResolveChildThreadRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.scope = RuntimeScope.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.childThreadId = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ResolveChildThreadRequest {
-    return {
-      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
-      childThreadId: isSet(object.childThreadId)
-        ? globalThis.String(object.childThreadId)
-        : isSet(object.child_thread_id)
-        ? globalThis.String(object.child_thread_id)
-        : "",
-    };
-  },
-
-  toJSON(message: ResolveChildThreadRequest): unknown {
-    const obj: any = {};
-    if (message.scope !== undefined) {
-      obj.scope = RuntimeScope.toJSON(message.scope);
-    }
-    if (message.childThreadId !== "") {
-      obj.childThreadId = message.childThreadId;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ResolveChildThreadRequest>, I>>(base?: I): ResolveChildThreadRequest {
-    return ResolveChildThreadRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ResolveChildThreadRequest>, I>>(object: I): ResolveChildThreadRequest {
-    const message = createBaseResolveChildThreadRequest();
-    message.scope = (object.scope !== undefined && object.scope !== null)
-      ? RuntimeScope.fromPartial(object.scope)
-      : undefined;
-    message.childThreadId = object.childThreadId ?? "";
-    return message;
-  },
-};
-
-function createBaseResolveChildThreadResponse(): ResolveChildThreadResponse {
-  return { resolved: undefined };
-}
-
-export const ResolveChildThreadResponse: MessageFns<ResolveChildThreadResponse> = {
-  encode(message: ResolveChildThreadResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.resolved !== undefined) {
-      ResolveChildThreadResolved.encode(message.resolved, writer.uint32(10).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ResolveChildThreadResponse {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseResolveChildThreadResponse();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.resolved = ResolveChildThreadResolved.decode(reader, reader.uint32());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ResolveChildThreadResponse {
-    return { resolved: isSet(object.resolved) ? ResolveChildThreadResolved.fromJSON(object.resolved) : undefined };
-  },
-
-  toJSON(message: ResolveChildThreadResponse): unknown {
-    const obj: any = {};
-    if (message.resolved !== undefined) {
-      obj.resolved = ResolveChildThreadResolved.toJSON(message.resolved);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ResolveChildThreadResponse>, I>>(base?: I): ResolveChildThreadResponse {
-    return ResolveChildThreadResponse.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ResolveChildThreadResponse>, I>>(object: I): ResolveChildThreadResponse {
-    const message = createBaseResolveChildThreadResponse();
-    message.resolved = (object.resolved !== undefined && object.resolved !== null)
-      ? ResolveChildThreadResolved.fromPartial(object.resolved)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseResolveChildThreadResolved(): ResolveChildThreadResolved {
-  return { child: undefined };
-}
-
-export const ResolveChildThreadResolved: MessageFns<ResolveChildThreadResolved> = {
-  encode(message: ResolveChildThreadResolved, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.child !== undefined) {
-      ChildThreadFact.encode(message.child, writer.uint32(10).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ResolveChildThreadResolved {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseResolveChildThreadResolved();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.child = ChildThreadFact.decode(reader, reader.uint32());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ResolveChildThreadResolved {
-    return { child: isSet(object.child) ? ChildThreadFact.fromJSON(object.child) : undefined };
-  },
-
-  toJSON(message: ResolveChildThreadResolved): unknown {
-    const obj: any = {};
-    if (message.child !== undefined) {
-      obj.child = ChildThreadFact.toJSON(message.child);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ResolveChildThreadResolved>, I>>(base?: I): ResolveChildThreadResolved {
-    return ResolveChildThreadResolved.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ResolveChildThreadResolved>, I>>(object: I): ResolveChildThreadResolved {
-    const message = createBaseResolveChildThreadResolved();
-    message.child = (object.child !== undefined && object.child !== null)
-      ? ChildThreadFact.fromPartial(object.child)
-      : undefined;
     return message;
   },
 };
@@ -28907,17 +28097,6 @@ export const AgentControllerServiceService = {
     responseDeserialize: (value: Buffer): AdmitApprovalReviewInputResponse =>
       AdmitApprovalReviewInputResponse.decode(value),
   },
-  resolveChildThread: {
-    path: "/tetral.agent_controller.v1.AgentControllerService/ResolveChildThread" as const,
-    requestStream: false as const,
-    responseStream: false as const,
-    requestSerialize: (value: ResolveChildThreadRequest): Buffer =>
-      Buffer.from(ResolveChildThreadRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer): ResolveChildThreadRequest => ResolveChildThreadRequest.decode(value),
-    responseSerialize: (value: ResolveChildThreadResponse): Buffer =>
-      Buffer.from(ResolveChildThreadResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer): ResolveChildThreadResponse => ResolveChildThreadResponse.decode(value),
-  },
   listChildThreads: {
     path: "/tetral.agent_controller.v1.AgentControllerService/ListChildThreads" as const,
     requestStream: false as const,
@@ -29071,19 +28250,6 @@ export const AgentControllerServiceService = {
     responseSerialize: (value: SettleSubAgentCallResponse): Buffer =>
       Buffer.from(SettleSubAgentCallResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SettleSubAgentCallResponse => SettleSubAgentCallResponse.decode(value),
-  },
-  resolveTransientAttachment: {
-    path: "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment" as const,
-    requestStream: false as const,
-    responseStream: false as const,
-    requestSerialize: (value: ResolveTransientAttachmentRequest): Buffer =>
-      Buffer.from(ResolveTransientAttachmentRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer): ResolveTransientAttachmentRequest =>
-      ResolveTransientAttachmentRequest.decode(value),
-    responseSerialize: (value: ResolveTransientAttachmentResponse): Buffer =>
-      Buffer.from(ResolveTransientAttachmentResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer): ResolveTransientAttachmentResponse =>
-      ResolveTransientAttachmentResponse.decode(value),
   },
   resolveAttachment: {
     path: "/tetral.agent_controller.v1.AgentControllerService/ResolveAttachment" as const,
@@ -29300,7 +28466,6 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
     EnsureApprovalReviewerSidecarResponse
   >;
   admitApprovalReviewInput: handleUnaryCall<AdmitApprovalReviewInputRequest, AdmitApprovalReviewInputResponse>;
-  resolveChildThread: handleUnaryCall<ResolveChildThreadRequest, ResolveChildThreadResponse>;
   listChildThreads: handleUnaryCall<ListChildThreadsRequest, ListChildThreadsResponse>;
   deliverInterAgentMail: handleUnaryCall<DeliverInterAgentMailRequest, DeliverInterAgentMailResponse>;
   readAgentMail: handleUnaryCall<ReadAgentMailRequest, ReadAgentMailResponse>;
@@ -29318,7 +28483,6 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
     CloseOutApprovalReviewerCallResponse
   >;
   settleSubAgentCall: handleUnaryCall<SettleSubAgentCallRequest, SettleSubAgentCallResponse>;
-  resolveTransientAttachment: handleUnaryCall<ResolveTransientAttachmentRequest, ResolveTransientAttachmentResponse>;
   resolveAttachment: handleUnaryCall<ResolveAttachmentRequest, ResolveAttachmentResponse>;
   claimMcpToolResult: handleUnaryCall<ClaimMcpToolResultRequest, ClaimMcpToolResultResponse>;
   commitMcpToolResult: handleUnaryCall<CommitMcpToolResultRequest, CommitMcpToolResultResponse>;
@@ -29579,21 +28743,6 @@ export interface AgentControllerServiceClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AdmitApprovalReviewInputResponse) => void,
   ): ClientUnaryCall;
-  resolveChildThread(
-    request: ResolveChildThreadRequest,
-    callback: (error: ServiceError | null, response: ResolveChildThreadResponse) => void,
-  ): ClientUnaryCall;
-  resolveChildThread(
-    request: ResolveChildThreadRequest,
-    metadata: Metadata,
-    callback: (error: ServiceError | null, response: ResolveChildThreadResponse) => void,
-  ): ClientUnaryCall;
-  resolveChildThread(
-    request: ResolveChildThreadRequest,
-    metadata: Metadata,
-    options: Partial<CallOptions>,
-    callback: (error: ServiceError | null, response: ResolveChildThreadResponse) => void,
-  ): ClientUnaryCall;
   listChildThreads(
     request: ListChildThreadsRequest,
     callback: (error: ServiceError | null, response: ListChildThreadsResponse) => void,
@@ -29803,21 +28952,6 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SettleSubAgentCallResponse) => void,
-  ): ClientUnaryCall;
-  resolveTransientAttachment(
-    request: ResolveTransientAttachmentRequest,
-    callback: (error: ServiceError | null, response: ResolveTransientAttachmentResponse) => void,
-  ): ClientUnaryCall;
-  resolveTransientAttachment(
-    request: ResolveTransientAttachmentRequest,
-    metadata: Metadata,
-    callback: (error: ServiceError | null, response: ResolveTransientAttachmentResponse) => void,
-  ): ClientUnaryCall;
-  resolveTransientAttachment(
-    request: ResolveTransientAttachmentRequest,
-    metadata: Metadata,
-    options: Partial<CallOptions>,
-    callback: (error: ServiceError | null, response: ResolveTransientAttachmentResponse) => void,
   ): ClientUnaryCall;
   resolveAttachment(
     request: ResolveAttachmentRequest,

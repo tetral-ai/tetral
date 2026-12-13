@@ -35,7 +35,6 @@ const (
 	AgentControllerService_EnsureApprovalReviewerTrunk_FullMethodName   = "/tetral.agent_controller.v1.AgentControllerService/EnsureApprovalReviewerTrunk"
 	AgentControllerService_EnsureApprovalReviewerSidecar_FullMethodName = "/tetral.agent_controller.v1.AgentControllerService/EnsureApprovalReviewerSidecar"
 	AgentControllerService_AdmitApprovalReviewInput_FullMethodName      = "/tetral.agent_controller.v1.AgentControllerService/AdmitApprovalReviewInput"
-	AgentControllerService_ResolveChildThread_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/ResolveChildThread"
 	AgentControllerService_ListChildThreads_FullMethodName              = "/tetral.agent_controller.v1.AgentControllerService/ListChildThreads"
 	AgentControllerService_DeliverInterAgentMail_FullMethodName         = "/tetral.agent_controller.v1.AgentControllerService/DeliverInterAgentMail"
 	AgentControllerService_ReadAgentMail_FullMethodName                 = "/tetral.agent_controller.v1.AgentControllerService/ReadAgentMail"
@@ -50,7 +49,6 @@ const (
 	AgentControllerService_SettleMachineCallResult_FullMethodName       = "/tetral.agent_controller.v1.AgentControllerService/SettleMachineCallResult"
 	AgentControllerService_CloseOutApprovalReviewerCall_FullMethodName  = "/tetral.agent_controller.v1.AgentControllerService/CloseOutApprovalReviewerCall"
 	AgentControllerService_SettleSubAgentCall_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall"
-	AgentControllerService_ResolveTransientAttachment_FullMethodName    = "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment"
 	AgentControllerService_ResolveAttachment_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ResolveAttachment"
 	AgentControllerService_ClaimMcpToolResult_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/ClaimMcpToolResult"
 	AgentControllerService_CommitMcpToolResult_FullMethodName           = "/tetral.agent_controller.v1.AgentControllerService/CommitMcpToolResult"
@@ -90,7 +88,6 @@ type AgentControllerServiceClient interface {
 	EnsureApprovalReviewerTrunk(ctx context.Context, in *EnsureApprovalReviewerTrunkRequest, opts ...grpc.CallOption) (*EnsureApprovalReviewerTrunkResponse, error)
 	EnsureApprovalReviewerSidecar(ctx context.Context, in *EnsureApprovalReviewerSidecarRequest, opts ...grpc.CallOption) (*EnsureApprovalReviewerSidecarResponse, error)
 	AdmitApprovalReviewInput(ctx context.Context, in *AdmitApprovalReviewInputRequest, opts ...grpc.CallOption) (*AdmitApprovalReviewInputResponse, error)
-	ResolveChildThread(ctx context.Context, in *ResolveChildThreadRequest, opts ...grpc.CallOption) (*ResolveChildThreadResponse, error)
 	ListChildThreads(ctx context.Context, in *ListChildThreadsRequest, opts ...grpc.CallOption) (*ListChildThreadsResponse, error)
 	DeliverInterAgentMail(ctx context.Context, in *DeliverInterAgentMailRequest, opts ...grpc.CallOption) (*DeliverInterAgentMailResponse, error)
 	ReadAgentMail(ctx context.Context, in *ReadAgentMailRequest, opts ...grpc.CallOption) (*ReadAgentMailResponse, error)
@@ -105,7 +102,6 @@ type AgentControllerServiceClient interface {
 	SettleMachineCallResult(ctx context.Context, in *SettleMachineCallResultRequest, opts ...grpc.CallOption) (*SettleMachineCallResultResponse, error)
 	CloseOutApprovalReviewerCall(ctx context.Context, in *CloseOutApprovalReviewerCallRequest, opts ...grpc.CallOption) (*CloseOutApprovalReviewerCallResponse, error)
 	SettleSubAgentCall(ctx context.Context, in *SettleSubAgentCallRequest, opts ...grpc.CallOption) (*SettleSubAgentCallResponse, error)
-	ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(ctx context.Context, in *ResolveAttachmentRequest, opts ...grpc.CallOption) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(ctx context.Context, in *CommitMcpToolResultRequest, opts ...grpc.CallOption) (*CommitMcpToolResultResponse, error)
@@ -293,16 +289,6 @@ func (c *agentControllerServiceClient) AdmitApprovalReviewInput(ctx context.Cont
 	return out, nil
 }
 
-func (c *agentControllerServiceClient) ResolveChildThread(ctx context.Context, in *ResolveChildThreadRequest, opts ...grpc.CallOption) (*ResolveChildThreadResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ResolveChildThreadResponse)
-	err := c.cc.Invoke(ctx, AgentControllerService_ResolveChildThread_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *agentControllerServiceClient) ListChildThreads(ctx context.Context, in *ListChildThreadsRequest, opts ...grpc.CallOption) (*ListChildThreadsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListChildThreadsResponse)
@@ -437,16 +423,6 @@ func (c *agentControllerServiceClient) SettleSubAgentCall(ctx context.Context, i
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SettleSubAgentCallResponse)
 	err := c.cc.Invoke(ctx, AgentControllerService_SettleSubAgentCall_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *agentControllerServiceClient) ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ResolveTransientAttachmentResponse)
-	err := c.cc.Invoke(ctx, AgentControllerService_ResolveTransientAttachment_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -643,7 +619,6 @@ type AgentControllerServiceServer interface {
 	EnsureApprovalReviewerTrunk(context.Context, *EnsureApprovalReviewerTrunkRequest) (*EnsureApprovalReviewerTrunkResponse, error)
 	EnsureApprovalReviewerSidecar(context.Context, *EnsureApprovalReviewerSidecarRequest) (*EnsureApprovalReviewerSidecarResponse, error)
 	AdmitApprovalReviewInput(context.Context, *AdmitApprovalReviewInputRequest) (*AdmitApprovalReviewInputResponse, error)
-	ResolveChildThread(context.Context, *ResolveChildThreadRequest) (*ResolveChildThreadResponse, error)
 	ListChildThreads(context.Context, *ListChildThreadsRequest) (*ListChildThreadsResponse, error)
 	DeliverInterAgentMail(context.Context, *DeliverInterAgentMailRequest) (*DeliverInterAgentMailResponse, error)
 	ReadAgentMail(context.Context, *ReadAgentMailRequest) (*ReadAgentMailResponse, error)
@@ -658,7 +633,6 @@ type AgentControllerServiceServer interface {
 	SettleMachineCallResult(context.Context, *SettleMachineCallResultRequest) (*SettleMachineCallResultResponse, error)
 	CloseOutApprovalReviewerCall(context.Context, *CloseOutApprovalReviewerCallRequest) (*CloseOutApprovalReviewerCallResponse, error)
 	SettleSubAgentCall(context.Context, *SettleSubAgentCallRequest) (*SettleSubAgentCallResponse, error)
-	ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *CommitMcpToolResultRequest) (*CommitMcpToolResultResponse, error)
@@ -734,9 +708,6 @@ func (UnimplementedAgentControllerServiceServer) EnsureApprovalReviewerSidecar(c
 func (UnimplementedAgentControllerServiceServer) AdmitApprovalReviewInput(context.Context, *AdmitApprovalReviewInputRequest) (*AdmitApprovalReviewInputResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AdmitApprovalReviewInput not implemented")
 }
-func (UnimplementedAgentControllerServiceServer) ResolveChildThread(context.Context, *ResolveChildThreadRequest) (*ResolveChildThreadResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ResolveChildThread not implemented")
-}
 func (UnimplementedAgentControllerServiceServer) ListChildThreads(context.Context, *ListChildThreadsRequest) (*ListChildThreadsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListChildThreads not implemented")
 }
@@ -778,9 +749,6 @@ func (UnimplementedAgentControllerServiceServer) CloseOutApprovalReviewerCall(co
 }
 func (UnimplementedAgentControllerServiceServer) SettleSubAgentCall(context.Context, *SettleSubAgentCallRequest) (*SettleSubAgentCallResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SettleSubAgentCall not implemented")
-}
-func (UnimplementedAgentControllerServiceServer) ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ResolveTransientAttachment not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveAttachment not implemented")
@@ -1143,24 +1111,6 @@ func _AgentControllerService_AdmitApprovalReviewInput_Handler(srv interface{}, c
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentControllerService_ResolveChildThread_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ResolveChildThreadRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentControllerServiceServer).ResolveChildThread(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentControllerService_ResolveChildThread_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentControllerServiceServer).ResolveChildThread(ctx, req.(*ResolveChildThreadRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AgentControllerService_ListChildThreads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListChildThreadsRequest)
 	if err := dec(in); err != nil {
@@ -1409,24 +1359,6 @@ func _AgentControllerService_SettleSubAgentCall_Handler(srv interface{}, ctx con
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentControllerServiceServer).SettleSubAgentCall(ctx, req.(*SettleSubAgentCallRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _AgentControllerService_ResolveTransientAttachment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ResolveTransientAttachmentRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentControllerServiceServer).ResolveTransientAttachment(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentControllerService_ResolveTransientAttachment_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentControllerServiceServer).ResolveTransientAttachment(ctx, req.(*ResolveTransientAttachmentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1809,10 +1741,6 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentControllerService_AdmitApprovalReviewInput_Handler,
 		},
 		{
-			MethodName: "ResolveChildThread",
-			Handler:    _AgentControllerService_ResolveChildThread_Handler,
-		},
-		{
 			MethodName: "ListChildThreads",
 			Handler:    _AgentControllerService_ListChildThreads_Handler,
 		},
@@ -1867,10 +1795,6 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SettleSubAgentCall",
 			Handler:    _AgentControllerService_SettleSubAgentCall_Handler,
-		},
-		{
-			MethodName: "ResolveTransientAttachment",
-			Handler:    _AgentControllerService_ResolveTransientAttachment_Handler,
 		},
 		{
 			MethodName: "ResolveAttachment",

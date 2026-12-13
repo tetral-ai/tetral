@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
+	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
@@ -20,15 +21,10 @@ type attachmentTransportServer struct {
 	data []byte
 }
 
-func (s *attachmentTransportServer) ResolveTransientAttachment(context.Context, *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error) {
-	return &agentcontrollerv1.ResolveTransientAttachmentResponse{
-		Outcome: &agentcontrollerv1.ResolveTransientAttachmentResponse_Resolved{
-			Resolved: &agentcontrollerv1.ResolvedTransientAttachment{
-				AttachmentRef: "att_transport",
-				Mime:          "image/png",
-				Filename:      "transport.png",
-				Data:          append([]byte(nil), s.data...),
-			},
+func (s *attachmentTransportServer) ResolveAttachment(context.Context, *agentcontrollerv1.ResolveAttachmentRequest) (*agentcontrollerv1.ResolveAttachmentResponse, error) {
+	return &agentcontrollerv1.ResolveAttachmentResponse{
+		Outcome: &agentcontrollerv1.ResolveAttachmentResponse_Resolved{
+			Resolved: &agentcontrollerv1.ResolvedAttachment{MediaType: "application/pdf", Data: append([]byte(nil), s.data...)},
 		},
 	}, nil
 }
@@ -38,13 +34,13 @@ func (s *attachmentTransportServer) CommitMcpToolResult(_ context.Context, reque
 	return &agentcontrollerv1.CommitMcpToolResultResponse{Outcome: &agentcontrollerv1.CommitMcpToolResultResponse_Committed{Committed: &agentcontrollerv1.McpToolCommitCommitted{}}}, nil
 }
 
-func TestRuntimeAPIAttachmentResolveTransportCarriesContractSizedPayloads(t *testing.T) {
+func TestAnAttachmentOfTheLargestStoredSizeCrossesFromAgentControllerToAClientUnderTheAttachmentBound(t *testing.T) {
 	t.Parallel()
 
 	listener := bufconn.Listen(sessionrpc.MaxAttachmentGRPCMessageBytes * 2)
 	serverOptions := append(internalgrpc.SessionRPCServerOptions(),
-		grpc.MaxRecvMsgSize(sessionrpc.MaxAttachmentGRPCMessageBytes),
-		grpc.MaxSendMsgSize(sessionrpc.MaxAttachmentGRPCMessageBytes),
+		grpc.MaxRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
+		grpc.MaxSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
 	)
 	server := grpc.NewServer(serverOptions...)
 	service := &attachmentTransportServer{}
@@ -66,12 +62,12 @@ func TestRuntimeAPIAttachmentResolveTransportCarriesContractSizedPayloads(t *tes
 	t.Cleanup(func() { _ = connection.Close() })
 	client := agentcontrollerv1.NewAgentControllerServiceClient(connection)
 
-	for _, size := range []int{sessionrpc.MaxInboundGRPCMessageBytes + 1, 10 * 1024 * 1024} {
+	for _, size := range []int{sessionrpc.MaxInboundGRPCMessageBytes + 1, sessionevent.PDFByteLimit} {
 		payload := make([]byte, size)
 		payload[0] = 1
 		payload[len(payload)-1] = 2
 		service.data = payload
-		resolved, err := client.ResolveTransientAttachment(context.Background(), &agentcontrollerv1.ResolveTransientAttachmentRequest{AttachmentRef: "att_transport"})
+		resolved, err := client.ResolveAttachment(context.Background(), &agentcontrollerv1.ResolveAttachmentRequest{AttachmentId: "att_transport"})
 		if err != nil {
 			t.Fatalf("resolve attachment with %d bytes: %v", size, err)
 		}

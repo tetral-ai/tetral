@@ -85,48 +85,6 @@ func TestSessionThreadsSubAgentTaskNameShape(t *testing.T) {
 	}
 }
 
-func TestTransientAttachmentThreadMustBelongToSession(t *testing.T) {
-	t.Parallel()
-	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)
-	seedStorageSchemaSession(t, admin, "workspace_attachment_fk", "sesn_attachment_a")
-	seedStorageSchemaSession(t, admin, "workspace_attachment_fk", "sesn_attachment_b")
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_threads (
-			workspace_id, id, session_id, role, visibility, status,
-			created_at, last_active_at, updated_at
-		) VALUES (
-			'workspace_attachment_fk', 'thr_attachment_a', 'sesn_attachment_a',
-			'main', 'public', 'idle',
-			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("seed attachment thread: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_transient_attachments (
-			workspace_id, attachment_ref, session_id, session_thread_id,
-			source_tool_use_event_id, blob_pointer, mime, status,
-			expires_at, created_at, updated_at
-		) VALUES (
-			'workspace_attachment_fk', 'att_valid', 'sesn_attachment_a', 'thr_attachment_a',
-			'sevt_attachment_valid', 'attachments/valid', 'image/png', 'active',
-			'2026-01-01T00:15:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err != nil {
-		t.Fatalf("valid transient attachment insert: %v", err)
-	}
-	if _, err := admin.ExecContext(context.Background(),
-		`INSERT INTO session_transient_attachments (
-			workspace_id, attachment_ref, session_id, session_thread_id,
-			source_tool_use_event_id, blob_pointer, mime, status,
-			expires_at, created_at, updated_at
-		) VALUES (
-			'workspace_attachment_fk', 'att_cross_session', 'sesn_attachment_b', 'thr_attachment_a',
-			'sevt_attachment_cross', 'attachments/cross', 'image/png', 'active',
-			'2026-01-01T00:15:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-		)`); err == nil {
-		t.Fatal("cross-session transient attachment insert succeeded; want FK failure")
-	}
-}
-
 func TestSessionMessagesInputKeyIsDurablyUnique(t *testing.T) {
 	t.Parallel()
 	_, admin, _ := newIsolatedPostgreSQLSchemaDBWithAdmin(t)

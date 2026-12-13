@@ -156,13 +156,6 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 	if err != nil {
 		return nil, err
 	}
-	consumedTransientAttachments, err := normalizeConsumedAttachmentRefs(request.GetConsumedAttachmentRefs())
-	if err != nil {
-		return nil, err
-	}
-	if len(consumedTransientAttachments.Refs) > MaxProviderRequestAttachments {
-		return nil, status.Error(codes.InvalidArgument, "too many consumed attachments")
-	}
 	usage, providerUsageJSON, err := requestEndUsage(request.GetUsage())
 	if err != nil {
 		return nil, err
@@ -178,10 +171,6 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 	}
 	evidence.Kind = "schema"
 	requestKind := requestStart.RequestKind
-	if requestKind == runtimecontrol.RequestKindCompactionSummary &&
-		len(consumedTransientAttachments.Refs) > 0 {
-		return nil, status.Error(codes.InvalidArgument, "compaction request end cannot consume attachments")
-	}
 	if err := validateRequestEndSummaryFields(request, requestKind); err != nil {
 		return nil, err
 	}
@@ -197,7 +186,6 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 		requestKind,
 		finishReason,
 		requestEndUsageDeclaration(usage, providerUsageJSON),
-		consumedTransientAttachments.CanonicalJSON,
 	)
 	if err != nil {
 		return nil, err
@@ -285,20 +273,6 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 			return err
 		}
 		evidence.ThreadRole = threadScope.Role
-		activeTransientAttachmentRefs, err := validateTransientAttachmentsForConsumptionTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			consumedTransientAttachments.Refs,
-		)
-		if err != nil {
-			return err
-		}
-		if !request.GetIsError() && len(activeTransientAttachmentRefs) > 0 {
-			if err := markTransientAttachmentsConsumedTx(ctx, tx, request.GetScope(), activeTransientAttachmentRefs, now); err != nil {
-				return err
-			}
-		}
 		ended, err := runtimecontrol.EndModelRequestTx(ctx, tx, runtimecontrol.ModelRequestEnd{
 			Scope:             request.GetScope(),
 			Thread:            threadScope,

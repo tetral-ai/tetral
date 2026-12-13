@@ -72,9 +72,8 @@ a replaced controller exits also when nothing is owed
 (`TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings`,
 `TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings`).
 
-Outside this: a Runtime's registration, which decides nothing; the
-collection of transient attachments, which goes by each row's stored expiry;
-and the reads that only answer whether an image attachment is still live.
+Outside this: a Runtime's registration, which decides nothing, and the
+reads that only answer whether an image attachment is still live.
 
 ## Start and stop
 
@@ -168,7 +167,7 @@ made and checked by `runtimeapi` (`runtimeapi.MethodAuthorizer`):
 | Role | Calls |
 | --- | --- |
 | `runtime` | the 40 calls of a Runtime |
-| `gateway` | `ResolveTransientAttachment`, `ResolveAttachment` (its part provider-gateway); `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` (its part mcp-connector) |
+| `gateway` | `ResolveAttachment` (its part provider-gateway); `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` (its part mcp-connector) |
 
 Agent Controller itself calls a Runtime with the role `agent-controller`.
 
@@ -231,7 +230,7 @@ line leaves it together with the test that proves the path.
 | a tool confirmation | `ResolveToolConfirmation` | proven | `TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDevelopersWordsWhenDenied`: of three calls that wait, the allowed one reaches the computer once under the sandbox its escalation asked for and gets its result, each denied one gets the developer's words or the fixed text and reaches no computer, the Session waits for exactly the calls not yet answered, and the next model request holds the three results and the three answers. `TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersAnswer`: a command behind an edit that waits reaches the computer while the edit still waits. `TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARuntimeLoadsIt`: an edit and a command, allowed command first while no Runtime runs, start edit first on the Runtime that loads the thread, the command waiting at the gate until the edit has its result. `TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCallOfTheToolIsRefused`: a call that waited while a change disabled its tool runs once under its first decision, in memory and after a load by the next Runtime, the model is told of the change once and its next call of the tool is refused. `TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNoMachineAnInstruction`: an archive gives a call nobody answered and a call allowed and not started the archive's text, a denied call the developer's words, cancels both stored answers and sends no computer an instruction |
 | a custom tool result | `ResolveCustomToolResult` | proven | `TestAScriptCallsACustomToolTheClientAnswersAndReadsTheAnswerAsItsDataAfterAnAnswerTooLargeToDeliverIsRefused`: a script calls a custom tool, the Session rests with `requires_action` at once, the client's answer is delivered and committed with no history entry, and the script reads it as the call's data and ends with it in its text |
 | an approval review | `EnsureApprovalReviewerTrunk`, `EnsureApprovalReviewerSidecar`, `AdmitApprovalReviewInput`, `CloseOutApprovalReviewerCall`, `CloseApprovalReviewer` | proven | the `engine_chain_review*` and `engine_chain_storm_reviews` tests in `integration/`: a review's opening, its answer, its loss, its recovery and its release beside a stop, on the whole system; what only a direct call can bring about (a record outside its reviewer thread, a review of an offline ephemeral computer) is read in `internal/runtimeapistore` |
-| the calls of `runtimeapi` nobody calls yet (`ResolveChildThread`, the results of MCP tools) | | moved unchanged | with the units that make the Runtime call them |
+| the calls of `runtimeapi` nobody calls yet (the results of MCP tools) | | moved unchanged | with the units that make the Runtime call them |
 
 The decisions below are written and are held by the one entry of a write
 ([delivery](delivery/README.md#the-one-entry-of-a-write)); none has a

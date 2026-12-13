@@ -14,7 +14,6 @@
     "session_model_requests",
     "session_tool_calls",
     "session_scripts",
-    "session_transient_attachments",
     "session_background_tasks",
     "session_runtime_inbox",
     "session_runtime_status",
@@ -96,27 +95,6 @@
       "name": "attachment_gc_select",
       "command": "SELECT",
       "using": "(current_setting('tetral.attachment_gc'::text, true) = 'true'::text)",
-      "check": ""
-    },
-    {
-      "table": "session_transient_attachments",
-      "name": "transient_attachment_gc_select",
-      "command": "SELECT",
-      "using": "(current_setting('tetral.transient_attachment_gc'::text, true) = 'true'::text)",
-      "check": ""
-    },
-    {
-      "table": "session_transient_attachments",
-      "name": "transient_attachment_gc_update",
-      "command": "UPDATE",
-      "using": "(current_setting('tetral.transient_attachment_gc'::text, true) = 'true'::text)",
-      "check": "(current_setting('tetral.transient_attachment_gc'::text, true) = 'true'::text)"
-    },
-    {
-      "table": "session_runtime_tool_results",
-      "name": "transient_attachment_gc_select",
-      "command": "SELECT",
-      "using": "(current_setting('tetral.transient_attachment_gc'::text, true) = 'true'::text)",
       "check": ""
     },
     {
@@ -2392,7 +2370,7 @@
     {
       "table": "session_runtime_operations",
       "name": "session_runtime_operations_operation_shape",
-      "definition": "CHECK ((operation = ANY (ARRAY['commit_inputs'::text, 'commit_task_notification_result'::text, 'write_event'::text, 'settle_tool_result'::text, 'write_request_end'::text, 'finish_idle'::text, 'create_child_thread'::text, 'deliver_inter_agent_mail'::text, 'resolve_child_thread'::text, 'list_child_threads'::text, 'close_approval_reviewer'::text, 'read_command_result'::text, 'send_command_input'::text, 'cancel_command'::text, 'create_transient_attachment'::text, 'commit_mcp_tool_result'::text, 'relinquish_mcp_tool_result'::text, 'commit_runtime_termination'::text])))"
+      "definition": "CHECK ((operation = ANY (ARRAY['commit_inputs'::text, 'commit_task_notification_result'::text, 'write_event'::text, 'settle_tool_result'::text, 'write_request_end'::text, 'finish_idle'::text, 'create_child_thread'::text, 'deliver_inter_agent_mail'::text, 'list_child_threads'::text, 'close_approval_reviewer'::text, 'read_command_result'::text, 'send_command_input'::text, 'cancel_command'::text, 'commit_mcp_tool_result'::text, 'relinquish_mcp_tool_result'::text, 'commit_runtime_termination'::text])))"
     },
     {
       "table": "session_runtime_operations",
@@ -2868,31 +2846,6 @@
       "table": "session_tool_reports",
       "name": "session_tool_reports_workspace_id_connection_id_fkey",
       "definition": "FOREIGN KEY (workspace_id, connection_id) REFERENCES instance_connections(workspace_id, id)"
-    },
-    {
-      "table": "session_transient_attachments",
-      "name": "session_transient_attachments_mime_shape",
-      "definition": "CHECK ((mime = ANY (ARRAY['application/pdf'::text, 'image/png'::text, 'image/jpeg'::text, 'image/gif'::text, 'image/webp'::text])))"
-    },
-    {
-      "table": "session_transient_attachments",
-      "name": "session_transient_attachments_pkey",
-      "definition": "PRIMARY KEY (workspace_id, attachment_ref)"
-    },
-    {
-      "table": "session_transient_attachments",
-      "name": "session_transient_attachments_status_shape",
-      "definition": "CHECK ((status = ANY (ARRAY['uploading'::text, 'staged'::text, 'active'::text, 'consumed'::text, 'expired'::text, 'deleting'::text, 'deleted'::text, 'failed'::text])))"
-    },
-    {
-      "table": "session_transient_attachments",
-      "name": "session_transient_attachments_storage_sequence_key",
-      "definition": "UNIQUE (storage_sequence)"
-    },
-    {
-      "table": "session_transient_attachments",
-      "name": "session_transient_attachments_workspace_id_session_id_sess_fkey",
-      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
     },
     {
       "table": "sessions",

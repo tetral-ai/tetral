@@ -180,11 +180,9 @@ migrations it is given. No program calls it; tests use it with
   refuses a write with no Workspace, shows another Workspace only its own
   rows, and a collector's flag opens no table but its own. The Gateway's
   `credentials-postgresql.test.ts` proves the same of its scoped read.
-- The transient attachment sweep reclaims rows of every Workspace, so its policy
-  has no Workspace predicate, holds only inside the sweep transaction, and
-  admits only `SELECT` and `UPDATE`. The attachment collection reads expired
-  rows and upload entries of every Workspace and deletes each in its own
-  Workspace transaction, so its cross-Workspace policies admit only `SELECT`.
+- The attachment collection reads expired rows and upload entries of every
+  Workspace and deletes each in its own Workspace transaction, so its
+  cross-Workspace policies admit only `SELECT`.
 
 ## Locks
 
@@ -228,7 +226,6 @@ row; that is a rule of the code, listed here.
 | `session_runtime_inbox` | api input admission; Agent Controller settlement and child control admission; Agent Controller delivery and repair; task notifications | Agent Controller lifecycle and child control, retirement custody, `internal/childcontrol`, api thread archive, Agent Controller Session cleanup |
 | `session_background_tasks` | computer-hub (a machine call's running and terminal reports); Agent Controller conversation commit | Runtime task notifications, `upkeep` |
 | `session_runtime_tool_results` | Agent Controller accept and consume; computer-hub reports through `internal/runtimecontrol` | Runtime result wait, Agent Controller replay, MCP life cycle |
-| `session_transient_attachments` | Agent Controller stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Agent Controller LoadContext |
 | `session_attachments` | `internal/imagestore` `Store` in its callers' transactions; Agent Controller collection past the lifetime (`CollectExpired`); Agent Controller Session deletion (`DeleteSession`) | Agent Controller `ResolveAttachment` through `imagestore.Resolve` |
 | `session_attachment_uploads` | `internal/imagestore` `Upload` and `Store`; Agent Controller collection past `check_after` | Agent Controller collection, Agent Controller Session deletion |
 | `session_attachment_objects` | `internal/imagestore`: `Upload` makes a content's live object, every release marks it, the delete after a release removes it | every read of an attachment's bytes, Agent Controller collection |
@@ -482,33 +479,6 @@ Agent Controller's replay tells a refusal from spent deliveries.
   transaction's database clock. `pdf_page_count` is the pages of a PDF as its
   admission counted them: a count of zero or more on every `application/pdf`
   row and NULL on every other, which the table checks.
-- `session_transient_attachments`: one piece of media a tool returned for the
-  model's next request. Agent Controller's Runtime API store
-  (`internal/runtimeapistore/attachments.go`) moves its `status`:
-
-  | Status | Meaning | Next |
-  | --- | --- | --- |
-  | `uploading` | its bytes are being written to the blob store | `staged`, `deleting` |
-  | `staged` | a tool committed it; no request shows it yet | `active`, `deleting` |
-  | `active` | Gateway may resolve it; a request end may consume it | `consumed`, `deleting` |
-  | `consumed` | a request end that committed settled model output spent it | `deleting` |
-  | `deleting` | the collection claimed the row | `deleted` |
-  | `deleted` | its blob is released | none |
-  | `expired`, `failed` | admitted by the table, written by no code | none |
-
-  A request end consumes the `active` references of its request only when it
-  is no error; a failed, interrupted or rescheduled end consumes none, so the
-  media rides the next attempt or turn, as the Runtime's own hot state does,
-  and the two change together. Consuming moves `active` rows alone: a
-  reference in any other status is left as it is and never fails the request
-  end. The collection (`ReconcileTransientAttachments`) claims `deleting` and
-  `consumed` rows and `uploading`, `staged` and `active` rows past
-  `expires_at`, and commits the row out of its readable status before it
-  deletes the blob, so no resolver serves bytes whose custody is released; the
-  bucket's own lifecycle rule is a safety net behind it. Marking one claimed
-  row `deleted` runs under the row's Workspace, not under the cross-Workspace
-  sweep policy. A collection stopped by its process's shutdown logs nothing
-  but the failures it had already met.
 - `session_attachment_uploads`: an upload whose bytes are in the blob store and
   whose caller has not committed its `session_attachments` row. `check_after` is
   one hour after the upload's database clock; collection releases the bytes of

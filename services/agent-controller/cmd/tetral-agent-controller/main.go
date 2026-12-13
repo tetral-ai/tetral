@@ -233,8 +233,6 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 			)
 		}
 	}()
-	stopAttachmentGC := runtimeapistore.StartTransientAttachmentGC(resourceCtx, store, logger, time.Minute, 100)
-	defer workload.ProcessCleanup(ctx, stopAttachmentGC)
 	stopImageStoreGC := runtimeapistore.StartAttachmentGC(resourceCtx, store, logger, time.Minute, 100, inCharge.Limit(read.runtimeAPI.AttachmentLifetime))
 	defer workload.ProcessCleanup(ctx, stopImageStoreGC)
 

@@ -21,7 +21,6 @@ service AgentControllerService {
   rpc EnsureApprovalReviewerTrunk(EnsureApprovalReviewerTrunkRequest) returns (EnsureApprovalReviewerTrunkResponse);
   rpc EnsureApprovalReviewerSidecar(EnsureApprovalReviewerSidecarRequest) returns (EnsureApprovalReviewerSidecarResponse);
   rpc AdmitApprovalReviewInput(AdmitApprovalReviewInputRequest) returns (AdmitApprovalReviewInputResponse);
-  rpc ResolveChildThread(ResolveChildThreadRequest) returns (ResolveChildThreadResponse);
   rpc ListChildThreads(ListChildThreadsRequest) returns (ListChildThreadsResponse);
   rpc DeliverInterAgentMail(DeliverInterAgentMailRequest) returns (DeliverInterAgentMailResponse);
   rpc ReadAgentMail(ReadAgentMailRequest) returns (ReadAgentMailResponse);
@@ -36,7 +35,6 @@ service AgentControllerService {
   rpc SettleMachineCallResult(SettleMachineCallResultRequest) returns (SettleMachineCallResultResponse);
   rpc CloseOutApprovalReviewerCall(CloseOutApprovalReviewerCallRequest) returns (CloseOutApprovalReviewerCallResponse);
   rpc SettleSubAgentCall(SettleSubAgentCallRequest) returns (SettleSubAgentCallResponse);
-  rpc ResolveTransientAttachment(ResolveTransientAttachmentRequest) returns (ResolveTransientAttachmentResponse);
   rpc ResolveAttachment(ResolveAttachmentRequest) returns (ResolveAttachmentResponse);
   rpc ClaimMcpToolResult(ClaimMcpToolResultRequest) returns (ClaimMcpToolResultResponse);
   rpc CommitMcpToolResult(CommitMcpToolResultRequest) returns (CommitMcpToolResultResponse);
@@ -674,43 +672,6 @@ message RuntimeTerminationDuplicate {
 
 message RuntimeTerminationStale {}
 
-message TransientAttachmentRef {
-  string attachment_ref = 1;
-  string mime = 2;
-  string filename = 3;
-  reserved 4;
-  reserved "source_tool_use_event_id";
-  string source_path = 5;
-  string page_range = 6;
-  string detail = 7;
-}
-
-message ResolveTransientAttachmentRequest {
-  RuntimeScope scope = 1;
-  string attachment_ref = 2;
-  reserved 3;
-  reserved "source_tool_use_event_id";
-}
-
-message ResolvedTransientAttachment {
-  string attachment_ref = 1;
-  string mime = 2;
-  string filename = 3;
-  string source_path = 4;
-  string page_range = 5;
-  string detail = 6;
-  bytes data = 7;
-}
-
-message TransientAttachmentUnavailable {}
-
-message ResolveTransientAttachmentResponse {
-  oneof outcome {
-    ResolvedTransientAttachment resolved = 1;
-    TransientAttachmentUnavailable unavailable = 2;
-  }
-}
-
 message ResolveAttachmentRequest {
   RuntimeScope scope = 1;
   string attachment_id = 2;
@@ -850,7 +811,8 @@ message WriteRequestEndRequest {
   reserved "model_request_start_event_id";
   bool is_error = 7;
   string error_kind = 8;
-  repeated string consumed_attachment_refs = 9;
+  reserved 9;
+  reserved "consumed_attachment_refs";
   reserved 10;
   reserved "request_kind";
   RequestEndReschedule reschedule = 11;
@@ -1061,20 +1023,6 @@ message AdmitApprovalReviewInputDuplicate {
   string runtime_input_id = 1;
 }
 message AdmitApprovalReviewInputStale {}
-
-message ResolveChildThreadRequest {
-  RuntimeScope scope = 1;
-  string child_thread_id = 2;
-}
-
-message ResolveChildThreadResponse {
-  oneof outcome {
-    ResolveChildThreadResolved resolved = 1;
-  }
-}
-message ResolveChildThreadResolved {
-  ChildThreadFact child = 1;
-}
 
 message ListChildThreadsRequest {
   RuntimeScope scope = 1;

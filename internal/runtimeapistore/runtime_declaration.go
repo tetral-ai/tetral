@@ -146,7 +146,6 @@ func writeRequestEndDeclarationDigest(
 	requestKind string,
 	finishReason string,
 	usage map[string]any,
-	consumedTransientJSON string,
 ) (string, error) {
 	trailingDelta, err := canonicalRuntimeContextDelta(request.GetTrailingContextDelta())
 	if err != nil {
@@ -185,21 +184,20 @@ func writeRequestEndDeclarationDigest(
 		}
 	}
 	raw, err := marshalRuntimeDeclarationObject(map[string]any{
-		"consumed_attachment_refs": json.RawMessage(consumedTransientJSON),
-		"counted_input_ids":        append([]string{}, request.GetCountedInputIds()...),
-		"error_kind":               nullableDeclarationString(request.GetErrorKind()),
-		"finish_reason":            finishReason,
-		"interrupt_settlement":     interruptSettlement,
-		"is_error":                 request.GetIsError(),
-		"model_request_id":         request.GetModelRequestId(),
-		"operation_kind":           runtimeAPIOpWriteRequestEnd,
-		"request_kind":             requestKind,
-		"reschedule":               reschedule,
-		"session_thread_id":        request.GetScope().GetSessionThreadId(),
-		"sync_summary":             syncSummary,
-		"trailing_context_delta":   trailingDelta,
-		"turn_error":               turnError,
-		"usage":                    usage,
+		"counted_input_ids":      append([]string{}, request.GetCountedInputIds()...),
+		"error_kind":             nullableDeclarationString(request.GetErrorKind()),
+		"finish_reason":          finishReason,
+		"interrupt_settlement":   interruptSettlement,
+		"is_error":               request.GetIsError(),
+		"model_request_id":       request.GetModelRequestId(),
+		"operation_kind":         runtimeAPIOpWriteRequestEnd,
+		"request_kind":           requestKind,
+		"reschedule":             reschedule,
+		"session_thread_id":      request.GetScope().GetSessionThreadId(),
+		"sync_summary":           syncSummary,
+		"trailing_context_delta": trailingDelta,
+		"turn_error":             turnError,
+		"usage":                  usage,
 	})
 	if err != nil {
 		return "", err

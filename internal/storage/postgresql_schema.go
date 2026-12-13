@@ -692,13 +692,11 @@ const (
 			'finish_idle',
 			'create_child_thread',
 			'deliver_inter_agent_mail',
-			'resolve_child_thread',
 			'list_child_threads',
 			'close_approval_reviewer',
 			'read_command_result',
 			'send_command_input',
 			'cancel_command',
-			'create_transient_attachment',
 			'commit_mcp_tool_result',
 			'relinquish_mcp_tool_result',
 			'commit_runtime_termination'
@@ -764,26 +762,6 @@ const (
 			))
 		),
 		CONSTRAINT session_runtime_tool_results_input_shape CHECK (normalized_input_hash <> '' AND tool_name <> '' AND input_json <> '')
-	)`
-
-	createPostgreSQLSessionTransientAttachmentsTable = `CREATE TABLE IF NOT EXISTS session_transient_attachments (
-		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-		workspace_id TEXT NOT NULL,
-		attachment_ref TEXT NOT NULL,
-		session_id TEXT NOT NULL,
-		session_thread_id TEXT NOT NULL,
-		source_tool_use_event_id TEXT NOT NULL,
-		blob_pointer TEXT NOT NULL,
-		mime TEXT NOT NULL,
-		metadata_json TEXT NOT NULL DEFAULT '{}',
-		status TEXT NOT NULL,
-		expires_at TIMESTAMPTZ NOT NULL,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, attachment_ref),
-		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_transient_attachments_status_shape CHECK (status IN ('uploading', 'staged', 'active', 'consumed', 'expired', 'deleting', 'deleted', 'failed')),
-		CONSTRAINT session_transient_attachments_mime_shape CHECK (mime IN ('application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'))
 	)`
 
 	createPostgreSQLSessionAttachmentsTable = `CREATE TABLE IF NOT EXISTS session_attachments (
@@ -1118,7 +1096,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_runtime_status", createPostgreSQLSessionRuntimeStatusTable},
 		{"create_session_runtime_operations", createPostgreSQLSessionRuntimeOperationsTable},
 		{"create_session_runtime_tool_results", createPostgreSQLSessionRuntimeToolResultsTable},
-		{"create_session_transient_attachments", createPostgreSQLSessionTransientAttachmentsTable},
 		{"create_session_attachments", createPostgreSQLSessionAttachmentsTable},
 		{"index_session_attachments_content", "CREATE INDEX IF NOT EXISTS idx_session_attachments_content ON session_attachments(workspace_id, content_sha256)"},
 		{"index_session_attachments_session", "CREATE INDEX IF NOT EXISTS idx_session_attachments_session ON session_attachments(workspace_id, session_id)"},
@@ -1243,23 +1220,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 
 	steps = append(steps,
 		postgresqlSchemaStep{
-			name: "rls_policy_transient_attachment_gc_drop",
-			ddl:  "DROP POLICY IF EXISTS transient_attachment_gc ON session_transient_attachments; DROP POLICY IF EXISTS transient_attachment_gc_select ON session_transient_attachments; DROP POLICY IF EXISTS transient_attachment_gc_update ON session_transient_attachments",
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_transient_attachment_gc_select",
-			ddl: `CREATE POLICY transient_attachment_gc_select ON session_transient_attachments
-			FOR SELECT
-			USING (current_setting('tetral.transient_attachment_gc', true) = 'true')`,
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_transient_attachment_gc_update",
-			ddl: `CREATE POLICY transient_attachment_gc_update ON session_transient_attachments
-			FOR UPDATE
-			USING (current_setting('tetral.transient_attachment_gc', true) = 'true')
-			WITH CHECK (current_setting('tetral.transient_attachment_gc', true) = 'true')`,
-		},
-		postgresqlSchemaStep{
 			name: "rls_policy_attachment_gc_select",
 			ddl: `CREATE POLICY attachment_gc_select ON session_attachments
 			FOR SELECT
@@ -1276,16 +1236,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 			ddl: `CREATE POLICY attachment_gc_select ON session_attachment_objects
 			FOR SELECT
 			USING (current_setting('tetral.attachment_gc', true) = 'true')`,
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_transient_attachment_gc_execution_drop",
-			ddl:  "DROP POLICY IF EXISTS transient_attachment_gc_select ON session_runtime_tool_results",
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_transient_attachment_gc_execution_select",
-			ddl: `CREATE POLICY transient_attachment_gc_select ON session_runtime_tool_results
-			FOR SELECT
-			USING (current_setting('tetral.transient_attachment_gc', true) = 'true')`,
 		},
 	)
 

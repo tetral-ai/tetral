@@ -29,7 +29,6 @@ type Store interface {
 	EnsureApprovalReviewerTrunk(context.Context, *agentcontrollerv1.EnsureApprovalReviewerTrunkRequest) (*agentcontrollerv1.EnsureApprovalReviewerTrunkResponse, error)
 	EnsureApprovalReviewerSidecar(context.Context, *agentcontrollerv1.EnsureApprovalReviewerSidecarRequest) (*agentcontrollerv1.EnsureApprovalReviewerSidecarResponse, error)
 	AdmitApprovalReviewInput(context.Context, *agentcontrollerv1.AdmitApprovalReviewInputRequest) (*agentcontrollerv1.AdmitApprovalReviewInputResponse, error)
-	ResolveChildThread(context.Context, *agentcontrollerv1.ResolveChildThreadRequest) (*agentcontrollerv1.ResolveChildThreadResponse, error)
 	ListChildThreads(context.Context, *agentcontrollerv1.ListChildThreadsRequest) (*agentcontrollerv1.ListChildThreadsResponse, error)
 	DeliverInterAgentMail(context.Context, *agentcontrollerv1.DeliverInterAgentMailRequest) (*agentcontrollerv1.DeliverInterAgentMailResponse, error)
 	ReadAgentMail(context.Context, *agentcontrollerv1.ReadAgentMailRequest) (*agentcontrollerv1.ReadAgentMailResponse, error)
@@ -44,7 +43,6 @@ type Store interface {
 	SettleMachineCallResult(context.Context, *agentcontrollerv1.SettleMachineCallResultRequest) (*agentcontrollerv1.SettleMachineCallResultResponse, error)
 	CloseOutApprovalReviewerCall(context.Context, *agentcontrollerv1.CloseOutApprovalReviewerCallRequest) (*agentcontrollerv1.CloseOutApprovalReviewerCallResponse, error)
 	SettleSubAgentCall(context.Context, *agentcontrollerv1.SettleSubAgentCallRequest) (*agentcontrollerv1.SettleSubAgentCallResponse, error)
-	ResolveTransientAttachment(context.Context, *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *agentcontrollerv1.ResolveAttachmentRequest) (*agentcontrollerv1.ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *agentcontrollerv1.ClaimMcpToolResultRequest) (*agentcontrollerv1.ClaimMcpToolResultResponse, error)
 	CommitMcpToolResult(context.Context, *agentcontrollerv1.CommitMcpToolResultRequest) (*agentcontrollerv1.CommitMcpToolResultResponse, error)
@@ -313,14 +311,6 @@ func (s Server) AdmitApprovalReviewInput(ctx context.Context, request *agentcont
 	return store.AdmitApprovalReviewInput(ctx, request)
 }
 
-func (s Server) ResolveChildThread(ctx context.Context, request *agentcontrollerv1.ResolveChildThreadRequest) (*agentcontrollerv1.ResolveChildThreadResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.ResolveChildThread(ctx, request)
-}
-
 func (s Server) ListChildThreads(ctx context.Context, request *agentcontrollerv1.ListChildThreadsRequest) (*agentcontrollerv1.ListChildThreadsResponse, error) {
 	store, err := s.requireStore()
 	if err != nil {
@@ -431,14 +421,6 @@ func (s Server) SettleSubAgentCall(ctx context.Context, request *agentcontroller
 		return nil, err
 	}
 	return store.SettleSubAgentCall(ctx, request)
-}
-
-func (s Server) ResolveTransientAttachment(ctx context.Context, request *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.ResolveTransientAttachment(ctx, request)
 }
 
 func (s Server) ResolveAttachment(ctx context.Context, request *agentcontrollerv1.ResolveAttachmentRequest) (*agentcontrollerv1.ResolveAttachmentResponse, error) {

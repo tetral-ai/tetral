@@ -778,71 +778,6 @@
         "workspace.id": "string"
       }
     },
-    "runtimeapi.transient_attachment.gc_completed": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "attachment.deleted": "integer",
-        "attachment.failed": "integer",
-        "attachment.marked": "integer",
-        "component": "string",
-        "event.kind": "string",
-        "operation": "string"
-      }
-    },
-    "runtimeapi.transient_attachment.gc_failed": {
-      "level": "ERROR",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "attachment.deleted": "integer",
-        "attachment.failed": "integer",
-        "attachment.marked": "integer",
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "operation": "string",
-        "retryable": "boolean",
-        "terminal": "boolean"
-      },
-      "errors": {
-        "scan_failed": {
-          "class": "transient_attachment_gc_error",
-          "message_safe": "transient attachment GC scan failed",
-          "cause": true
-        }
-      }
-    },
-    "runtimeapi.transient_attachment.gc_partial": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "attachment.deleted": "integer",
-        "attachment.failed": "integer",
-        "attachment.marked": "integer",
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "operation": "string",
-        "retryable": "boolean",
-        "terminal": "boolean"
-      },
-      "errors": {
-        "delete_failed": {
-          "class": "transient_attachment_gc_error",
-          "message_safe": "one or more transient attachment deletes failed",
-          "cause": true
-        }
-      }
-    },
     "runtimes.observer.failed": {
       "level": "WARN",
       "log_type": "app",
@@ -1006,11 +941,6 @@
           "cause": true
         },
         "runtime_command_channels_close_failed": {
-          "class": "resource_shutdown",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_direct_tls_close_failed": {
           "class": "resource_shutdown",
           "message_safe": "operation failed",
           "cause": true

@@ -41,7 +41,6 @@ func isRuntimeMethod(method string) bool {
 		agentcontrollerv1.AgentControllerService_EnsureApprovalReviewerTrunk_FullMethodName,
 		agentcontrollerv1.AgentControllerService_EnsureApprovalReviewerSidecar_FullMethodName,
 		agentcontrollerv1.AgentControllerService_AdmitApprovalReviewInput_FullMethodName,
-		agentcontrollerv1.AgentControllerService_ResolveChildThread_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ListChildThreads_FullMethodName,
 		agentcontrollerv1.AgentControllerService_DeliverInterAgentMail_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ReadAgentMail_FullMethodName,
@@ -77,8 +76,7 @@ func isRuntimeMethod(method string) bool {
 
 func isProviderAttachmentMethod(method string) bool {
 	switch method {
-	case agentcontrollerv1.AgentControllerService_ResolveTransientAttachment_FullMethodName,
-		agentcontrollerv1.AgentControllerService_ResolveAttachment_FullMethodName:
+	case agentcontrollerv1.AgentControllerService_ResolveAttachment_FullMethodName:
 		return true
 	default:
 		return false

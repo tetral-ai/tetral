@@ -35,7 +35,6 @@ func (s *childInterruptTransportStore) AwaitChildInterrupt(context.Context, *age
 func TestRuntimeAPIMethodAuthorizerGivesTheGatewayItsCallsOnly(t *testing.T) {
 	t.Parallel()
 	provider := []string{
-		agentcontrollerv1.AgentControllerService_ResolveTransientAttachment_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ResolveAttachment_FullMethodName,
 	}
 	mcp := []string{
@@ -77,7 +76,7 @@ func TestRuntimeAPIMethodAuthorizerPreservesRuntimePrivileges(t *testing.T) {
 			t.Fatalf("Runtime %s: %v", method, err)
 		}
 	}
-	for _, method := range []string{agentcontrollerv1.AgentControllerService_ClaimMcpToolResult_FullMethodName, agentcontrollerv1.AgentControllerService_ResolveAttachment_FullMethodName, agentcontrollerv1.AgentControllerService_ResolveTransientAttachment_FullMethodName, "/unknown"} {
+	for _, method := range []string{agentcontrollerv1.AgentControllerService_ClaimMcpToolResult_FullMethodName, agentcontrollerv1.AgentControllerService_ResolveAttachment_FullMethodName, "/unknown"} {
 		if err := MethodAuthorizer(caller, method); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("Runtime %s: %v; want denied", method, err)
 		}

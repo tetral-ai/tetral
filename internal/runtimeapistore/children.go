@@ -363,22 +363,6 @@ func validateApprovalReviewerAdmissionTargetTx(
 	return isTrunk, nil
 }
 
-func (s *PostgreSQLStore) ResolveChildThread(ctx context.Context, request *agentcontrollerv1.ResolveChildThreadRequest) (response *agentcontrollerv1.ResolveChildThreadResponse, resultErr error) {
-	phase := "validate"
-	defer func() {
-		logActorBoundaryRejected(s.Logger, request.GetScope(), "resolve_child_thread", request.GetChildThreadId(), phase, resultErr)
-	}()
-	if request.GetChildThreadId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "child thread id is required")
-	}
-	phase = "durable_read"
-	child, err := s.readChildThreadFact(ctx, request.GetScope(), request.GetChildThreadId(), runtimeAPIOpResolveChildThread)
-	if err != nil {
-		return nil, err
-	}
-	return &agentcontrollerv1.ResolveChildThreadResponse{Outcome: &agentcontrollerv1.ResolveChildThreadResponse_Resolved{Resolved: &agentcontrollerv1.ResolveChildThreadResolved{Child: child}}}, nil
-}
-
 func (s *PostgreSQLStore) ListChildThreads(ctx context.Context, request *agentcontrollerv1.ListChildThreadsRequest) (response *agentcontrollerv1.ListChildThreadsResponse, resultErr error) {
 	parentThreadID := runtimecontrol.DefaultString(request.GetParentThreadId(), request.GetScope().GetSessionThreadId())
 	phase := "validate"
@@ -1781,26 +1765,6 @@ func insertThreadContextPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *a
 		ParentThreadID: prefix.SourceParentThreadID, ParentBoundaryEventID: prefix.ParentBoundaryEventID,
 		EntriesJSON: entriesJSON, Now: now,
 	})
-}
-
-func (s *PostgreSQLStore) readChildThreadFact(ctx context.Context, scope *agentcontrollerv1.RuntimeScope, childThreadID string, operation string) (*agentcontrollerv1.ChildThreadFact, error) {
-	var child *agentcontrollerv1.ChildThreadFact
-	if err := s.withScopeTx(ctx, scope, "runtimeapi."+operation, func(tx *dbconnect.Tx) error {
-		if err := verifyRuntimeScopeTx(ctx, tx, scope); err != nil {
-			return err
-		}
-		var err error
-		child, err = scanChildThreadFact(tx.QueryRow(ctx,
-			`SELECT id, parent_thread_id, role, visibility, status, agent_json, task_name, `+childOwesATurnSQL+`
-			   FROM session_threads
-			  WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), childThreadID,
-		))
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	return child, nil
 }
 
 const childOwesATurnSQL = `(session_threads.status = 'idle' AND EXISTS (

@@ -80,12 +80,6 @@
     "kind": "fixed"
   },
   {
-    "method": "ResolveChildThread",
-    "path": "/tetral.agent_controller.v1.AgentControllerService/ResolveChildThread",
-    "timeoutMs": 3000,
-    "kind": "fixed"
-  },
-  {
     "method": "ListChildThreads",
     "path": "/tetral.agent_controller.v1.AgentControllerService/ListChildThreads",
     "timeoutMs": 3000,
@@ -168,12 +162,6 @@
     "path": "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall",
     "timeoutMs": 3000,
     "kind": "fixed"
-  },
-  {
-    "method": "ResolveTransientAttachment",
-    "path": "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment",
-    "timeoutMs": null,
-    "kind": "remaining_provider_budget"
   },
   {
     "method": "ResolveAttachment",

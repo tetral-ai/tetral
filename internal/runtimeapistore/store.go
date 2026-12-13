@@ -22,8 +22,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const MaxProviderRequestAttachments = 32
-
 const (
 	MaxStableReasoningPartsPerRequest = 16
 	MaxStableReasoningBytesPerRequest = 2 * 1024 * 1024
@@ -36,7 +34,6 @@ const (
 	runtimeAPIOpFinishIdle               = "finish_idle"
 	runtimeAPIOpCreateChildThread        = "create_child_thread"
 	runtimeAPIOpDeliverInterAgentMail    = "deliver_inter_agent_mail"
-	runtimeAPIOpResolveChildThread       = "resolve_child_thread"
 	runtimeAPIOpListChildThreads         = "list_child_threads"
 	runtimeAPIOpCloseApprovalReviewer    = "close_approval_reviewer"
 	runtimeAPIOpMarkChildThreadActive    = "mark_child_thread_active"
@@ -57,9 +54,6 @@ const (
 	mcpClaimLeaseTTL       = 180 * time.Second
 	mcpClaimInFlightCode   = "mcp_claim_in_flight"
 	mcpClaimNotOwnedCode   = "mcp_claim_not_owned"
-
-	transientAttachmentMaxBytes  = 10 * 1024 * 1024
-	internalToolRepairIDMaxBytes = 128
 
 	defaultRuntimeBindingTokenTTL = 5 * time.Minute
 
@@ -84,20 +78,6 @@ type PostgreSQLStore struct {
 	loadAnswerLimitBytes   int
 	executionResultHubOnce sync.Once
 	executionResultHub     *executionResultWakeHub
-}
-
-type TransientAttachmentGCResult struct {
-	Marked       int
-	Deleted      int
-	Failed       int
-	FirstFailure error
-}
-
-type transientAttachmentGCRow struct {
-	WorkspaceID    string
-	AttachmentRef  string
-	BlobPointer    string
-	PreviousStatus string
 }
 
 func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLStore {

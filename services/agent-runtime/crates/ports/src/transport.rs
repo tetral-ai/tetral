@@ -48,7 +48,6 @@ const SIZE_CLASSES: &[(&str, SizeClass)] = &[
     ("CreateSubagentThread", SizeClass::Attachment),
     ("DeliverInterAgentMail", SizeClass::Attachment),
     ("ListChildThreads", SizeClass::Attachment),
-    ("ResolveChildThread", SizeClass::Attachment),
     ("MarkChildThreadActive", SizeClass::Attachment),
     ("AdmitChildInterrupt", SizeClass::Attachment),
     ("AwaitChildInterrupt", SizeClass::Attachment),
