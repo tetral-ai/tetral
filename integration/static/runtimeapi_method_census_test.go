@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tetral-ai/tetral/services/agent-controller/runtimeapi"
 )
 
 const runtimeAPIServicePath = "/tetral.agent_controller.v1.AgentControllerService/"
@@ -58,6 +60,16 @@ func runtimeAPIMethodCensusProblems(t *testing.T, proto string, policy []byte) [
 		if !listed[rpc] {
 			problems = append(problems, "AgentControllerService declares "+rpc+", which agent-controller-method-policy.json does not list")
 		}
+	}
+	var waits []string
+	for _, row := range rows {
+		if row.Kind == "no_deadline" {
+			waits = append(waits, row.Path)
+		}
+	}
+	slices.Sort(waits)
+	if ended := slices.Sorted(slices.Values(runtimeapi.LongWaits)); !slices.Equal(waits, ended) {
+		problems = append(problems, "agent-controller-method-policy.json gives no deadline to ["+strings.Join(waits, " ")+"], and the Agent Controller ends at its drain the waits ["+strings.Join(ended, " ")+"]; want the same methods")
 	}
 	return problems
 }

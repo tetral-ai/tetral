@@ -42,6 +42,7 @@ type Config struct {
 	Register              func(*grpc.Server)
 	OnServing             func()
 	ShutdownTimeout       time.Duration
+	LongWaits             []string
 
 	CancelJoinTimeout time.Duration
 	Logger            *slog.Logger
@@ -51,11 +52,47 @@ type Config struct {
 
 var ErrCancelJoinTimeout = errors.New("internal grpc cancellation join exceeded its budget")
 
+var errServerStopping = errors.New("the server is stopping")
+
+type longWaits struct {
+	methods  map[string]bool
+	stopping context.Context
+	stop     context.CancelFunc
+}
+
+func newLongWaits(methods []string) *longWaits {
+	waits := &longWaits{methods: map[string]bool{}}
+	for _, method := range methods {
+		waits.methods[method] = true
+	}
+	waits.stopping, waits.stop = context.WithCancel(context.Background())
+	return waits
+}
+
+func (w *longWaits) interceptor() grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if !w.methods[info.FullMethod] {
+			return handler(ctx, req)
+		}
+		waiting, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		release := context.AfterFunc(w.stopping, func() { cancel(errServerStopping) })
+		defer release()
+		answer, err := handler(waiting, req)
+		if err != nil && ctx.Err() == nil && errors.Is(context.Cause(waiting), errServerStopping) {
+			return nil, status.Error(codes.Unavailable, "the server is stopping; send the call again")
+		}
+		return answer, err
+	}
+}
+
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Logger == nil {
 		cfg.Logger = workload.ComponentLogger(cfg.ServiceName)
 	}
-	server, healthServer, err := buildServer(cfg)
+	waits := newLongWaits(cfg.LongWaits)
+	defer waits.stop()
+	server, healthServer, err := buildServer(cfg, waits)
 	if err != nil {
 		return err
 	}
@@ -82,6 +119,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 		drainStarted := time.Now()
 		healthServer.SetServingStatus("", healthv1.HealthCheckResponse_NOT_SERVING)
+		waits.stop()
 		stopped := make(chan struct{})
 		go func() {
 			server.GracefulStop()
@@ -144,11 +182,11 @@ func forceStopAndJoin(server *grpc.Server, cfg Config) error {
 }
 
 func NewServer(cfg Config) (*grpc.Server, error) {
-	server, _, err := buildServer(cfg)
+	server, _, err := buildServer(cfg, newLongWaits(nil))
 	return server, err
 }
 
-func buildServer(cfg Config) (*grpc.Server, *health.Server, error) {
+func buildServer(cfg Config, waits *longWaits) (*grpc.Server, *health.Server, error) {
 	if cfg.ServiceName == "" {
 		return nil, nil, fmt.Errorf("service name is required")
 	}
@@ -163,7 +201,7 @@ func buildServer(cfg Config) (*grpc.Server, *health.Server, error) {
 	}
 	options := append(SessionRPCServerOptions(),
 		grpc.WaitForHandlers(true),
-		grpc.ChainUnaryInterceptor(recoveryUnaryInterceptor(cfg.Logger, cfg.Metrics), authUnaryInterceptor(cfg)),
+		grpc.ChainUnaryInterceptor(recoveryUnaryInterceptor(cfg.Logger, cfg.Metrics), authUnaryInterceptor(cfg), waits.interceptor()),
 		grpc.ChainStreamInterceptor(recoveryStreamInterceptor(cfg.Logger, cfg.Metrics), authStreamInterceptor(cfg)),
 	)
 	options = append(options, cfg.ServerOptions...)

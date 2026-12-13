@@ -451,6 +451,65 @@ func TestInternalGRPCHealthReportsNotServingBeforeGracefulStopCompletes(t *testi
 	}
 }
 
+func TestALongWaitEndsUnavailableWhenTheDrainBeginsAndDoesNotHoldTheDrain(t *testing.T) {
+	t.Parallel()
+	listener := bufconn.Listen(1024 * 1024)
+	waiting := make(chan struct{})
+	var once sync.Once
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- Run(runCtx, Config{
+			ServiceName:   "test-service",
+			Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
+			Listener:        listener,
+			ShutdownTimeout: time.Minute,
+			LongWaits:       []string{testMethod},
+			Register: func(server *grpc.Server) {
+				registerTestService(server, func(ctx context.Context) error {
+					once.Do(func() { close(waiting) })
+					<-ctx.Done()
+					return status.FromContextError(ctx.Err()).Err()
+				})
+			},
+		})
+	}()
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	authCtx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer wait-token"))
+	callDone := make(chan error, 1)
+	go func() { callDone <- conn.Invoke(authCtx, testMethod, &emptypb.Empty{}, &emptypb.Empty{}) }()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the long wait did not start within 5 seconds")
+	}
+	cancelRun()
+	select {
+	case err := <-callDone:
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("the long wait ended with %v; want UNAVAILABLE", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the long wait was still open 10 seconds after the drain began; want it ended when the drain begins")
+	}
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the drain was still open 10 seconds after the long wait ended")
+	}
+}
+
 func newInternalGRPCClient(t *testing.T, cfg Config) (*grpc.ClientConn, func()) {
 	t.Helper()
 	listener := bufconn.Listen(1024 * 1024)

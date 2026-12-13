@@ -24,6 +24,7 @@ type GRPCWorkloadParams struct {
 	MethodAuthorizer  MethodAuthorizer
 	ShutdownTimeout   time.Duration
 	CancelJoinTimeout time.Duration
+	LongWaits         []string
 	DBStatsProvider   workload.DBStatsProvider
 	MetricsCollectors map[string]workload.MetricsCollector
 	ServerOptions     []grpc.ServerOption
@@ -104,6 +105,7 @@ func RunGRPCWorkload(ctx context.Context, env EnvReader, params GRPCWorkloadPara
 			},
 			ShutdownTimeout:   shutdownTimeout,
 			CancelJoinTimeout: params.CancelJoinTimeout,
+			LongWaits:         params.LongWaits,
 			Logger:            logger,
 			Metrics:           grpcMetrics,
 			ServerOptions:     params.ServerOptions,

@@ -38,6 +38,12 @@ for the whole drain window; health watchers and the readiness layer see the
 drain from its start. `GracefulStop` also waits for open streams, so a caller
 holding a `Watch` open keeps the drain open until it closes.
 
+`LongWaits` names the methods whose calls wait with no deadline. When the drain
+begins, each open call of one ends with `UNAVAILABLE`, so the caller sends it
+again to the server that follows instead of holding this one's drain open, and
+with it every new call that the stopping server refuses, for the whole
+`ShutdownTimeout`.
+
 After `ShutdownTimeout`, `Run` stops the server: transports are cancelled and,
 with `WaitForHandlers`, every handler is waited for. `CancelJoinTimeout` bounds
 that forced join; an overrun returns `ErrCancelJoinTimeout`, but `Run` still

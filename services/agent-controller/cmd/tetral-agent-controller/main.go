@@ -240,6 +240,7 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 		ServiceName:       name,
 		ShutdownTimeout:   lifecycle.DrainTimeout,
 		CancelJoinTimeout: lifecycle.CancelJoinTimeout,
+		LongWaits:         runtimeapi.LongWaits,
 		Logger:            logger,
 		HTTPListenEnvKey:  agentcontroller.EnvHTTPAddress,
 		HTTPListenDefault: ":8080",

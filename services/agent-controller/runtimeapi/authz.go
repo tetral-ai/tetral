@@ -9,6 +9,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+var LongWaits = []string{
+	agentcontrollerv1.AgentControllerService_AwaitToolCall_FullMethodName,
+	agentcontrollerv1.AgentControllerService_AwaitChildInterrupt_FullMethodName,
+}
+
 func MethodAuthorizer(identity auth.Identity, method string) error {
 	switch identity.Role {
 	case roletoken.RoleRuntime:

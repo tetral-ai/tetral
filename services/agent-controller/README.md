@@ -86,7 +86,9 @@ for tool execution results that `runtimeapi`'s waits use) and the two
 attachment collections; then serve gRPC and the health, readiness and metrics
 routes.
 
-Stop (SIGINT or SIGTERM): readiness goes down, gRPC drains within
+Stop (SIGINT or SIGTERM): readiness goes down, the open `AwaitToolCall` and
+`AwaitChildInterrupt` calls end `UNAVAILABLE` so that each Runtime waits again
+at the controller that follows, gRPC drains within
 `TETRAL_DRAIN_TIMEOUT_MS`, the loops are cancelled and joined, then the command
 channels, the object store and the database close. A call to a Runtime that is
 in flight at the stop has its decision committed already; the next controller
