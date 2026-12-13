@@ -175,6 +175,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 
 	queue := func(controller int, operations []func(), wantQueued []string) []inboxRow {
 		t.Helper()
+		c.lost.Store(true)
 		if err := syscall.Kill(controller, syscall.SIGKILL); err != nil {
 			t.Fatal(err)
 		}

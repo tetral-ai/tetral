@@ -13,6 +13,7 @@ import (
 func TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOperator(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
+	c.expectsErrors("http.request.failed")
 	c.init()
 	key := c.createWorkspace("first")
 	c.start()
@@ -59,6 +60,7 @@ func TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOpe
 func TestEngineChainAQuietRoutesInternalFailureIsRecordedAndCountedAndItsSuccessLeavesNoRecord(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
+	c.expectsErrors("http.request.failed")
 	c.init()
 	key := c.createWorkspace("first")
 	c.start()

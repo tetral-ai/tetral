@@ -28,6 +28,7 @@ func TestACallOfAChildsScriptThatAClientAnswersIsShownOnTheSessionWithItsThreadA
 		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String())
 	c := v.c
 	link.to(c.address(15))
+	c.expectsErrors("script.session_ended")
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled"), "tools": []any{
 		toolset("always_allow", map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}),

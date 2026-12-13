@@ -70,6 +70,7 @@ func TestAControllerKilledWhileItDeliversAMessageIsReplacedByOneThatDeliversItAg
 		delivery.lose()
 		replacement := c.startController(10, 11)
 		kill = func() {
+			c.lost.Store(true)
 			if err := syscall.Kill(replacement, syscall.SIGKILL); err != nil {
 				t.Fatalf("kill the replacement Agent Controller: %v", err)
 			}

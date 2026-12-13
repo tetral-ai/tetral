@@ -28,6 +28,7 @@ type runtimeProcess struct {
 
 func (p *runtimeProcess) signal(signal syscall.Signal) {
 	p.c.t.Helper()
+	p.c.lost.Store(true)
 	if err := p.cmd.Process.Signal(signal); err != nil {
 		p.c.t.Fatalf("signal the Runtime at %s: %v", p.grpc, err)
 	}
@@ -45,6 +46,9 @@ func (p *runtimeProcess) awaitExit(limit time.Duration) (failed bool) {
 
 func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
 	c.t.Helper()
+	if current, _, _ := c.currentProcess(id); current != "" {
+		c.lost.Store(true)
+	}
 	home := launcher.Home{Dir: c.home}
 	stored, err := home.ReadSettings()
 	if err != nil {

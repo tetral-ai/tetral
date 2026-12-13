@@ -237,6 +237,7 @@ func TestAnInterruptWhileTheRecordOfAnAllowedReviewIsBeingWrittenLeavesTheComman
 func TestAReplyThatTheGatewayEndsForGoodWhileTheRecordOfAnAllowedReviewIsBeingWrittenLeavesTheCommandUndeclaredAndUnrun(t *testing.T) {
 	besideOtherTests(t)
 	r := commandsUnderReview(t)
+	r.v.c.expectsErrors("runtime_declaration_rejected")
 	command := r.reviewed("sudo make")
 	r.willBeAnswered(command, allowing())
 	record := r.v.controller.hold("WriteEvent", beforeItsAnswer, recordOf("approval_review.decision"))

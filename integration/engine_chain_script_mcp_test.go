@@ -277,6 +277,7 @@ func TestARemoteMCPServerThatCannotBeReachedHoldsNoInputAndFailsOnlyTheSearchesA
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
+	c.expectsErrors("mcp_manifest_discovery_failed")
 	mcp, session := v.remoteMcpSession("with an unreachable server", []any{
 		mcpToolset(remoteMcpSlack, "always_allow"), mcpToolset(remoteMcpGitHub, "always_allow"),
 	}, remoteMcpSlack, remoteMcpGitHub)
@@ -483,6 +484,7 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 	besideOtherTests(t)
 	v := newConversation(t, "TETRAL_MCP_EXECUTION_TIMEOUT_MS=2000")
 	c := v.c
+	c.expectsErrors("mcp_tools_list_changed_refresh_failed", "mcp_discovery_pagination_failed")
 	mcp, session := v.remoteMcpSession("with a server that asks", []any{
 		mcpToolset(remoteMcpGitHub, "always_ask",
 			map[string]any{"name": "get_issue", "permission_policy": map[string]any{"type": "always_allow"}},
@@ -541,7 +543,8 @@ await attempt("labelled", () => tools.github.label_issue({number: 7}));
 await attempt("eight", () => tools.github.close_issue({number: 8}));
 text(said.join("\n"));`
 	labelling := v.reviewOf(`"tool":"tools.github.label_issue"`, allowing(), true)
-	v.provider.expect(providerExpectation{ID: "runs", Contains: "close them", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{scriptOf(code)}}})
+	runs := map[string]any{"code": code, "yield_time_ms": 300000}
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "close them", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", runs)}}})
 	v.provider.expect(providerExpectation{ID: "answers", Contains: "Leave issue 8 open.", Answer: textReply("Closed 7 only.")})
 	c.sendMessage(v.key, session, "close them")
 	waiting := []string{
@@ -766,7 +769,7 @@ text(said.join("\n"));`
 		t.Fatalf("after the handshake that failed the server holds the calls of tag_issue %q; want %q, the second never sent", got, want)
 	}
 
-	draft := draftOf(code)
+	draft := draftOfCall(runs)
 	var results []string
 	for _, line := range withoutScriptTimes(timeless(materialOf(v.provider.reached(labelling, "arrived", 30*time.Second)))) {
 		if strings.Contains(line, "] tool_result: ") {
@@ -830,7 +833,7 @@ text(said.join("\n"));`
 	)
 	v.awaitTheScriptTurn(t, session, "answers", first, []string{
 		"user: close them",
-		callLine("execute", map[string]any{"code": code}),
+		callLine("execute", runs),
 		resultLine("execute", heading, said),
 	})
 

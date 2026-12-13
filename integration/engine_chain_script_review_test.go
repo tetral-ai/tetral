@@ -59,7 +59,11 @@ func reviewOf(action string, tools []string, material ...string) string {
 }
 
 func draftOf(code string) string {
-	return "tool_call: " + strings.TrimPrefix(callLine("execute", map[string]any{"code": code}), "assistant: calls ")
+	return draftOfCall(map[string]any{"code": code})
+}
+
+func draftOfCall(input map[string]any) string {
+	return "tool_call: " + strings.TrimPrefix(callLine("execute", input), "assistant: calls ")
 }
 
 func TestACallOfAScriptThatItsPolicyLeavesToTheReviewerRunsOnlyOnceAllowedAndTheReviewerIsGivenWhatTheScriptsEarlierCallsReturned(t *testing.T) {

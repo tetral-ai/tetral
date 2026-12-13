@@ -25,23 +25,43 @@ const (
 	stormSeedSetting = "TETRAL_CHAOS_SEED"
 	stormRounds      = 3
 	stormReschedules = 3
-	stormKey         = "test-anthropic-key-of-the-developer"
 	stormChildren    = 3
 )
+
+type stormProvider struct {
+	id, model, named, url string
+}
+
+func (p stormProvider) key() string { return "test-" + p.id + "-key-of-the-developer" }
+
+var stormProviders = []stormProvider{
+	{"anthropic", anthropicModel, "claude-opus-5-5", "https://api.anthropic.com/v1/messages"},
+	{"openai", "openai/gpt-6.2-astra", "gpt-6.2-astra", "https://api.openai.com/v1/responses"},
+	{"deepseek", "deepseek/deepseek-flash", "deepseek-flash", "https://api.deepseek.com/chat/completions"},
+	{"moonshotai", "moonshotai/kimi-k3.1-pro", "k3.1-pro", "https://api.kimi.com/coding/v1/messages"},
+	{"zai", "zai/glm-5.3", "glm-5.3", "https://api.z.ai/api/coding/paas/v4/chat/completions"},
+}
+
+var stormProcesses = map[string]struct{ process, plural string }{
+	"the gateway":          {"gateway", "gateways"},
+	"the entry":            {"entry", "entries"},
+	"the Agent Controller": {"agent-controller", "Agent Controllers"},
+	"the script host":      {"script-host", "script hosts"},
+}
 
 var stormSeeds = []uint64{20261203, 3133080948, 918273645}
 
 func stormSeedsOf(t *testing.T, own []uint64) []uint64 {
 	t.Helper()
+	seeds := slices.Clone(own)
 	setting := os.Getenv(stormSeedSetting)
 	if strings.TrimSpace(setting) == "" {
-		return slices.Clone(own)
+		return seeds
 	}
 	given := strings.FieldsFunc(setting, func(r rune) bool { return r == ',' || r == ' ' })
 	if len(given) == 0 {
 		t.Fatalf("%s holds %q, which names no seed", stormSeedSetting, setting)
 	}
-	var seeds []uint64
 	for _, text := range given {
 		seed, err := strconv.ParseUint(text, 10, 64)
 		if err != nil {
@@ -65,7 +85,14 @@ func stormMustReach() []string {
 	for _, tool := range stormSubAgentTools {
 		reach = append(reach, "calls of "+tool)
 	}
-	return append(reach, "answers taken for a call of a sub-agent", "messages sent right after an interrupt", "pairs of interrupts")
+	for _, provider := range stormProviders {
+		reach = append(reach, "requests of "+provider.id+" the model answered")
+	}
+	for _, lost := range []string{"the gateway", "the entry", "the Agent Controller", "the script host"} {
+		reach = append(reach, stormProcesses[lost].plural+" killed", stormProcesses[lost].plural+" stopped")
+	}
+	return append(reach, "answers taken for a call of a sub-agent", "messages sent right after an interrupt", "pairs of interrupts",
+		"gateways lost with a model request on its way", "entries lost with a call open at a machine", "Agent Controllers lost with a call open at a machine")
 }
 
 type stormSession struct {
@@ -79,6 +106,7 @@ type stormSession struct {
 	reviewed, denied         bool
 	asksBeforeAnEdit         bool
 	machine                  *connectedMachine
+	provider                 stormProvider
 	refused                  map[string]bool
 	asked                    int
 	messagedAfter            map[string]bool
@@ -109,6 +137,7 @@ type stormWait struct {
 }
 
 type storm struct {
+	losses   []runtimeSignal
 	t        *testing.T
 	v        *conversation
 	c        *engineChain
@@ -816,10 +845,91 @@ func (s *storm) sends(session *stormSession, shape int) bool {
 		return true
 	case answer.status == http.StatusConflict && strings.Contains(string(answer.body), "session has a pending approval"):
 		s.note("message refused", "%s waits for an answer", session.marker)
+	case answer.status == http.StatusConflict && strings.Contains(string(answer.body), "session is terminated"):
+		s.t.Fatalf("a message to %s was answered %d %s; no Session of the storm may end, and it shows:\n\t%s", session.marker, answer.status, answer.body,
+			strings.Join(timeless(transcript(s.c.sessionEvents(s.v.key, session.id))), "\n\t"))
 	default:
 		s.breaks("a message to %s was answered %d %s", session.marker, answer.status, answer.body)
 	}
 	return false
+}
+
+func (s *storm) losesAProcess(action string) {
+	s.t.Helper()
+	verb, named, _ := strings.Cut(action, " ")
+	lost := stormProcesses[named]
+	signal, done := syscall.SIGKILL, "killed"
+	if verb == "stop" {
+		signal, done = syscall.SIGTERM, "stopped"
+	}
+	s.takesWhatTheMachinesWereSent()
+	if lost.process == "gateway" {
+		asked := false
+		for round := 0; round < 6 && !asked; round++ {
+			if _, asked = s.besideAReview(0, nil, nil); !asked {
+				_, asked = s.besideAReview(4*time.Second, s.aReviewed(), func(open openReview) bool { return open.lasting })
+			}
+		}
+		if !asked {
+			s.note(action+" missed", "no review is asked; the gateway is lost all the same")
+		}
+	}
+	onItsWay, open := s.requestsOnTheirWay(), len(s.open)
+	machines := slices.Clone(s.machines)
+	for _, session := range s.sessions {
+		if session.machine != nil && !slices.Contains(machines, session.machine) {
+			machines = append(machines, session.machine)
+		}
+	}
+	if lost.process == "entry" {
+		for _, machine := range machines {
+			machine.away.Store(true)
+		}
+	}
+	lostAt := s.clock()
+	pid := s.c.replaces(lost.process, signal)
+	loss := runtimeSignal{kind: lost.process, before: s.clock(), after: lostAt}
+	if lost.process == "gateway" {
+		s.reviews.signals = append(s.reviews.signals, loss)
+	}
+	if lost.process == "gateway" || lost.process == "agent-controller" {
+		s.losses = append(s.losses, loss)
+	}
+	if lost.process == "agent-controller" {
+		s.reviews.controllers = append(s.reviews.controllers, loss)
+	}
+	if lost.process == "entry" {
+		for _, machine := range machines {
+			machine.resumesItsStream()
+			machine.away.Store(false)
+		}
+		for session, streams := range s.reviews.streams {
+			s.reviews.streams[session] = append(streams, s.c.follow(s.v.key, session))
+		}
+	}
+	s.reached[lost.plural+" "+done]++
+	switch {
+	case lost.process == "gateway" && onItsWay > 0:
+		s.reached["gateways lost with a model request on its way"]++
+	case (lost.process == "entry" || lost.process == "agent-controller") && open > 0:
+		s.reached[lost.plural+" lost with a call open at a machine"]++
+	}
+	s.note(action, "process %d at %s, with %d model requests on their way and %d calls open on the machines; another is started", pid, lostAt.Format(time.RFC3339Nano), onItsWay, open)
+}
+
+func (s *storm) requestsOnTheirWay() int {
+	s.t.Helper()
+	state, err := s.v.provider.state()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var on int
+	for _, arrival := range state.Arrivals {
+		if !arrival.Finished && !arrival.Disconnected {
+			on++
+		}
+	}
+	return on
 }
 
 func (s *storm) acts(action string) {
@@ -908,6 +1018,8 @@ func (s *storm) acts(action string) {
 		s.loses(action, syscall.SIGKILL)
 	case "stop":
 		s.loses(action, syscall.SIGTERM)
+	case "kill the gateway", "stop the gateway", "kill the entry", "stop the entry", "kill the Agent Controller", "stop the Agent Controller", "kill the script host", "stop the script host":
+		s.losesAProcess(action)
 	case "resume":
 		s.takesWhatTheMachinesWereSent()
 		machine := s.machines[s.random.IntN(len(s.machines))]
@@ -945,6 +1057,7 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	reached := map[string]int{}
 	var facts []reviewFacts
 	var failed []uint64
+	own := len(stormSeeds)
 	outcomes := make([]*stormOutcome, len(seeds))
 	t.Run("seeds", func(t *testing.T) {
 		for at, seed := range seeds {
@@ -961,28 +1074,29 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 		if of.failed {
 			failed = append(failed, seeds[at])
 		}
-		for what, count := range of.reached {
-			reached[what] += count
-		}
-		if of.judged {
-			facts = append(facts, of.reviews)
+		if at < own {
+			for what, count := range of.reached {
+				reached[what] += count
+			}
+			if of.judged {
+				facts = append(facts, of.reviews)
+			}
 		}
 	}
 	summary := []string{}
 	for _, what := range append(append(stormMustReach(), stormReviewsMustReach()...), stormOutOfRetries) {
 		summary = append(summary, fmt.Sprintf("%s=%d", what, reached[what]))
 	}
-	t.Logf("the storms of the seeds %v reached: %s", seeds, strings.Join(summary, ", "))
-	if len(failed) != 0 {
-		t.Logf("the storms of the seeds %v failed: the counts above hold what each seed reached before it ended, and neither the counts over all seeds nor the verifier of the reviews were judged", failed)
-		return
+	t.Logf("the storms of the own seeds %v reached: %s", stormSeeds, strings.Join(summary, ", "))
+	for at := own; at < len(seeds); at++ {
+		t.Logf("the blind seed %d was held to every rule; of what the own seeds must reach it had no %v", seeds[at], stormUnreached(outcomes[at].reached))
 	}
-	if !slices.Equal(seeds, stormSeeds) {
-		t.Logf("the seeds %v are not the storm's own %v: each seed was held to every rule, and what they reached is judged only for the storm's own seeds", seeds, stormSeeds)
+	if len(failed) != 0 {
+		t.Logf("the storms of the seeds %v failed: the counts above hold what each seed reached before it ended, and neither the counts over the own seeds nor the verifier of the reviews were judged", failed)
 		return
 	}
 	for _, what := range stormUnreached(reached) {
-		t.Errorf("the storms of the seeds %v had no %s; want each at least once", seeds, what)
+		t.Errorf("the storms of the own seeds %v had no %s; want each at least once", stormSeeds, what)
 	}
 	if t.Failed() {
 		return
@@ -1002,28 +1116,30 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	every := []string{"edit", "exec_command", "view_image", "write_stdin", "execute", "wait"}
 	asksBeforeAnEdit := map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}
 	withoutImages := map[string]map[string]any{"view_image": {"enabled": false}}
+	anthropic, openai, deepseek, kimi, zai := stormProviders[0], stormProviders[1], stormProviders[2], stormProviders[3], stormProviders[4]
 	shapes := []struct {
 		toolset                  map[string]any
 		tools                    []string
+		provider                 stormProvider
 		leads, ephemeral, silent bool
 		reviewed, denied         bool
 		asksBeforeAnEdit         bool
 	}{
-		{toolset: toolset("auto", nil), tools: every, reviewed: true},
-		{toolset: toolset("auto", asksBeforeAnEdit), tools: every, reviewed: true, asksBeforeAnEdit: true},
-		{toolset: toolset("auto", nil), tools: every, leads: true, reviewed: true},
-		{toolset: toolset("auto", nil), tools: every, reviewed: true, denied: true},
-		{toolset: toolset("always_allow", nil), tools: every},
-		{toolset: toolset("always_ask", nil), tools: every},
-		{toolset: toolset("always_allow", asksBeforeAnEdit), tools: every},
-		{toolset: toolset("always_allow", withoutImages), tools: []string{"edit", "exec_command", "write_stdin", "execute", "wait"}},
-		{toolset: toolset("always_allow", nil), tools: every, leads: true},
-		{toolset: toolset("always_ask", nil), tools: every, leads: true},
-		{toolset: toolset("always_allow", nil), tools: every, ephemeral: true},
-		{toolset: toolset("always_allow", nil), tools: every, ephemeral: true},
-		{toolset: toolset("always_allow", nil), tools: every, silent: true},
+		{toolset: toolset("auto", nil), tools: every, provider: anthropic, reviewed: true},
+		{toolset: toolset("auto", asksBeforeAnEdit), tools: every, provider: openai, reviewed: true, asksBeforeAnEdit: true},
+		{toolset: toolset("auto", nil), tools: every, provider: deepseek, leads: true, reviewed: true},
+		{toolset: toolset("auto", nil), tools: every, provider: kimi, reviewed: true, denied: true},
+		{toolset: toolset("always_allow", nil), tools: every, provider: anthropic},
+		{toolset: toolset("always_ask", nil), tools: every, provider: openai},
+		{toolset: toolset("always_allow", asksBeforeAnEdit), tools: every, provider: deepseek},
+		{toolset: toolset("always_allow", withoutImages), tools: []string{"edit", "exec_command", "write_stdin", "execute", "wait"}, provider: zai},
+		{toolset: toolset("always_allow", nil), tools: every, provider: kimi, leads: true},
+		{toolset: toolset("always_ask", nil), tools: every, provider: openai, leads: true},
+		{toolset: toolset("always_allow", nil), tools: every, provider: deepseek, ephemeral: true},
+		{toolset: toolset("always_allow", nil), tools: every, provider: anthropic, ephemeral: true},
+		{toolset: toolset("always_allow", nil), tools: every, provider: kimi, silent: true},
 	}
-	reviews := &stormReviews{policy: filepath.Join(t.TempDir(), "policy.md"), version: 1, streams: map[string]*followedEvents{}, tasks: map[string]string{}, released: map[int]bool{}, allReleased: map[*stormSession]int{}}
+	reviews := &stormReviews{policy: filepath.Join(t.TempDir(), "policy.md"), version: 1, streams: map[string][]*followedEvents{}, tasks: map[string]string{}, released: map[int]bool{}, allReleased: map[*stormSession]int{}}
 	if err := os.WriteFile(reviews.policy, []byte(fmt.Sprintf(stormPolicyWords, 1)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1046,13 +1162,16 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		return answer.json(t)
 	}
 	vault, _ := made("create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(v.key), map[string]any{"display_name": "the developer's own keys"}))["id"].(string)
-	credential, _ := made("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(v.key), map[string]any{
-		"auth": map[string]any{"type": "provider_api_key", "provider_id": "anthropic", "access_mode": "user_api_key", "token": stormKey},
-	}))["id"].(string)
+	credentials := map[string]string{}
+	for _, provider := range stormProviders {
+		credentials[provider.id], _ = made("store the developer's own key of "+provider.id, c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(v.key), map[string]any{
+			"auth": map[string]any{"type": "provider_api_key", "provider_id": provider.id, "access_mode": "user_api_key", "token": provider.key()},
+		}))["id"].(string)
+	}
 	for index, shape := range shapes {
-		session := &stormSession{marker: fmt.Sprintf("storm-session-%d", index+1), tools: shape.tools, leads: shape.leads, ephemeral: shape.ephemeral, silent: shape.silent,
+		session := &stormSession{marker: fmt.Sprintf("storm-session-%d", index+1), tools: shape.tools, leads: shape.leads, ephemeral: shape.ephemeral, silent: shape.silent, provider: shape.provider,
 			reviewed: shape.reviewed, denied: shape.denied, asksBeforeAnEdit: shape.asksBeforeAnEdit, refused: map[string]bool{}, messagedAfter: map[string]bool{}}
-		agent := map[string]any{"name": session.marker, "model": anthropicModel, "tools": []any{shape.toolset}}
+		agent := map[string]any{"name": session.marker, "model": shape.provider.model, "tools": []any{shape.toolset}}
 		if session.leads {
 			agent["multiagent"] = subAgents("enabled")
 		}
@@ -1062,7 +1181,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 			computer = map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/" + session.marker}
 		}
 		created := made("create the Session of "+session.marker, c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
-			"agent": c.createAgentAs(v.key, agent), "vault_ids": []any{vault}, "providers": map[string]any{"anthropic": map[string]any{"credential_id": credential}},
+			"agent": c.createAgentAs(v.key, agent), "vault_ids": []any{vault}, "providers": map[string]any{shape.provider.id: map[string]any{"credential_id": credentials[shape.provider.id]}},
 			"computers": []any{computer},
 		}))
 		session.id, _ = created["id"].(string)
@@ -1072,7 +1191,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		}
 		session.computer, _ = held[0].(map[string]any)["id"].(string)
 		if session.reviewed {
-			reviews.streams[session.id] = c.follow(v.key, session.id)
+			reviews.streams[session.id] = []*followedEvents{c.follow(v.key, session.id)}
 		}
 		s.sessions = append(s.sessions, session)
 	}
@@ -1080,7 +1199,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		"reviewer": map[string]any{"credential": openaiPlatformKey, "held_percent": stormHeldPercent}}
 	var sessions []any
 	for _, session := range s.sessions {
-		told := map[string]any{"marker": session.marker, "tools": session.tools, "credential": stormKey, "sub_agents": session.leads,
+		told := map[string]any{"marker": session.marker, "tools": session.tools, "credential": session.provider.key(), "model": session.provider.named, "url": session.provider.url, "sub_agents": session.leads,
 			"reviewed": session.reviewed, "denied": session.denied, "edits_first": session.reviewed && session.asksBeforeAnEdit}
 		if session.reviewed && (session.leads || session.asksBeforeAnEdit) {
 			told["held_percent"] = stormHeldLonger
@@ -1095,6 +1214,8 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	plan := []string{}
 	for action, count := range map[string]int{"message": 30, "message to a lead": 14, "machine": 40, "end": 10, "answer": 26, "interrupt": 8, "interrupt and message": 5, "two interrupts": 4,
 		"kill": 2, "stop": 1, "resume": 2, "refused": 5, "ephemeral": 12,
+		"kill the gateway": 1, "stop the gateway": 1, "kill the entry": 1, "stop the entry": 1, "kill the Agent Controller": 1, "stop the Agent Controller": 1,
+		"kill the script host": 1, "stop the script host": 1,
 		"message to a reviewed": 26, "release": 30, "policy": 4, "answer beside a review": 10, "interrupt beside a review": 6, "withdraw beside a review": 5,
 		"message beside a review": 6, "resume beside a review": 3, "mail beside a review": 10, "kill beside a review": 1, "stop beside a review": 1} {
 		for range count {
@@ -1182,8 +1303,8 @@ const (
 	statusOfAThread  = "session.thread_status_"
 )
 
-func turnsOutOfRetries(events []map[string]any, status string) (turns int, workedAfter bool, problems []string) {
-	rescheduled, afterAFailedRequest, owesItsIdle, answered := 0, false, false, false
+func turnsOutOfRetries(events []map[string]any, status string, ofALoss map[string]bool) (turns int, workedAfter bool, problems []string) {
+	rescheduled, afterAFailedRequest, owesItsIdle, answered, ofTheLoss, started := 0, false, false, false, false, ""
 	workedAfter = true
 	for _, event := range events {
 		kind, _ := event["type"].(string)
@@ -1191,14 +1312,16 @@ func turnsOutOfRetries(events []map[string]any, status string) (turns int, worke
 		switch kind {
 		case "span.model_request_end":
 			answered = answered || !failed
+			started, _ = event["model_request_start_id"].(string)
 		case status + "rescheduled":
 			rescheduled++
 		case "session.error":
 			failure, _ := event["error"].(map[string]any)
 			retry, _ := failure["retry_status"].(map[string]any)
 			said := fmt.Sprintf("%v: %v (%v)", failure["type"], failure["message"], retry["type"])
+			ofTheLoss = retry["type"] == "exhausted" && afterAFailedRequest && ofALoss[started]
 			switch {
-			case said != "unknown_error: internal error (exhausted)":
+			case said != "unknown_error: internal error (exhausted)" && !ofTheLoss:
 				problems = append(problems, "shows the error "+said+", which is not that of a turn out of retries")
 			case rescheduled != stormReschedules:
 				problems = append(problems, fmt.Sprintf("shows a turn out of retries after %d rescheduled attempts; want %d", rescheduled, stormReschedules))
@@ -1212,6 +1335,8 @@ func turnsOutOfRetries(events []map[string]any, status string) (turns int, worke
 			reason, _ := event["stop_reason"].(map[string]any)
 			outOf := reason["type"] == "retries_exhausted"
 			switch {
+			case owesItsIdle && outOf && ofTheLoss:
+				workedAfter, answered = false, false
 			case owesItsIdle && outOf:
 				turns, workedAfter, answered = turns+1, false, false
 			case owesItsIdle != outOf:
@@ -1281,7 +1406,7 @@ func (s *storm) messagesWhatRanOutOfRetries(session *stormSession, events []map[
 	}
 	reason, _ := last["stop_reason"].(map[string]any)
 	id, _ := last["id"].(string)
-	_, workedAfter, _ := turnsOutOfRetries(events, statusOfASession)
+	_, workedAfter, _ := turnsOutOfRetries(events, statusOfASession, nil)
 	if !workedAfter && last["type"] == "session.status_idle" && reason["type"] != "requires_action" && !session.messagedAfter[id] && s.sends(session, 0) {
 		session.messagedAfter[id] = true
 		s.note("message", "%s ran out of retries and is sent a message, which a turn that works must end", session.marker)
@@ -1316,7 +1441,32 @@ func (s *storm) pairsEveryCallWithOneResult(whose string, events []map[string]an
 
 func (s *storm) judgesTheErrorsOf(whose, session, thread string, events []map[string]any, status string) outOfRetries {
 	s.t.Helper()
-	turns, workedAfter, problems := turnsOutOfRetries(events, status)
+	ofALoss := map[string]bool{}
+	began, back := []time.Time{}, []time.Time{}
+	for _, loss := range s.losses {
+		began, back = append(began, loss.after), append(back, loss.before)
+	}
+	spanned, err := s.c.admin.Query(`SELECT failed.start_event_id FROM session_model_requests failed
+		JOIN (SELECT run_id, min(started_at) AS first, max(ended_at) AS last FROM session_model_requests
+			WHERE session_id = $1 AND session_thread_id = $2 AND run_id IS NOT NULL AND state = 'failed'
+			GROUP BY run_id HAVING count(*) > $3) runs ON runs.run_id = failed.run_id
+		WHERE failed.session_id = $1 AND failed.session_thread_id = $2 AND failed.state = 'failed'
+			AND EXISTS (SELECT 1 FROM unnest($4::timestamptz[], $5::timestamptz[]) AS lost(began, back) WHERE runs.first <= lost.back AND runs.last >= lost.began)`,
+		session, thread, stormReschedules, began, back)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for spanned.Next() {
+		var started string
+		if err := spanned.Scan(&started); err != nil {
+			s.t.Fatal(err)
+		}
+		ofALoss[started] = true
+	}
+	if err := errors.Join(spanned.Err(), spanned.Close()); err != nil {
+		s.t.Fatal(err)
+	}
+	turns, workedAfter, problems := turnsOutOfRetries(events, status, ofALoss)
 	rows, err := s.c.admin.Query(`SELECT committed_at FROM session_runtime_inbox
 		WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'interrupt_control' AND status = 'committed'`, session, thread)
 	if err != nil {
@@ -1363,6 +1513,11 @@ func (s *storm) verifies() {
 		if arrival.Role == "reviewer" {
 			decisions["reviews"]++
 			continue
+		}
+		for _, session := range s.sessions {
+			if session.marker == arrival.Session && arrival.Decision != "" {
+				s.reached["requests of "+session.provider.id+" the model answered"]++
+			}
 		}
 		kind := "calls"
 		switch {
@@ -1506,7 +1661,7 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		return 0
 	}
 	judged := func(of []map[string]any, logged []map[string]any, interrupts ...time.Time) (int, bool, []string) {
-		turns, workedAfter, problems := turnsOutOfRetries(of, statusOfASession)
+		turns, workedAfter, problems := turnsOutOfRetries(of, statusOfASession, nil)
 		ended := turnsAnInterruptEnded(of, statusOfASession, interrupts)
 		return turns, workedAfter, append(problems, lossesNoTurnAccountsFor([]outOfRetries{{session: session, thread: thread, turns: turns, interrupted: ended}}, logged)...)
 	}
@@ -1556,6 +1711,18 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		if !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, doctored.problem) }) {
 			t.Errorf("with %s the storm's judge reported %q; want a problem that holds %q", doctored.what, problems, doctored.problem)
 		}
+	}
+	last, _ := events[at(events, "session.error", 0)-1]["model_request_start_id"].(string)
+	for _, doctored := range shows[:2] {
+		if turns, _, problems := turnsOutOfRetries(doctored.doctor(copied(events)), statusOfASession, map[string]bool{last: true}); turns != 0 || len(problems) != 0 {
+			t.Errorf("with %s in a run that a lost gateway or Agent Controller spans the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want none and no problem", doctored.what, turns, problems)
+		}
+	}
+	if turns, _, problems := turnsOutOfRetries(copied(events), statusOfASession, map[string]bool{last: true}); turns != 0 || len(problems) != 0 {
+		t.Errorf("with the turn out of retries in a run that a lost gateway or Agent Controller spans the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want none and no problem", turns, problems)
+	}
+	if turns, _, problems := turnsOutOfRetries(copied(events), statusOfASession, map[string]bool{"sevt_of_another_run": true}); turns != 1 || len(problems) != 0 {
+		t.Errorf("with a loss that spans another run than that of the turn out of retries the storm's judge counted %d turns out of retries at the loss of a Runtime and reported %q; want one and no problem", turns, problems)
 	}
 	logs := []struct {
 		what    string

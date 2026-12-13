@@ -203,7 +203,7 @@ func TestACancelOrASettlementOfAReviewersCommandAtItsMachineOfWhichNoAnswerArriv
 
 func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFirstAnswerThatSaysSo(t *testing.T) {
 	besideOtherTests(t)
-	r := commandsUnderReview(t)
+	r := commandsUnderReview(t, "TETRAL_AGENT_CONTROLLER_WRITE_REQUEST_END_TIMEOUT_MS=120000")
 	v, c := r.v, r.v.c
 	command := r.reviewed("sudo make")
 	r.looksFirst(command, "cat Makefile")

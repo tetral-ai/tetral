@@ -397,6 +397,7 @@ func TestEngineChainInterruptedInitFinishesOnItsRetry(t *testing.T) {
 func TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
+	c.expectsErrors("workload.command_failed", "startup_failed")
 	c.init()
 	occupied, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40)))
 	if err != nil {

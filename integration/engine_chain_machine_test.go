@@ -31,6 +31,7 @@ type connectedMachine struct {
 	mounted   [][]string
 	renewals  []string
 	mcpLists  atomic.Int64
+	away      atomic.Bool
 }
 
 func (c *engineChain) connectMachine(key, name string) *connectedMachine {
@@ -158,7 +159,7 @@ func (m *connectedMachine) serves() {
 					m.closed = append(m.closed, closing.SessionID)
 					m.mu.Unlock()
 				}
-				if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
+				if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil && !m.away.Load() {
 					m.c.t.Errorf("the machine's report of a Session instruction: %v", err)
 				}
 			case protocol.ExecutePayload, protocol.StdinPayload, protocol.CancelPayload, protocol.McpCallPayload:
@@ -187,7 +188,7 @@ func (m *connectedMachine) resumesItsStream() {
 }
 
 func (m *connectedMachine) reportsPrepared(instruction enginetest.Event, payload protocol.SessionPreparePayload) {
-	if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
+	if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil && !m.away.Load() {
 		m.c.t.Errorf("the machine's report of a prepared Session: %v", err)
 	}
 	m.mu.Lock()
@@ -203,7 +204,7 @@ func (m *connectedMachine) reportsAFailedPreparation(instruction enginetest.Even
 	if err == nil {
 		_, err = answers[0].Acknowledgement()
 	}
-	if err != nil && m.ctx.Err() == nil {
+	if err != nil && m.ctx.Err() == nil && !m.away.Load() {
 		m.c.t.Errorf("the machine's report of a failed preparation: %v", err)
 	}
 	m.mu.Lock()

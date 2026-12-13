@@ -29,6 +29,7 @@ func (c *engineChain) logLineHolds(name string, texts ...string) bool {
 func TestAPlatformKeyThatIsRateLimitedCoolsForTheTimeItWasToldAndOneThatIsRefusedIsSetAsideWhileEachTurnGoesOnWithTheNextKey(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
+	c.expectsErrors("platform_provider_key_quarantined")
 	c.init()
 	provider := c.withFakeProvider()
 	keys := []struct{ provider, id, secret string }{

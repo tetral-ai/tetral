@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -433,6 +434,13 @@ func TestARequestThatTheProviderRefusesForGoodReachesTheRuntimeAsAFailureThatIsN
 	if streams := []int{len(r.agentStreams()), len(r.reviewerStreams())}; !reflect.DeepEqual(streams, []int{r.streams + 2, 1}) {
 		t.Fatalf("the Gateway was asked for %v streams of the agent and of the reviewer; want %v", streams, []int{r.streams + 2, 1})
 	}
+	r.v.runtime.signal(syscall.SIGTERM)
+	if failed := r.v.runtime.awaitExit(60 * time.Second); failed {
+		t.Fatal("the Runtime told to stop while it held the terminated Session ended with a failure; want its release of the Session committed and a clean end")
+	}
+	if bindings := r.v.c.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id = $1`, r.session); bindings != 0 {
+		t.Fatalf("the terminated Session holds %d bindings after its Runtime released it; want none", bindings)
+	}
 }
 
 func TestAReplyThatTheGatewayEndsForGoodBehindManyBlocksWhileItsFirstCommandRunsDeclaresNoCommandAfterTheFirstAndSendsTheMachineNoOther(t *testing.T) {
@@ -491,6 +499,7 @@ func TestAReplyThatTheGatewayEndsForGoodBehindManyBlocksWhileItsFirstCommandRuns
 func TestAReviewThatIsAwaitedIsEndedAtOnceWhenTheGatewayEndsTheReplyForGoodBehindMoreBlocksThanARequestMayHoldAndNoCommandIsDeclared(t *testing.T) {
 	besideOtherTests(t)
 	r := commandsUnderReview(t)
+	r.v.c.expectsErrors("runtime_declaration_rejected")
 	command := r.reviewed("sudo make")
 	review := r.willBeJudged(command, allowing())
 	const blocks = 4096

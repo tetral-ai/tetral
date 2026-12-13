@@ -14,6 +14,7 @@ import (
 func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
+	c.expectsErrors("workload.command_failed", "startup_failed")
 	c.init()
 	c.start()
 	secret := "sk-ant-made-up-" + strings.Repeat("k9", 12)

@@ -277,8 +277,8 @@ func (c *engineChain) awaitTheEndOfEachModelRequest(key, session string) {
 
 func (p *comparedPoint) wasContinuedInMemory() {
 	p.v.c.t.Helper()
-	if loads := len(p.v.loadsOf(p.session)); loads != p.loads {
-		p.v.c.t.Fatalf("the Runtime that held the thread read it %d times after the point; want none", loads-p.loads)
+	if loads := p.v.loadsOf(p.session); len(loads) != p.loads {
+		p.v.c.t.Fatalf("the Runtime that held the thread read it %d times after the point, %v; want none", len(loads)-p.loads, loads[p.loads:])
 	}
 }
 

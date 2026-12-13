@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -50,6 +51,8 @@ type engineChain struct {
 	env         []string
 	developer   *enginetest.Developer
 	runtime     string
+	expected    []string
+	lost        *atomic.Bool
 }
 
 func engineBin(t *testing.T) string {
@@ -83,7 +86,7 @@ func newEngineChainOnAnEmptyDatabase(t *testing.T) *engineChain {
 
 func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, initArgs ...string) *engineChain {
 	t.Helper()
-	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs, developer: enginetest.NewDeveloper(t)}
+	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs, developer: enginetest.NewDeveloper(t), lost: &atomic.Bool{}}
 	c.entry = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase))
 	t.Cleanup(c.stopAll)
 	return c
@@ -221,17 +224,103 @@ func (c *engineChain) stop() {
 }
 
 func (c *engineChain) stopAll() {
-	if c.t.Failed() {
-		c.t.Log(c.recordedFailures())
-	}
+	failed := c.t.Failed()
 	if _, err := os.Stat(filepath.Join(c.home, "run")); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		_, _ = c.command(ctx, nil, nil, "stop")
 	}
-	if undeclared := c.recordsOf(`"event":"diagnostic.invalid_event"`); undeclared != "" {
+	undeclared, unexpected := c.recordsOf(`"event":"diagnostic.invalid_event"`), c.unexpectedErrors()
+	if failed || unexpected != "" {
+		c.t.Log(c.recordedFailures())
+	}
+	if undeclared != "" {
 		c.t.Errorf("the processes wrote records their tables do not declare:%s", undeclared)
 	}
+	if unexpected != "" {
+		c.t.Errorf("the processes recorded errors this test does not expect:%s", unexpected)
+	}
+}
+
+func (c *engineChain) expectsErrors(events ...string) {
+	c.expected = append(c.expected, events...)
+}
+
+func (c *engineChain) unexpectedErrors() string {
+	const width = 700
+	var found strings.Builder
+	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
+	for _, path := range logs {
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if !strings.Contains(line, `"level":"ERROR"`) {
+				continue
+			}
+			var record struct {
+				Event    string `json:"event"`
+				Original string `json:"event.original"`
+			}
+			if json.Unmarshal([]byte(line), &record) == nil {
+				event := record.Event
+				if record.Original != "" {
+					event = record.Original
+				}
+				if slices.Contains(c.expected, event) || slices.Contains(failuresOutside, event) || (c.lost.Load() && slices.Contains(failuresOfALoss, event)) {
+					continue
+				}
+			}
+			found.WriteString("\n" + filepath.Base(path) + ": " + shownRecord(line, width))
+			var named struct {
+				Input string `json:"runtime.input.id"`
+			}
+			if json.Unmarshal([]byte(line), &named) == nil && named.Input != "" {
+				found.WriteString(c.recordsNaming(named.Input, width))
+			}
+		}
+	}
+	return found.String()
+}
+
+func (c *engineChain) recordsNaming(id string, width int) string {
+	const kept = 40
+	var lines []string
+	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
+	for _, path := range logs {
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.Contains(line, `"`+id+`"`) {
+				lines = append(lines, "\n\t"+filepath.Base(path)+": "+shownRecord(line, width))
+			}
+		}
+	}
+	return "\n\twhat the processes recorded of " + id + ":" + strings.Join(lines[max(0, len(lines)-kept):], "")
+}
+
+var (
+	failuresOutside = []string{"provider_request_streamed_failed"}
+	failuresOfALoss = []string{"workload.command_failed", "runtime_binding_handoff_incomplete", "runtime.binding.release_rejected", "runtime_declaration_rejected",
+		"runtime_process_report_failed", "shutdown_drain_timeout", "script.session_ended"}
+)
+
+func shownRecord(line string, width int) string {
+	var record map[string]any
+	if json.Unmarshal([]byte(line), &record) != nil {
+		return line[:min(len(line), width)]
+	}
+	for _, field := range []string{"time", "msg", "level", "trace_id", "span_id", "service.name", "service.version", "service.instance.id", "deployment.environment", "log.type", "event.kind", "workspace.id"} {
+		delete(record, field)
+	}
+	shown, err := json.Marshal(record)
+	if err != nil {
+		return line[:min(len(line), width)]
+	}
+	return string(shown[:min(len(shown), width)])
 }
 
 func (c *engineChain) recordsOf(text string) string {
@@ -253,7 +342,7 @@ func (c *engineChain) recordsOf(text string) string {
 }
 
 func (c *engineChain) recordedFailures() string {
-	const kept, width = 12, 700
+	const kept, width = 12, 2000
 	var recorded strings.Builder
 	recorded.WriteString("what the processes of the failed test recorded as a warning or an error:")
 	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
@@ -302,6 +391,7 @@ func (c *engineChain) pid(name string) int {
 func (c *engineChain) kill(name string) {
 	c.t.Helper()
 	pid := c.pid(name)
+	c.lost.Store(true)
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		c.t.Fatalf("kill %s: %v", name, err)
 	}
@@ -310,6 +400,83 @@ func (c *engineChain) kill(name string) {
 			c.t.Fatalf("%s did not end", name)
 		}
 	}
+}
+
+func (c *engineChain) replaces(name string, signal syscall.Signal) int {
+	c.t.Helper()
+	pid := c.pid(name)
+	logged := filepath.Join(c.home, "logs", name+".log")
+	gone := append([]int{pid}, childrenOf(pid)...)
+	c.lost.Store(true)
+	if err := syscall.Kill(pid, signal); err != nil {
+		c.t.Fatalf("signal %s: %v", name, err)
+	}
+	c.eventually(name+" and the processes it started end", 2*time.Minute, func() (bool, string) {
+		for _, each := range gone {
+			if anyThreadRuns(each) {
+				return false, strconv.Itoa(each)
+			}
+		}
+		return true, ""
+	})
+	record, err := os.ReadFile(filepath.Join(c.home, "run", name+".pid")) //nolint:gosec
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	fields := strings.Fields(string(record))
+	if len(fields) != 3 {
+		c.t.Fatalf("the PID record of %s is %q", name, record)
+	}
+	log, err := os.OpenFile(logged, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	cmd := exec.Command(filepath.Join(c.bin, "tetral-server"), "--home", c.home, "exec", name) //nolint:gosec
+	cmd.Env = append(append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}, c.env...), "TETRAL_DATABASE_URL="+c.databaseURL)
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		c.t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(ended)
+	}()
+	c.t.Cleanup(func() {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-ended:
+		case <-time.After(time.Minute):
+			_ = cmd.Process.Kill()
+			<-ended
+		}
+		_ = log.Close()
+	})
+	if err := os.WriteFile(filepath.Join(c.home, "run", name+".pid"), fmt.Appendf(nil, "%d %s %s\n", cmd.Process.Pid, fields[1], fields[2]), 0o600); err != nil {
+		c.t.Fatal(err)
+	}
+	c.run("status", "--wait", "60", "--pid", strconv.Itoa(cmd.Process.Pid), name)
+	if name != "script-host" && !c.startedIn(logged, cmd.Process.Pid) {
+		c.t.Errorf("the log of %s holds no start record of the process %d that replaced the process %d", name, cmd.Process.Pid, pid)
+	}
+	return pid
+}
+
+func (c *engineChain) startedIn(path string, pid int) bool {
+	data, err := os.ReadFile(path) //nolint:gosec
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		var record struct {
+			Event string `json:"event"`
+			PID   int    `json:"process.pid"`
+		}
+		if json.Unmarshal([]byte(line), &record) == nil && record.Event == "workload.started" && record.PID == pid {
+			return true
+		}
+	}
+	return false
 }
 
 func processAlive(pid int) bool {

@@ -202,6 +202,7 @@ func TestAnEntryWhoseDiskIsBelowItsFloorRefusesWhatGrowsWithoutStoringItAndStill
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
+	c.expectsErrors("disk.growth_stopped", "http.request.failed")
 	session, spare := c.createSession(v.key, v.agent), c.createSession(v.key, v.agent)
 	vault, _ := objectOf(t, "create a vault", c.call(http.MethodPost, "/v1/vaults", apiKey(v.key), map[string]any{"display_name": "kept"}), http.StatusOK)["id"].(string)
 	v.provider.expect(providerExpectation{ID: "running", Contains: "a message that is running", Answer: providerAnswer{Kind: "reply",

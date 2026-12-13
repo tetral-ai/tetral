@@ -73,7 +73,8 @@ type stormReviews struct {
 	version     int
 	swaps       []policySwap
 	signals     []runtimeSignal
-	streams     map[string]*followedEvents
+	controllers []runtimeSignal
+	streams     map[string][]*followedEvents
 	runs        []machineRun
 	tasks       map[string]string
 	cancels     []string
@@ -497,6 +498,7 @@ type reviewFacts struct {
 	interrupts        []stamped
 	taken             []storedInterrupt
 	signals           []runtimeSignal
+	controllers       []runtimeSignal
 	swaps             []policySwap
 	shown             []string
 	transportTimeouts int
@@ -507,7 +509,9 @@ func (f reviewFacts) copied() reviewFacts {
 	f.relayed = slices.Clone(f.relayed)
 	f.arrivals = slices.Clone(f.arrivals)
 	f.records = slices.Clone(f.records)
+	f.requests = slices.Clone(f.requests)
 	f.signals = slices.Clone(f.signals)
+	f.controllers = slices.Clone(f.controllers)
 	return f
 }
 
@@ -553,7 +557,7 @@ func (s *storm) scans(query, session string, each func(*sql.Rows) error) {
 func (s *storm) reviewFacts() reviewFacts {
 	s.t.Helper()
 	t, c, v := s.t, s.c, s.v
-	f := reviewFacts{seed: s.seed, runs: s.reviews.runs, cancelled: s.reviews.cancels, signals: s.reviews.signals, swaps: s.reviews.swaps}
+	f := reviewFacts{seed: s.seed, runs: s.reviews.runs, cancelled: s.reviews.cancels, signals: s.reviews.signals, controllers: s.reviews.controllers, swaps: s.reviews.swaps}
 	marks := []string{"approval_review", reviewerThreads, strings.TrimPrefix(reviewerNotes, "cat ")}
 	shows := func(where string, events []map[string]any) {
 		for _, event := range events {
@@ -674,7 +678,7 @@ func (s *storm) reviewFacts() reviewFacts {
 				shows(fmt.Sprintf("the list of the sub-agent %v of %s", thread["task_name"], session.marker), c.threadEvents(v.key, session.id, id))
 			}
 		}
-		if stream := s.reviews.streams[session.id]; stream != nil {
+		for _, stream := range s.reviews.streams[session.id] {
 			stream.mu.Lock()
 			for _, events := range stream.of {
 				shows("the stream of "+session.marker, events)
@@ -1075,7 +1079,7 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 			for _, request := range r.requests {
 				if request.stored.started.Before(signal.before) && request.stored.ended.After(signal.after) {
 					signalled = true
-					if request.stored.state != "open" && (r.call == nil || r.call.resulted) {
+					if signal.kind != "gateway" && request.stored.state != "open" && (r.call == nil || r.call.resulted) {
 						v.reached[map[string]string{"kill": "reviews across Runtime SIGKILL", "stop": "reviews across Runtime SIGTERM"}[signal.kind]]++
 					}
 				}
@@ -1220,8 +1224,21 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 		wants := map[string]string{"review allow": "decision allow", "review allow in a fence": "decision allow", "review allow alone": "decision allow", "review deny": "decision deny",
 			"review malformed": "failure parse_failure", "review empty": "failure runtime_failure", "review error": "failure runtime_failure", "review silent": "failure timeout", "review looks": "failure timeout"}[kind]
 		got := strings.TrimSpace(record.kind + " " + record.outcome + record.failure)
-		if got != wants && (got != "failure timeout" || (!held && arrival.finished)) {
-			wrong("the review %s of %s was answered %q by the provider and is recorded as %q; want %q", r.id, marker, arrival.label, got, wants)
+		cut := false
+		for _, signal := range f.signals {
+			if signal.kind == "gateway" && last.stored.started.Before(signal.before) && last.stored.ended.After(signal.after) {
+				cut = true
+			}
+		}
+		unstored := false
+		for _, lost := range f.controllers {
+			if last.stored.failure == "runtime_persistence_error" && last.stored.started.Before(lost.before) && last.stored.ended.After(lost.after) {
+				unstored = true
+			}
+		}
+		if got != wants && (got != "failure timeout" || (!held && arrival.finished)) && (got != "failure runtime_failure" || ((!cut || arrival.finished) && !unstored)) {
+			wrong("the review %s of %s was answered %q by the provider and is recorded as %q; want %q; its last request is stored as %s %s from %s to %s", r.id, marker, arrival.label, got, wants,
+				last.stored.state, last.stored.failure, last.stored.started.Format(time.RFC3339Nano), last.stored.ended.Format(time.RFC3339Nano))
 			continue
 		}
 		answeredWithin := last.stored.ended.Sub(last.stored.started)
@@ -1288,9 +1305,34 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 		}
 	}
 	routed, passed, limited := false, false, false
-	for _, of := range facts {
+	for at, of := range facts {
 		if problems := judgeTheReviews(of).problems; len(problems) != 0 {
 			t.Fatalf("the verifier judges the facts of seed %d anew with the problems %q", of.seed, problems)
+		}
+		if at == 0 {
+			const failedClosed = `is recorded as "failure runtime_failure"; want "decision`
+			doctored := of.copied()
+			doctored.controllers = nil
+			for i := range doctored.records {
+				if doctored.records[i].kind == "decision" {
+					doctored.records[i].kind, doctored.records[i].outcome, doctored.records[i].failure = "failure", "", "runtime_failure"
+				}
+			}
+			for i := range doctored.requests {
+				request := &doctored.requests[i]
+				request.state, request.failure = "failed", "runtime_persistence_error"
+				if request.ended.IsZero() {
+					request.ended = request.started.Add(time.Second)
+				}
+			}
+			catches("every judged review recorded as a Runtime failure, its requests failed to persist and no Agent Controller lost", doctored, failedClosed)
+			for _, request := range doctored.requests {
+				within := request.started.Add(request.ended.Sub(request.started) / 2)
+				doctored.controllers = append(doctored.controllers, runtimeSignal{kind: "agent-controller", before: within, after: within})
+			}
+			if problems := judgeTheReviews(doctored).problems; slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, failedClosed) }) {
+				t.Errorf("with every judged review recorded as a Runtime failure and an Agent Controller lost while each of its requests failed to persist the verifier reported %q; want no review named as recorded against its answer", problems)
+			}
 		}
 		threadOf := map[string]string{}
 		for _, thread := range of.threads {

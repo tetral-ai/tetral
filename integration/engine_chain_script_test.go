@@ -1010,8 +1010,8 @@ func TestScriptsTheModelLeavesRunningAreStoppedWhenTheirTurnEndsAndTheModelIsTol
 
 	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
 	printing := fmt.Sprintf(`{"cmd":"pwd","computer_id":%q}`, computers[0])
-	starts := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); await new Promise((done) => setTimeout(done, 600000));`, listing)}
-	startsAnother := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("second"); await new Promise((done) => setTimeout(done, 600000));`, printing)}
+	starts := map[string]any{"yield_time_ms": 300000, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); yield_control(); await new Promise((done) => setTimeout(done, 600000));`, listing)}
+	startsAnother := map[string]any{"yield_time_ms": 300000, "code": fmt.Sprintf(`await tools.exec_command(%s); text("second"); yield_control(); await new Promise((done) => setTimeout(done, 600000));`, printing)}
 	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", starts)}}})
 	v.provider.expect(providerExpectation{ID: "starts another", Contains: "Script running with cell ID 1", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", startsAnother)}}})
 	v.provider.expect(providerExpectation{ID: "leaves", Contains: "Script running with cell ID 2", Answer: textReply("Leaving them.")})

@@ -473,6 +473,7 @@ func TestAThreadWhoseReplyEndsForGoodWhileAWriteOfItsReviewersReplyHasNoAnswerEn
 			besideOtherTests(t)
 			r := commandsUnderReview(t)
 			v, c, session := r.v, r.v.c, r.session
+			c.expectsErrors("runtime_declaration_rejected")
 			command := r.reviewed("sudo make")
 			var reply []providerReplyEvent
 			written := declaring("cat Makefile")

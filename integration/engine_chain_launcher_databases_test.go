@@ -139,6 +139,7 @@ func TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher(t *
 
 	c := newEngineChainOn(t, bin, byName, open(superuser), "--database-ca", ca)
 	c.env = noDocker
+	c.expectsErrors("startup_failed", "startup.failed", "workload.command_failed")
 	c.initWorkspacesStartStopAndRepeat()
 
 	t.Run("a CA changed after init", func(t *testing.T) {

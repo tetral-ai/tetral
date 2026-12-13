@@ -68,7 +68,7 @@ func TestARuntimeLostUnderAScriptEndsTheCallThatWaitedForItAsAnErrorAndTellsTheM
 				history = []string{"user: start it", callLine("execute", starts), resultLine("execute", failed, told, made)}
 				cancels = 1
 			case "a wait for it is open":
-				starts := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); await new Promise((done) => setTimeout(done, 600000));`, listing)}
+				starts := map[string]any{"yield_time_ms": 300000, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); yield_control(); await new Promise((done) => setTimeout(done, 600000));`, listing)}
 				resumes := map[string]any{"cell_id": "1", "yield_time_ms": 600000}
 				v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: calls(callOf("execute", starts))})
 				v.provider.expect(providerExpectation{ID: "resumes", Contains: "Script running with cell ID 1", Answer: calls(callOf("wait", resumes))})
@@ -206,7 +206,7 @@ func TestARuntimeLostWhileAChildWaitsForItsScriptTellsTheChildsModelOnceAndTheMa
 	agent := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled"), "tools": []any{toolset("always_allow", nil)}})
 	session, computers := c.createSessionOn(v.key, agent, onTheLaptop(laptop))
 	listing := fmt.Sprintf(`{"cmd":"ls","computer_id":%q}`, computers[0])
-	starts := map[string]any{"yield_time_ms": 300, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); await new Promise((done) => setTimeout(done, 600000));`, listing)}
+	starts := map[string]any{"yield_time_ms": 300000, "code": fmt.Sprintf(`await tools.exec_command(%s); text("first"); yield_control(); await new Promise((done) => setTimeout(done, 600000));`, listing)}
 	resumes := map[string]any{"cell_id": "1", "yield_time_ms": 600000}
 	v.provider.expect(providerExpectation{ID: "splits", Thread: "main", Contains: "split the work", Answer: calls(spawn("worker", map[string]any{"fork_turns": "none"}))})
 	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of worker", Answer: textReply("Waiting.")})

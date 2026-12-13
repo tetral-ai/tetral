@@ -67,7 +67,7 @@ func scriptStormMustReach() []string {
 	return []string{
 		"scripts the model ran", "waits the model made", "calls of a script", "calls of a script sent to the machine", "calls of a script its client answered",
 		"calls of a script its developer allowed", "calls of a script its developer denied", "scripts that did not parse", "scripts that threw",
-		"Runtimes killed", "script hosts killed", "interrupts", "interrupts right before a kill", "streams resumed",
+		"Runtimes killed", "script hosts killed", "script hosts stopped", "interrupts", "interrupts right before a kill", "streams resumed",
 		"scripts lost while their first call was open", "scripts lost while a wait for them was open", "scripts lost after they yielded",
 		"scripts lost with a call at the machine", "scripts lost with a call at their client", "scripts lost with a call at their developer",
 		"scripts an interrupt ended right before a kill",
@@ -1125,16 +1125,21 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 			s.breaks("the link to the script host held no connection when it was cut")
 		}
 		s.reached["links to the script host cut"]++
-	case "script host":
+	case "script host", "script host stop":
 		pid := s.c.pid("script-host")
 		if s.host != nil {
 			pid = s.host.pid
 		}
 		children := childrenOf(pid)
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-			s.t.Fatalf("kill the script host: %v", err)
+		signal, done := syscall.SIGKILL, "script hosts killed"
+		if fault == "script host stop" {
+			signal, done = syscall.SIGTERM, "script hosts stopped"
 		}
-		s.c.eventually("the killed script host and the processes it started are gone", 20*time.Second, func() (bool, string) {
+		s.c.lost.Store(true)
+		if err := syscall.Kill(pid, signal); err != nil {
+			s.t.Fatalf("signal the script host: %v", err)
+		}
+		s.c.eventually("the lost script host and the processes it started are gone", 20*time.Second, func() (bool, string) {
 			for _, each := range append([]int{pid}, children...) {
 				if anyThreadRuns(each) {
 					return false, strconv.Itoa(each)
@@ -1143,7 +1148,7 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 			return true, ""
 		})
 		s.host = s.c.startScriptHost()
-		s.reached["script hosts killed"]++
+		s.reached[done]++
 	}
 	for each := range found {
 		found[each].arrived, found[each].at = arrived, at
@@ -1758,6 +1763,8 @@ func (s *scriptStorm) acts(action string) {
 		s.archivesAWaitingChild(action)
 	case "host":
 		s.loses(action, "script host", false)
+	case "host stop":
+		s.loses(action, "script host stop", false)
 	case "server":
 		if s.theServerAnswers(false) == 0 {
 			s.note(action+" missed", "the remote MCP server holds no call")
@@ -2047,7 +2054,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	}
 
 	var plan []string
-	for action, count := range map[string]int{"message": 16, "machine": 22, "client": 8, "server": 6, "server away": 1, "cut": 3, "interrupt": 3, "interrupt and kill": 1, "kill": 1, "host": 1, "resume": 2,
+	for action, count := range map[string]int{"message": 16, "machine": 22, "client": 8, "server": 6, "server away": 1, "cut": 3, "interrupt": 3, "interrupt and kill": 1, "kill": 1, "host": 1, "host stop": 1, "resume": 2,
 		"tools change": 3, "archive": 2, "drain": 1, "link cut": 1,
 		"kill under a wait": 1, "host under a wait": 1, "kill after a yield": 1, "host after a yield": 1,
 		"kill under a review": 1, "kill with a call at the server": 1, "kill with a call at the client": 1, "kill with a call at the developer": 1, "kill under a held write": 1, "kill before a report": 1, "answers in another order": 1, "kill under a summarized history": 1} {
@@ -3102,26 +3109,33 @@ func TestAStormOfScriptsLosesItsRuntimeItsScriptHostAndItsTurnsAndEveryScriptEnd
 		if of.failed {
 			failed = append(failed, seeds[at])
 		}
-		for what, count := range of.reached {
-			reached[what] += count
+		if at < len(scriptStormSeeds) {
+			for what, count := range of.reached {
+				reached[what] += count
+			}
 		}
 	}
 	var summary []string
 	for _, what := range scriptStormMustReach() {
 		summary = append(summary, fmt.Sprintf("%s=%d", what, reached[what]))
 	}
-	t.Logf("the storms of scripts of the seeds %v reached: %s", seeds, strings.Join(summary, ", "))
+	t.Logf("the storms of scripts of the own seeds %v reached: %s", scriptStormSeeds, strings.Join(summary, ", "))
+	for at := len(scriptStormSeeds); at < len(seeds); at++ {
+		var none []string
+		for _, what := range scriptStormMustReach() {
+			if outcomes[at].reached[what] == 0 {
+				none = append(none, what)
+			}
+		}
+		t.Logf("the blind seed %d was held to every rule; of what the own seeds must reach it had no %v", seeds[at], none)
+	}
 	if len(failed) != 0 {
 		t.Logf("the storms of the seeds %v failed: the counts above hold what each seed reached before it ended", failed)
 		return
 	}
-	if !slices.Equal(seeds, scriptStormSeeds) {
-		t.Logf("the seeds %v are not the storm's own %v: each seed was held to every rule, and what they reached is judged only for the storm's own seeds", seeds, scriptStormSeeds)
-		return
-	}
 	for _, what := range scriptStormMustReach() {
 		if reached[what] == 0 {
-			t.Errorf("the storms of scripts of the seeds %v had no %s; want each at least once", seeds, what)
+			t.Errorf("the storms of scripts of the own seeds %v had no %s; want each at least once", scriptStormSeeds, what)
 		}
 	}
 }
