@@ -138,7 +138,9 @@ secrets stay valid.
   ended, so nothing loses a process it still needs while it finishes its
   work. Each process still running when its own grace, written in its PID
   file at start and counted from its stage's SIGTERM, has passed is sent
-  SIGKILL, and `stop` returns as soon as every process has ended. The grace
+  SIGKILL, and `stop` returns as soon as every process has ended and its lock
+  file below is free, since a process's last threads or the processes it
+  started can hold it after its PID shows it ended. The grace
   is 60 s, the Gateway's shutdown allocation and the longest of the other
   programs (Agent Controller's is 45 s), except for two: a Runtime gets its
   drain time (`TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` as `start` passed it, 45 s

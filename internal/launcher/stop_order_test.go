@@ -2,8 +2,10 @@ package launcher
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -89,6 +91,42 @@ func (o *orderedHome) times() (asked, ended map[string]int64) {
 		}
 	}
 	return asked, ended
+}
+
+func TestStopTakesAProcessAsEndedOnlyWhenNothingItStartedHoldsItsLock(t *testing.T) {
+	t.Parallel()
+	home := Home{Dir: t.TempDir()}
+	held, err := home.processLock("agent-controller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command("sleep", "600")
+	child.ExtraFiles = []*os.File{held}
+	err = child.Start()
+	_ = held.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	process := exec.Command("sleep", "600")
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
+	if err := os.WriteFile(home.pidFile("agent-controller"), fmt.Appendf(nil, "%d sleep 100\n", process.Process.Pid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if failures := home.stopAll([]string{"agent-controller"}); failures["agent-controller"] == nil {
+		t.Fatalf("stop of a process that ended while a process it started holds its lock = %v; want a failure", failures)
+	}
+	if home.unlocked("agent-controller") {
+		t.Fatal("the lock of the process is free while the process it started lives")
+	}
+	_ = child.Process.Kill()
+	_ = child.Wait()
+	if !home.unlocked("agent-controller") {
+		t.Fatal("the lock of the process is held after every process that held it ended")
+	}
 }
 
 func TestStopAsksEachStageToEndOnlyAfterTheStageBeforeItHasEndedAndOneCommandAtATimeChangesAHome(t *testing.T) {

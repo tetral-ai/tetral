@@ -336,7 +336,7 @@ func (h Home) stopTogether(names []string, failures map[string]error) {
 	for len(pids) > 0 {
 		now := time.Now()
 		for name, process := range pids {
-			if _, still := h.livePID(name); !still {
+			if _, still := h.livePID(name); !still && h.unlocked(name) {
 				delete(pids, name)
 				if err := os.Remove(h.pidFile(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					failures[name] = err

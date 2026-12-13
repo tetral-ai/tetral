@@ -61,6 +61,15 @@ func (h Home) processLock(name string) (*os.File, error) {
 	return file, nil
 }
 
+func (h Home) unlocked(name string) bool {
+	held, err := h.processLock(name)
+	if err != nil {
+		return false
+	}
+	_ = held.Close()
+	return true
+}
+
 func (h Home) planned(binDir string) (plan, []program, []string, error) {
 	settings, err := h.ReadSettings()
 	if err != nil {
