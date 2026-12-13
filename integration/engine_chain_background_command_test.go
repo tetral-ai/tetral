@@ -592,6 +592,7 @@ func TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotific
 	v.provider.reached("starts", "finished", 30*time.Second)
 
 	c.signal("runtime-1", syscall.SIGSTOP)
+	stopped := time.Now()
 	resumed := false
 	resume := func() {
 		if !resumed {
@@ -603,7 +604,8 @@ func TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotific
 	command.keepsRunning("a is up\n")
 	command.ends(2, 0, "a is done\n")
 	if got, results := c.notifications(session), c.results(v.key, session); !reflect.DeepEqual(got, []string{"queued"}) || len(results) != 0 {
-		t.Fatalf("with the command ended and its call without a result, the notifications are %v and the results %v; want one queued and none", got, results)
+		t.Fatalf("with the command ended and its call without a result, the notifications are %v and the results %v; want one queued and none; %v after its SIGSTOP the Runtime is %s",
+			got, results, time.Since(stopped), liveThreads(c.pid("runtime-1")))
 	}
 	resume()
 	var rows []string
