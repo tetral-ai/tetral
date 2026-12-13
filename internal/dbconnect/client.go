@@ -43,11 +43,10 @@ func NewClientForTesting(db *sql.DB) *Client {
 }
 
 type Row struct {
-	row    *sql.Row
-	client *Client
-	op     string
-	err    error
-	done   func(error)
+	row      *sql.Row
+	classify func(error) error
+	err      error
+	done     func(error)
 }
 
 func (r *Row) Scan(dest ...any) error {
@@ -58,20 +57,16 @@ func (r *Row) Scan(dest ...any) error {
 	if r.done != nil {
 		r.done(err)
 	}
-	if err == nil || errors.Is(err, sql.ErrNoRows) {
+	if err == nil || errors.Is(err, sql.ErrNoRows) || r.classify == nil {
 		return err
 	}
-	if r.client == nil {
-		return err
-	}
-	return r.client.classifyRuntimeError(r.op, err)
+	return r.classify(err)
 }
 
 type Rows struct {
-	rows   *sql.Rows
-	client *Client
-	op     string
-	done   func(error)
+	rows     *sql.Rows
+	classify func(error) error
+	done     func(error)
 }
 
 func (r *Rows) Next() bool {
@@ -91,13 +86,10 @@ func (r *Rows) Err() error {
 	if err != nil && r.done != nil {
 		r.done(err)
 	}
-	if err == nil {
-		return nil
-	}
-	if r.client == nil {
+	if err == nil || r.classify == nil {
 		return err
 	}
-	return r.client.classifyRuntimeError(r.op, err)
+	return r.classify(err)
 }
 
 func (r *Rows) Close() error {
@@ -113,6 +105,19 @@ type Tx struct {
 	client      *Client
 	operation   string
 	afterCommit []func()
+	cut         error
+}
+
+func (tx *Tx) failure(ctx context.Context) func(error) error {
+	return func(err error) error {
+		if tx.cut == nil {
+			tx.cut = ctx.Err()
+		}
+		if tx.cut != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			err = errors.Join(tx.cut, err)
+		}
+		return tx.client.classifyRuntimeError(tx.operation, err)
+	}
 }
 
 func (tx *Tx) AfterCommit(then func()) {
@@ -134,7 +139,7 @@ func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 	result, err := tx.tx.ExecContext(ctx, query, args...)
 	done(err)
 	if err != nil {
-		return nil, tx.client.classifyRuntimeError(tx.operation, err)
+		return nil, tx.failure(ctx)(err)
 	}
 	return result, nil
 }
@@ -148,9 +153,9 @@ func (tx *Tx) Query(ctx context.Context, query string, args ...any) (*Rows, erro
 	rows, err := tx.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		done(err)
-		return nil, tx.client.classifyRuntimeError(tx.operation, err)
+		return nil, tx.failure(ctx)(err)
 	}
-	return &Rows{rows: rows, client: tx.client, op: tx.operation, done: done}, nil
+	return &Rows{rows: rows, classify: tx.failure(ctx), done: done}, nil
 }
 
 func (tx *Tx) QueryRows(ctx context.Context, query string, args ...any) (interface {
@@ -165,7 +170,7 @@ func (tx *Tx) QueryRows(ctx context.Context, query string, args ...any) (interfa
 func (tx *Tx) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	ctx, done := observeStatement(ctx, tx.operation)
 	row := tx.tx.QueryRowContext(ctx, query, args...)
-	return observedRow(row, tx.client, tx.operation, done)
+	return observedRow(row, tx.failure(ctx), done)
 }
 
 func (tx *Tx) QueryRowScanner(ctx context.Context, query string, args ...any) interface {
@@ -220,7 +225,7 @@ func (c *Client) Query(ctx context.Context, operation string, query string, args
 		done(err)
 		return nil, c.classifyRuntimeError(operation, err)
 	}
-	return &Rows{rows: rows, client: c, op: operation, done: done}, nil
+	return &Rows{rows: rows, classify: c.classifier(operation), done: done}, nil
 }
 
 func (c *Client) QueryRow(ctx context.Context, operation string, query string, args ...any) *Row {
@@ -229,7 +234,7 @@ func (c *Client) QueryRow(ctx context.Context, operation string, query string, a
 	}
 	ctx, done := observeStatement(ctx, operation)
 	row := c.db.QueryRowContext(ctx, query, args...)
-	return observedRow(row, c, operation, done)
+	return observedRow(row, c.classifier(operation), done)
 }
 
 func (c *Client) Listen(ctx context.Context, operation string, channel string, onReady func(), onNotification func(string)) error {
@@ -356,7 +361,7 @@ func (c *Client) WithTx(ctx context.Context, operation string, opts *sql.TxOptio
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return c.classifyRuntimeError(operation, err)
+		return wrapped.failure(ctx)(err)
 	}
 	committed = true
 	wrapped.committed()
@@ -438,7 +443,7 @@ type SessionLockConn struct {
 func (c *SessionLockConn) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	ctx, done := observeStatement(ctx, c.operation)
 	row := c.conn.QueryRowContext(ctx, query, args...)
-	return observedRow(row, c.client, c.operation, done)
+	return observedRow(row, c.client.classifier(c.operation), done)
 }
 
 const sessionLockReleaseTimeout = time.Second
@@ -543,7 +548,7 @@ func (c *Client) withWorkspaceTx(ctx context.Context, workspaceID string, operat
 		if onCommitFailure != nil {
 			onCommitFailure()
 		}
-		return c.classifyRuntimeError(operation, err)
+		return wrapped.failure(ctx)(err)
 	}
 	committed = true
 	wrapped.committed()
@@ -635,11 +640,15 @@ func observeStatement(ctx context.Context, operation string) (context.Context, f
 	}
 }
 
-func observedRow(row *sql.Row, client *Client, operation string, done func(error)) *Row {
+func observedRow(row *sql.Row, classify func(error) error, done func(error)) *Row {
 	if err := row.Err(); err != nil {
 		done(err)
 	}
-	return &Row{row: row, client: client, op: operation, done: done}
+	return &Row{row: row, classify: classify, done: done}
+}
+
+func (c *Client) classifier(operation string) func(error) error {
+	return func(err error) error { return c.classifyRuntimeError(operation, err) }
 }
 
 func (c *Client) validateOperation(operation string) error {

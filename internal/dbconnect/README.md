@@ -24,6 +24,12 @@ Opens Engine's PostgreSQL connections and wraps them in `Client`, `Tx` and
   threshold, and traced only when the trace is sampled. A transaction's whole
   scope and lock-held time are not observed. Callers consume or close `Rows`
   and `Scan` every `Row`; `sql.ErrNoRows` counts as success.
+- A failure that is not a PostgreSQL error is named by its kind: `canceled` or
+  `timeout` when the statement's context ended, `endpoint_unreachable` when
+  the connection was lost. A PostgreSQL error is returned as it is.
+  `Transient` is true for a failure that asking again may meet: those three
+  kinds, `tls_failed`, a lost connection, a PostgreSQL error of the classes
+  `08`, `53` and `57`, and `40001`, `40P01`, `55P03` and `25006`.
 
 ## Transactions
 
@@ -35,6 +41,10 @@ Opens Engine's PostgreSQL connections and wraps them in `Client`, `Tx` and
   outside any transaction and returns the wrapped error whether the function
   succeeded or not; the function's failure is left for whoever owns that work
   next.
+- A statement whose own context ends inside a transaction that goes on closes
+  the transaction's connection. Every later failure of that transaction, a
+  statement, a row read or the commit, is named by that end, `canceled` or
+  `timeout`, never `endpoint_unreachable`; so is a commit whose context ended.
 
 ## Connections held outside a transaction
 

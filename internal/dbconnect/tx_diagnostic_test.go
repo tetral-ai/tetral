@@ -2,6 +2,7 @@ package dbconnect
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -201,6 +202,75 @@ func TestWithWorkspaceTxClassifiesTransactionRuntimeDiagnostics(t *testing.T) {
 		return tx.QueryRow(ctx, `SELECT 1`).Scan(new(int))
 	})
 	assertTransactionRuntimeDiagnostic(runtimeContext, t, err, operation, KindCanceled)
+}
+
+func TestAStatementCancelledInsideALiveTransactionNamesEveryLaterFailureOfThatTransactionCancelled(t *testing.T) {
+	t.Parallel()
+	db := storagetest.NewPostgreSQLDB(t)
+	client := newTestClient(db)
+	for _, testCase := range []struct {
+		name  string
+		then  func(*Tx) error
+		scope bool
+	}{
+		{name: "a later statement", then: func(tx *Tx) error {
+			_, err := tx.Exec(context.Background(), `SELECT 1`)
+			return err
+		}},
+		{name: "a later row", then: func(tx *Tx) error {
+			var one int
+			return tx.QueryRow(context.Background(), `SELECT 1`).Scan(&one)
+		}},
+		{name: "the commit", then: func(*Tx) error { return nil }},
+		{name: "the commit of a workspace", then: func(*Tx) error { return nil }, scope: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			operation := "dbconnect.tx_after_a_cancelled_statement"
+			run := func(tx *Tx) error {
+				cutInFlight(t, db, tx, testCase.name)
+				return testCase.then(tx)
+			}
+			var err error
+			if testCase.scope {
+				err = client.WithWorkspaceTx(context.Background(), "wrk_cut", operation, run)
+			} else {
+				err = client.WithTx(context.Background(), operation, nil, run)
+			}
+			diagnostic := assertDiagnostic(t, err, PhaseRuntimeQuery, KindCanceled)
+			if diagnostic.Operation != operation || !errors.Is(err, context.Canceled) {
+				t.Fatalf("after a cancelled statement %s failed as %v; want the operation %q, cancelled", testCase.name, err, operation)
+			}
+		})
+	}
+}
+
+func cutInFlight(t *testing.T, db *sql.DB, tx *Tx, mark string) {
+	t.Helper()
+	statement, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := tx.Exec(statement, `SELECT pg_sleep(30) /* `+mark+` */`)
+		ended <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var running int
+		if err := db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND pid <> pg_backend_pid() AND position($1 in query) > 0`, "/* "+mark+" */").Scan(&running); err != nil {
+			t.Fatal(err)
+		}
+		if running == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the statement %q was not seen running within 10s", mark)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the statement %q cancelled while it ran ended with %v; want it cancelled", mark, err)
+	}
 }
 
 func assertTransactionRuntimeDiagnostic(runtimeContext context.Context, t *testing.T, err error, operation string, kind Kind) {
