@@ -1,9 +1,12 @@
 package runtimeapistore
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,6 +189,21 @@ func TestAChildThatFailsBeforeItCommitsTheInterruptOfACloseStaysFailedAndTheClos
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the wait for a close whose child failed did not answer within 10s")
+	}
+}
+
+func TestAWaitForAChildCommandWhoseRuntimeLeftIsAnsweredCancelledAndRecordsNoFailure(t *testing.T) {
+	t.Parallel()
+	h := newEngineBench(t).threadOf("left_wait")
+	var logged bytes.Buffer
+	h.store.Logger = slog.New(slog.NewJSONHandler(&logged, nil))
+	child := h.parentOf("worker")[0]
+	_, operation := h.closes(child)
+	left, leave := context.WithCancel(h.caller)
+	leave()
+	waited, err := h.store.AwaitChildInterrupt(left, &agentcontrollerv1.AwaitChildInterruptRequest{Scope: h.scope, ControlOperationId: operation})
+	if status.Code(err) != codes.Canceled || strings.Contains(logged.String(), `"thread_control_failed"`) {
+		t.Fatalf("the wait of a Runtime that left answered %v, %v and recorded %s; want Canceled and no failure record", waited, err, logged.String())
 	}
 }
 

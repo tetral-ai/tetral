@@ -3,6 +3,7 @@ package runtimeapistore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -113,7 +114,7 @@ func (s *PostgreSQLStore) AdmitChildInterrupt(ctx context.Context, request *agen
 		return nil
 	})
 	if err != nil {
-		logThreadControlFailure(s.Logger, request.GetScope(), request.GetSourceToolUseEventId(), "admission", err)
+		logThreadControlFailure(ctx, s.Logger, request.GetScope(), request.GetSourceToolUseEventId(), "admission", err)
 		return nil, err
 	}
 	if closing {
@@ -146,7 +147,7 @@ func (s *PostgreSQLStore) AwaitChildInterrupt(ctx context.Context, request *agen
 		command, err = loadCommittedChildControlCommandTx(ctx, tx, scope, request.GetControlOperationId(), "")
 		return err
 	}); err != nil {
-		logThreadControlFailure(s.Logger, scope, request.GetControlOperationId(), "delivery", err)
+		logThreadControlFailure(ctx, s.Logger, scope, request.GetControlOperationId(), "delivery", err)
 		return nil, err
 	}
 	hub := s.executionResultWake()
@@ -170,7 +171,7 @@ func (s *PostgreSQLStore) AwaitChildInterrupt(ctx context.Context, request *agen
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
 	if readErr != nil {
-		logThreadControlFailure(s.Logger, scope, request.GetControlOperationId(), "delivery", readErr)
+		logThreadControlFailure(ctx, s.Logger, scope, request.GetControlOperationId(), "delivery", readErr)
 		return nil, readErr
 	}
 	return &agentcontrollerv1.AwaitChildInterruptResponse{Outcome: &agentcontrollerv1.AwaitChildInterruptResponse_Completed{Completed: &agentcontrollerv1.AwaitChildInterruptCompleted{Targets: outcomes}}}, nil
@@ -229,8 +230,8 @@ func logThreadControlEvent(logger *slog.Logger, event string, scope *agentcontro
 	logger.Info("thread control lifecycle advanced", attrs...)
 }
 
-func logThreadControlFailure(logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, operationID, stage string, err error) {
-	if logger == nil || scope == nil {
+func logThreadControlFailure(ctx context.Context, logger *slog.Logger, scope *agentcontrollerv1.RuntimeScope, operationID, stage string, err error) {
+	if logger == nil || scope == nil || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	defer func() { _ = recover() }()
