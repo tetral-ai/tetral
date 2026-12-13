@@ -178,7 +178,11 @@ func (s *PostgreSQLStore) prepareRuntimeCommand(ctx context.Context, owed OwedWo
 				return err
 			}
 			if stale {
-				plan = RuntimeCommandPlan{StaleAccepted: true}
+				closing, err := committedInterruptCloseoutNeedsRuntimeTx(ctx, tx, owed)
+				if err != nil {
+					return err
+				}
+				plan = RuntimeCommandPlan{StaleAccepted: true, DeliveryAuthorityLost: closing}
 				return nil
 			}
 			if owed.InputKind == "interrupt_control" {

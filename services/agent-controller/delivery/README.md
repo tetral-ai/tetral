@@ -73,7 +73,11 @@ it was read is left as it is, and an input, a recovery or an interrupt is not
 ended while a configuration change is owed before it. An answer that arrives
 for a call the row no longer names changes nothing, whatever the answer says:
 a Runtime's late answer that an interrupt came first is held to the same
-check. A replaced controller stores neither an answer nor an ending.
+check. An interrupt read before its Runtime committed it, and found committed
+by its decision while the run it stopped is still open, is paused as work
+whose authority is gone: it is owed again as the committed interrupt it now
+is, sent to its Runtime until that run is closed, and is not taken as
+settled. A replaced controller stores neither an answer nor an ending.
 
 ## The loop
 
