@@ -22,7 +22,7 @@ root="$dir/$name"
 
 (cd "$root" && sha256sum --quiet --strict -c checksums.txt)
 stated=$("$root/bin/tetral-server" --version)
-if [ "$stated" != "tetral-server $version" ]; then
+if [ "$stated" != "$version" ]; then
   echo "bin/tetral-server --version says \"$stated\"; the release is $version" >&2
   exit 1
 fi
