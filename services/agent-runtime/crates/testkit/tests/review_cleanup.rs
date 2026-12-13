@@ -9,7 +9,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{RegistrationReceipt, RuntimeProcessId};
+use tetral_runtime_core::retry_policies::machine_call_retry_policy;
 use tetral_runtime_core::session::Registration;
+use tetral_runtime_kernel::Schedule;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_context_item as gateway_item;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
@@ -1208,7 +1210,6 @@ fn decisions_of(turns: &ToolTurns<'_>) -> Vec<(String, String)> {
 
 const SHORT_OF_THE_REVIEW_DEADLINE: Duration = Duration::from_millis(89_950);
 const SETTLED: Duration = Duration::from_secs(1);
-const ATTEMPTS_OF_ONE_CALL: usize = 3;
 const PAST_ITS_DEADLINE: &str = "approval review did not finish before its deadline";
 
 async fn settled(turns: &mut ToolTurns<'_>) {
@@ -1233,11 +1234,16 @@ async fn losing_the_answers_of(
     first: HeldCall,
     is_the_call: fn(&HeldCall) -> bool,
 ) {
+    let Schedule::BeforeEach(spacing) = machine_call_retry_policy().schedule else {
+        panic!("a machine call is sent again after a fixed spacing");
+    };
+    let longest = spacing.iter().max().copied().unwrap_or_default();
     turns.serve(first.losing_its_answer());
     let mut lost = 1;
-    while let Ok(held) = tokio::time::timeout(SETTLED, turns.harness.agent_controller.next()).await
+    while let Ok(held) =
+        tokio::time::timeout(longest + SETTLED, turns.harness.agent_controller.next()).await
     {
-        if lost < ATTEMPTS_OF_ONE_CALL && is_the_call(&held) {
+        if lost <= spacing.len() && is_the_call(&held) {
             lost += 1;
             turns.serve(held.losing_its_answer());
         } else {

@@ -114,8 +114,84 @@ fn an_admission_that_records_no_call_gives_the_call_its_error_result_and_only_a_
     });
 }
 
+async fn admissions(turns: &mut ToolTurns<'_>, failed: usize) -> (Vec<u128>, u128) {
+    let mut offsets = Vec::new();
+    let mut first = None;
+    for _ in 0..failed {
+        let held = turns.until("AdmitToolCall").await;
+        let began = *first.get_or_insert(held.at);
+        offsets.push((held.at - began).as_millis());
+        held.fail(GrpcCode::Unavailable);
+    }
+    let served = turns.until("AdmitToolCall").await;
+    let served_at = first.map_or(0, |began| (served.at - began).as_millis());
+    turns.serve(served);
+    (offsets, served_at)
+}
+
 #[test]
-fn an_admission_has_three_seconds_and_is_sent_again_after_100_and_300_milliseconds_and_a_wait_for_the_call_has_no_limit()
+fn a_machine_call_rides_out_a_short_loss_of_agent_controller_and_leaves_a_longer_one_to_the_next_load_of_its_thread_admitted_once_either_way()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("always_allow"));
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("short", "exec_command", exec(SANDBOX, "make"))],
+        )
+        .await;
+        stream.send(finished());
+        let (short, short_served) = admissions(&mut turns, 4).await;
+        let event = event_of(&turns, "short");
+        let awaited = turns.until("AwaitToolCall").await;
+        turns.stored.end_machine_call(&event, output("made"));
+        awaited.fail(GrpcCode::FailedPrecondition);
+        let settled = turns.until("SettleMachineCallResult").await;
+        turns.serve(settled);
+        closes_with_text(&mut turns, "made it").await;
+        let loads_after_short = turns.loads;
+
+        let mut stream = replying(
+            &mut turns,
+            "rin_2",
+            &[("long", "exec_command", exec(SANDBOX, "make again"))],
+        )
+        .await;
+        stream.send(finished());
+        let (long, _) = admissions(&mut turns, 8).await;
+        let event = event_of(&turns, "long");
+        let awaited = turns.until("AwaitToolCall").await;
+        turns.stored.end_machine_call(&event, output("made again"));
+        awaited.fail(GrpcCode::FailedPrecondition);
+        let settled = turns.until("SettleMachineCallResult").await;
+        turns.serve(settled);
+        closes_with_text(&mut turns, "made it again").await;
+
+        assert_eq!((short, short_served), (vec![0, 250, 750, 1_750], 3_750));
+        assert_eq!(long, vec![0, 250, 750, 1_750, 3_750, 5_750, 7_750, 9_750]);
+        assert_eq!((loads_after_short, turns.loads), (1, 2));
+        let admitted = |name| {
+            turns
+                .stored
+                .call(name)
+                .and_then(|call| call.machine.as_ref().map(|machine| machine.requests))
+        };
+        assert_eq!((admitted("short"), admitted("long")), (Some(1), Some(1)));
+        assert_eq!(
+            (result_of(&turns, "short"), result_of(&turns, "long")),
+            (
+                Some((json!("made"), false)),
+                Some((json!("made again"), false))
+            )
+        );
+    });
+}
+
+#[test]
+fn an_admission_has_three_seconds_and_is_sent_again_after_250_and_500_milliseconds_and_a_wait_for_the_call_has_no_limit()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -159,7 +235,7 @@ fn an_admission_has_three_seconds_and_is_sent_again_after_100_and_300_millisecon
 
         assert_eq!(
             (after_one, after_two),
-            (Duration::from_millis(3_100), Duration::from_millis(3_400))
+            (Duration::from_millis(3_250), Duration::from_millis(3_750))
         );
         assert_eq!(
             (waits_sent_again, held_for >= Duration::from_secs(300)),

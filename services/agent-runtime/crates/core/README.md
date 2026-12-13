@@ -689,9 +689,16 @@ error and `Refused` for every other.
 `session_event_writer_retry_policy` makes 3 attempts, 100 ms before the second
 and 300 ms before the third, of a retryable error. `input_commit_retry_policy`
 has the same attempts and spacing, for a `RuntimeFailure` whose outcome is
-unknown in the same sense. `machine_call_retry_policy` has the same attempts
-and spacing for an admission, a control, a settlement, a cancellation and
-the wait for a call, of `UNAVAILABLE` and `DEADLINE_EXCEEDED` only.
+unknown in the same sense. `machine_call_retry_policy` makes 8 attempts of an
+admission, a control, a settlement, a cancellation and the wait for a call,
+of `UNAVAILABLE` and `DEADLINE_EXCEEDED` only: 250 ms before the second,
+500 ms before the third, 1 s before the fourth and 2 s before each later one,
+9.75 s of spacing besides each attempt's own time (an admission has 3 s). A
+restart of Agent Controller within that time is ridden out by the call; a
+longer loss ends the call unproven and its thread is read again, which sends
+the call again. Agent Controller answers a second admission of a call as a
+duplicate of the first, so a call reaches its computer once however often it
+is sent.
 
 ## Approval review
 

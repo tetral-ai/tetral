@@ -22,9 +22,19 @@ pub fn input_commit_retry_policy() -> RetryPolicy<RuntimeFailure> {
     }
 }
 
+const MACHINE_CALL_SPACING: [Duration; 7] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(2),
+    Duration::from_secs(2),
+    Duration::from_secs(2),
+];
+
 pub fn machine_call_retry_policy() -> RetryPolicy<RuntimeFailure> {
     RetryPolicy {
-        schedule: Schedule::BeforeEach(&SESSION_EVENT_WRITE_SPACING),
+        schedule: Schedule::BeforeEach(&MACHINE_CALL_SPACING),
         retries: |failure| {
             matches!(
                 failure.grpc_code(),
