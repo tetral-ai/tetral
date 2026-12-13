@@ -606,7 +606,7 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
 }
 
 #[test]
-fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_claim_unless_an_interrupt_is_owed()
+fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_the_run_that_resumes_it_may_claim_unless_an_interrupt_is_owed_or_a_run_is_open()
  {
     let call = |event: &str, decision: Option<&str>| agent_controller::LoadedToolCall {
         tool_use_event_id: event.to_owned(),
@@ -626,7 +626,7 @@ fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_
             &format!(r#"[{{"tool_use_id":"{event}","result":"allow"}}]"#),
         )
     };
-    let loaded = |interrupt: Option<&str>| {
+    let loaded = |interrupt: Option<&str>, run: Option<&str>| {
         let mut inputs = vec![
             answer("rin_allowed", "evt_allowed", "queued", 1),
             answer("rin_on_its_way", "evt_on_its_way", "delivering", 2),
@@ -646,6 +646,10 @@ fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_
             });
         }
         let inputs = inputs_of(&agent_controller::LoadContextResponse {
+            thread: thread_of("main").map(|thread| agent_controller::LoadedThread {
+                run_id: run.map(str::to_owned),
+                ..thread
+            }),
             waiting_calls: vec![
                 call("evt_allowed", Some("allow")),
                 call("evt_on_its_way", Some("allow")),
@@ -676,16 +680,18 @@ fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_
     let none: Vec<String> = Vec::new();
     assert_eq!(
         [
-            loaded(None),
-            loaded(Some("queued")),
-            loaded(Some("delivering")),
-            loaded(Some("accepted")),
+            loaded(None, None),
+            loaded(Some("queued"), None),
+            loaded(Some("delivering"), None),
+            loaded(Some("accepted"), None),
+            loaded(None, Some("run_open")),
         ],
         [
             (
                 every_row.clone(),
                 vec!["rin_allowed".to_owned(), "rin_denied".to_owned()]
             ),
+            (every_row.clone(), none.clone()),
             (every_row.clone(), none.clone()),
             (every_row.clone(), none.clone()),
             (every_row, none),

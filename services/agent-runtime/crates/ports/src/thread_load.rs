@@ -103,7 +103,7 @@ pub fn thread_snapshot(
     let answered = response
         .waiting_calls
         .iter()
-        .filter(|call| call.decision.is_some())
+        .filter(|call| call.decision.is_some() && facts.run.is_none())
         .map(|call| EventId(call.tool_use_event_id.clone()))
         .collect();
     let inputs = thread_inputs(&response.inputs, role, held, load, delivery, &answered)?;

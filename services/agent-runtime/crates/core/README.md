@@ -403,8 +403,10 @@ or `Denied` at the load, whether or not the input that carries the answer is
 committed yet, so calls that were answered while no process held their thread
 start in the model's order and not in the order of their answers. The inputs
 of such answers that still wait in the mailbox are inputs of the run that
-resumes the calls, which commits them before any of the calls starts; none is
-taken while an interrupt is owed to the thread. An answer whose delivery is
+resumes the calls, which claims them when it starts and commits them before
+any of the calls starts; none is taken while an interrupt is owed to the
+thread, nor by a thread loaded with a run still open, which no start claims
+them for and which takes them when Agent Controller delivers them. An answer whose delivery is
 under way at the load is committed when it arrives and changes no standing,
 and a run that it starts after its call has its result ends without asking
 the model.

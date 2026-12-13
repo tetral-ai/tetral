@@ -344,6 +344,48 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 	laptop.wasSentNoOtherTool()
 }
 
+func TestAnAnswerStoredWhileTheEndOfItsCallsRequestIsLostWithItsRuntimeWaitsForItsDeliveryToTheRunThatGoesOnAndTheSessionGoesOn(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("edit", edit)}}})
+	end := v.controller.hold("WriteRequestEnd", beforeTheCall, endsOf(session))
+
+	c.sendMessage(v.key, session, "fix it")
+	end.await(30 * time.Second)
+	uses := c.toolUses(v.key, session)
+	if len(uses) != 1 {
+		t.Fatalf("before the end of its request the Session declares the calls %q; want the edit", uses)
+	}
+	c.allow(v.key, session, uses[0])
+	c.eventually("the answer is stored while the end of its call's request is out", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return len(got) == 2 && strings.HasPrefix(got[1], "tool_confirmation "), fmt.Sprint(got)
+	})
+	v.killRuntime()
+	v.provider.expect(providerExpectation{ID: "again", Contains: "Bytes written: 5", Answer: textReply("Fixed.")})
+	v.startRuntime()
+
+	sent := laptop.nextTool(30 * time.Second)
+	laptop.isSent(sent, uses[0], theEditSent)
+	laptop.edits(sent)
+	v.provider.reached("again", "finished", 30*time.Second)
+	c.eventually("the Session rests with every input committed", 30*time.Second, func() (bool, string) {
+		lines := transcript(c.sessionEvents(v.key, session))
+		got := statuses(c.inbox(session))
+		return lastStatusOf(lines) == "session.status_idle end_turn" && reflect.DeepEqual(got, []string{"messages committed", "tool_confirmation committed"}), fmt.Sprint(lines, got)
+	})
+	c.errorsAre(v.key, session)
+	if got, want := c.callRows(session, uses), []string{"resolved allow result=true"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the edit whose request was lost stands as %q; want %q", got, want)
+	}
+	laptop.wasSentNoOtherTool()
+}
+
 func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCallOfTheToolIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, held := range []struct {
