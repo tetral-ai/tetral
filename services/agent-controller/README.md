@@ -109,7 +109,9 @@ The columns of `session_runtime_inbox` that carry a delivery:
 `delivery_tries` (one for each committed decision to send), `delivery_call_id`
 (the identity of the call the decision made; an answer is stored only if it
 carries it and the row is still `delivering`), `delivery_refused` (a Runtime
-refused the input for good under the present binding; cleared by a hand-back).
+refused the input for good under the present binding; cleared by a hand-back),
+`trace_context` (the traceparent of the request that wrote the row, which the
+delivery continues).
 On `session_threads`: `recovery_tries`, and `run_interrupted_by` (the
 interrupt that marked the open run; cleared by the statements that end a run).
 

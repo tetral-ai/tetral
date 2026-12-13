@@ -259,6 +259,13 @@ placement record `runtime_placement` with the Runtime, its incarnation and the
 outcome. The counter is
 `tetral_agent_controller_delivery_steps_total{outcome}`.
 
+Each step of an input whose row holds a `trace_context` is the span
+`delivery.deliver`, a child of that trace context, with the input's id and
+kind; the call to the Runtime carries it as its `traceparent`. The writer of
+a row that waits to be delivered stores the traceparent of the request that
+wrote it, so a client's message, a computer's report or a thread's mail keeps
+its trace across the queue.
+
 ## Not yet proven
 
 `paths-not-yet-proven.json` lists the commands whose paths no test has driven,

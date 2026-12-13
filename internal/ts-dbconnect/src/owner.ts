@@ -13,8 +13,14 @@ export function asSQLSource<S>(input: S | SQLSource<S>): SQLSource<S> {
   return typeof input === "object" && input !== null && "withSQL" in input
     ? input as SQLSource<S> : fixedSQLSource(input as S);
 }
+export interface SQLOwnerStats {
+  readonly generations: number;
+  readonly operations: number;
+  readonly maxConnections: number;
+}
 export interface PostgresSQLOwner extends SQLSource<Bun.SQL> {
   close(options?: { readonly deadline?: Date }): Promise<void>;
+  stats(): SQLOwnerStats;
 }
 export type SQLOwnerReloadFailure = "invalid_bundle" | "candidate_verification_failed";
 export interface SQLOwnerObservation {
@@ -251,6 +257,11 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
       try { return await operation(generation.sql); }
       catch (error) { if (servedReadOnly(error)) renew(generation); throw error; }
       finally { generation.users--; if (generation.users === 0) for (const resolve of generation.idle.splice(0)) resolve(); }
+    },
+    stats: () => {
+      let operations = 0;
+      for (const generation of generations) operations += generation.users;
+      return { generations: pools, operations, maxConnections: pools * options.pool.max };
     },
     close: (input) => {
       if (closePromise !== undefined) return closePromise;

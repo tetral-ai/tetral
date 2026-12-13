@@ -2371,6 +2371,11 @@
     },
     {
       "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_trace_context_check",
+      "definition": "CHECK ((trace_context ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'::text))"
+    },
+    {
+      "table": "session_runtime_inbox",
       "name": "session_runtime_inbox_workspace_id_session_id_session_thre_fkey",
       "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
     },

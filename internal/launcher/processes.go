@@ -200,7 +200,7 @@ func (p plan) environment(prog program) ([]string, error) {
 			"TETRAL_SERVICE_VERSION":     buildinfo.Version,
 			"TETRAL_ROLE_PUBLIC_KEY":     p.secrets.RolePublicKey,
 		}
-		return p.assemble(values, append([]string{"TETRAL_LOG_LEVEL", deploymentEnvironmentSetting}, prog.inherit...), prog.env), nil
+		return p.assemble(values, append(append([]string{}, sharedSettings...), prog.inherit...), prog.env), nil
 	}
 	token, err := roletoken.Sign(p.secrets.RolePrivateKey, prog.role)
 	if err != nil {

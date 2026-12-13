@@ -20,6 +20,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
+	"github.com/tetral-ai/tetral/internal/workload"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
@@ -661,10 +662,10 @@ func BirthAgentMailCustodyTx(ctx context.Context, tx *dbconnect.Tx, custody Agen
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,
-		event_ids_json,content_json,mail_delivery_id,mail_source_thread_id,mail_cause,status,created_at,updated_at
-	) VALUES ($1,$2,$3,$4,'agent_mail','[]',$5,$6,$7,$8,'queued',$9,$9)`,
+		event_ids_json,content_json,mail_delivery_id,mail_source_thread_id,mail_cause,status,created_at,updated_at,trace_context
+	) VALUES ($1,$2,$3,$4,'agent_mail','[]',$5,$6,$7,$8,'queued',$9,$9,NULLIF($10,''))`,
 		custody.WorkspaceID, custody.SessionID, custody.TargetThreadID, CompletionRuntimeInputID(custody.DeliveryID),
-		contentJSON, custody.DeliveryID, custody.SourceThreadID, custody.Cause, custody.Now,
+		contentJSON, custody.DeliveryID, custody.SourceThreadID, custody.Cause, custody.Now, workload.ContextTraceparent(ctx),
 	); err != nil {
 		return err
 	}

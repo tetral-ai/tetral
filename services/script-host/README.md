@@ -47,7 +47,9 @@ Every `CodeModeHost` call needs a role token of the role `runtime`
 one, or with one that does not verify, the call ends `UNAUTHENTICATED`; with
 another role `PERMISSION_DENIED`. It also needs `tetral-session-id`, the
 Engine Session it belongs to (visible ASCII, at most 256 bytes), or ends
-`INVALID_ARGUMENT`. The supervisor forwards `traceparent` and `tracestate`.
+`INVALID_ARGUMENT`. Each call is a server span, a child of the caller's
+`traceparent`; the call to the host carries that span as its `traceparent`,
+with the caller's `tracestate`.
 
 `grpc.health.v1.Health/Check` answers anyone for the service `""` or
 `codex.code_mode.v1.CodeModeHost`: `SERVING`, or `NOT_SERVING` while it
@@ -168,7 +170,10 @@ window (by default one record each 30 s) are summarized as
 abnormal exit within the window is counted there, with the first exit's
 fields. Metrics:
 `scripthost_sessions_in_progress`, `scripthost_cells_in_progress`,
-`scripthost_heap_limit_terminations_total` and the shared start metrics.
+`scripthost_heap_limit_terminations_total`,
+`grpc_server_request_duration_seconds` (by service, full method and status
+code, until the call is answered or its stream starts), the library's
+`process_rss_bytes` and the shared start metrics.
 
 ## Build and test
 

@@ -32,7 +32,7 @@ other logger.
 | `write_command_defect(defect)` | The record `workload.command_failed` of a process command that a panic ended in a `ProcessPhase`: the code `panic`, the class `defect`, and the panic's source file and line as `code.file.path` and `code.line.number`; the panic's message is not written |
 | `Cause::of(error)` / `NO_CAUSE` | A failure's shaped cause text |
 | `Traceparent::parse` / `from_header_values` / `current_traceparent` | W3C trace context in and out |
-| `Telemetry::registry` / `metrics_text` / `metrics` | The declared metric families and their Prometheus text; `metrics` gives a `Metrics` handle with the same `registry`, `samples` and `text`, which a task of the service may hold |
+| `Telemetry::registry` / `metrics_text` / `metrics` | The declared metric families and their Prometheus text, with the diagnostic counters and `process_rss_bytes`, read at each scrape through the one `/proc/self/status` the process holds open from `hold_process_status` or its first `Telemetry::new`, so a process that calls `hold_process_status` before it sandboxes itself still reads it; `metrics` gives a `Metrics` handle with the same `registry`, `samples` and `text`, which a task of the service may hold |
 | `Telemetry::flush_records` / `flush_spans` / `shutdown` | Waits, within a budget, for queued records and spans |
 | `redact_fields` | The shared field rules, applied to a list of fields |
 | `RecordSink::stderr` / `writer` / `lines` | Where records go: standard error by default, any writer, or memory for tests |

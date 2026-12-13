@@ -13,7 +13,7 @@ use codex_code_mode_protocol::grpc::{
     WaitResponse, YieldObservationRequest, YieldObservationResponse, execute_event,
     execution_outcome, session_event, wait_response,
 };
-use tetral_observability::{Traceparent, start_server_span};
+use tetral_observability::{Traceparent, current_traceparent, start_server_span};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_stream::Stream;
@@ -170,6 +170,9 @@ fn upstream<T>(metadata: &MetadataMap, message: T) -> Request<T> {
         if let Some(value) = metadata.get(key) {
             request.metadata_mut().insert(key, value.clone());
         }
+    }
+    if let Some(own) = current_traceparent().and_then(|held| held.to_string().parse().ok()) {
+        request.metadata_mut().insert(FORWARDED[0], own);
     }
     request
 }
@@ -349,6 +352,25 @@ impl CodeMode {
         CodeMode { supervisor, key }
     }
 
+    async fn answered<T>(
+        &self,
+        method: &str,
+        work: impl Future<Output = Result<T, Status>>,
+    ) -> Result<T, Status> {
+        let started = Instant::now();
+        let answer = work.await;
+        let code = answer
+            .as_ref()
+            .map_or_else(Status::code, |_| tonic::Code::Ok);
+        self.supervisor.meters().answered(
+            SERVICE,
+            &format!("/{SERVICE}/{method}"),
+            code,
+            started.elapsed(),
+        );
+        answer
+    }
+
     fn tenant(&self, metadata: &MetadataMap) -> Result<String, Status> {
         self.key.admit_runtime(metadata)?;
         engine_session(metadata)
@@ -390,46 +412,49 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<Self::OpenSessionStream>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("OpenSession", &metadata);
-        async move {
-            let tenant = self.tenant(&metadata)?;
-            let opening = self.supervisor.begin_open()?;
-            let (mut hold, mut client) = self.supervisor.open(&tenant).await?;
-            let events = match client.open_session(upstream(&metadata, message)).await {
-                Ok(response) => response.into_inner(),
-                Err(status) => {
-                    hold.lose();
-                    return Err(status);
-                }
-            };
-            let stopped = hold.instance().stopped().child_token();
-            let ended = CancellationToken::new();
-            let reason: Arc<OnceLock<Reason>> = Arc::new(OnceLock::new());
-            let status = {
-                let instance = Arc::clone(hold.instance());
-                let reason = Arc::clone(&reason);
-                move || match reason.get() {
-                    Some(reason) => reason.status(),
-                    None => instance.stop_status(),
-                }
-            };
-            let scope = Scope::of(hold.instance(), Some(&ended));
-            let stream = relay(
-                self.supervisor.tasks(),
-                events,
-                stopped.clone(),
-                scope,
-                status,
-                SessionObserver {
-                    hold,
-                    stopped,
-                    ended,
-                    reason,
-                },
-            );
-            drop(opening);
-            Ok(Response::new(stream))
-        }
-        .instrument(span)
+        self.answered(
+            "OpenSession",
+            async move {
+                let tenant = self.tenant(&metadata)?;
+                let opening = self.supervisor.begin_open()?;
+                let (mut hold, mut client) = self.supervisor.open(&tenant).await?;
+                let events = match client.open_session(upstream(&metadata, message)).await {
+                    Ok(response) => response.into_inner(),
+                    Err(status) => {
+                        hold.lose();
+                        return Err(status);
+                    }
+                };
+                let stopped = hold.instance().stopped().child_token();
+                let ended = CancellationToken::new();
+                let reason: Arc<OnceLock<Reason>> = Arc::new(OnceLock::new());
+                let status = {
+                    let instance = Arc::clone(hold.instance());
+                    let reason = Arc::clone(&reason);
+                    move || match reason.get() {
+                        Some(reason) => reason.status(),
+                        None => instance.stop_status(),
+                    }
+                };
+                let scope = Scope::of(hold.instance(), Some(&ended));
+                let stream = relay(
+                    self.supervisor.tasks(),
+                    events,
+                    stopped.clone(),
+                    scope,
+                    status,
+                    SessionObserver {
+                        hold,
+                        stopped,
+                        ended,
+                        reason,
+                    },
+                );
+                drop(opening);
+                Ok(Response::new(stream))
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -439,26 +464,29 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<CloseSessionResponse>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("CloseSession", &metadata);
-        async move {
-            let (mut route, session) = self.route(&metadata, &message.session_id)?;
-            let request = upstream(&metadata, message);
-            let closing = self.supervisor.tasks().spawn(
-                async move {
-                    let response = route.client.close_session(request).await?;
-                    if let Some(session) = session {
-                        session.ended().cancel();
+        self.answered(
+            "CloseSession",
+            async move {
+                let (mut route, session) = self.route(&metadata, &message.session_id)?;
+                let request = upstream(&metadata, message);
+                let closing = self.supervisor.tasks().spawn(
+                    async move {
+                        let response = route.client.close_session(request).await?;
+                        if let Some(session) = session {
+                            session.ended().cancel();
+                        }
+                        Ok(Response::new(response.into_inner()))
                     }
-                    Ok(Response::new(response.into_inner()))
-                }
-                .in_current_span(),
-            );
-            closing.await.unwrap_or_else(|_| {
-                Err(Status::internal(
-                    "the close of the code-mode session did not finish",
-                ))
-            })
-        }
-        .instrument(span)
+                    .in_current_span(),
+                );
+                closing.await.unwrap_or_else(|_| {
+                    Err(Status::internal(
+                        "the close of the code-mode session did not finish",
+                    ))
+                })
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -468,26 +496,29 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<Self::SubscribeToToolCallsStream>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("SubscribeToToolCalls", &metadata);
-        async move {
-            let (mut route, session) = self.route(&metadata, &message.session_id)?;
-            let calls = route
-                .client
-                .subscribe_to_tool_calls(upstream(&metadata, message))
-                .await?
-                .into_inner();
-            Ok(Response::new(relay(
-                self.supervisor.tasks(),
-                calls,
-                session_scope(&route.instance, session.as_ref()),
-                Scope::of(&route.instance, session.as_deref().map(Session::ended)),
-                scope_status(&route.instance, session.as_ref()),
-                Using {
-                    observer: Quiet,
-                    _usage: route.usage,
-                },
-            )))
-        }
-        .instrument(span)
+        self.answered(
+            "SubscribeToToolCalls",
+            async move {
+                let (mut route, session) = self.route(&metadata, &message.session_id)?;
+                let calls = route
+                    .client
+                    .subscribe_to_tool_calls(upstream(&metadata, message))
+                    .await?
+                    .into_inner();
+                Ok(Response::new(relay(
+                    self.supervisor.tasks(),
+                    calls,
+                    session_scope(&route.instance, session.as_ref()),
+                    Scope::of(&route.instance, session.as_deref().map(Session::ended)),
+                    scope_status(&route.instance, session.as_ref()),
+                    Using {
+                        observer: Quiet,
+                        _usage: route.usage,
+                    },
+                )))
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -497,15 +528,18 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<CompleteToolCallResponse>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("CompleteToolCall", &metadata);
-        async move {
-            let (mut route, _) = self.route(&metadata, &message.session_id)?;
-            let response = route
-                .client
-                .complete_tool_call(upstream(&metadata, message))
-                .await?;
-            Ok(Response::new(response.into_inner()))
-        }
-        .instrument(span)
+        self.answered(
+            "CompleteToolCall",
+            async move {
+                let (mut route, _) = self.route(&metadata, &message.session_id)?;
+                let response = route
+                    .client
+                    .complete_tool_call(upstream(&metadata, message))
+                    .await?;
+                Ok(Response::new(response.into_inner()))
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -515,15 +549,18 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<AcknowledgeNotificationResponse>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("AcknowledgeNotification", &metadata);
-        async move {
-            let (mut route, _) = self.route(&metadata, &message.session_id)?;
-            let response = route
-                .client
-                .acknowledge_notification(upstream(&metadata, message))
-                .await?;
-            Ok(Response::new(response.into_inner()))
-        }
-        .instrument(span)
+        self.answered(
+            "AcknowledgeNotification",
+            async move {
+                let (mut route, _) = self.route(&metadata, &message.session_id)?;
+                let response = route
+                    .client
+                    .acknowledge_notification(upstream(&metadata, message))
+                    .await?;
+                Ok(Response::new(response.into_inner()))
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -533,45 +570,51 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<Self::ExecuteStream>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("Execute", &metadata);
-        async move {
-            let (mut route, session) = self.route(&metadata, &message.session_id)?;
-            let cell = session
-                .as_ref()
-                .map(|session| CellGuard::begin(&self.supervisor, session, &message.execution_id));
-            let events = route
-                .client
-                .execute(upstream(&metadata, message))
-                .await?
-                .into_inner();
-            Ok(Response::new(relay(
-                self.supervisor.tasks(),
-                events,
-                session_scope(&route.instance, session.as_ref()),
-                Scope::of(&route.instance, session.as_deref().map(Session::ended)),
-                scope_status(&route.instance, session.as_ref()),
-                Using {
-                    observer: ExecutionObserver {
-                        supervisor: Arc::clone(&self.supervisor),
-                        cell,
+        self.answered(
+            "Execute",
+            async move {
+                let (mut route, session) = self.route(&metadata, &message.session_id)?;
+                let cell = session.as_ref().map(|session| {
+                    CellGuard::begin(&self.supervisor, session, &message.execution_id)
+                });
+                let events = route
+                    .client
+                    .execute(upstream(&metadata, message))
+                    .await?
+                    .into_inner();
+                Ok(Response::new(relay(
+                    self.supervisor.tasks(),
+                    events,
+                    session_scope(&route.instance, session.as_ref()),
+                    Scope::of(&route.instance, session.as_deref().map(Session::ended)),
+                    scope_status(&route.instance, session.as_ref()),
+                    Using {
+                        observer: ExecutionObserver {
+                            supervisor: Arc::clone(&self.supervisor),
+                            cell,
+                        },
+                        _usage: route.usage,
                     },
-                    _usage: route.usage,
-                },
-            )))
-        }
-        .instrument(span)
+                )))
+            }
+            .instrument(span),
+        )
         .await
     }
 
     async fn wait(&self, request: Request<WaitRequest>) -> Result<Response<WaitResponse>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("Wait", &metadata);
-        async move {
-            let (mut route, _) = self.route(&metadata, &message.session_id)?;
-            let response = buffered_for(route.client.wait(upstream(&metadata, message)).await?);
-            self.record_wait(response.get_ref());
-            Ok(response)
-        }
-        .instrument(span)
+        self.answered(
+            "Wait",
+            async move {
+                let (mut route, _) = self.route(&metadata, &message.session_id)?;
+                let response = buffered_for(route.client.wait(upstream(&metadata, message)).await?);
+                self.record_wait(response.get_ref());
+                Ok(response)
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -581,15 +624,18 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<YieldObservationResponse>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("YieldObservation", &metadata);
-        async move {
-            let (mut route, _) = self.route(&metadata, &message.session_id)?;
-            let response = route
-                .client
-                .yield_observation(upstream(&metadata, message))
-                .await?;
-            Ok(Response::new(response.into_inner()))
-        }
-        .instrument(span)
+        self.answered(
+            "YieldObservation",
+            async move {
+                let (mut route, _) = self.route(&metadata, &message.session_id)?;
+                let response = route
+                    .client
+                    .yield_observation(upstream(&metadata, message))
+                    .await?;
+                Ok(Response::new(response.into_inner()))
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -599,15 +645,18 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<CancelWaitResponse>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("CancelWait", &metadata);
-        async move {
-            let (mut route, _) = self.route(&metadata, &message.session_id)?;
-            let response = route
-                .client
-                .cancel_wait(upstream(&metadata, message))
-                .await?;
-            Ok(Response::new(response.into_inner()))
-        }
-        .instrument(span)
+        self.answered(
+            "CancelWait",
+            async move {
+                let (mut route, _) = self.route(&metadata, &message.session_id)?;
+                let response = route
+                    .client
+                    .cancel_wait(upstream(&metadata, message))
+                    .await?;
+                Ok(Response::new(response.into_inner()))
+            }
+            .instrument(span),
+        )
         .await
     }
 
@@ -617,14 +666,17 @@ impl CodeModeHost for CodeMode {
     ) -> Result<Response<WaitResponse>, Status> {
         let (metadata, _, message) = request.into_parts();
         let span = span("Terminate", &metadata);
-        async move {
-            let (mut route, _) = self.route(&metadata, &message.session_id)?;
-            let response =
-                buffered_for(route.client.terminate(upstream(&metadata, message)).await?);
-            self.record_wait(response.get_ref());
-            Ok(response)
-        }
-        .instrument(span)
+        self.answered(
+            "Terminate",
+            async move {
+                let (mut route, _) = self.route(&metadata, &message.session_id)?;
+                let response =
+                    buffered_for(route.client.terminate(upstream(&metadata, message)).await?);
+                self.record_wait(response.get_ref());
+                Ok(response)
+            }
+            .instrument(span),
+        )
         .await
     }
 }

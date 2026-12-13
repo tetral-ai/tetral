@@ -48,6 +48,7 @@ type OwedWork struct {
 	HeldByRun             bool
 	CommittedInterrupt    bool
 	StartsAgain           bool
+	TraceContext          string
 }
 
 func (owed OwedWork) Key() string {
@@ -233,6 +234,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		`SELECT inbox.session_thread_id, inbox.runtime_input_id, inbox.input_kind, inbox.status, inbox.event_ids_json,
 		        COALESCE(inbox.sequence_from, 0), COALESCE(inbox.sequence_to, 0), COALESCE(inbox.rejection_reason_code, ''),
 		        inbox.delivery_tries, inbox.delivery_refused, inbox.run_id IS NOT NULL, inbox.accept_order,
+		        COALESCE(inbox.trace_context, ''),
 		        COALESCE((SELECT message.change FROM session_machine_messages message
 		                   WHERE message.workspace_id = inbox.workspace_id AND message.session_id = inbox.session_id
 		                     AND message.runtime_input_id = inbox.runtime_input_id), ''),
@@ -260,7 +262,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		var status, eventIDsJSON, change string
 		var refused, commandUnannounced bool
 		if err := inputRows.Scan(&input.SessionThreadID, &input.RuntimeInputID, &input.InputKind, &status, &eventIDsJSON,
-			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &input.AcceptOrder, &change, &commandUnannounced); err != nil {
+			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &input.AcceptOrder, &input.TraceContext, &change, &commandUnannounced); err != nil {
 			return nil, errors.Join(err, inputRows.Close())
 		}
 		if err := json.Unmarshal([]byte(eventIDsJSON), &input.EventIDs); err != nil {

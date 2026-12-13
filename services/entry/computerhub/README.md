@@ -724,7 +724,7 @@ names a workspace.
 | `TETRAL_COMPUTER_HUB_SERVER_URL` | required | the Engine base URL a claim's bootstrap names as `server_url`: an absolute `http` or `https` URL with a host; `tetral-server start` sets the public entry's address |
 | `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` | `0.0.0` | a ready from a CLI older than this semantic version is refused with `cli_upgrade_required` |
 | `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION` | `0.0.0` | an instance whose CLI is older than this semantic version reads `cli_update_available: true`; never lower than the minimum |
-| `TETRAL_COMPUTER_HUB_REPLICA` | required | this process's name: the `hub_replica` of the connections whose streams it holds and the source of its connection notice channel |
+| `TETRAL_COMPUTER_HUB_REPLICA` | the host's name | this process's name, which two entries on one database never share: the `hub_replica` of the connections whose streams it holds and the source of its connection notice channel |
 | `TETRAL_COMPUTER_HUB_STREAM_MAX_AGE` | `30m` | a stream's age limit before its stream-only `disconnect`, plus a random extra of up to a tenth of it drawn per stream; a positive Go duration |
 | `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW` | `10s` | the time over which a stopping replica spreads the stream-only `disconnect`s of its streams; a positive Go duration of at most `15s`, so the drain ends within the 30 seconds `tetral-server stop` waits before it kills the process |
 | `TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | `500000000` | the per-minute amount of each Workspace's drive upload budget, shared with `api` through `drive_upload_budgets` (`internal/drive`); an integer of at least `65536`, the least a request counts |

@@ -177,3 +177,23 @@ fn a_measure_of_the_oldest_wait_gives_each_series_the_age_of_its_oldest_open_wai
         );
     });
 }
+
+#[test]
+fn each_scrape_reads_the_resident_memory_of_the_process() {
+    let (telemetry, _lines) = recording(options(
+        "observe-test",
+        OBSERVE_TEST_TABLE,
+        UndeclaredPolicy::Panic,
+    ));
+    let resident: Vec<f64> = telemetry
+        .metrics()
+        .samples()
+        .into_iter()
+        .filter(|sample| sample.name == "process_rss_bytes")
+        .map(|sample| sample.value)
+        .collect();
+    assert!(
+        resident.len() == 1 && resident[0] > 1_048_576.0,
+        "{resident:?}"
+    );
+}

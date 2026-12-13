@@ -264,9 +264,11 @@ from the event's declaration of the code, never from the caller.
 ### Declarations
 
 Each component declares its events, operations, metric families and span
-templates in `observability.json` at its package root
-(`services/<name>/observability.json`,
-`services/<name>/packages/<package>/observability.json`). This package's own
+templates in one `observability.json` under `internal/`, `services/` or
+`cmd/` (`services/<name>/observability.json`, the entry's
+`services/entry/observability/observability.json`, the launcher's
+`internal/launcher/observability.json`), and the shared-rules test of
+`inventory_test.go` reads every table it finds there. This package's own
 [`observability.json`](observability.json) declares what the library and the
 boundaries every Go service shares write: process lifecycle, HTTP, internal
 gRPC, database statements, transport security, cold starts, pressure points

@@ -27,7 +27,7 @@ the process owns once, and each part no longer owns
 | logger and telemetry | `service.name` is `gateway`; a record's `component` names the part. One table declares every record, operation and metric: `services/gateway/observability.json` |
 | database pool | opened and schema-verified once, used by both parts, closed last |
 | operations listener | `TETRAL_GATEWAY_HTTP_ADDR`: `/health`, `/ready` (also under their older names `/healthz`, `/readyz`), `/metrics` (`packages/gateway/src/http-server.ts`). Ready means both parts' gRPC listeners are bound |
-| metrics text | one text; the operation histograms of both parts are one family, told apart by the label `service`, which holds the part's name |
+| metrics text | one text; the operation histograms of both parts are one family, told apart by the label `service`, which holds the part's name; each scrape also sets the database pool gauges `db_pool_generations`, `db_pool_operations_in_progress` and `db_pool_max_open_connections` from the pool owner's `stats()` |
 | shutdown | one deadline for both parts (below) |
 
 Each part keeps its own gRPC listener, so that each keeps its own limits on

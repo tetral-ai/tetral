@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/workload"
 )
 
 type AcceptedClientInput struct {
@@ -17,10 +18,11 @@ type AcceptedClientInput struct {
 func InsertAcceptedClientInputTx(ctx context.Context, tx *dbconnect.Tx, input AcceptedClientInput) error {
 	_, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,
-		event_ids_json,content_json,sequence_from,sequence_to,status,created_at,updated_at
-	) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$10)`,
+		event_ids_json,content_json,sequence_from,sequence_to,status,created_at,updated_at,trace_context
+	) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$10,NULLIF($11,''))`,
 		input.WorkspaceID, input.SessionID, input.SessionThreadID, input.RuntimeInputID,
 		input.InputKind, input.EventIDsJSON, input.ContentJSON, input.SequenceFrom, input.SequenceTo, input.Now,
+		workload.ContextTraceparent(ctx),
 	)
 	return err
 }
@@ -62,10 +64,11 @@ func InsertChildControlInputTx(ctx context.Context, tx *dbconnect.Tx, input Chil
 		status, committedAt = "committed", &input.Now
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,sequence_from,sequence_to,
-		control_operation_id,control_action,control_disposition,control_source_tool_use_event_id,status,created_at,updated_at,committed_at)
-		VALUES ($1,$2,$3,$4,'interrupt_control',$5,$6,$6,$7,$8,$9,$10,$11,$12,$12,$13)`,
+		control_operation_id,control_action,control_disposition,control_source_tool_use_event_id,status,created_at,updated_at,committed_at,trace_context)
+		VALUES ($1,$2,$3,$4,'interrupt_control',$5,$6,$6,$7,$8,$9,$10,$11,$12,$12,$13,NULLIF($14,''))`,
 		input.WorkspaceID, input.SessionID, input.TargetThreadID, input.RuntimeInputID, input.EventIDsJSON, input.Sequence,
-		input.ControlOperationID, input.ControlAction, input.ControlDisposition, input.SourceToolUseEventID, status, input.Now, committedAt)
+		input.ControlOperationID, input.ControlAction, input.ControlDisposition, input.SourceToolUseEventID, status, input.Now, committedAt,
+		workload.ContextTraceparent(ctx))
 	return err
 }
 

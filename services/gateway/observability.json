@@ -1156,6 +1156,21 @@
     }
   },
   "metrics": {
+    "db_pool_generations": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
+    "db_pool_max_open_connections": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
+    "db_pool_operations_in_progress": {
+      "audience": "operators",
+      "labels": {},
+      "type": "gauge"
+    },
     "mcpconnector_call_latency_seconds": {
       "audience": "operators",
       "labels": {

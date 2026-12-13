@@ -424,6 +424,10 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 
 func (c *Controller) step(ctx context.Context, owed deliverystore.OwedWork) (stepOutcome, error) {
 	owed.CallID = id.New("call_")
+	ctx, span := workload.StartRemoteChildSpan(ctx, "delivery.deliver", owed.TraceContext)
+	defer span.End()
+	span.SetString("runtime.input.id", owed.RuntimeInputID)
+	span.SetString("runtime.input.kind", owed.InputKind)
 	if owed.Kind == deliverystore.KindRuntimeInput {
 		replayed, found, err := c.Deliverer.ReplayRuntimeDeliveryFinalization(ctx, owed)
 		if err != nil {

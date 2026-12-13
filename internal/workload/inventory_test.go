@@ -3,6 +3,7 @@ package workload
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,36 +12,40 @@ import (
 	"testing"
 )
 
-var observabilityTablePatterns = []string{
-	"internal/workload/observability.json",
-	"internal/ts-observability/observability.json",
-	"internal/rs-observability/observability.json",
-	"services/*/observability.json",
-	"services/*/packages/*/observability.json",
-	"cmd/*/observability.json",
-}
+var observabilityTableRoots = []string{"internal", "services", "cmd"}
+
+var unbuiltFolders = map[string]bool{"node_modules": true, "target": true, "dist": true}
 
 func loadObservabilityTables(t *testing.T, root string) map[string]*Declarations {
 	t.Helper()
 	tables := map[string]*Declarations{}
-	for _, pattern := range observabilityTablePatterns {
-		paths, err := filepath.Glob(filepath.Join(root, pattern))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range paths {
+	for _, top := range observabilityTableRoots {
+		err := filepath.WalkDir(filepath.Join(root, top), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && unbuiltFolders[entry.Name()] {
+				return filepath.SkipDir
+			}
+			if entry.IsDir() || entry.Name() != "observability.json" {
+				return nil
+			}
 			data, err := os.ReadFile(path) //nolint:gosec
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
 			table, err := ParseDeclarations(data)
 			if err != nil {
-				t.Fatalf("%s: %v", path, err)
+				return fmt.Errorf("%s: %w", path, err)
 			}
 			if _, seen := tables[table.Service]; seen {
-				t.Fatalf("%s declares service %s a second time", path, table.Service)
+				return fmt.Errorf("%s declares service %s a second time", path, table.Service)
 			}
 			tables[table.Service] = table
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 	return tables
@@ -117,11 +122,10 @@ func TestObservabilityTablesKeepTheSharedRules(t *testing.T) {
 	for _, violation := range observabilityRuleViolations(tables) {
 		t.Error(violation)
 	}
-	if len(tables) < 3 {
-		t.Fatalf("found %d observability tables; the glob patterns missed the services", len(tables))
-	}
-	if _, found := tables["script-host"]; !found {
-		t.Fatal("found no observability table of the script host; the glob patterns missed it")
+	for _, service := range []string{"workload", "ts-observability", "rs-observability", "tetral-server", "entry", "agent-controller", "agent-runtime", "script-host", "gateway"} {
+		if _, found := tables[service]; !found {
+			t.Errorf("found no observability table of %s", service)
+		}
 	}
 }
 

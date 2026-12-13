@@ -196,6 +196,11 @@
       "audience": "operators",
       "labels": {}
     },
+    "process_rss_bytes": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
+    },
     "tetral_diagnostic_queue_records": {
       "type": "gauge",
       "audience": "operators",

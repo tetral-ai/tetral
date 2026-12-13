@@ -4,13 +4,57 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/deliverystore"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/runtimefixture"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
+	"github.com/tetral-ai/tetral/internal/workload"
 )
+
+func TestAnInputOwedToTheRuntimeCarriesTheTraceOfTheRequestThatWroteIt(t *testing.T) {
+	t.Parallel()
+	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	client := dbconnect.NewClientForTesting(runtime)
+	ctx, controller := runtimefixture.RegisterController(context.Background(), t, client)
+	database := controller.Database(client)
+	written := map[string]string{
+		"sesn_traced":   "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+		"sesn_untraced": "",
+	}
+	for sessionID, traceparent := range written {
+		sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, "sthr_of_"+sessionID)
+		request := workload.ContextWithTraceparent(ctx, traceparent)
+		if err := database.WithWorkspaceTx(request, "default", "test.accept_input", func(tx *dbconnect.Tx) error {
+			return runtimecontrol.InsertAcceptedClientInputTx(request, tx, runtimecontrol.AcceptedClientInput{
+				WorkspaceID: "default", SessionID: sessionID, SessionThreadID: "sthr_of_" + sessionID,
+				RuntimeInputID: "rin_of_" + sessionID, InputKind: "messages", EventIDsJSON: "[]", Now: time.Now(),
+			})
+		}); err != nil {
+			t.Fatalf("accept the input of %s: %v", sessionID, err)
+		}
+	}
+	carried := map[string]string{}
+	for sessionID := range written {
+		if err := database.WithWorkspaceReadOnlyTx(ctx, "default", "test.read_owed", func(tx *dbconnect.Tx) error {
+			work, err := deliverystore.ReadOwedWorkTx(ctx, tx, "default", sessionID)
+			for _, owed := range work {
+				if owed.RuntimeInputID == "rin_of_"+sessionID {
+					carried[sessionID] = owed.TraceContext
+				}
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("read the work owed to %s: %v", sessionID, err)
+		}
+	}
+	if !reflect.DeepEqual(carried, written) {
+		t.Fatalf("the owed inputs carry the traces %v; want %v", carried, written)
+	}
+}
 
 func TestDiscoveryMarksAsUrgentOnlyASessionThatOwesAnInterruptStillToBeDelivered(t *testing.T) {
 	t.Parallel()

@@ -265,6 +265,7 @@ pub struct Launch {
     pub log_burst: Option<u64>,
     pub cwd: Option<PathBuf>,
     pub engine_home: Option<PathBuf>,
+    pub otlp: Option<SocketAddr>,
 }
 
 impl Default for Launch {
@@ -279,6 +280,7 @@ impl Default for Launch {
             log_burst: None,
             cwd: None,
             engine_home: None,
+            otlp: None,
         }
     }
 }
@@ -321,6 +323,9 @@ impl Launch {
         }
         if let Some(home) = &self.engine_home {
             command.env("TETRAL_SCRIPT_HOST_ENGINE_HOME", home);
+        }
+        if let Some(otlp) = self.otlp {
+            command.env("OTEL_EXPORTER_OTLP_ENDPOINT", format!("http://{otlp}"));
         }
         let mut child = command.spawn().expect("start the supervisor");
         let records = Records::follow(child.stderr.take().unwrap());

@@ -26,6 +26,11 @@ test.skipIf(databaseURL === undefined)("a pool answered as read-only is replaced
   try {
     const backend = async () => await owner.withSQL(async (sql) => Number((await sql`SELECT pg_backend_pid() AS pid`)[0].pid));
     const first = await backend();
+    const during = await owner.withSQL(async () => owner.stats());
+    expect([during, owner.stats()]).toEqual([
+      { generations: 1, operations: 1, maxConnections: 1 },
+      { generations: 1, operations: 0, maxConnections: 1 },
+    ]);
 
     await expect(owner.withSQL(async (sql) => await sql`SELECT 1 FROM another_database.public.nothing`)).rejects.toMatchObject({ errno: "0A000" });
     await expect(owner.withSQL(async (sql) => await sql`SELECT 1 FROM no_such_table`)).rejects.toMatchObject({ errno: "42P01" });
@@ -36,6 +41,7 @@ test.skipIf(databaseURL === undefined)("a pool answered as read-only is replaced
     await expect(owner.withSQL(async (sql) => await sql`CREATE TEMP TABLE refused (i int)`)).rejects.toMatchObject({ errno: "25006" });
     await replaced;
     expect(opened).toEqual(["opened", "opened", "activated", "closed"]);
+    expect(owner.stats()).toEqual({ generations: 1, operations: 0, maxConnections: 1 });
     await owner.withSQL(async (sql) => await sql`CREATE TEMP TABLE written (i int) ON COMMIT DROP`);
     const second = await backend();
     expect(second).not.toBe(first);

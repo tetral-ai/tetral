@@ -70,6 +70,7 @@ pub fn main() -> ExitCode {
         Ok(listeners) => listeners,
         Err(error) => return failed_start(&identity, started, ProcessPhase::Listener, &error),
     };
+    tetral_observability::hold_process_status();
     let launcher = match isolate(&config) {
         Ok(launcher) => launcher,
         Err(error) => return failed_start(&identity, started, ProcessPhase::Dependency, &error),

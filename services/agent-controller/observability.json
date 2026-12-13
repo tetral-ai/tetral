@@ -1269,6 +1269,12 @@
     }
   },
   "spans": {
+    "delivery.deliver": {
+      "attributes": [
+        "runtime.input.id",
+        "runtime.input.kind"
+      ]
+    },
     "tool.admit": {
       "attributes": [
         "outcome",

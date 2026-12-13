@@ -519,6 +519,7 @@ const (
 		delivery_tries INTEGER NOT NULL DEFAULT 0,
 		delivery_refused BOOLEAN NOT NULL DEFAULT FALSE,
 		delivery_call_id TEXT,
+		trace_context TEXT CHECK(trace_context ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'),
 		PRIMARY KEY (workspace_id, runtime_input_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_runtime_inbox_kind_shape CHECK (input_kind IN ('messages', 'interrupt_control', 'resume_control', 'tool_confirmation', 'task_notification', 'agent_mail', 'approval_review', 'rejection', 'machine_message', 'drive_sync', 'custom_tool_result')),

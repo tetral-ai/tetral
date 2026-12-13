@@ -1,19 +1,14 @@
-/** Process-owned Bun PostgreSQL pool policy and pool generation owner. Go pools have a distinct owner and policy. */
 export { asSQLSource, fixedSQLSource, openPostgresSQLOwner } from "./owner.js";
+export type { SQLOwnerStats } from "./owner.js";
 export type { SQLSource, PostgresSQLOwner, PostgresSQLOwnerOptions, SQLOwnerObservation } from "./owner.js";
 export interface DatabasePoolConfig {
   readonly max: number;
-  /** Idle connection timeout, seconds. */
   readonly idleTimeout: number;
-  /** Maximum connection lifetime, seconds. */
   readonly maxLifetime: number;
-  /** Connection establishment timeout, seconds. */
   readonly connectionTimeout: number;
-  /** PostgreSQL statement timeout, milliseconds. */
   readonly statementTimeoutMs: number;
 }
 
-/** All bounds are positive safe integers, read and validated once at startup. */
 export const databasePoolDefaults: Readonly<DatabasePoolConfig> = Object.freeze({
   max: 10,
   idleTimeout: 30,
@@ -22,7 +17,6 @@ export const databasePoolDefaults: Readonly<DatabasePoolConfig> = Object.freeze(
   statementTimeoutMs: 30_000,
 });
 
-/** Parse recognized pool keys; unrelated environment belongs to the process owner. */
 export function parseDatabasePoolConfig(
   env: Readonly<Record<string, string | undefined>>,
   policy: { readonly empty: "default" | "reject" },

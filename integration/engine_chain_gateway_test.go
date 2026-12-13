@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -91,10 +92,17 @@ func TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean(t *testing.T
 		t.Fatalf("metrics: status %d, %v", response.StatusCode, err)
 	}
 	families := map[string]int{}
+	pool := map[string]string{}
 	for _, line := range strings.Split(string(text), "\n") {
 		if name, found := strings.CutPrefix(line, "# TYPE "); found {
 			families[strings.Fields(name)[0]]++
 		}
+		if sample := strings.Fields(line); len(sample) == 2 && strings.HasPrefix(sample[0], "db_pool_") {
+			pool[sample[0]] = sample[1]
+		}
+	}
+	if want := map[string]string{"db_pool_generations": "1", "db_pool_operations_in_progress": pool["db_pool_operations_in_progress"], "db_pool_max_open_connections": pool["db_pool_max_open_connections"]}; len(pool) != 3 || !maps.Equal(pool, want) || pool["db_pool_max_open_connections"] == "0" {
+		t.Errorf("the database pool gauges are %v; want one pool held, its open operations counted and its connections bounded", pool)
 	}
 	for name, count := range families {
 		if count != 1 {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,13 @@ func ConfigFromEnv(env Env) (Config, error) {
 		return Config{}, workload.NewConfigError(EnvRecommendedCLIVersion + " must not be lower than " + EnvMinCLIVersion)
 	}
 	cfg.Replica = strings.TrimSpace(env.Getenv(EnvReplica))
+	if cfg.Replica == "" {
+		host, err := os.Hostname()
+		if err != nil {
+			return Config{}, workload.NewConfigError(EnvReplica + " is unset and the host's name cannot be read")
+		}
+		cfg.Replica = host
+	}
 	if cfg.Replica == "" || len(cfg.Replica) > maxReplicaLength {
 		return Config{}, workload.NewConfigError(EnvReplica + " must name this replica in 1 to 253 characters")
 	}

@@ -187,42 +187,27 @@ func TestEachProgramIsGivenTheLimitsItReadsFromTheLaunchersEnvironmentNoOtherPro
 	for _, name := range poolSizes {
 		given[name] = "the value of " + name
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := plan{home: Home{Dir: t.TempDir()}, binDir: t.TempDir(), bun: "bun", settings: Settings{DatabaseURL: "postgres://127.0.0.1:1/none", PortBase: 7900},
-		secrets: Secrets{RolePrivateKey: private, RolePublicKey: base64.StdEncoding.EncodeToString(public)},
-		lookup: func(name string) (string, bool) {
-			value, set := given[name]
-			return value, set
-		}}
 	found := map[string]bool{}
-	for _, prog := range p.programs([]RuntimeFile{{ID: "runtime-1", GRPCAddress: "127.0.0.1:7940", HTTPAddress: "127.0.0.1:7941", Capacity: 1}}) {
-		built, err := p.environment(prog)
-		if err != nil {
-			t.Fatalf("the environment of %s: %v", prog.name, err)
-		}
-		held := variables(built)
-		found[prog.name] = true
+	for program, held := range environmentsGiven(t, given) {
+		found[program] = true
 		if value, leaked := held["TETRAL_A_SETTING_THAT_IS_NOT_LISTED"]; leaked {
-			t.Fatalf("the environment of %s holds a setting that is not listed, %q", prog.name, value)
+			t.Fatalf("the environment of %s holds a setting that is not listed, %q", program, value)
 		}
 		for owner, names := range limitsOfEachProgram {
 			for _, name := range names {
 				value, holds := held[name]
-				if owner == prog.name && value != given[name] {
-					t.Fatalf("the environment of %s holds %s=%q; want %q", prog.name, name, value, given[name])
+				if owner == program && value != given[name] {
+					t.Fatalf("the environment of %s holds %s=%q; want %q", program, name, value, given[name])
 				}
-				if owner != prog.name && holds {
-					t.Fatalf("the environment of %s holds %s=%q; want it given to %s only", prog.name, name, value, owner)
+				if owner != program && holds {
+					t.Fatalf("the environment of %s holds %s=%q; want it given to %s only", program, name, value, owner)
 				}
 			}
 		}
 		_, withDatabase := held["TETRAL_DATABASE_URL"]
-		for _, name := range poolSizes {
-			if value, holds := held[name]; holds != withDatabase || (holds && value != given[name]) {
-				t.Fatalf("the environment of %s, given the database %t, holds %s=%q (%t); want the pool sizes given to each program with the database and to no other", prog.name, withDatabase, name, value, holds)
+		for _, setting := range poolSizes {
+			if value, holds := held[setting]; holds != withDatabase || (holds && value != given[setting]) {
+				t.Fatalf("the environment of %s, given the database %t, holds %s=%q (%t); want the pool sizes given to each program with the database and to no other", program, withDatabase, setting, value, holds)
 			}
 		}
 	}
@@ -234,4 +219,46 @@ func TestEachProgramIsGivenTheLimitsItReadsFromTheLaunchersEnvironmentNoOtherPro
 	if !found["runtime-1"] {
 		t.Fatalf("the launcher plans no Runtime; the programs it plans: %v", found)
 	}
+}
+
+func TestEveryProgramTheScriptHostIncludedIsGivenTheSharedSettingsOfTheLaunchersEnvironment(t *testing.T) {
+	t.Parallel()
+	given := map[string]string{}
+	for _, name := range sharedSettings {
+		given[name] = "the value of " + name
+	}
+	environments := environmentsGiven(t, given)
+	if _, planned := environments["script-host"]; !planned {
+		t.Fatalf("the launcher plans no Script Host; it plans %d programs", len(environments))
+	}
+	for program, held := range environments {
+		for _, name := range sharedSettings {
+			if held[name] != given[name] {
+				t.Fatalf("the environment of %s holds %s=%q; want %q", program, name, held[name], given[name])
+			}
+		}
+	}
+}
+
+func environmentsGiven(t *testing.T, given map[string]string) map[string]map[string]string {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan{home: Home{Dir: t.TempDir()}, binDir: t.TempDir(), bun: "bun", settings: Settings{DatabaseURL: "postgres://127.0.0.1:1/none", PortBase: 7900},
+		secrets: Secrets{RolePrivateKey: private, RolePublicKey: base64.StdEncoding.EncodeToString(public)},
+		lookup: func(name string) (string, bool) {
+			value, set := given[name]
+			return value, set
+		}}
+	environments := map[string]map[string]string{}
+	for _, prog := range p.programs([]RuntimeFile{{ID: "runtime-1", GRPCAddress: "127.0.0.1:7940", HTTPAddress: "127.0.0.1:7941", Capacity: 1}}) {
+		built, err := p.environment(prog)
+		if err != nil {
+			t.Fatalf("the environment of %s: %v", prog.name, err)
+		}
+		environments[prog.name] = variables(built)
+	}
+	return environments
 }

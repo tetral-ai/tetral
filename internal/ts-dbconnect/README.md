@@ -96,3 +96,6 @@ bounded observer.
   waits for a pool's close one second past the time it gave the pool and then
   goes on, so a close the driver never settles holds neither a failed startup
   nor a replacement nor `close()`.
+- **Stats.** `stats()` gives the generations held (two while one replaces
+  another), the operations that hold a generation, waiting for a connection
+  included, and the connections the held generations may open together.

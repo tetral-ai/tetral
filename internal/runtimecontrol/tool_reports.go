@@ -349,11 +349,11 @@ func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 		workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
-		event_ids_json, status, binding_id, binding_generation, target_runtime_id, created_at, updated_at
-	) VALUES ($1,$2,$3,$4,'task_notification','[]',$5,NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),$9,$9)
+		event_ids_json, status, binding_id, binding_generation, target_runtime_id, created_at, updated_at, trace_context
+	) VALUES ($1,$2,$3,$4,'task_notification','[]',$5,NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),$9,$9,NULLIF($10,''))
 	ON CONFLICT (workspace_id, runtime_input_id) DO NOTHING`,
 		string(ws), sessionID, threadID, runtimeinput.TaskNotificationID(taskID), status,
-		bindingID, generation, runtimeID, now); err != nil {
+		bindingID, generation, runtimeID, now, workload.ContextTraceparent(ctx)); err != nil {
 		return err
 	}
 	if status != "queued" {

@@ -163,12 +163,40 @@ impl Metrics {
                     value,
                 }),
         );
+        if let Some(resident) = hold_process_status().as_ref().and_then(resident_bytes) {
+            samples.push(MetricSample {
+                name: "process_rss_bytes".to_owned(),
+                family: "process_rss_bytes".to_owned(),
+                help: "Resident set size of the process in bytes.".to_owned(),
+                kind: MetricKind::Gauge,
+                labels: Vec::new(),
+                value: resident,
+            });
+        }
         samples
     }
 
     pub fn text(&self) -> String {
         render_metrics(&self.samples())
     }
+}
+
+static PROCESS_STATUS: OnceLock<Option<std::fs::File>> = OnceLock::new();
+
+pub fn hold_process_status() -> &'static Option<std::fs::File> {
+    PROCESS_STATUS.get_or_init(|| std::fs::File::open("/proc/self/status").ok())
+}
+
+fn resident_bytes(file: &std::fs::File) -> Option<f64> {
+    use std::os::unix::fs::FileExt;
+    let mut buffer = vec![0_u8; 16_384];
+    let read = file.read_at(&mut buffer, 0).ok()?;
+    let status = std::str::from_utf8(buffer.get(..read)?).ok()?;
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let kibibytes: f64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kibibytes * 1024.0)
 }
 
 pub struct Telemetry {
@@ -223,6 +251,7 @@ impl Telemetry {
             span_queue: tracing.queue,
             targets: options.targets,
         });
+        hold_process_status();
         let layer = RecordLayer {
             shared: Arc::clone(&shared),
         };

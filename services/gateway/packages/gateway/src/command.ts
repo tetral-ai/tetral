@@ -118,13 +118,24 @@ export async function runGatewayCommand(options: { readonly processBoundary?: Ex
     const parts = [providerGateway.app, mcpConnector];
     const collected = telemetry;
     const started = logger;
+    const owner = sql;
+    const pool = {
+      generations: collected.registry.gauge("db_pool_generations", "Database pools the Gateway holds; two while it replaces one."),
+      operations: collected.registry.gauge("db_pool_operations_in_progress", "Database operations that hold the Gateway's pool, waiting for a connection included."),
+      maxConnections: collected.registry.gauge("db_pool_max_open_connections", "Connections the Gateway's pools may open together."),
+    };
     httpServer = createGatewayHttpServer(config.httpBindAddress, {
       health: () => ({ ok: true }),
       ready: () => ({ ready }),
-      metricsText: () =>
-        renderMetrics([...parts.flatMap((part) => part.operationSamples()), ...collected.collect()]) +
-        parts.map((part) => part.ownMetricsText()).join("") +
-        diagnosticMetricsText(started),
+      metricsText: () => {
+        const held = owner.stats();
+        pool.generations.set(held.generations);
+        pool.operations.set(held.operations);
+        pool.maxConnections.set(held.maxConnections);
+        return renderMetrics([...parts.flatMap((part) => part.operationSamples()), ...collected.collect()]) +
+          parts.map((part) => part.ownMetricsText()).join("") +
+          diagnosticMetricsText(started);
+      },
     });
     ready = true;
     completeServiceColdStart();
