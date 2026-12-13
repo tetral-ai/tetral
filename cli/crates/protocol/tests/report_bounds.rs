@@ -1,6 +1,3 @@
-//! The bounds of an error's `message`, `path` and `detail` in a report before
-//! it is saved; each report decodes with the protocol's types.
-
 use protocol::field::{Count, NonEmptyString, PositiveInt};
 use protocol::id::Id;
 use protocol::report::{Body, Correlation, ErrorBounds, Report, bounded};
@@ -49,7 +46,6 @@ fn terminal(result: HelperEnvelope) -> Report {
     }
 }
 
-/// A report as the outbox saves it, decoded by the protocol's types.
 fn saved(report: &Report) -> (Vec<u8>, ToolStatus) {
     let bytes = protocol::encode(&report.status(id("conn_1"), id("r7")));
     let decoded = protocol::decode::<ToolStatus>(&bytes).expect("the report decodes");
@@ -80,8 +76,6 @@ fn object(value: Value) -> Object {
 
 #[test]
 fn an_error_message_and_path_are_cut_to_their_bounds_on_utf8_boundaries_around_the_seam() {
-    // Two-byte characters cut the head inside a character, three-byte ones
-    // the tail.
     for text in ["m".repeat(8_192), "é".repeat(4_096), "界".repeat(4_096)] {
         let envelope = error_envelope(ToolError {
             kind: NonEmptyString::new("write_failed").unwrap(),

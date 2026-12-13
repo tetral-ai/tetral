@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Installs bubblewrap 0.13.0 as /usr/bin/bwrap, where the Linux CLI tests find
-# the host's bwrap, built from the upstream release tarball once its SHA-256
-# matches. Releases before 0.13.0 remount each submount from a snapshot of the
-# mount table, and a launch fails when a mount goes away in between, as a
-# drive mount of a concurrent test does; 0.13.0 applies the flags with
-# mount_setattr. The build is reproducible, so the digest of /usr/bin/bwrap in
-# the build cache keys is the same in each workflow that runs this script.
 set -euo pipefail
 
 version=0.13.0

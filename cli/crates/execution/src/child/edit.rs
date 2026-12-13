@@ -1,10 +1,3 @@
-//! `edit`'s launcher entry, `__tetral-task edit`: replaces an exact
-//! substring of one existing UTF-8 file and writes the new content in its
-//! place directly. It never creates the file. The first failing step
-//! decides the error: the input, the working directory of a relative path,
-//! the file's `stat`, its size, its bounded read, its encoding, the match
-//! and the new content's size, then the write.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::ops::Range;
@@ -16,11 +9,8 @@ use serde_json::json;
 
 use crate::exec::tool_error;
 
-/// The entry's kind, after [`super::ENTRY`].
 pub const KIND: &str = "edit";
 
-/// The most bytes of a file that `edit` reads, and of the content it
-/// writes.
 pub const MAX_BYTES: u64 = 33_554_432;
 
 pub(super) fn run(cwd: &Path, input: serde_json::Value) -> Option<Result<ToolResult, ToolError>> {
@@ -97,8 +87,6 @@ fn edit(cwd: &Path, input: &EditInput, max_bytes: u64) -> Result<EditResult, Too
     })
 }
 
-/// The file's content, read up to `max_bytes` and one byte more, so that a
-/// file that grew past the cap is seen without reading the rest.
 fn read_bounded(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     let mut content = Vec::new();
     File::open(path)?
@@ -107,11 +95,6 @@ fn read_bounded(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     Ok(content)
 }
 
-/// The byte ranges of `old` in `content`, left to right and not
-/// overlapping. When the exact scan finds none, one more scan maps the
-/// curly quotes to their ASCII forms in both; each maps one Unicode scalar
-/// value to one, so its matches are the same scalar values of the original
-/// content, which the replacement keeps byte for byte outside the spans.
 fn spans(content: &str, old: &str) -> Vec<Range<usize>> {
     let exact: Vec<Range<usize>> = content
         .match_indices(old)
@@ -122,7 +105,6 @@ fn spans(content: &str, old: &str) -> Vec<Range<usize>> {
     }
     let (mapped, quotes) = straight_quotes(content);
     let (needle, _) = straight_quotes(old);
-    // Each mapped quote is one byte, its original three.
     let original = |at: usize| at + 2 * quotes.partition_point(|&quote| quote < at);
     mapped
         .match_indices(&needle)
@@ -130,9 +112,6 @@ fn spans(content: &str, old: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// `text` with U+2018, U+2019, U+201A and U+201B as `'` and U+201C,
-/// U+201D, U+201E and U+201F as `"`, and the byte offsets in it of the
-/// quotes it mapped.
 fn straight_quotes(text: &str) -> (String, Vec<usize>) {
     let mut mapped = String::with_capacity(text.len());
     let mut quotes = Vec::new();
@@ -150,9 +129,6 @@ fn straight_quotes(text: &str) -> (String, Vec<usize>) {
     (mapped, quotes)
 }
 
-/// Writes the validated replacement into the existing file. Opening does
-/// not require creating a sibling file. A failed or interrupted write can
-/// leave partial content, as with an ordinary file write.
 fn write_in_place(path: &Path, content: &[u8]) -> io::Result<()> {
     OpenOptions::new()
         .write(true)
@@ -172,7 +148,6 @@ mod tests {
         let path = directory.path().join("document.txt");
         fs::write(&path, "old text").unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
-        // An absolute path, so that the test process keeps its directory.
         let input =
             serde_json::from_value(json!({"path":path,"old_string":"old","new_string":"new"}))
                 .unwrap();

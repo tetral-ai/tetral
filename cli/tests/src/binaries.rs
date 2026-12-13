@@ -1,6 +1,3 @@
-//! The programs a test runs, each built once per test process, and under
-//! cargo-nextest, which starts a process for each test, once per run.
-
 use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,14 +5,8 @@ use std::sync::OnceLock;
 
 use crate::workspace_dir;
 
-/// The target directory of the harness's builds, apart from the workspace's
-/// own, whose `tetral` has no test seams.
 pub const TARGET_DIR: &str = "target/test-seams";
 
-/// `tetral` with its test seams: `cargo build --locked -p tetral --features
-/// test-seams --target-dir target/test-seams` in `cli/`, with the
-/// workspace's build directory, so that only the crates the feature changes
-/// are compiled again.
 pub fn tetral() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| {
@@ -41,12 +32,8 @@ pub fn tetral() -> &'static Path {
     })
 }
 
-/// The target directory of [`tetral_with_bwrap_digest`].
 pub const DIGEST_TARGET_DIR: &str = "target/test-seams-bwrap-digest";
 
-/// `tetral` with its test seams, built with `CODEX_BWRAP_SHA256=<digest>` as
-/// a release build is, into [`DIGEST_TARGET_DIR`]; one digest per test
-/// process.
 pub fn tetral_with_bwrap_digest(digest: &str) -> &'static Path {
     static BUILT: OnceLock<(String, PathBuf)> = OnceLock::new();
     let (built_digest, path) = BUILT.get_or_init(|| {
@@ -77,8 +64,6 @@ pub fn tetral_with_bwrap_digest(digest: &str) -> &'static Path {
     path
 }
 
-/// The reference control server, built with `go build` inside its own Go
-/// module, `cli/reference`.
 pub fn reference_server() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| {
@@ -95,10 +80,6 @@ pub fn reference_server() -> &'static Path {
     })
 }
 
-/// Runs `build` of the program `name` in its `variant`, unless a process of
-/// the same cargo-nextest run has done so: the processes of a run take the
-/// build in turn, and all but the first find its mark. Without cargo-nextest
-/// every process builds.
 fn once_per_run(name: &str, variant: &str, build: impl FnOnce()) {
     let Ok(run) = std::env::var("NEXTEST_RUN_ID") else {
         return build();
@@ -127,16 +108,10 @@ fn once_per_run(name: &str, variant: &str, build: impl FnOnce()) {
     mark.write_all(built.as_bytes()).expect("the build's mark");
 }
 
-/// The `cargo` that runs the tests, so that the pinned toolchain builds.
 pub fn cargo() -> PathBuf {
     std::env::var_os("CARGO").map_or_else(|| PathBuf::from("cargo"), PathBuf::from)
 }
 
-/// A fixture build with the same package-metadata environment as a direct
-/// Cargo invocation. `cargo test` sets these for this harness; ring's build
-/// script tracks their incoming values, so inheriting them invalidates an
-/// otherwise reusable direct build. Cargo supplies each built package's own
-/// metadata to its build scripts. Keep toolchain and user build settings.
 pub fn cargo_command() -> Command {
     let mut command = Command::new(cargo());
     for name in [

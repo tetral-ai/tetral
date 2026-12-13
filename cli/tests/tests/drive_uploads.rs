@@ -1,9 +1,3 @@
-//! Layer 2. Uploads of the real App Server against the reference control
-//! server, through real mounts: when a background write is uploaded, how
-//! long a result waits for uploads that do not pass and what it and the
-//! next one say of them, and what a removed drive's report says of a change
-//! whose upload never ended.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -14,13 +8,10 @@ use tetral_tests::drives::{
 use tetral_tests::machine::answer_fault;
 use tetral_tests::tasks::{BINDING, REPLY_WAITING, SESSION, WAIT_CHECKED};
 
-/// The uploads the server has answered for the drive.
 fn uploads(machine: &DriveMachine) -> Vec<Value> {
     drives::requests(&machine.engine, "upload_content", DRIVE)
 }
 
-/// Whether a result's `drive_sync` lists `path` of the drive as not synced
-/// for `reason`.
 fn not_synced(terminal: &Value, path: &str, reason: &str) -> bool {
     outcome(terminal).2["not_synced"]
         .as_array()
@@ -34,8 +25,6 @@ fn not_synced(terminal: &Value, path: &str, reason: &str) -> bool {
         })
 }
 
-/// Moves the App Server's clock by `step` in steps that keep the
-/// connection online.
 fn pass(machine: &DriveMachine, step: Duration) {
     let mut left = step;
     while !left.is_zero() {
@@ -45,9 +34,6 @@ fn pass(machine: &DriveMachine, step: Duration) {
     }
 }
 
-/// Moves the App Server's clock through the `seconds` that the result of an
-/// exited command waits, and gives the result: there is none a second
-/// before, and it comes with the last second. The wait must have begun.
 fn result_with_second(machine: &DriveMachine, task: &str, seconds: u64) -> Value {
     pass(machine, Duration::from_secs(seconds - 1));
     std::thread::sleep(PAUSE);
@@ -62,7 +48,6 @@ fn result_with_second(machine: &DriveMachine, task: &str, seconds: u64) -> Value
     machine.terminal(task)
 }
 
-/// [`result_with_second`] for the 30 seconds a result waits for uploads.
 fn result_after_the_upload_wait(machine: &DriveMachine, task: &str) -> Value {
     result_with_second(machine, task, 30)
 }
@@ -103,8 +88,6 @@ fn a_background_write_is_uploaded_two_seconds_after_it_and_committed_without_a_t
     wait_until("the upload", || uploads(&machine).len() == 1);
     let committed = || drives::commits(&machine.engine, DRIVE).len();
     let by = if cfg!(target_os = "macos") {
-        // A Mac's mount tells no task's end, so the commit waits for a
-        // sync point.
         std::thread::sleep(PAUSE);
         assert_eq!(committed(), 0, "a commit before the next sync point");
         let next = machine.command("true");
@@ -148,7 +131,6 @@ fn a_result_waits_thirty_seconds_for_uploads_that_do_not_pass_and_the_next_one_d
     assert_eq!(outcome(&first).2["committed"], 0, "{first}");
     assert!(not_synced(&first, "late.txt", "uploading"), "{first}");
 
-    // The clock stands: a result that waited for the upload would not come.
     let next = machine.command("true");
     let sync = outcome(&next).2;
     assert!(
@@ -244,8 +226,6 @@ fn a_removed_drives_report_lists_the_change_whose_upload_never_ended() {
     case.pass();
 }
 
-/// The App Server's `drive.upload_fault` records with `code` for an answer
-/// of `status`.
 fn upload_faults(machine: &DriveMachine, code: &str, status: u64) -> usize {
     machine
         .records("drive.upload_fault")
@@ -272,8 +252,6 @@ fn a_faulted_upload_is_listed_pending_and_tried_again_only_at_the_next_sync_poin
         );
     };
     let pass_all = || answer_fault(&machine.engine, json!({"action": "clear"}));
-    // The next command, at whose sync point the change is tried again; it
-    // gives the result and how many uploads came during it.
     let next_command = || {
         let before = uploads(&machine).len();
         let terminal = machine.command("true");
@@ -300,7 +278,6 @@ fn a_faulted_upload_is_listed_pending_and_tried_again_only_at_the_next_sync_poin
         "the server refused {sent} uploads"
     );
     assert!(not_synced(&first, "a.txt", "upload_pending"), "{first}");
-    // No upload comes for the passing of time alone.
     pass(&machine, Duration::from_secs(60));
     std::thread::sleep(PAUSE);
     assert_eq!(
@@ -336,7 +313,6 @@ fn a_faulted_upload_is_listed_pending_and_tried_again_only_at_the_next_sync_poin
     let commits = || drives::requests(&machine.engine, "commit", DRIVE);
     let before = commits().len();
     let second = write_file("b.txt", "b");
-    // The server applied the commit and answered it 200 with the body.
     assert_eq!(commits().len(), before + 1);
     assert_eq!(commits()[before]["status"], 200);
     assert!(not_synced(&second, "b.txt", "upload_pending"), "{second}");
@@ -364,14 +340,10 @@ fn a_faulted_upload_is_listed_pending_and_tried_again_only_at_the_next_sync_poin
     wait_until("the held upload", || drives::held(&machine.engine) > 0);
     let third = result_after_the_upload_wait(&machine, &writing);
     assert!(not_synced(&third, "c.txt", "uploading"), "{third}");
-    // The clock stands, so no new upload comes between the three controls.
     let faults = upload_faults(&machine, "invalid_message", 400);
     pass_all();
     refuse_uploads();
     answer_fault(&machine.engine, json!({"action": "release"}));
-    // Which of the result's clock steps the App Server saw decides whether an
-    // attempt is held at the release or the last one stalled and waits to be
-    // sent again; a step past that wait sends it, and it is refused.
     machine.step(Duration::from_secs(5));
     wait_until("the upload's refusal after the release", || {
         upload_faults(&machine, "invalid_message", 400) > faults
@@ -423,13 +395,10 @@ fn a_commit_whose_answer_is_lost_is_sent_again_before_the_commit_of_the_rewrite(
     let file = in_drive(DRIVE, "f");
     let writing = machine.start_command_waiting(&format!("printf one > {file}"), 50_000);
     wait_until("the command's commit", || !answers().is_empty());
-    // A commit this small has ten seconds for its answer.
     let first = result_with_second(&machine, &writing, 10);
     assert!(not_synced(&first, "f", "uploading"), "{first}");
     assert_eq!(outcome(&first).2["rejected"], json!([]), "{first}");
     let sent = answers();
-    // The clock stands: a result that waited for the first commit's answer
-    // would not come.
     let second = machine.command(&format!("printf two > {file}"));
     assert!(not_synced(&second, "f", "uploading"), "{second}");
     assert_eq!(outcome(&second).2["rejected"], json!([]), "{second}");
@@ -450,8 +419,6 @@ fn a_commit_whose_answer_is_lost_is_sent_again_before_the_commit_of_the_rewrite(
         Duration::from_secs(180),
         || answers().iter().filter(|status| **status == 200).count() >= 3,
     );
-    // The server's accepted commits: the one whose answer was lost, the
-    // same one again, and the rewrite on the first content's base.
     let accepted = drives::commits(&machine.engine, DRIVE);
     assert_eq!(accepted.len(), 3, "{accepted:?}");
     assert_eq!(accepted[0], accepted[1]);
@@ -474,8 +441,6 @@ fn a_commit_whose_answer_is_lost_is_sent_again_before_the_commit_of_the_rewrite(
         [&json!(sha256(b"one")), &json!(sha256(b"two"))],
         "{state}"
     );
-    // A rejection found after both results would come in a drive sync
-    // report, sent when it is found, or in the next result.
     let after = machine.command("true");
     assert_eq!(outcome(&after).2, Value::Null, "{after}");
     assert_eq!(

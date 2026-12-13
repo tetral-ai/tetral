@@ -18,8 +18,6 @@ type unencodable struct{}
 
 func (unencodable) MarshalJSON() ([]byte, error) { return nil, errors.New("the key cannot be shown") }
 
-// refusedKey refuses with a request error type, as a marshaler of a stored
-// value may.
 type refusedKey struct{}
 
 func (refusedKey) MarshalJSON() ([]byte, error) {

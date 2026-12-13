@@ -35,7 +35,7 @@ func TestCanonicalizePublicURLRejectsUnsafeInputsWithoutEchoingSecrets(t *testin
 			mustMention: "https",
 			mustOmit:    []string{"http://example.com/mcp"},
 		},
-		{ //nolint:gosec // deliberate fixture proving embedded credential redaction
+		{ //nolint:gosec
 			name:        "embedded credentials",
 			raw:         "https://user:pass@example.com/mcp",
 			mustMention: "credentials",

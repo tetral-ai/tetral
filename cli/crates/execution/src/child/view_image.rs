@@ -1,12 +1,3 @@
-//! `view_image`'s launcher entry, `__tetral-task view-image`: reads one
-//! PNG, JPEG, GIF or WebP image, recognized by its content, that image
-//! acceptance takes, whole and in canonical Base64. The first failing step
-//! decides the error: the working directory of a relative path, the file's
-//! `stat`, an empty file, the open and the first bytes, the format, the
-//! dimensions in the header, acceptance by the `stat` size and the
-//! dimensions, before the rest is read, then a read whose length is not
-//! the `stat` size.
-
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -18,7 +9,6 @@ use protocol::tool::{MediaResult, ToolError, ToolResult, ViewImageInput};
 
 use crate::exec::tool_error;
 
-/// The entry's kind, after [`super::ENTRY`].
 pub const KIND: &str = "view-image";
 
 pub(super) fn run(cwd: &Path, input: serde_json::Value) -> Option<Result<ToolResult, ToolError>> {
@@ -42,7 +32,6 @@ fn view_image(
     if metadata.is_dir() {
         return Err(failed("is_directory", "path is a directory"));
     }
-    // A FIFO or a device has a `stat` size of 0, so it is never opened.
     let size = metadata.len();
     if size == 0 {
         return Err(failed("unsupported_format", "empty file"));

@@ -12,20 +12,13 @@ import (
 	"github.com/tetral-ai/tetral/internal/httpapi"
 )
 
-// The list page size when limit is absent, and the largest page; a larger
-// limit is treated as maxPageLimit.
 const (
 	defaultPageLimit = 20
 	maxPageLimit     = 100
 )
 
-// pageOrder is the one order every hub list uses: ascending storage
-// sequence, which is creation order.
 const pageOrder = "storage_sequence"
 
-// pageBinding is what a page token is valid for. A token verifies only for
-// the binding it was issued under, so a token of one list, workspace or
-// filter is refused by every other.
 type pageBinding struct {
 	WorkspaceID string            `json:"workspace_id"`
 	Route       string            `json:"route"`
@@ -33,8 +26,6 @@ type pageBinding struct {
 	Order       string            `json:"order"`
 }
 
-// listPage is one parsed list request: the page size and the storage
-// sequence after which the page starts (0 for the first page).
 type listPage struct {
 	limit int
 	after int64
@@ -49,15 +40,11 @@ type pageToken struct {
 	Signature string           `json:"signature"`
 }
 
-// listResponse is the body of every hub list.
 type listResponse[T any] struct {
 	Data     []T     `json:"data"`
 	NextPage *string `json:"next_page"`
 }
 
-// parseListPage reads limit and page. limit is absent (defaultPageLimit) or a
-// positive decimal integer given once; page is absent, empty or a token that
-// verifies under key for binding.
 func parseListPage(r *http.Request, key []byte, binding pageBinding) (listPage, error) {
 	query := r.URL.Query()
 	page := listPage{limit: defaultPageLimit}
@@ -104,8 +91,6 @@ func parsePageLimit(raw string) (int, bool) {
 	return min(limit, maxPageLimit), true
 }
 
-// nextPage returns the token of the page after the item at storage sequence
-// last, or nil when more is false.
 func nextPage(key []byte, binding pageBinding, last int64, more bool) *string {
 	if !more {
 		return nil

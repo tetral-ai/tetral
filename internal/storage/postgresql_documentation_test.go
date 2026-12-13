@@ -7,8 +7,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-// A test that needs PostgreSQL and finds no DSN tells the developer which
-// variable to set, to what, and that CI sets it.
 func TestMissingTestDSNErrorExplainsHowToRecover(t *testing.T) {
 	t.Parallel()
 	message := (&storagetest.MissingTestDSNError{EnvVarName: storagetest.EnvTestDatabaseURL}).Error()

@@ -57,10 +57,6 @@ func TestGenerateAPIKeyDecodes32SecretBytes(t *testing.T) {
 
 func TestGenerateAPIKeyWithReaderProducesExpectedSuffix(t *testing.T) {
 	t.Parallel()
-	// Deterministic reader returns 32 bytes equal to byte(i). The
-	// suffix must equal base64url(no padding) of that exact byte
-	// string, proving the production path uses RawURLEncoding and 32
-	// bytes from the supplied reader.
 	var raw [auth.TokenSecretBytes]byte
 	for i := range raw {
 		raw[i] = byte(i)
@@ -126,9 +122,6 @@ func TestGenerateAPIKeyWithReaderSurfacesReaderErrors(t *testing.T) {
 	if !errors.As(err, &genErr) {
 		t.Fatalf("expected *auth.GeneratorError, got %T", err)
 	}
-	// Internal Reason text must not surface raw reader error or
-	// secret material; it should describe the failure mode at a high
-	// level only.
 	if strings.Contains(genErr.Error(), "simulated read error") {
 		t.Errorf("error text leaks raw reader error: %q", genErr.Error())
 	}
@@ -136,7 +129,7 @@ func TestGenerateAPIKeyWithReaderSurfacesReaderErrors(t *testing.T) {
 
 func TestDigestAPIKeyIsSHA256(t *testing.T) {
 	t.Parallel()
-	token := "tetral_sk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" //nolint:gosec // G101: synthetic test token, not a real secret
+	token := "tetral_sk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" //nolint:gosec
 	want := sha256.Sum256([]byte(token))
 	got := auth.DigestAPIKey(token)
 	if !bytes.Equal(got, want[:]) {

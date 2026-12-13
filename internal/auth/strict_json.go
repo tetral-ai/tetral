@@ -9,8 +9,6 @@ import (
 	"unicode"
 )
 
-// DecodeStrictJSON rejects duplicate fields, excessive nesting, unknown fields,
-// and trailing values. Security selectors never depend on parser last-wins rules.
 func DecodeStrictJSON(input []byte, target any) error {
 	scanner := json.NewDecoder(bytes.NewReader(input))
 	scanner.UseNumber()
@@ -71,9 +69,6 @@ func scanJSONValue(decoder *json.Decoder, depth int) error {
 	return err
 }
 
-// encoding/json accepts Unicode case-equivalent struct field names. Reject
-// aliases in the same object using the same simple-fold equivalence, including
-// escaped names, Kelvin K, long S, and Greek sigma variants.
 func foldJSONField(name string) string {
 	return strings.Map(func(value rune) rune {
 		if value < unicode.MaxASCII+1 {

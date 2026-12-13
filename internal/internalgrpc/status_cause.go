@@ -5,8 +5,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// StatusWithCause answers the caller with code and message and gives the
-// failure record of the call cause, which the answer does not carry.
 func StatusWithCause(code codes.Code, message string, cause error) error {
 	return &statusWithCause{status: status.New(code, message), cause: cause}
 }

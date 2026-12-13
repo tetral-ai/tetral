@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// This test-owned decoder cancels only after the real HTTPS response was read
-// and the strict JSON scanner accepted it. It controls the cancellation boundary;
-// it does not claim to reconstruct the response bytes from a historical failure.
 type cancellationDecodeTarget struct {
 	cancel  func()
 	wait    context.Context

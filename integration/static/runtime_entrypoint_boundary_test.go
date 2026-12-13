@@ -53,7 +53,7 @@ func TestRuntimeEntrypointDeclarationBoundary(t *testing.T) {
 		t.Fatalf("write TypeScript boundary parser: %v", err)
 	}
 
-	command := exec.Command(bunPath, scriptPath, typescriptPath, filesPath) //nolint:gosec // repository parser and test-owned paths.
+	command := exec.Command(bunPath, scriptPath, typescriptPath, filesPath) //nolint:gosec
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("run TypeScript runtime-entrypoint boundary parser: %v\n%s", err, output)

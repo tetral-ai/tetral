@@ -1,4 +1,3 @@
-/** Gateway-private normalized SDK fragments. None of these fragments cross the RPC. */
 import type { ProviderFinishPayload, ProviderErrorPayload } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 export enum NormalizedProviderEventType {
   TextStart = "text-start",
@@ -18,8 +17,6 @@ export type NormalizedTextEventType = NormalizedProviderEventType.TextStart | No
 export type NormalizedReasoningEventType = NormalizedProviderEventType.ReasoningStart | NormalizedProviderEventType.ReasoningDelta | NormalizedProviderEventType.ReasoningEnd;
 export type NormalizedToolInputEventType = NormalizedProviderEventType.ToolInputStart | NormalizedProviderEventType.ToolInputDelta | NormalizedProviderEventType.ToolInputEnd;
 interface Fragment { readonly id: string; readonly text: string; readonly metadataJson: string }
-// Optional-never members allow bounded diagnostic callers to inspect a payload
-// without destroying the discriminated normalized union.
 interface AbsentPayloads { readonly text?: never; readonly reasoning?: never; readonly toolInput?: never; readonly toolCall?: never; readonly finish?: never; readonly providerError?: never }
 type Event<T, K extends keyof AbsentPayloads, P> = Omit<AbsentPayloads, K> & { readonly type: T } & { readonly [M in K]: P };
 export type NormalizedProviderEvent =
@@ -32,7 +29,6 @@ export type NormalizedProviderEvent =
 
 import { MaxIdBytes, MaxProviderContextTextJsonBytes, validateProviderStreamEvent, validProviderMetadataJson, validProviderToolCallInputJson } from "@tetral/gateway-protocol/src/bounds.js";
 import { ProviderStreamEventType } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-/** Private fragments may split a surrogate pair, but controls never carry bodies. */
 export function validateNormalizedProviderEvent(event: NormalizedProviderEvent): boolean {
   const count = [event.text,event.reasoning,event.toolInput,event.toolCall,event.finish,event.providerError].filter(value=>value!==undefined).length;
   if (count !== 1) return false;

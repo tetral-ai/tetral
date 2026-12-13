@@ -1,36 +1,17 @@
-//! The replay ledger: one per connection, the Session instructions that the
-//! connection delivered, by `message_id`, so that an instruction Engine sends
-//! again starts nothing twice.
-//!
-//! The ledger keeps [`RESERVE_ENTRIES`] entries and [`RESERVE_BYTES`] bytes
-//! free for the work it already admitted: a new operation is recorded only
-//! while that reserve stays free after recording it, and everything else,
-//! the controls, closes and report identities of admitted work, may use the
-//! reserve. Full, it refuses; it never makes room by removing an entry. An
-//! entry goes only when its instruction's final report is acknowledged and
-//! Engine cannot deliver the instruction again ([`Ledger::final_acked`],
-//! [`Ledger::resume_started`]).
-
 use std::collections::HashMap;
 
 use protocol::connection::DownstreamType;
 use protocol::id::Id;
 use serde::Serialize;
 
-/// The entries a ledger holds at most.
 pub const ENTRIES_MAX: usize = 4_096;
 
-/// The bytes a ledger's entries take at most, each counted as its compact
-/// JSON encoding.
 pub const BYTES_MAX: usize = 16_777_216;
 
-/// The entries a new operation leaves free.
 pub const RESERVE_ENTRIES: usize = 64;
 
-/// The bytes a new operation leaves free.
 pub const RESERVE_BYTES: usize = 1_048_576;
 
-/// The ledger's bounds, each a constant but for tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub entries_max: usize,
@@ -50,36 +31,25 @@ impl Default for Limits {
     }
 }
 
-/// How an instruction may use the ledger's room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
-    /// A new operation: a `session.prepare` for a binding not yet routed on
-    /// the connection, or a `tool.execute` or `mcp.call` for a task not
-    /// admitted on it.
     NewOperation,
-    /// Anything else, which may use the reserve.
     Reserve,
 }
 
-/// One recorded Session instruction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
     pub message_id: Id,
     #[serde(rename = "type")]
     pub kind: DownstreamType,
-    /// The lowercase hexadecimal SHA-256 of its envelope with object members
-    /// sorted by name and no whitespace.
     pub fingerprint: String,
     pub session_id: String,
     pub binding_id: String,
     pub tool_use_event_id: Option<String>,
     pub task_id: Option<String>,
-    /// The number of the stream that delivered it last.
     pub stream: u64,
     pub state: EntryState,
-    /// The `message_id`s of its reports.
     pub reports: Vec<Id>,
-    /// The internal path of its stored body.
     pub body: Option<String>,
 }
 
@@ -87,22 +57,16 @@ pub struct Entry {
 #[serde(rename_all = "snake_case")]
 pub enum EntryState {
     Open,
-    /// Its final report is acknowledged, but a stream before the current
-    /// one delivered it.
     Acknowledged,
 }
 
-/// What the ledger knows of a `message_id` and fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seen {
     New,
-    /// The same instruction again: nothing new starts.
     Duplicate,
-    /// The `message_id` of another instruction.
     Conflict,
 }
 
-/// The ledger had no room for the entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Exhausted;
 
@@ -134,8 +98,6 @@ impl Ledger {
         self.bytes
     }
 
-    /// Looks `message_id` up before anything else is done with it; a
-    /// duplicate is noted as delivered by `stream`.
     pub fn seen(&mut self, message_id: &Id, fingerprint: &str, stream: u64) -> Seen {
         match self.entries.get_mut(message_id) {
             None => Seen::New,
@@ -147,8 +109,6 @@ impl Ledger {
         }
     }
 
-    /// Records `entry` when the ledger has room for it as `need` allows,
-    /// counting the entry and its size after recording it.
     pub fn record(&mut self, entry: Entry, need: Need) -> Result<(), Exhausted> {
         let size = encoded_size(&entry);
         let (entries_max, bytes_max) = match need {
@@ -166,10 +126,6 @@ impl Ledger {
         Ok(())
     }
 
-    /// The final report of `message_id` is acknowledged. When the current
-    /// stream delivered the instruction, Engine writes it on no later stream
-    /// of the connection and the entry goes; otherwise it waits for the next
-    /// resume.
     pub fn final_acked(&mut self, message_id: &Id, current_stream: Option<u64>) {
         let Some((entry, _)) = self.entries.get_mut(message_id) else {
             return;
@@ -181,8 +137,6 @@ impl Ledger {
         }
     }
 
-    /// A resume attempt starts: Engine resends only the instructions whose
-    /// final report it has not acknowledged, so the acknowledged ones go.
     pub fn resume_started(&mut self) {
         let acknowledged: Vec<Id> = self
             .entries
@@ -202,7 +156,6 @@ impl Ledger {
     }
 }
 
-/// An entry's size: the byte length of its compact JSON encoding.
 pub fn encoded_size(entry: &Entry) -> usize {
     serde_json::to_vec(entry)
         .expect("an entry always serializes")
@@ -229,7 +182,6 @@ mod tests {
         }
     }
 
-    /// Entry `index` of exactly `size` bytes.
     fn sized(index: usize, size: usize) -> Entry {
         let base = encoded_size(&entry(index, ""));
         let sized = entry(index, &"x".repeat(size - base));
@@ -237,7 +189,6 @@ mod tests {
         sized
     }
 
-    /// A ledger holding `count` small entries.
     fn holding(count: usize) -> Ledger {
         let mut ledger = Ledger::new(Limits::default());
         for index in 0..count {
@@ -246,7 +197,6 @@ mod tests {
         ledger
     }
 
-    /// A ledger whose entries take `bytes`, with entry numbers from 10,000.
     fn taking(bytes: usize) -> Ledger {
         let mut ledger = Ledger::new(Limits::default());
         let piece = 1_000_000;
@@ -371,8 +321,6 @@ mod tests {
         ledger.final_acked(&id(4), Some(5));
         assert_eq!(ledger.len(), 4, "delivered only on an earlier stream");
 
-        // Stream 5 is lost; entry 1 is acknowledged before the resume
-        // attempt starts, entry 2 after it.
         ledger.final_acked(&id(1), None);
         assert_eq!(ledger.len(), 4);
         ledger.resume_started();

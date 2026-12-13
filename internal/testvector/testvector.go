@@ -1,7 +1,3 @@
-// Package testvector pins one component's real output as a file another
-// component's tests read as their input. The producer's test owns the file:
-// it compares its output with the file and rewrites it only when
-// TETRAL_UPDATE_VECTORS=1 is set, which CI never does.
 package testvector
 
 import (
@@ -19,19 +15,10 @@ import (
 	"testing"
 )
 
-// UpdateVariable is the variable that lets a producer's test rewrite its
-// vectors.
 const UpdateVariable = "TETRAL_UPDATE_VECTORS"
 
-// generatedIdentifier is the random or derived part of the identifiers the
-// stores mint, such as evt_<16 hex> and delivery_<32 hex>.
 var generatedIdentifier = regexp.MustCompile(`_([0-9a-f]{32}|[0-9a-f]{16})\b`)
 
-// PinJSON compares the JSON value with the vector at path, relative to the
-// repository root, or writes it there under UpdateVariable. The file holds
-// the value indented, keys in the producer's order, with each generated
-// identifier renamed to its order of first appearance, so equal runs give
-// equal files and equal identifiers stay equal.
 func PinJSON(t testing.TB, path string, value []byte) {
 	t.Helper()
 	recordPin(t, path)
@@ -57,12 +44,12 @@ func PinJSON(t testing.TB, path string, value []byte) {
 		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(full, indented.Bytes(), 0o644); err != nil { //nolint:gosec // G306: a vector is a checked-in repository file.
+		if err := os.WriteFile(full, indented.Bytes(), 0o644); err != nil { //nolint:gosec
 			t.Fatal(err)
 		}
 		return
 	}
-	pinned, err := os.ReadFile(full) //nolint:gosec // G304: the path is a fixed repository vector.
+	pinned, err := os.ReadFile(full) //nolint:gosec
 	if err != nil {
 		t.Fatalf("read vector %s: %v (rewrite it with %s=1)", path, err, UpdateVariable)
 	}
@@ -71,12 +58,8 @@ func PinJSON(t testing.TB, path string, value []byte) {
 	}
 }
 
-// ManifestPath, relative to a producer package, lists each vector the package
-// pins with the top-level test that pins it. A reader's completeness check
-// cannot see a vector its producer stopped pinning; Main can.
 const ManifestPath = "testdata/pinned-vectors.json"
 
-// ManifestRow is one vector of a producer's manifest.
 type ManifestRow struct {
 	Path string `json:"path"`
 	Test string `json:"test"`
@@ -84,13 +67,10 @@ type ManifestRow struct {
 
 var pins struct {
 	sync.Mutex
-	declared map[string]string // vector path -> top-level test
+	declared map[string]string
 	pinned   map[string]string
 }
 
-// recordPin refuses a vector the package's manifest does not give to the
-// calling top-level test; under UpdateVariable, Main writes the manifest
-// from what was pinned.
 func recordPin(t testing.TB, path string) {
 	t.Helper()
 	test, _, _ := strings.Cut(t.Name(), "/")
@@ -120,9 +100,8 @@ func loadManifest() error {
 	return err
 }
 
-// ReadManifest reads the manifest file at path.
 func ReadManifest(path string) ([]ManifestRow, error) {
-	body, err := os.ReadFile(path) //nolint:gosec // G304: the path is a fixed repository manifest.
+	body, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
 		return nil, err
 	}
@@ -133,16 +112,10 @@ func ReadManifest(path string) ([]ManifestRow, error) {
 	return rows, nil
 }
 
-// Main is the TestMain of a producer package: it exits with what Run returns.
 func Main(m *testing.M) {
 	os.Exit(Run(m))
 }
 
-// Run runs the tests of a producer package and returns the exit code, for a
-// TestMain that has work of its own after the tests. After a passing run it
-// fails when a test the -run and -skip patterns selected whole did not pin a
-// vector the manifest gives it; under UpdateVariable it writes the manifest
-// instead, keeping the rows of tests the run did not select.
 func Run(m *testing.M) int {
 	code := m.Run()
 	if code == 0 {
@@ -181,7 +154,7 @@ func settlePins(run, skip string) error {
 		if err := os.MkdirAll(filepath.Dir(ManifestPath), 0o750); err != nil {
 			return err
 		}
-		return os.WriteFile(ManifestPath, append(body, '\n'), 0o644) //nolint:gosec // G306: the manifest is a checked-in repository file.
+		return os.WriteFile(ManifestPath, append(body, '\n'), 0o644) //nolint:gosec
 	}
 	var missing []string
 	for path, test := range pins.declared {
@@ -196,10 +169,6 @@ func settlePins(run, skip string) error {
 	return nil
 }
 
-// SelectsWhole reports whether go test runs the top-level test with every
-// subtest under these -run and -skip patterns. Like go test, a pattern splits
-// into alternatives at unbracketed "|" and into levels at unbracketed "/",
-// and each level is an unanchored regular expression.
 func SelectsWhole(run, skip, test string) bool {
 	matches := func(pattern string) bool {
 		ok, err := regexp.MatchString(pattern, test)
@@ -248,7 +217,6 @@ func splitPattern(pattern string) [][]string {
 	return append(alternatives, append(levels, pattern[start:]))
 }
 
-// RepositoryRoot is the directory holding the repository's go.mod.
 func RepositoryRoot(t testing.TB) string {
 	t.Helper()
 	dir, err := os.Getwd()

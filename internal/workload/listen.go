@@ -5,11 +5,6 @@ import (
 	"strconv"
 )
 
-// ListenTCP listens on address only when it is a well-formed listen address:
-// an empty host, an IP or a DNS name, and a decimal port. Anything else is
-// refused with a ConfigError that quotes nothing of it, because the listen
-// error of a malformed value repeats the value, which may hold a secret
-// pasted into the wrong setting. A well-formed address keeps its listen error.
 func ListenTCP(listen func(network string, address string) (net.Listener, error), address string) (net.Listener, error) {
 	if !wellFormedListenAddress(address) {
 		return nil, NewConfigError("the listen address is not a host and a decimal port")

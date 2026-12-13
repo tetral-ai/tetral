@@ -10,8 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/database"
 )
 
-// CatalogDrift is one change of a migrated catalog that the workspace
-// isolation contract forbids.
 type CatalogDrift struct {
 	Name      string
 	statement string
@@ -19,10 +17,6 @@ type CatalogDrift struct {
 
 const driftRuntimeRole = "{runtime role}"
 
-// RLSCatalogDrifts lists the drifts every readiness check refuses: row
-// security switched off or left unforced, a policy broadened, dropped, added
-// or bound to the runtime role, and each special policy of the contract
-// broadened.
 func RLSCatalogDrifts(t testing.TB) []CatalogDrift {
 	t.Helper()
 	contract, err := database.LoadPostgreSQL()
@@ -50,7 +44,6 @@ func RLSCatalogDrifts(t testing.TB) []CatalogDrift {
 	return drifts
 }
 
-// Apply makes the change in the database of runtime and admin.
 func (drift CatalogDrift) Apply(t testing.TB, runtime, admin *sql.DB) {
 	t.Helper()
 	var role string

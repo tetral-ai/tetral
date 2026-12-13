@@ -29,8 +29,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// driveAPI is the drive routes on the real router, drive service, upload
-// budget and change listener over a private database, served over HTTP.
 type driveAPI struct {
 	t       *testing.T
 	env     *authTestEnv
@@ -38,8 +36,6 @@ type driveAPI struct {
 	budget  *drive.UploadBudget
 	changes *httpapi.DriveChanges
 	blobs   blob.BlobStore
-	// handler is the router called in process; client reaches the same
-	// router at url. Both hold what passes to the OpenAPI file.
 	handler http.Handler
 	client  *http.Client
 	url     string
@@ -47,16 +43,12 @@ type driveAPI struct {
 	stream  bool
 }
 
-// outside returns the API for one request that is outside the OpenAPI file
-// on purpose.
 func (a *driveAPI) outside() *driveAPI {
 	marked := *a
 	marked.invalid = true
 	return &marked
 }
 
-// streamed sends a request whose body is produced while it is sent: the
-// developer client passes it on as it comes instead of reading it whole first.
 func (a *driveAPI) streamed(method, path string, body io.Reader, contentType string) driveResponse {
 	a.t.Helper()
 	marked := *a
@@ -148,8 +140,6 @@ func (a *driveAPI) json(method, path, body string) driveResponse {
 	return a.request(method, path, reader, "application/json")
 }
 
-// upload sends a multipart upload of content to path with the given extra
-// fields, in the order given.
 func (a *driveAPI) upload(driveID, path, content string, fields ...string) driveResponse {
 	a.t.Helper()
 	var body bytes.Buffer
@@ -184,14 +174,11 @@ func decodeDrive(t *testing.T, response driveResponse, status int, into any) {
 	}
 }
 
-// driveVersionAnswer is the body of an upload or a file delete.
 type driveVersionAnswer struct {
 	VersionID     string `json:"version_id"`
 	ContentSHA256 string `json:"content_sha256"`
 }
 
-// expectError checks the status, error.type and message of an error answer
-// and that it carries no code field.
 func expectError(t *testing.T, response driveResponse, status int, errorType, message string) {
 	t.Helper()
 	var envelope struct {
@@ -278,7 +265,6 @@ func TestDriveRoutes(t *testing.T) {
 		if first.ContentSHA256 != digest("one") {
 			t.Fatalf("upload = %+v", first)
 		}
-		// An identical upload with a stale precondition adds no version.
 		var again driveVersionAnswer
 		decodeDrive(t, api.upload(id, "a.txt", "one", "expected_content_sha256", digest("stale")), http.StatusOK, &again)
 		if again.VersionID != first.VersionID {
@@ -289,8 +275,6 @@ func TestDriveRoutes(t *testing.T) {
 		if refused.header.Get("x-should-retry") != "false" {
 			t.Fatalf("the refused precondition's x-should-retry = %q; want false", refused.header.Get("x-should-retry"))
 		}
-		// must_not_exist is decided in the commit: of uploads of one new path
-		// released together, one creates it and every other is refused.
 		raced := make([]driveResponse, 8)
 		start := make(chan struct{})
 		var racing sync.WaitGroup
@@ -348,7 +332,6 @@ func TestDriveRoutes(t *testing.T) {
 		expectError(t, api.json(http.MethodGet, "/v1/drives/"+id+"/files/content?path=missing.txt", ""), http.StatusNotFound, "not_found_error", "not found")
 		expectError(t, api.outside().json(http.MethodGet, "/v1/drives/"+id+"/files/content", ""), http.StatusBadRequest, "invalid_request_error", "path is required")
 
-		// An old version's content stays readable after an overwrite.
 		old := api.json(http.MethodGet, "/v1/drives/"+id+"/versions/"+first.VersionID+"/content", "")
 		if old.status != http.StatusOK || string(old.body) != "one" {
 			t.Fatalf("old version content = %d %q", old.status, old.body)
@@ -361,8 +344,6 @@ func TestDriveRoutes(t *testing.T) {
 		other := api.newDrive(`{}`)
 		expectError(t, api.json(http.MethodGet, "/v1/drives/"+other+"/versions/"+first.VersionID, ""), http.StatusNotFound, "not_found_error", "not found")
 
-		// The current version cannot be redacted; a redacted old
-		// version keeps its record and loses its content.
 		expectError(t, api.json(http.MethodPost, "/v1/drives/"+id+"/versions/"+second.VersionID+"/redact", ""), http.StatusConflict, "invalid_request_error", "the current version cannot be redacted; overwrite or delete the file first")
 		var redacted map[string]any
 		decodeDrive(t, api.json(http.MethodPost, "/v1/drives/"+id+"/versions/"+first.VersionID+"/redact", ""), http.StatusOK, &redacted)
@@ -370,8 +351,6 @@ func TestDriveRoutes(t *testing.T) {
 			t.Fatalf("redacted = %v", redacted)
 		}
 		expectError(t, api.json(http.MethodGet, "/v1/drives/"+id+"/versions/"+first.VersionID+"/content", ""), http.StatusNotFound, "not_found_error", "not found")
-		// A restore to the redacted version leaves the file as it is and
-		// lists it.
 		asOf, _ := json.Marshal(map[string]any{"as_of": version["created_at"]})
 		var restored struct {
 			Seq           *int64
@@ -386,8 +365,6 @@ func TestDriveRoutes(t *testing.T) {
 			t.Fatalf("a.txt after the restore = %q; want two", current.body)
 		}
 
-		// Deleting twice answers the first deletion; a path never held
-		// is the non-disclosing 404.
 		var deleted, deletedAgain driveVersionAnswer
 		decodeDrive(t, api.json(http.MethodDelete, "/v1/drives/"+id+"/files?path=a.txt&expected_content_sha256="+digest("two"), ""), http.StatusOK, &deleted)
 		decodeDrive(t, api.json(http.MethodDelete, "/v1/drives/"+id+"/files?path=a.txt&expected_content_sha256="+digest("stale"), ""), http.StatusOK, &deletedAgain)
@@ -419,7 +396,6 @@ func TestDriveRoutes(t *testing.T) {
 		id := api.newDrive(`{"limits":{"max_bytes":3}}`)
 		expectError(t, api.upload(id, "big.txt", "four"), http.StatusRequestEntityTooLarge, "request_too_large", "the write exceeds the drive's max_bytes limit of 3 bytes")
 
-		// A declared length over the route cap is refused before the budget.
 		var before string
 		if err := api.env.admin.QueryRow(`SELECT tokens::text||' '||refilled_at::text FROM drive_upload_budgets`).Scan(&before); err != nil {
 			t.Fatal(err)
@@ -438,8 +414,6 @@ func TestDriveRoutes(t *testing.T) {
 	})
 
 	t.Run("usage", func(t *testing.T) {
-		// The Workspace totals equal the sums over its drives, and the
-		// route is never taken for a drive ID.
 		var before struct{ Bytes, Files int64 }
 		decodeDrive(t, api.json(http.MethodGet, "/v1/drives/usage", ""), http.StatusOK, &before)
 		first, second := api.newDrive(`{}`), api.newDrive(`{}`)
@@ -480,8 +454,6 @@ func TestDriveRoutes(t *testing.T) {
 	})
 
 	t.Run("changes", func(t *testing.T) {
-		// The change list pages 20 records by default and at most 1,000, on a
-		// drive with more than 1,000 change records.
 		id := api.newDrive(`{}`)
 		ctx := context.Background()
 		content, err := api.drives.PutContent(ctx, workspace.DefaultID, id, strings.NewReader("x"), 1, "")
@@ -521,9 +493,6 @@ func TestDriveRoutes(t *testing.T) {
 			t.Fatalf("changes after 1 = %v", listed.Data)
 		}
 
-		// A Session's machine creates one file, changes a developer's and
-		// deletes another, one commit each: the list of its changes is those
-		// three records and nothing of the developer's.
 		session := drive.Writer{Kind: drive.WriterSession, ID: "sesn_drive_changes", ComputerID: "comp_drive_changes"}
 		for _, change := range []drive.Change{
 			{Path: "machine.txt", Base: drive.Base{Kind: drive.BaseMustNotExist}, ContentSHA256: content.SHA256},
@@ -580,9 +549,6 @@ func TestDriveRoutes(t *testing.T) {
 		if got := next(); got != event(1) {
 			t.Fatalf("first event = %q; want the drive's last_seq", got)
 		}
-		// A developer's upload, then a commit by a Session's machine. A
-		// listener reconnect may repeat the last seq; the commit's hint
-		// follows.
 		follows := func(seq int) {
 			t.Helper()
 			for got := next(); got != event(seq); got = next() {
@@ -607,8 +573,6 @@ func TestDriveRoutes(t *testing.T) {
 	})
 
 	t.Run("executable bit", func(t *testing.T) {
-		// An upload to a new path is not executable; one that replaces a file
-		// keeps that file's executable bit; one after a deletion is not.
 		id := api.newDrive(`{}`)
 		ctx := context.Background()
 		decodeDrive(t, api.upload(id, "run.sh", "v1"), http.StatusCreated, nil)
@@ -644,8 +608,6 @@ func TestDriveRoutes(t *testing.T) {
 		}
 	})
 	t.Run("restore", func(t *testing.T) {
-		// The file whose version at as_of the count cap removed is
-		// listed; the other is restored.
 		id := api.newDrive(`{}`)
 		decodeDrive(t, api.upload(id, "kept.txt", "k0"), http.StatusCreated, nil)
 		decodeDrive(t, api.upload(id, "gone.txt", "g0"), http.StatusCreated, nil)
@@ -676,8 +638,6 @@ func TestDriveRoutes(t *testing.T) {
 		}
 		expectError(t, api.outside().json(http.MethodPost, "/v1/drives/"+id+"/restore", `{"as_of":"yesterday"}`), http.StatusBadRequest, "invalid_request_error", "as_of must be an RFC 3339 time")
 
-		// 3,000 files a machine deleted in one commit all come back, and a
-		// file created after as_of stays.
 		bulk := api.newDrive(`{}`)
 		ctx := context.Background()
 		stored, err := api.drives.PutContent(ctx, workspace.DefaultID, bulk, strings.NewReader("x"), 1, "")
@@ -722,8 +682,6 @@ func TestDriveRoutes(t *testing.T) {
 	})
 }
 
-// A file part over the per-file limit, in a body under the route cap, on a
-// full budget of its own.
 func TestDriveUploadOverThePerFileLimit(t *testing.T) {
 	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
@@ -741,7 +699,6 @@ func TestDriveUploadOverThePerFileLimit(t *testing.T) {
 	expectError(t, response, http.StatusRequestEntityTooLarge, "request_too_large", "file exceeds the limit of 500000000 bytes per file")
 }
 
-// zeros reads zero bytes without end.
 type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) {
@@ -749,9 +706,6 @@ func (zeros) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// An upload beyond the budget is refused with the seconds until the budget
-// refills, and an upload refused for its precondition has spent the budget
-// as one that was stored.
 func TestDriveUploadBudgetRefusal(t *testing.T) {
 	t.Parallel()
 	api := newDriveAPI(t, drive.MinUploadCount)
@@ -769,10 +723,6 @@ func TestDriveUploadBudgetRefusal(t *testing.T) {
 	expectError(t, api.upload(id, "b", "1"), http.StatusTooManyRequests, "rate_limit_error", "")
 }
 
-// Retention through the API, with rows aged in Postgres before any cleanup
-// runs: a version replaced 30 days ago and a file deleted 30 days ago leave
-// every read, and a file rewritten 12 times keeps 10 old versions while all
-// its change records stay listed.
 func TestDriveRetentionThroughTheAPI(t *testing.T) {
 	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
@@ -800,8 +750,6 @@ func TestDriveRetentionThroughTheAPI(t *testing.T) {
 		}
 		decodeDrive(t, api.upload(id, "deleted.txt", "d0"), http.StatusCreated, nil)
 		decodeDrive(t, api.json(http.MethodDelete, "/v1/drives/"+id+"/files?path=deleted.txt&expected_content_sha256="+digest("d0"), ""), http.StatusOK, nil)
-		// One of old.txt's three old versions was replaced 30 days ago, and
-		// deleted.txt was deleted 30 days ago; their change records are as old.
 		for _, statement := range []string{
 			`UPDATE drive_versions SET created_at=now()-interval '31 days',superseded_at=now()-interval '30 days 1 minute' WHERE drive_id=$1 AND (content_sha256=$2 OR (path='deleted.txt' AND operation='created'))`,
 			`UPDATE drive_versions SET created_at=now()-interval '30 days 1 minute' WHERE drive_id=$1 AND path=$2 AND operation='deleted'`,

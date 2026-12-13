@@ -1,15 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Provides the lowering package's bounded JSON serializer for provider metadata
- * and usage diagnostics. It recursively replaces sensitive keys and text
- * patterns, handles repeated object references without recursion, and returns an
- * empty object for optional diagnostics that fail serialization or exceed their cap.
- * Required stream metadata instead fails explicitly and preserves opaque signatures.
- * Stream raising and usage normalization call this module before placing opaque
- * provider telemetry on generated Gateway protocol messages; the module calls
- * only JSON serialization and UTF-8 byte measurement primitives.
- */
 import { ProviderRequestLoweringError } from "./errors.js";
 
 const SensitiveTextPatterns = [
@@ -19,12 +7,6 @@ const SensitiveTextPatterns = [
   /\bhttps?:\/\/[^\s"'<>]+/gi,
 ] as const;
 
-/**
- * Serializes provider telemetry after recursive redaction and byte-bound
- * enforcement. `credential_source` remains visible for accounting attribution;
- * sensitive transport fields and matching text become `[redacted]`, while an
- * undefined, unserializable, or oversized value becomes `{}`.
- */
 export function boundedRedactedJson(value: unknown, maxBytes: number): string {
   if (value === undefined) {
     return "{}";
@@ -37,7 +19,6 @@ export function boundedRedactedJson(value: unknown, maxBytes: number): string {
   }
 }
 
-/** Required provider metadata fails closed on overflow; signatures cannot silently disappear. */
 export function redactedProviderMetadataJson(value: unknown, maxBytes: number): string {
   if (value === undefined) return "{}";
   const text = JSON.stringify(redactProviderTelemetry(value, new WeakSet(), [], true));
@@ -55,7 +36,6 @@ export function redactedProviderMetadataJson(value: unknown, maxBytes: number): 
 
 function redactProviderTelemetry(value: unknown, seen: WeakSet<object>, path: readonly string[] = [], preserveRequired = false): unknown {
   if (typeof value === "string") {
-    // These opaque provider-owned fields are resubmission material, never log telemetry.
     if (preserveRequired && path.length === 2 && (
       path[0] === "anthropic" && path[1] === "signature" ||
       path[0] === "openai" && path[1] === "reasoningEncryptedContent"

@@ -342,11 +342,6 @@ function validProviderContextItem(
 	return true;
 }
 
-/**
- * A tool result holds its output as the one text or as a list of parts, never
- * both and never neither. Its bound counts text alone: the one text, or the sum
- * of its text parts. A media part counts nothing.
- */
 function validToolResultOutput(result: ProviderToolResult): boolean {
 	if (result.text !== undefined) {
 		return (

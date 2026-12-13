@@ -11,10 +11,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// TestValidateVaultKeyRejectionsAreConfigErrors proves the vault-key validator
-// surfaces a workload.ConfigError naming ENGINE_VAULT_KEY so startup logs a
-// config_error with the key's name. The empty and wrong-length cases both
-// carry static text with no key material.
 func TestValidateVaultKeyRejectionsAreConfigErrors(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -39,14 +35,12 @@ func TestValidateVaultKeyRejectionsAreConfigErrors(t *testing.T) {
 	}
 }
 
-// TestEnsureDataDirRejectionIsConfigError proves a loosened data directory is a
-// config error naming ENGINE_DATA_DIR, not a dependency failure.
 func TestEnsureDataDirRejectionIsConfigError(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.Chmod(dir, 0755); err != nil { //nolint:gosec // G302: deliberately group/other accessible to drive the rejection path under test.
+	if err := os.Chmod(dir, 0755); err != nil { //nolint:gosec
 		t.Fatalf("chmod 0755: %v", err)
 	}
 	err := EnsureDataDir(dir)
@@ -62,8 +56,6 @@ func TestEnsureDataDirRejectionIsConfigError(t *testing.T) {
 	}
 }
 
-// A data directory that cannot be created fails with the operating system's
-// error, which becomes the startup record's cause, without the configured path.
 func TestEnsureDataDirFailureDoesNotNameThePath(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "secret-shaped-segment")
 	if err := os.WriteFile(file, nil, 0600); err != nil {
@@ -78,10 +70,7 @@ func TestEnsureDataDirFailureDoesNotNameThePath(t *testing.T) {
 	}
 }
 
-// TestLoadPositiveIntRejectionsAreConfigErrors proves the positive-integer
-// loaders fail config validation with a ConfigError naming the offending env key.
 func TestLoadPositiveIntRejectionsAreConfigErrors(t *testing.T) {
-	// The message names the key and never the value, which may be anything.
 	const value = "-1 credential-startup-sentinel"
 	env := envMapValidators{"TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST": value}
 	_, err := loadPositiveInt(env, "TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST", 32)
@@ -96,8 +85,6 @@ func TestLoadPositiveIntRejectionsAreConfigErrors(t *testing.T) {
 	}
 }
 
-// TestDriveUploadBudgetFloor proves the upload budget refuses a per-minute
-// amount below 65,536 bytes, the least a request counts.
 func TestDriveUploadBudgetFloor(t *testing.T) {
 	if got, err := loadDriveUploadBudgetFromEnv(envMapValidators{envDriveUploadBudgetBytesPerMinute: "65536"}); err != nil || got != 65536 {
 		t.Fatalf("65536 = %d, %v; want accepted", got, err)

@@ -1,6 +1,3 @@
-// Package catalogtest captures the stable PostgreSQL catalog facts owned by
-// the Version 1 schema constructor. It is test infrastructure, not a runtime
-// schema reader.
 package catalogtest
 
 import (
@@ -15,8 +12,6 @@ type querySnapshot struct {
 	Rows [][]string `json:"rows"`
 }
 
-// Snapshot returns catalog facts without catalog OIDs or other allocation-
-// order identities. Every query has an explicit semantic order.
 func Snapshot(ctx context.Context, db *sql.DB) ([]byte, error) {
 	queries := []struct {
 		name string

@@ -1,4 +1,3 @@
-// Layer 1: the coverage record's arithmetic over the OpenAPI file.
 package api
 
 import (
@@ -15,8 +14,6 @@ const twoOperations = `{"paths": {
 		"200": {"content": {"text/event-stream": {"x-events": {"drive.changed": {}}}}},
 		"404": {"x-error-types": ["not_found_error"]}}}}}}`
 
-// Unreached lists what the file declares and no test checked, less the
-// list's entries, and each entry of the list that is not true.
 func TestUnreachedListsWhatNoTestChecked(t *testing.T) {
 	all := []Checked{
 		{Operation: "drives.list", Status: "200"},
@@ -64,8 +61,6 @@ func TestUnreachedListsWhatNoTestChecked(t *testing.T) {
 	}
 }
 
-// What Required lists, checked, leaves nothing unreached, and less any one
-// line leaves exactly the names no other line reaches.
 func TestRequiredIsWhatLeavesNothingUnreached(t *testing.T) {
 	required, err := Required()
 	if err != nil {

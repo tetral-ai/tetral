@@ -45,7 +45,6 @@ type options struct {
 	previewMetrics        *PreviewMetrics
 	streamShutdownContext context.Context
 	idleChecks            *IdleCoalescer
-	completedCheckLimit   int
 }
 
 func WithIdleCoalescer(idleChecks *IdleCoalescer) Option {

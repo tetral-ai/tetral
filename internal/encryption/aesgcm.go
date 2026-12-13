@@ -7,12 +7,10 @@ import (
 	"fmt"
 )
 
-// AES256GCMEncryptor provides AES-256-GCM encryption with generated random nonces.
 type AES256GCMEncryptor struct {
 	gcm cipher.AEAD
 }
 
-// NewAES256GCMEncryptor creates an encryptor from a hex-encoded 256-bit key.
 func NewAES256GCMEncryptor(hexKey string) (*AES256GCMEncryptor, error) {
 	keyBytes, err := hex.DecodeString(hexKey)
 	if err != nil {
@@ -34,12 +32,10 @@ func NewAES256GCMEncryptor(hexKey string) (*AES256GCMEncryptor, error) {
 	return &AES256GCMEncryptor{gcm: gcm}, nil
 }
 
-// Encrypt encrypts plaintext using AES-256-GCM.
 func (e *AES256GCMEncryptor) Encrypt(plaintext []byte) ([]byte, error) {
 	return e.gcm.Seal(nil, nil, plaintext, nil), nil
 }
 
-// Decrypt decrypts AES-256-GCM ciphertext.
 func (e *AES256GCMEncryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 	plaintext, err := e.gcm.Open(nil, nil, ciphertext, nil)
 	if err != nil {

@@ -22,8 +22,6 @@ func execute(input, network, top string) []byte {
 	return []byte(strings.NewReplacer("INPUT", input, "NETWORK", network, "TOP", top).Replace(executeTemplate))
 }
 
-// statusTemplate is an ordinary terminal report whose result envelope holds
-// an unknown member PAD long.
 const statusTemplate = `{"connection_id":"conn","message_id":"msg","protocol_version":1,"session_id":"sesn","binding_id":"bind",` +
 	`"tool_use_event_id":"use","task_id":"task","request_message_id":"execute_1","kind":"execution","phase":"terminal","report_seq":1,` +
 	`"result":{"schema_version":1,"tool":"exec_command","status":"success","truncated":false,"error":null,"result":{"task_id":"task",` +
@@ -31,20 +29,16 @@ const statusTemplate = `{"connection_id":"conn","message_id":"msg","protocol_ver
 	`"stderr":{"text":"","total_bytes":0,"total_lines":0,"returned_bytes":0,"truncated":false},"duration_ms":12},` +
 	`"metrics":{"wall_time_ms":1250,"queued_ms":3,"drive_wait_ms":40,"run_ms":1180,"sync_ms":20},"padding":"PAD"}}`
 
-// ordinaryReport is that report padded to total bytes.
 func ordinaryReport(total int) []byte {
 	return []byte(strings.Replace(statusTemplate, "PAD", strings.Repeat("v", total-len(statusTemplate)+3), 1))
 }
 
-// escapedHeartbeat is a heartbeat of written bytes whose unknown member is
-// written as \u0061 escapes, six bytes for each one-byte character.
 func escapedHeartbeat(written int) []byte {
 	const template = `{"protocol_version":1,"connection_id":"conn","message_id":"hb","request_message_id":"msg_hb","heartbeat_seq":7,"padding":"PAD"}`
 	n := written - len(template) + 3
 	return []byte(strings.Replace(template, "PAD", strings.Repeat(`\u0061`, n/6)+strings.Repeat("a", n%6), 1))
 }
 
-// managedPolicy is a managed network policy with rules.
 func managedPolicy(rules string) []byte {
 	return []byte(`{"schema_version":1,"filesystem":{"rules":[]},"network":{"mode":"managed","rules":` + rules + `}}`)
 }
@@ -125,10 +119,7 @@ func TestDecodingRulesBeyondTheFixtures(t *testing.T) {
 		return []byte(`{"protocol_version":1,"connection_id":"conn","binding_id":"bind","changes":[` + strings.Join(changes, ",") + `]}`)
 	}
 	tests := []struct {
-		name string
-		// decode, pointer and status name a rejected input, the pointer of
-		// its failing value and its answer when that is not 400
-		// invalid_message; check inspects an accepted one.
+		name    string
 		decode  func() error
 		pointer string
 		status  int
@@ -397,10 +388,6 @@ func TestDecodingRulesBeyondTheFixtures(t *testing.T) {
 	}
 }
 
-// reportValueCase is one case of protocol/report-values.cases.json, which
-// the CLI's reader shares: the text is prefix, times copies of item joined
-// by commas, and suffix; values is how many JSON values a reader without a
-// budget reaches in it before any failure.
 type reportValueCase struct {
 	Name    string `json:"name"`
 	Message string `json:"message"`
@@ -425,9 +412,6 @@ func (c reportValueCase) text() []byte {
 	return b.Bytes()
 }
 
-// Each shared case reaches the values it states and, through its message's
-// decoder, its outcome: a report is refused past MaxReportJSONValues and a
-// drive commit request, which has no value budget, is not.
 func TestTheReportValueBudgetFollowsTheSharedCases(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "protocol", "report-values.cases.json"))
 	if err != nil {
@@ -469,9 +453,6 @@ func TestTheReportValueBudgetFollowsTheSharedCases(t *testing.T) {
 	}
 }
 
-// nestingCase is one case of protocol/nesting.cases.json, which the CLI's
-// readers share: the text is prefix, times copies of open, innermost, times
-// copies of close, and suffix; levels is its deepest nesting.
 type nestingCase struct {
 	Name      string `json:"name"`
 	Message   string `json:"message"`
@@ -489,7 +470,6 @@ func (c nestingCase) text() []byte {
 	return []byte(c.Prefix + strings.Repeat(c.Open, c.Times) + c.Innermost + strings.Repeat(c.Close, c.Times) + c.Suffix)
 }
 
-// deepest counts the deepest nesting of objects and arrays outside strings.
 func deepest(text []byte) int {
 	depth, most, inString, escaped := 0, 0, false, false
 	for _, c := range text {
@@ -512,9 +492,6 @@ func deepest(text []byte) int {
 	return most
 }
 
-// Each shared case reaches its stated depth and, through its message's
-// decoder, its outcome: 127 levels are accepted and a text past them is
-// refused, in a member Engine forwards as in any other.
 func TestTheNestingLimitFollowsTheSharedCases(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "protocol", "nesting.cases.json"))
 	if err != nil {
@@ -549,9 +526,6 @@ func TestTheNestingLimitFollowsTheSharedCases(t *testing.T) {
 	}
 }
 
-// A dense tool-status report of the largest size allocates no more than a
-// report at the value budget: the token pass stops at the value past the
-// budget instead of counting a finished tree.
 func TestADenseReportStopsAllocatingAtTheValueBudget(t *testing.T) {
 	dense := func(size int) []byte {
 		return []byte(`{"x":[` + strings.Repeat("0,", (size-9)/2) + `0]}`)

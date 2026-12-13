@@ -1,7 +1,3 @@
-//! The upstream messages that hold the connection: ready, built for each new
-//! connection, and the check that a message passes its own decoder before
-//! its first send. Also the grant an ACK of either gives.
-
 use std::time::Duration;
 
 use observe::{STARTUP, StartupPhases};
@@ -23,17 +19,12 @@ const ARCH: Arch = Arch::X86_64;
 #[cfg(target_arch = "aarch64")]
 const ARCH: Arch = Arch::Aarch64;
 
-/// What every ready of this App Server shares.
 #[derive(Debug, Clone)]
 pub struct ReadyFields {
     pub cli_version: SemVer,
     pub capabilities: Capabilities,
 }
 
-/// The ready of `connection` first sent at `first_send`. It carries the
-/// startup phases measured to that send until a ready of this process is
-/// accepted, and the kept `lost_changes` entries, fitted with its other
-/// fields.
 pub fn ready(
     fields: &ReadyFields,
     connection: &Id,
@@ -82,8 +73,6 @@ fn startup(phases: StartupPhases) -> Startup {
     }
 }
 
-/// The message's bytes once they pass its own decoder; otherwise records
-/// the failure and gives nothing to send.
 pub fn checked<M: Message>(message: &M, connection: &Id, message_id: &Id) -> Option<Vec<u8>> {
     let body = encode(message);
     match decode::<M>(&body) {
@@ -95,10 +84,7 @@ pub fn checked<M: Message>(message: &M, connection: &Id, message_id: &Id) -> Opt
     }
 }
 
-/// Records a message of this CLI that its own decoder refused.
 pub(crate) fn sender_check_failed(connection: &Id, message_id: &Id, error: &DecodeError) {
-    // A schema error's text can quote the message, which may hold a
-    // Session's content, so only its kind is the cause.
     let cause = match error {
         DecodeError::Shape(_) => "the message does not match its schema".to_owned(),
         other => other.to_string(),
@@ -112,10 +98,6 @@ pub(crate) fn sender_check_failed(connection: &Id, message_id: &Id, error: &Deco
     );
 }
 
-/// The connection deadline that an ACK grants, when the ACK is valid for the
-/// message `message_id` of `connection` first sent at `first_send`: it
-/// passes its schema, names that message and yields a deadline that `now`
-/// has not reached.
 pub fn grant(
     body: &[u8],
     connection: &Id,
@@ -169,7 +151,6 @@ mod tests {
 
     #[test]
     fn a_ready_carries_the_kept_entries_that_fit_with_its_other_fields() {
-        // The short fourth entry is left out with the third.
         let kept: Vec<LostChange> = ["a", "b", "c", "d"]
             .into_iter()
             .map(|request| {

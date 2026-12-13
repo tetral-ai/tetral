@@ -1,9 +1,3 @@
-//! The drive transfer client against a local HTTP stub on loopback that
-//! answers from `protocol/drive-transfer-v1.fixtures.json`, on a clock the
-//! test moves: the answers it accepts, the class of each answer, the
-//! deadlines, the retries and their delays, a rebind, the Connection
-//! owner's answers and its link, and a download that resumes or restarts.
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -39,7 +33,6 @@ fn key() -> BootstrapKey {
     .connection_key
 }
 
-/// The key a credential switch installs.
 fn renewed_key() -> BootstrapKey {
     Bootstrap::decode(
         br#"{"server_url":"http://127.0.0.1:1","instance_id":"inst_a","credential_id":"cred_b","connection_key":"tetral_ck_b","expires_at":"2099-01-01T00:00:00Z"}"#,
@@ -70,8 +63,6 @@ fn fixture(name: &str) -> &'static Value {
         .unwrap_or_else(|| panic!("no fixture {name}"))
 }
 
-/// The `drive_transfer.answer_rejected` records, each as its error code,
-/// followed by `: <cause>` when it carries one.
 fn rejections() -> &'static Mutex<Vec<String>> {
     static RECORDS: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
     RECORDS.get_or_init(|| {
@@ -122,7 +113,6 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Recorded {
     }
 }
 
-/// A clock the test moves, which counts its reads.
 #[derive(Clone, Default)]
 struct TestClock {
     nanos: Arc<AtomicU64>,
@@ -150,9 +140,6 @@ impl TestClock {
             .store(u64::try_from(at.as_nanos()).unwrap(), Ordering::SeqCst);
     }
 
-    /// Waits until the client has read the clock several times more, so
-    /// that it has acted on the time it now shows, or briefly when it
-    /// waits for something else and reads no clock.
     async fn settle(&self) {
         let start = self.reads.load(Ordering::SeqCst);
         let idle = Instant::now() + Duration::from_millis(200);
@@ -161,8 +148,6 @@ impl TestClock {
         }
     }
 
-    /// Waits until the client has read the clock several times more, with no
-    /// escape: a client watching a stall reads it every millisecond.
     async fn read_again(&self) {
         let start = self.reads.load(Ordering::SeqCst);
         within("the client reads the clock again", || {
@@ -172,7 +157,6 @@ impl TestClock {
     }
 }
 
-/// The outcome of `sent`, which must come within ten seconds.
 async fn finished(sent: tokio::task::JoinHandle<Outcome>) -> Outcome {
     tokio::time::timeout(Duration::from_secs(10), sent)
         .await
@@ -188,13 +172,11 @@ async fn within(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-/// A request the stub read.
 #[derive(Debug, Clone)]
 struct Seen {
     method: String,
     target: String,
     headers: Vec<(String, String)>,
-    /// The test clock's time when the request arrived.
     at: Duration,
 }
 
@@ -215,17 +197,13 @@ impl Seen {
     }
 }
 
-/// How the stub answers one request.
 enum Reply {
     Answer {
         status: u16,
         headers: Vec<(&'static str, String)>,
         body: Vec<u8>,
     },
-    /// No answer while the client waits.
     Withhold,
-    /// The head with the whole body's length, then `body`, then `more`'s
-    /// bytes once it is notified, and nothing more.
     Stall {
         body: Vec<u8>,
         more: Option<(Arc<Notify>, Vec<u8>)>,
@@ -242,15 +220,12 @@ fn json(status: u16, value: &Value) -> Reply {
 
 #[derive(Default)]
 struct StubState {
-    /// Requests read whole, answered or not.
     arrived: usize,
     clock: TestClock,
-    /// Requests answered, each once its answer is written.
     seen: Vec<Seen>,
     replies: VecDeque<Reply>,
 }
 
-/// A local HTTP server that answers each request with the next reply.
 struct Stub {
     url: String,
     state: Arc<Mutex<StubState>>,
@@ -402,7 +377,6 @@ async fn serve(socket: tokio::net::TcpStream, state: Arc<Mutex<StubState>>, chan
     }
 }
 
-/// The client under test with its stub, clock, binding and link.
 struct Harness {
     stub: Stub,
     client: Arc<HttpDriveTransfer>,
@@ -410,7 +384,6 @@ struct Harness {
     binding: watch::Sender<Option<Binding>>,
     events: mpsc::UnboundedReceiver<OutboxEvent>,
     link: DriveLink,
-    /// The 429s an upload's `rate_limited` was told of.
     rate_limited: Arc<AtomicU64>,
 }
 
@@ -453,14 +426,12 @@ impl Harness {
         }
     }
 
-    /// Moves the clock by `step` and lets the client act on it.
     async fn advance(&self, step: Duration) {
         self.clock.set(self.clock.now() + step);
         self.clock.settle().await;
     }
 }
 
-/// A test sink of a download's bytes.
 #[derive(Default)]
 struct Bytes2(Vec<u8>, usize);
 
@@ -481,7 +452,6 @@ impl ContentSink for Bytes2 {
     }
 }
 
-/// A sink whose bytes and restarts the test reads while the download runs.
 #[derive(Clone, Default)]
 struct Shared(Arc<Mutex<Bytes2>>);
 
@@ -509,7 +479,6 @@ impl ContentSink for Shared {
     }
 }
 
-/// One request of each endpoint and the fixture of a valid answer to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Endpoint {
     ListFiles,
@@ -541,7 +510,6 @@ impl Endpoint {
         }
     }
 
-    /// The valid answer to [`Harness::send`] without a pair.
     fn valid_answer(self) -> Reply {
         match self {
             Endpoint::ListFiles => json(200, &fixture("list_files_first_page")["value"]),
@@ -557,7 +525,6 @@ impl Endpoint {
     }
 }
 
-/// What a request ended with, for comparing.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
     Rebind,
@@ -583,8 +550,6 @@ fn outcome<T>(result: Result<T, Ended>) -> Outcome {
 }
 
 impl Harness {
-    /// Sends `endpoint`'s request paired with `pair` (the request fixture
-    /// that a response fixture names), or its default one.
     fn send(&self, endpoint: Endpoint, pair: &Value) -> tokio::task::JoinHandle<Outcome> {
         let client = self.client.clone();
         match endpoint {
@@ -701,7 +666,6 @@ async fn every_fixture_answer_is_accepted_refused_as_permanent_or_lands_in_its_c
     }
     assert!(rows > 0);
 
-    // Each error fixture on its endpoint and status, in its class.
     for error in fixtures()
         .iter()
         .filter(|fixture| fixture["schema"] == "Error")
@@ -824,8 +788,6 @@ async fn every_fixture_answer_is_accepted_refused_as_permanent_or_lands_in_its_c
         }
     }
 
-    // A 2xx over its limit, and a download answer that does not continue its
-    // request.
     for (endpoint, reply, cause) in [
         (
             Endpoint::ListFiles,
@@ -885,26 +847,19 @@ async fn withheld_headers_fail_the_attempt_after_ten_seconds_and_it_is_sent_agai
     harness.stub.reply(Reply::Withhold);
     let sent = harness.send(Endpoint::ListFiles, &Value::Null);
     harness.stub.wait_for(1).await;
-    // The client sees its request written before the clock moves.
     harness.clock.settle().await;
     harness
         .advance(Duration::from_secs(10) - Duration::from_millis(1))
         .await;
     harness.stub.reply(Endpoint::ListFiles.valid_answer());
     harness.advance(Duration::from_millis(1)).await;
-    // Not sent again before the first temporary wait of 1 second.
     assert_eq!(harness.stub.arrived(), 1);
-    // The first temporary failure waits 1 second and at most 20% more.
     harness.advance(Duration::from_millis(1_200)).await;
     harness.stub.wait_for(2).await;
     assert_eq!(sent.await.unwrap(), Outcome::Accepted);
 }
 
 impl Harness {
-    /// Starts a download of [`CONTENT`] into a shared sink whose first
-    /// answer stalls after five bytes, or after `more` once notified, and
-    /// waits until the client has the five bytes and has looked at its clock
-    /// since.
     async fn stalled_download(
         &self,
         more: Option<(Arc<Notify>, Vec<u8>)>,
@@ -938,7 +893,6 @@ async fn a_stalled_download_fails_ten_seconds_after_its_last_byte_and_resumes_wi
         .stalled_download(Some((release.clone(), CONTENT[5..6].to_vec())))
         .await;
     let start = harness.clock.now();
-    // A byte received at 9 seconds moves the deadline past 10.
     harness.advance(Duration::from_secs(9)).await;
     release.notify_one();
     within("the sixth byte received", || sink.bytes().len() == 6).await;
@@ -954,12 +908,10 @@ async fn a_stalled_download_fails_ten_seconds_after_its_last_byte_and_resumes_wi
         headers: vec![("Content-Range", format!("bytes 6-11/{}", CONTENT.len()))],
         body: CONTENT[6..].to_vec(),
     });
-    // Not sent again before the first temporary wait of 1 second.
     assert_eq!(harness.stub.arrived(), 1);
     harness.advance(Duration::from_millis(1_200)).await;
     let seen = harness.stub.wait_for(2).await;
     assert_eq!(seen[1].header("range"), Some("bytes=6-"));
-    // Sent again after the stall at 19 seconds and its wait of 1 second.
     assert!(
         seen[1].at >= start + Duration::from_secs(20),
         "{:?}",
@@ -981,10 +933,8 @@ async fn a_resumed_download_answered_200_restarts_at_byte_zero() {
     assert_eq!(seen[1].header("range"), Some("bytes=5-"));
     assert_eq!(sent.await.unwrap(), Outcome::Accepted);
     assert_eq!(sink.bytes(), CONTENT);
-    // Once at the first answer and once at the 200 that restarted it.
     assert_eq!(sink.restarts(), 2);
 
-    // A local write that fails ends the download as the sink's failure.
     struct Full;
     impl ContentSink for Full {
         fn received(&self) -> u64 {
@@ -1105,7 +1055,6 @@ async fn drive_access_denied_is_not_sent_again_stale_connection_tells_the_connec
     assert_eq!(seen[2].header("authorization"), Some("Bearer tetral_ck_a"));
     assert_eq!(sent.await.unwrap(), Outcome::Accepted);
 
-    // A content transfer returns the rebind to its capacity owner.
     harness.stub.reply(json(
         409,
         &serde_json::json!({"code": "stale_binding", "message": "replaced"}),
@@ -1132,8 +1081,6 @@ async fn connection_rule_answers_wait_for_a_new_binding_and_a_revoked_old_key_go
         }));
     };
 
-    // Any 401 and a 403 instance_unavailable: the Connection owner is told
-    // and the request waits for a new binding.
     for (status, code) in [(401, "credential_invalid"), (403, "instance_unavailable")] {
         let seen = harness.stub.seen().len();
         harness.stub.reply(json(
@@ -1162,8 +1109,6 @@ async fn connection_rule_answers_wait_for_a_new_binding_and_a_revoked_old_key_go
         assert_eq!(finished(sent).await, Outcome::Accepted, "{code}");
     }
 
-    // A 401 credential_revoked to the old key during a switch: nothing is
-    // refused and the request goes again with the switch's key.
     let seen = harness.stub.seen().len();
     let sent = harness.send(Endpoint::ListFiles, &Value::Null);
     harness.stub.wait_arrived(seen + 1).await;
@@ -1183,13 +1128,10 @@ async fn connection_rule_answers_wait_for_a_new_binding_and_a_revoked_old_key_go
     assert_eq!(finished(sent).await, Outcome::Accepted);
     assert!(harness.events.try_recv().is_err());
 
-    // The connection's end drops an attempt in flight; it goes again with
-    // the next connection's binding.
     let seen = harness.stub.seen().len();
     let sent = harness.send(Endpoint::ListFiles, &Value::Null);
     harness.stub.wait_arrived(seen + 1).await;
     harness.link.connection_ended(&id("conn_a"));
-    // The dropped attempt's request takes this reply.
     harness.stub.reply(Reply::Withhold);
     harness.stub.wait_for(seen + 1).await;
     harness.link.connection_started(id("conn_b"), renewed_key());
@@ -1231,9 +1173,6 @@ fn shared_cache(harness: &Harness, root: &std::path::Path) -> drive::cache::Cont
     .unwrap()
 }
 
-/// Also waits for the client to see the bytes as progress: it samples
-/// progress when it reads the clock, so a clock moved before that measures
-/// the stall from the moved time.
 async fn received_prefix(
     harness: &Harness,
     cache: &drive::cache::ContentCache,
@@ -1263,7 +1202,6 @@ async fn an_unbound_session_releases_downloads_and_resumes_only_on_new_demand() 
         let root = tempfile::tempdir().unwrap();
         let cache = shared_cache(&harness, root.path());
         let mut reads = Vec::new();
-        // One Session fills all eight slots, with a ninth read queued.
         for index in 0..8 {
             harness.stub.reply(Reply::Stall {
                 body: CONTENT[..5].to_vec(),
@@ -1336,7 +1274,6 @@ async fn an_unbound_session_releases_downloads_and_resumes_only_on_new_demand() 
                 .count(),
             8
         );
-        // Cached content is still readable with no binding; missing content fails.
         cache
             .read(content_needed("sess_a", OTHER_HASH, 5, &harness.binding))
             .await
@@ -1387,7 +1324,6 @@ async fn an_unbound_session_releases_downloads_and_resumes_only_on_new_demand() 
         let seen = harness.stub.wait_for(10).await;
         assert_eq!(seen[9].header("range"), Some("bytes=5-"));
         assert_eq!(seen[9].query("binding_id").as_deref(), Some("bind_new"));
-        // Local Session removal cancels active content, as well as retained bytes.
         harness.stub.reply(Reply::Withhold);
         let closing = cache.read(content_needed(
             "sess_a",
@@ -1456,7 +1392,6 @@ async fn a_stale_binding_suspends_partial_content_without_retrying_the_same_bind
         Some(5)
     );
     harness.stub.wait_for(2).await;
-    // More filesystem callers do not create a stale-binding retry loop.
     for _ in 0..3 {
         cache
             .read(content_needed(
@@ -1628,7 +1563,6 @@ async fn upload_owners_release_running_and_queued_work_on_binding_loss_and_reque
         let cache = shared_cache(&harness, root.path());
         let a = pending_sync(&harness, &cache, root.path(), "sess_a", 9).await;
         let b = pending_sync(&harness, &cache, root.path(), "sess_b", 1).await;
-        // None of the durable pending writes can request capacity while unbound.
         a.task_exited(&id("task_a"));
         a.tables().await;
         assert_eq!(harness.stub.arrived(), 0);
@@ -1663,7 +1597,6 @@ async fn upload_owners_release_running_and_queued_work_on_binding_loss_and_reque
                 a.binding_gone();
             } else {
                 harness.link.connection_ended(&id("conn_a"));
-                // Let the old operations finish before the new connection is installed.
                 harness.clock.settle().await;
                 harness.link.connection_started(id("conn_b"), key());
                 b.binding_current(Binding {
@@ -1672,7 +1605,6 @@ async fn upload_owners_release_running_and_queued_work_on_binding_loss_and_reque
                 });
             }
         }
-        // The already queued ninth A upload must not steal the released capacity.
         harness.stub.reply(json(
             200,
             &serde_json::json!({"content_sha256":CONTENT_HASH,"size_bytes":CONTENT.len()}),

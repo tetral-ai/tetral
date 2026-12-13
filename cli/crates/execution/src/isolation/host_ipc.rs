@@ -1,6 +1,3 @@
-//! Filesystem endpoints through which a task could ask host services to act.
-//! This is a bounded list, not a general Unix-socket or host-service firewall.
-
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
@@ -10,9 +7,6 @@ use std::path::{Path, PathBuf};
 use codex_protocol::permissions::{FileSystemAccessMode, FileSystemPath, FileSystemSandboxEntry};
 use codex_utils_path_uri::PathUri;
 
-/// Resolve the known service addresses before sandbox construction. Only
-/// existing sockets become deny entries: a missing path must not cause the
-/// sandbox builder to create a mount placeholder in the host filesystem.
 pub(super) fn deny_host_services(entries: &mut Vec<FileSystemSandboxEntry>) {
     let candidates = socket_candidates(rustix::process::geteuid().as_raw(), |name| {
         std::env::var_os(name)
@@ -68,9 +62,6 @@ fn socket_candidates(uid: u32, variable: impl Fn(&str) -> Option<OsString>) -> B
     paths
 }
 
-/// D-Bus address lists use semicolons, comma-separated fields, and percent
-/// escapes in field values. Only absolute Unix filesystem addresses name a
-/// path that mount masking can protect. Other transports remain unsupported.
 fn address_paths(addresses: &str) -> impl Iterator<Item = PathBuf> + '_ {
     addresses.split(';').filter_map(|address| {
         let fields = address.strip_prefix("unix:")?;

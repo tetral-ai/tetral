@@ -1,4 +1,3 @@
-/** Request-local block assembly. Fragments, provider bodies and signatures stay private. */
 import {
   MaxIdBytes, MaxMetadataBytes, MaxProviderContextTextJsonBytes,
   MaxStableReasoningBytesPerRequest, MaxStableReasoningPartsPerRequest,
@@ -10,7 +9,6 @@ import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-proto
 import { NormalizedProviderEventType as Kind, validateNormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 
-/** Operating resource caps are injectable and separate from legal content limits; production uses DefaultProviderAssemblyBounds. */
 export interface ProviderAssemblyBounds {
   readonly maxRetainedBytes: number;
   readonly maxOpenBlocks: number;
@@ -20,13 +18,11 @@ export interface ProviderAssemblyBounds {
 }
 export interface ProviderAssemblyResources {
   readonly retainedBytes: number;
-  /** Diagnostic work counter; delivered content does not consume a live budget. */
   readonly cumulativeContentBytes: number;
   readonly segments: number;
   readonly openBlocks: number;
   readonly identities: number;
 }
-/** Request-local progress is offered without awaiting the process-owned preview publisher. */
 export type ProviderPreviewOffer = (preview:
   | { readonly kind: "thinking_started"; readonly eventId: string; readonly providerPartId: string }
   | { readonly kind: "text_delta"; readonly eventId: string; readonly providerPartId: string; readonly delta: string }
@@ -64,7 +60,6 @@ interface TextBlock {
 interface ToolBlock { readonly accounting: ScalarTextAccounting; readonly name: string; ended: boolean; metadata: Record<string, unknown>; metadataBytes: number }
 const encoder = new TextEncoder();
 
-/** Owns every normalized lifecycle, lifetime identity and request-wide reasoning charge. */
 export class ProviderBlockAssembler {
   private readonly blocks = new Map<string, TextBlock>();
   private readonly tools = new Map<string, ToolBlock>();
@@ -135,7 +130,6 @@ export class ProviderBlockAssembler {
       segments: this.segments, openBlocks: this.blocks.size + this.tools.size, identities: this.seen.size };
   }
   get isTerminal(): boolean { return this.terminal; }
-  /** Called on transport completion/cancellation; no state survives this request. */
   release(): void {
     this.blocks.clear(); this.tools.clear(); this.seen.clear(); this.eventIds.clear();
     this.retainedBytes = 0; this.cumulativeContentBytes = 0; this.reasoningBytes = 0; this.reasoningParts = 0; this.segments = 0; this.observe();
@@ -202,13 +196,6 @@ export class ProviderBlockAssembler {
   private toolInput(fragment: { readonly id: string; readonly name: string; readonly text: string; readonly metadataJson: string }, ended: boolean): void {
     const block = this.tools.get(fragment.id);
     if (block === undefined || block.ended || block.name !== fragment.name) throw this.incomplete("tool_input");
-    // The SDK adapter, not Gateway, retains the streamed argument text until it
-    // emits the complete call or the stream is released. Those bytes count
-    // toward the live retained-content budget until the complete call arrives;
-    // compatible adapters may keep their copy until stream release, so this
-    // bounds in-flight arguments rather than measuring SDK retention. Gateway
-    // keeps no argument string. cumulativeContentBytes is a diagnostic counter
-    // that is never compared to a limit.
     const previous = block.accounting.rawBytes;
     block.accounting.append(fragment.text);
     if (ended) block.accounting.finish();
@@ -280,12 +267,11 @@ export class ProviderBlockAssembler {
   }
   private offer(preview: Parameters<ProviderPreviewOffer>[0]): void {
     if (!this.previewAdmitted) return;
-    try { this.options.offerPreview?.(preview); } catch { /* Lossy progress never changes complete delivery. */ }
+    try { this.options.offerPreview?.(preview); } catch {  }
   }
-  private observe(): void { try { this.options.observeResources?.(this.resources); } catch { /* Diagnostics fail open. */ } }
+  private observe(): void { try { this.options.observeResources?.(this.resources); } catch {  } }
 }
 
-/** Counts UTF-8 and canonical JSON bytes across split UTF-16 surrogate pairs. */
 class ScalarTextAccounting {
   private bytes = 0;
   private json = 2;

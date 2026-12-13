@@ -22,8 +22,6 @@ func TestAgentPackageDoesNotImportForbiddenControlPlanePackages(t *testing.T) {
 		visited[importPath] = true
 		p, err := build.Default.Import(importPath, pkg.Dir, 0)
 		if err != nil {
-			// External (stdlib or vendored) packages without .go files
-			// in the GOPATH layout end up here. Treat as opaque leaves.
 			return
 		}
 		for _, dep := range p.Imports {

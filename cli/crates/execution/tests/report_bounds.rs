@@ -1,7 +1,3 @@
-//! The fitting of a report before it is saved: a process result over the
-//! ordinary limits rendered smaller until it fits; each report decodes with
-//! the protocol's types.
-
 use execution::report::{Rendering, StreamOutput, fit};
 use protocol::field::{Count, Nullable, PositiveInt};
 use protocol::id::Id;
@@ -50,15 +46,12 @@ fn terminal(result: HelperEnvelope) -> Report {
     }
 }
 
-/// A report as the outbox saves it, decoded by the protocol's types.
 fn saved(report: &Report) -> (Vec<u8>, ToolStatus) {
     let bytes = protocol::encode(&report.status(id("conn_1"), id("r7")));
     let decoded = protocol::decode::<ToolStatus>(&bytes).expect("the report decodes");
     (bytes, decoded)
 }
 
-/// A stream's whole output, rendered as its first bytes within the budget
-/// and a marker for the rest; its counters are the whole output's.
 struct Stored(String);
 
 impl StreamOutput for Stored {

@@ -13,26 +13,19 @@ import (
 )
 
 type Metrics struct {
-	Operations          *workload.OperationMetrics
-	mu                  sync.Mutex
-	idleReleaseRuns     int64
-	idleReleases        int64
-	idleReleaseDuration time.Duration
-	// retentionBudgetExhausted counts, per retention phase, the phases that
-	// stopped on their batch budget with a full last batch.
+	Operations               *workload.OperationMetrics
+	mu                       sync.Mutex
+	idleReleaseRuns          int64
+	idleReleases             int64
+	idleReleaseDuration      time.Duration
 	retentionBudgetExhausted map[string]int64
-	// requestsExpired counts, per cause, the Controller requests the
-	// computer phase returned to pending or expired.
-	requestsExpired map[string]int64
+	requestsExpired          map[string]int64
 }
 
 func NewMetrics() *Metrics {
 	return &Metrics{Operations: workload.NewOperationMetrics(agentcontroller.ServiceName, "idle_release")}
 }
 
-// ObserveRetention records one retention phase. Only a phase that spent its
-// batch budget while its last probe still found an eligible row increments the
-// budget-exhausted counter; running out of candidates or failing does not.
 func (m *Metrics) ObserveRetention(result upkeepstore.RetentionResult) {
 	if m == nil || !result.BudgetExhausted {
 		return
@@ -45,8 +38,6 @@ func (m *Metrics) ObserveRetention(result upkeepstore.RetentionResult) {
 	m.retentionBudgetExhausted[result.Phase]++
 }
 
-// ObserveComputerPhase records the Controller requests one computer phase
-// returned to pending (claim_expired) and expired (pending_expired).
 func (m *Metrics) ObserveComputerPhase(result upkeepstore.ComputerResult) {
 	if m == nil {
 		return
@@ -60,8 +51,6 @@ func (m *Metrics) ObserveComputerPhase(result upkeepstore.ComputerResult) {
 	m.requestsExpired[upkeepstore.RequestCausePendingExpired] += int64(result.PendingExpired)
 }
 
-// ObserveClaimDue records one scheduling phase: its outcome and duration in the
-// operation histogram, and its committed claims and duration in the counters.
 func (m *Metrics) ObserveIdleRelease(released int, duration time.Duration, err error) {
 	if m == nil {
 		return
@@ -146,9 +135,6 @@ func (m *Metrics) Collector() workload.MetricsCollector {
 	}
 }
 
-// passOutcome classifies the phase itself. A phase that finished with
-// failed candidate claims is an error, even when a claim failed on its own
-// deadline.
 func passOutcome(err error) string {
 	var failures *idleReleaseFailuresError
 	switch {

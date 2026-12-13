@@ -14,10 +14,6 @@ import (
 
 const serviceModule = "github.com/tetral-ai/tetral/"
 
-// A service's packages belong to that service. Another service or a shared
-// package reaches it only through its generated protocol, and a generated
-// protocol imports no service code, so no route leads from one service's
-// behavior into another's.
 func TestSeparatedServiceDependencyDirection(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	graph := map[string][]string{}
@@ -72,8 +68,6 @@ func TestSeparatedServiceDependencyDirection(t *testing.T) {
 }
 
 func serviceDependencyViolations(graph map[string][]string) []string {
-	// service is the service a package belongs to and whether the package is
-	// that service's generated protocol.
 	service := func(path string) (name string, protocol bool) {
 		parts := strings.Split(strings.TrimPrefix(path, serviceModule), "/")
 		if !strings.HasPrefix(path, serviceModule) || len(parts) < 2 || parts[0] != "services" {

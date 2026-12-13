@@ -1,4 +1,3 @@
-//! Local repository removal through the real sync, cache and upload owners.
 mod support;
 
 use std::collections::HashMap;
@@ -37,7 +36,6 @@ async fn a_thousand_enrolled_files_share_bounded_uploads_with_another_session() 
         let mut expected = HashMap::new();
         for index in 0..1_000 {
             let path = format!("new-{index:04}");
-            // Distinct payloads; eight large files expose whole-payload accumulation.
             let content = format!(
                 "{index:04}{}",
                 "x".repeat(if index < 8 { 1 << 20 } else { 1 << 10 })
@@ -119,9 +117,6 @@ async fn a_thousand_enrolled_files_share_bounded_uploads_with_another_session() 
         }
         assert!(saw_other);
         let settling = Instant::now();
-        // Acknowledging 1000 stub requests does not finish the owner's verified
-        // cache adoption and durable settlement. This bulk-workload watchdog is
-        // separate from the controlled production clock and its sync deadline.
         let result_a = tokio::time::timeout(Duration::from_secs(120), point_a)
             .await
             .expect("the bulk workload settles within 120 s")

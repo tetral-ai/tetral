@@ -12,12 +12,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// hubMetrics are the hub's own families of this process: the streams it holds,
-// which its autoscaler averages, the connected events it wrote, the end of
-// each stream it held by cause, the queue wait of each instruction's first
-// write, and of the Controller requests it saw claimed, and the requests a
-// Controller failed here. The instruction and request pressure gauges are
-// read from the database at scrape (instructionPressure, requestPressure).
 type hubMetrics struct {
 	registry         *workload.Registry
 	openStreams      *workload.Gauge
@@ -28,15 +22,11 @@ type hubMetrics struct {
 	requests         *workload.PressurePoint
 }
 
-// requestsPoint is the pressure point of Controller requests; a Controller's
-// fail is its one rejection cause here.
 const (
 	requestsPoint      = "computerhub_controller_requests"
 	requestCauseFailed = "failed"
 )
 
-// The causes of computerhub_streams_ended_total; a stream counts under the
-// first one that ended it.
 const (
 	endDrain           = "drain"
 	endAgeLimit        = "age_limit"
@@ -104,10 +94,6 @@ func (m *hubMetrics) requestFailed(ctx context.Context) {
 	}
 }
 
-// requestPressure reads the pressure point computerhub_controller_requests:
-// the pending requests of every Workspace (queued), the age of the oldest by
-// the database clock, and the claimed ones not yet fulfilled (in_progress).
-// Every process reports the same values.
 func requestPressure(database *dbconnect.Client) workload.MetricsCollector {
 	return func(ctx context.Context) ([]workload.Metric, error) {
 		var pressure computer.RequestPressure
@@ -123,10 +109,6 @@ func requestPressure(database *dbconnect.Client) workload.MetricsCollector {
 	}
 }
 
-// instructionPressure reads the pressure point computerhub_instructions: the
-// unreported instructions of every live connection written to a stream
-// (in_progress), not yet written (queued) and the age of the oldest queued
-// one by the database clock. Every process reports the same values.
 func instructionPressure(database *dbconnect.Client) workload.MetricsCollector {
 	return func(ctx context.Context) ([]workload.Metric, error) {
 		var pressure instance.InstructionPressure

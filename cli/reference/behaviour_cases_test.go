@@ -1,5 +1,3 @@
-// Layer 1: the case file of protocol/behaviour-v1.cases.json as the runner of
-// the Engine-direction cases reads it, with its references and matchers.
 package reference
 
 import (
@@ -19,10 +17,6 @@ import (
 	"testing"
 )
 
-// The format of protocol/behaviour-v1.cases.json as protocol/README.md,
-// "Behaviour cases", states it: the file, what a case's symbols and names
-// stand for, and how an expected value matches a received one.
-
 type caseFile struct {
 	Version  int                    `json:"version"`
 	States   map[string]caseNamed   `json:"states"`
@@ -31,7 +25,6 @@ type caseFile struct {
 	Cases    []behaviourCase        `json:"cases"`
 }
 
-// caseNamed is one state or stimulus of the file's closed lists.
 type caseNamed struct {
 	With  []string `json:"with"`
 	Means string   `json:"means"`
@@ -72,18 +65,15 @@ type caseStep struct {
 }
 
 type caseRequest struct {
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Query   map[string]string `json:"query"`
-	Headers map[string]string `json:"headers"`
-	// Body is the JSON body, empty when the request has none.
-	Body          json.RawMessage `json:"body"`
-	Content       string          `json:"content"`
-	Credential    string          `json:"credential"`
-	DeclaresBytes *int64          `json:"declares_bytes"`
-	// Invalid marks a request outside the contract. This runner sends every
-	// request as written, so it reads the mark and does nothing with it.
-	Invalid bool `json:"invalid"`
+	Method        string            `json:"method"`
+	Path          string            `json:"path"`
+	Query         map[string]string `json:"query"`
+	Headers       map[string]string `json:"headers"`
+	Body          json.RawMessage   `json:"body"`
+	Content       string            `json:"content"`
+	Credential    string            `json:"credential"`
+	DeclaresBytes *int64            `json:"declares_bytes"`
+	Invalid       bool              `json:"invalid"`
 }
 
 type caseAnswer struct {
@@ -93,8 +83,6 @@ type caseAnswer struct {
 	Content *caseRange      `json:"content"`
 }
 
-// caseRange is the bytes From to To of content Of, both included; the whole
-// content without them.
 type caseRange struct {
 	Of   string `json:"of"`
 	From *int   `json:"from"`
@@ -107,10 +95,6 @@ type caseExpect struct {
 	End     bool            `json:"end"`
 }
 
-// loadCases reads the case file and holds it to its form: no member the
-// format lacks, each step one request with its answer, one expectation or
-// one stimulus, each state and stimulus of the file's lists with the members
-// it takes.
 func loadCases() (caseFile, error) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "protocol", "behaviour-v1.cases.json"))
 	if err != nil {
@@ -170,8 +154,6 @@ func takes(list map[string]caseNamed, name string, with map[string]any) error {
 	return nil
 }
 
-// decodeCaseValue reads JSON as the value a match compares: its numbers
-// stay as written.
 func decodeCaseValue(data []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -185,35 +167,25 @@ func decodeCaseValue(data []byte) (any, error) {
 	return value, nil
 }
 
-// caseBindings is what one run of a case has bound: each symbol's identity,
-// each captured value and the connection of the latest `connected`.
 type caseBindings struct {
 	contents   map[string]caseContent
 	symbols    map[string]string
 	values     map[string]any
 	connection string
-	// index is the copy a $repeat is at.
-	index *int
-	// expecting is set while an expectation is expanded: a $value then
-	// stays, for the match to compare.
-	expecting bool
+	index      *int
+	expecting  bool
 }
 
 var (
-	caseReference = regexp.MustCompile(`\$\{([a-z0-9_]+)(?::([A-Za-z0-9_.-]+))?\}`)
-	errUnbound    = errors.New("not bound")
-	// canonicalDecimal is the Decimal of the drive transfer schema.
+	caseReference    = regexp.MustCompile(`\$\{([a-z0-9_]+)(?::([A-Za-z0-9_.-]+))?\}`)
+	errUnbound       = errors.New("not bound")
 	canonicalDecimal = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 )
 
-// identityPrefix is the prefix of the identity this runner gives a symbol
-// of each kind.
 var identityPrefix = map[string]string{
 	"instance": "inst_", "credential": "ccred_", "session": "sess_", "binding": "bind_", "drive": "drive_",
 }
 
-// bind gives the symbol of kind its identity, as the state or stimulus that
-// creates the thing does, and returns it.
 func (bound *caseBindings) bind(kind, symbol string) string {
 	identity := identityPrefix[kind] + strings.ToLower(symbol)
 	bound.symbols[kind+":"+symbol] = identity
@@ -228,8 +200,6 @@ func (bound *caseBindings) content(name string) ([]byte, error) {
 	return content.bytes(), nil
 }
 
-// numberText is a JSON number as its decimal text: one read from the case
-// file or an answer (json.Number), or from an event (float64).
 func numberText(value any) (string, bool) {
 	switch number := value.(type) {
 	case json.Number:
@@ -240,7 +210,6 @@ func numberText(value any) (string, bool) {
 	return "", false
 }
 
-// lookup resolves one ${kind:name} or ${name}.
 func (bound *caseBindings) lookup(kind, name string) (string, error) {
 	switch {
 	case name == "" && kind == "connection":
@@ -283,7 +252,6 @@ func (bound *caseBindings) lookup(kind, name string) (string, error) {
 	return identity, nil
 }
 
-// expandString replaces every reference of text.
 func (bound *caseBindings) expandString(text string) (string, error) {
 	var failed error
 	expanded := caseReference.ReplaceAllStringFunc(text, func(match string) string {
@@ -297,16 +265,11 @@ func (bound *caseBindings) expandString(text string) (string, error) {
 	return expanded, failed
 }
 
-// operand is the name a one-member object such as {"$size": "hello"} gives
-// its operator.
 func operand(object map[string]any, operator string) (string, bool) {
 	name, isString := object[operator].(string)
 	return name, isString && len(object) == 1
 }
 
-// expand returns value, as the case file holds it, with every reference,
-// $size, $value and $repeat replaced: what a request or a stimulus is
-// given. A matcher that only an expectation may hold fails it.
 func (bound *caseBindings) expand(value any) (any, error) {
 	switch given := value.(type) {
 	case string:
@@ -353,7 +316,6 @@ func (bound *caseBindings) expand(value any) (any, error) {
 	return value, nil
 }
 
-// repeat returns the array a $repeat stands for.
 func (bound *caseBindings) repeat(object map[string]any, repeat any) (any, error) {
 	members, _ := repeat.(map[string]any)
 	number, _ := members["count"].(json.Number)
@@ -373,10 +335,6 @@ func (bound *caseBindings) repeat(object map[string]any, repeat any) (any, error
 	return items, nil
 }
 
-// match holds got, a received JSON value, to want, as the case file holds
-// it, and binds what want names: a $capture, and a string that is one
-// reference to a symbol or to the connection not bound before. A name is
-// bound by its $capture only, so that a misspelled one fails.
 func (bound *caseBindings) match(at string, want, got any) error {
 	switch expected := want.(type) {
 	case string:
@@ -438,8 +396,6 @@ func (bound *caseBindings) matchObject(at string, expected map[string]any, got a
 		return between(at, expected, limits, got)
 	}
 	if name, is := operand(expected, "$value"); is {
-		// A captured value is compared as it was received, not as an
-		// expectation that an object with more members would meet.
 		captured, found := bound.values[name]
 		if !found {
 			return fmt.Errorf("%s: $value %s: %w", at, name, errUnbound)
@@ -484,9 +440,6 @@ func (bound *caseBindings) matchObject(at string, expected map[string]any, got a
 	return nil
 }
 
-// matchHeader holds an answer's header to want. A $between takes the
-// header's value as the decimal it must be; a header the answer lacks
-// matches nothing.
 func (bound *caseBindings) matchHeader(at string, want any, values []string) error {
 	if len(values) != 1 {
 		return fmt.Errorf("%s: got %q, want one value", at, values)
@@ -500,8 +453,6 @@ func (bound *caseBindings) matchHeader(at string, want any, values []string) err
 	return bound.match(at, want, values[0])
 }
 
-// sameValue compares two received JSON values, whose numbers may have come
-// from an answer or from an event.
 func sameValue(a, b any) bool {
 	if textA, isNumber := numberText(a); isNumber {
 		textB, alsoNumber := numberText(b)
@@ -512,7 +463,6 @@ func sameValue(a, b any) bool {
 	return errA == nil && errB == nil && bytes.Equal(encodedA, encodedB)
 }
 
-// between holds got, a number, to the two limits, both included.
 func between(at string, object map[string]any, limits, got any) error {
 	pair, _ := limits.([]any)
 	if len(object) != 1 || len(pair) != 2 {
@@ -530,7 +480,6 @@ func between(at string, object map[string]any, limits, got any) error {
 	return nil
 }
 
-// integer is a JSON number that is an integer.
 func integer(value any) (int64, error) {
 	text, isNumber := numberText(value)
 	if !isNumber {
@@ -539,7 +488,6 @@ func integer(value any) (int64, error) {
 	return strconv.ParseInt(text, 10, 64)
 }
 
-// shown is a value as a failure message prints it, cut to a line.
 func shown(value any) string {
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -562,9 +510,8 @@ func TestACaseExpectationFailsOnWhatItDoesNotHold(t *testing.T) {
 	bound := &caseBindings{symbols: map[string]string{}, values: map[string]any{"actor": value(`{"type":"api_actor"}`)}}
 	for _, row := range []struct {
 		want, got string
-		// header is set where got is an answer header's values.
-		header  []string
-		failure string
+		header    []string
+		failure   string
 	}{
 		{want: `{"a":{"$between":[0,45000]}}`, got: `{"a":30000}`},
 		{want: `{"a":{"$between":[0,45000]}}`, got: `{"a":"30000"}`, failure: `body/a: got "30000", want 0 to 45000`},

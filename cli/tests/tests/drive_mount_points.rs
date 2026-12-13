@@ -1,9 +1,3 @@
-//! Layer 2. The mount points of a Session's drives on the real App Server
-//! against the reference control server: what a start finds where a killed
-//! App Server left them, what a command gets of a drive unmounted outside
-//! the CLI, how often a mount point that cannot be used is reported, and
-//! which drives a Session's commands see.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -13,7 +7,6 @@ use tetral_tests::tasks::SESSION;
 const OTHER: &str = "drive_b";
 const THIRD: &str = "drive_c";
 
-/// Whether something is mounted at `point`.
 fn mounted(point: &Path) -> bool {
     let (table, field): (String, fn(&str) -> Option<&str>) = if cfg!(target_os = "linux") {
         (
@@ -38,7 +31,6 @@ fn mounted(point: &Path) -> bool {
         .any(|listed| Path::new(listed) == point)
 }
 
-/// Unmounts `point` as a user of the machine would.
 fn unmount_outside(point: &Path) {
     let (program, arguments): (&str, &[&str]) = if cfg!(target_os = "linux") {
         ("fusermount3", &["-u", "-z"])
@@ -58,15 +50,12 @@ fn unmount_outside(point: &Path) {
     );
 }
 
-/// Unmounts `point` and puts a file where the directory was, so that
-/// nothing can be mounted there.
 fn block(point: &Path) {
     unmount_outside(point);
     std::fs::remove_dir(point).unwrap();
     std::fs::write(point, "").unwrap();
 }
 
-/// The `drive_mount_failures` of a Session report, as the drives it names.
 fn mount_failures(report: &Value) -> Vec<String> {
     report["drive_mount_failures"]
         .as_array()
@@ -79,7 +68,6 @@ fn mount_failures(report: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The drives a result's `drive_sync` lists as unmounted.
 fn unmounted(terminal: &Value) -> Vec<String> {
     outcome(terminal).2["unmounted"]
         .as_array()
@@ -92,8 +80,6 @@ fn unmounted(terminal: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Prepares the Session again as `binding` with `drives` read-only, as the
-/// server does on a new connection, and gives the `prepared` report.
 fn prepared_again(machine: &DriveMachine, binding: &str, drives: &[&str]) -> Value {
     let bound: Vec<(&str, &str)> = drives.iter().map(|drive| (*drive, READ_ONLY)).collect();
     let issued = machine.prepare_with(SESSION, binding, &machine.project, &bound, &[]);
@@ -156,8 +142,6 @@ fn a_start_mounts_over_what_a_killed_app_server_left_and_reports_a_blocked_mount
         "the next start's preparation reported one mount failure, of {blocked}; two commands read {covered} without the file put into its mount point and {stale} over its stale mount, found {blocked} unavailable and listed no drive unmounted"
     ));
 
-    // The failure counts as reported once the drive sync has stored it,
-    // which it has by the time a later command's result has come.
     machine.kill_and_restart(|_| {});
     let report = prepared_again(&machine, "bind_3", &drives);
     assert_eq!(mount_failures(&report), Vec::<String>::new(), "{report}");
@@ -207,7 +191,6 @@ fn a_drive_unmounted_outside_the_cli_is_mounted_again_and_a_blocked_one_is_liste
     let next = machine.command(&other);
     assert_eq!(outcome(&next).1, "other", "{next}");
     assert_eq!(unmounted(&next), [DRIVE], "{next}");
-    // ENOTDIR, 20 on both systems, as the operating system words it.
     let error = outcome(&next).2["unmounted"][0]["error"].to_string();
     assert!(error.contains("(os error 20)"), "{next}");
     let after = machine.command(&other);

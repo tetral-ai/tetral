@@ -13,9 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// fixtureTransport records subscription setup and teardown. A Subscribe for a
-// subject whose previous subscription is still closing counts as a violation of
-// the hub's setup/teardown serialization.
 type fixtureTransport struct {
 	mu                         sync.Mutex
 	subscriptions              []*fixtureSubscription
@@ -191,10 +188,6 @@ func TestPreviewHubFanoutAndLastUnsubscribeJoinRace(t *testing.T) {
 		joined <- viewer
 	}()
 	<-joinStarted
-	// Absence observation after positive barriers: the last subscription's
-	// Close is held and the racing Join has started. Give that Join a bounded
-	// opportunity to reach Subscribe; arriving while Close is held means it did
-	// not wait for teardown. The violation count below is the oracle.
 	select {
 	case <-subscribed:
 		t.Fatal("join subscribed while the previous subscription was closing")
@@ -339,9 +332,6 @@ func TestPreviewHubUnavailableSetupKeepsFutureSubscription(t *testing.T) {
 	}
 }
 
-// Stop the package-owned dispatcher before injecting transport callbacks. This
-// fixture leaves an explicitly paused/drained consumer so queue-removal credit
-// accounting is exercised deterministically without sleeps or a production hook.
 func TestPreviewHubLossAndLastCloseReturnQueuedFrameCredits(t *testing.T) {
 	t.Parallel()
 	transport := &fixtureTransport{}

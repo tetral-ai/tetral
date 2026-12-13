@@ -1,11 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
-// The vectors this process pinned; a producer test fails when a row it ran
-// declares a vector it did not pin.
 export const pinnedVectors = new Set<string>();
 
-// pinVector compares a producer's output with its vector file, or rewrites
-// the file when TETRAL_UPDATE_VECTORS=1; CI never sets it.
 export function pinVector(path: URL, encoded: string, readers: string): void {
   pinnedVectors.add(path.href);
   if (process.env.TETRAL_UPDATE_VECTORS === "1") {

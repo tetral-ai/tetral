@@ -14,21 +14,6 @@ import (
 
 var errExecutionResultListenerUnavailable = errors.New("execution result listener requires a database client")
 
-// This file owns RuntimeAPI's tool-result wake-up path.
-//
-// AwaitToolCall waiters register on a process-local
-// hub keyed by the call's workspace-qualified durable identity. One LISTEN
-// connection per RuntimeAPI API process receives the refs-only notices
-// (internal/runtimecontrol/resultnotify) of every writer that settles a call
-// and wakes exactly the local waiters a notice names; LISTEN readiness and
-// every reconnect broadcast a catch-up to all local waiters. A hint is never a
-// result: every wake leads through the durable verification read. There is no
-// periodic result query within a wait; listener recovery broadcasts catch-up,
-// and the Runtime rejoins after an AwaitToolCall RPC breaks, if a result
-// remains unobserved while the listener is unavailable.
-
-// executionResultWakeHub routes result notices to the local waiters of one
-// RuntimeAPI API store.
 type executionResultWakeHub struct {
 	mu      sync.Mutex
 	waiters map[resultnotify.ExecutionResultHint]*executionResultWaitSet
@@ -43,7 +28,6 @@ func newExecutionResultWakeHub() *executionResultWakeHub {
 	return &executionResultWakeHub{waiters: map[resultnotify.ExecutionResultHint]*executionResultWaitSet{}}
 }
 
-// register adds one waiter for key. Callers must unregister exactly once.
 func (h *executionResultWakeHub) register(key resultnotify.ExecutionResultHint) *dbnotify.WakeSignal {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -69,9 +53,6 @@ func (h *executionResultWakeHub) unregister(key resultnotify.ExecutionResultHint
 	}
 }
 
-// notify broadcasts one received hint to the local waiters it names. Hints
-// for executions with no local waiter are dropped; unmatched and malformed
-// payloads never reach a waiter's wait set.
 func (h *executionResultWakeHub) notify(hint resultnotify.ExecutionResultHint) {
 	h.mu.Lock()
 	set, ok := h.waiters[hint]
@@ -81,8 +62,6 @@ func (h *executionResultWakeHub) notify(hint resultnotify.ExecutionResultHint) {
 	}
 }
 
-// broadcastAll wakes every local waiter. LISTEN readiness and reconnect use
-// it as the catch-up for notifications missed while no connection was live.
 func (h *executionResultWakeHub) broadcastAll() {
 	h.mu.Lock()
 	signals := make([]*dbnotify.WakeSignal, 0, len(h.waiters))
@@ -111,10 +90,6 @@ func (s *PostgreSQLStore) executionResultWake() *executionResultWakeHub {
 	return s.executionResultHub
 }
 
-// RunExecutionResultListener owns this process's single LISTEN connection for
-// tool result notices. It reconnects with the shared listener
-// machinery until ctx is cancelled; readiness and each reconnect trigger a
-// catch-up wake for all current waiters.
 func (s *PostgreSQLStore) RunExecutionResultListener(ctx context.Context) error {
 	if s == nil || s.Client == nil {
 		return errExecutionResultListenerUnavailable

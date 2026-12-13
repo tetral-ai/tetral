@@ -1,39 +1,16 @@
 #!/bin/sh
-# Builds the release archive of one target on a machine of that target:
-#
-#   cli/scripts/package.sh <target>
-#
-# writes cli/target/dist/tetral-<target>.tar.gz and prints its SHA-256. Every
-# archive holds `tetral` and `THIRD-PARTY-NOTICES`, the licences of the Rust
-# crates built into that `tetral`, which cargo-about writes from
-# cli/about.hbs and cli/about.toml, plus the pinned Codex and Moka NOTICEs
-# and, on Linux, musl COPYRIGHT from cli/notices/. A Linux archive also
-# holds `bwrap`, built from the pinned Codex tag against a static libcap
-# built from the pinned tarball, its licence `COPYING` and libcap's licence
-# `COPYING.libcap`; the
-# `tetral` in it links a static OpenSSL built from the pinned tarball, whose
-# licence is `COPYING.openssl`, and accepts only that `bwrap`. cli/README.md
-# lists each target's build prerequisites.
 set -eu
 
-# libcap for the Linux `bwrap`: the version and tarball digest that the
-# Codex release builds of `bwrap` for musl use (cli/UPSTREAM.md).
 LIBCAP_VERSION=2.75
 LIBCAP_SHA256=de4e7e064c9ba451d5234dd46e897d7c71c96a9ebf9a0c445bc04f4742d83632
 LIBCAP_ORIGIN=https://mirrors.edge.kernel.org/pub/linux/libs/security/linux-privs/libcap2
 
-# OpenSSL for the Linux `tetral`, which links it through the Codex crates:
-# the version and tarball digest that the Codex release builds for musl use
-# (cli/UPSTREAM.md).
 OPENSSL_VERSION=3.6.4
 OPENSSL_SHA256=9bffaa1ad1e07b354c21bd3324ec02fa15579f45a7d0494b3e74bc449b7333ef
 OPENSSL_ORIGIN=https://github.com/openssl/openssl/releases/download
 
-# cargo-about, which writes the Rust licence bodies (cli/UPSTREAM.md).
 CARGO_ABOUT_VERSION=0.9.3
 
-# Verbatim source notices and the runtime distribution they cover. Refresh
-# these together with the source records in cli/notices/README.md.
 CODEX_NOTICE_REVISION=6aaac694803004a63c6f393d153c96d22521a6b9
 CODEX_NOTICE_SHA256=9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915
 MOKA_NOTICE_VERSION=0.12.16
@@ -74,8 +51,6 @@ stage=$work/stage
 mkdir "$stage"
 rm -f "$archive"
 
-# Resolve the source identity once for both the Linux clone check and the
-# supplemental Codex notice on every target.
 pin=$(sed -n 's/^codex-linux-sandbox = { git = "\([^"]*\)", tag = "\([^"]*\)".*/\1 \2/p' "$cli/Cargo.toml")
 origin=${pin% *}
 tag=${pin#* }
@@ -92,7 +67,6 @@ if [ "$linux" = 1 ]; then
         musl_gcc=musl-gcc
     fi
 
-    # The libcap and OpenSSL tarballs, checked before anything is built.
     tarball=libcap-$LIBCAP_VERSION.tar.xz
     curl -fsSL -o "$work/$tarball" "$LIBCAP_ORIGIN/$tarball" ||
         fail "download of $tarball failed"
@@ -104,15 +78,12 @@ if [ "$linux" = 1 ]; then
     (cd "$work" && printf '%s  %s\n' "$OPENSSL_SHA256" "$openssl_tarball" | sha256sum -c -) >&2 ||
         fail "$openssl_tarball does not match OPENSSL_SHA256"
 
-    # The Codex source of `bwrap` at the tag cli/Cargo.toml pins, checked
-    # against the commit cli/Cargo.lock records for it.
     git clone -q --depth 1 --branch "$tag" "$origin" "$work/codex" >&2
     cloned=$(git -C "$work/codex" rev-parse HEAD)
     [ "$cloned" = "$locked" ] ||
         fail "$tag of $origin is at $cloned, but cli/Cargo.lock records $locked"
 fi
 
-# No Cargo invocation precedes Linux tarball and clone-versus-lock checks.
 about=$(cd "$cli" && cargo about --version 2>/dev/null) || about=
 [ "$about" = "cargo-about $CARGO_ABOUT_VERSION" ] ||
     fail "needs cargo-about $CARGO_ABOUT_VERSION${about:+, not $about}: cargo install --locked --features cli cargo-about --version $CARGO_ABOUT_VERSION"
@@ -135,14 +106,12 @@ if [ "$linux" = 1 ]; then
         fail "musl-COPYRIGHT does not match MUSL_COPYRIGHT_SHA256"
 fi
 
-# A crate whose licence cannot be identified, or is not accepted, fails here.
 (
     cd "$cli"
     cargo about generate --locked --fail --target "$target" -m crates/tetral/Cargo.toml \
         -c about.toml -o "$stage/THIRD-PARTY-NOTICES" about.hbs >&2
 ) || fail "cargo about generate failed for $target"
 
-# Keep explanatory framing outside each verbatim source body.
 {
     printf '\n================================================================================\n'
     printf "Upstream project's NOTICE, reproduced verbatim\n"
@@ -173,7 +142,6 @@ fi
 chmod 0644 "$stage/THIRD-PARTY-NOTICES"
 
 if [ "$linux" = 1 ]; then
-    # A static libcap for the target, found through pkg-config.
     tar -xJf "$work/$tarball" -C "$work"
     source=$work/libcap-$LIBCAP_VERSION
     prefix=$work/libcap
@@ -194,8 +162,6 @@ Libs: -L\${libdir} -lcap
 Cflags: -I\${includedir}
 EOF
 
-    # The target's C sources include Linux kernel headers, which the musl
-    # compiler does not search: the build machine's, after musl's own.
     headers=$work/linux-headers
     mkdir "$headers"
     ln -s /usr/include/linux /usr/include/asm-generic "$headers/"
@@ -203,8 +169,6 @@ EOF
     variable=$(printf '%s' "$target" | tr '-' '_')
     export "CC_$variable=$musl_gcc" "CFLAGS_$variable=-idirafter $headers"
 
-    # A static OpenSSL for the target, configured as the Codex release
-    # builds configure it.
     tar -xzf "$work/$openssl_tarball" -C "$work"
     openssl=$work/openssl
     (
@@ -218,11 +182,6 @@ EOF
         make install_dev
     ) >&2
 
-    # `bwrap`, then `tetral` with its digest built in. A Codex release tag
-    # sets the workspace's version in Cargo.toml without rewriting its
-    # Cargo.lock; as Codex's own release build does, `cargo update
-    # --workspace` rewrites only the workspace's own entries, so every
-    # dependency stays as locked.
     (
         cd "$cli"
         cargo update --workspace --manifest-path "$work/codex/codex-rs/Cargo.toml" >&2

@@ -2,8 +2,6 @@ package auth
 
 import "time"
 
-// FederationRule is a provisioned security snapshot. Revision covers issuer,
-// audience, endpoint, algorithm, egress, and TLS trust changes together.
 type FederationRule struct {
 	ID             string   `json:"id"`
 	OrganizationID string   `json:"organization_id"`
@@ -19,8 +17,6 @@ type FederationRule struct {
 	Revision       int64    `json:"revision,omitempty"`
 }
 
-// VerifiedAssertion is an immutable proof of one exact rule revision. Authority
-// issuance consumes this value without changing or re-stamping its revision.
 type VerifiedAssertion struct {
 	ruleID       string
 	ruleRevision int64
@@ -35,15 +31,10 @@ func (p VerifiedAssertion) Issuer() string       { return p.issuer }
 func (p VerifiedAssertion) Subject() string      { return p.subject }
 func (p VerifiedAssertion) ExpiresAt() time.Time { return p.expiresAt }
 
-// UnavailableError indicates a failed dependency rather than rejected identity.
-// Its text is what a caller is answered; the dependency's own error reaches
-// only the failure record.
 type UnavailableError struct{ cause error }
 
-// Unavailable is the failure of a dependency with the error it failed with.
 func Unavailable(cause error) *UnavailableError { return &UnavailableError{cause: cause} }
 
 func (*UnavailableError) Error() string { return "authentication unavailable" }
 
-// RecordedCause is the dependency's error.
 func (e *UnavailableError) RecordedCause() error { return e.cause }

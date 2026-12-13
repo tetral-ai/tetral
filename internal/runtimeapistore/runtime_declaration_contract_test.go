@@ -21,9 +21,6 @@ import (
 
 func TestModelContentDeclarationDigestPreservesSuppliedIdentity(t *testing.T) {
 	t.Parallel()
-	// These canonical bytes and hashes were written independently of the
-	// declaration encoder. Keep payload and private reasoning identities in
-	// the same digest without making reasoning a public thinking payload.
 	tests := []struct {
 		name    string
 		request *agentcontrollerv1.WriteEventRequest
@@ -83,8 +80,6 @@ func TestWriteEventRejectsInvalidSuppliedIdentityBeforePersistence(t *testing.T)
 				name = eventType + "/" + *value
 			}
 			t.Run(name, func(t *testing.T) {
-				// No database client exists. A validation failure must precede
-				// every operation receipt read as well as every new mutation.
 				_, err := (&PostgreSQLStore{}).WriteEvent(context.Background(), &agentcontrollerv1.WriteEventRequest{
 					RuntimeWriteId: "write", ModelRequestId: "request", EventType: eventType, PayloadJson: `{}`, PreallocatedEventId: value,
 				})
@@ -287,8 +282,6 @@ func TestRuntimeContextSeparatorBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bodySize := tc.limit - len(tc.prefix) - len(tc.suffix)
-			// Independent JSON.stringify oracle: literal backslash-u is seven
-			// bytes, the actual separator is three, and each ASCII filler is one.
 			text := strings.Repeat(`\u2028`+"\u2029", bodySize/10) + strings.Repeat("x", bodySize%10)
 			body := strings.Repeat(`\\u2028`+"\u2029", bodySize/10) + strings.Repeat("x", bodySize%10)
 			wire := tc.prefix + body + tc.suffix
@@ -383,8 +376,6 @@ func TestRuntimeDeclarationStringifyPreservesSpansAndSeparatorEscapes(t *testing
 	}
 }
 
-// Raw execution/provider tokens participate in custody identity, while provider
-// context decodes duplicate keys and keeps json.Number spellings for storage.
 func TestPreparedToolDeclarationPreservesRawIdentityAndDecodedContext(t *testing.T) {
 	t.Parallel()
 	declaration := sessionfixture.RuntimeAPIToolDeclarationForTest("call", "read", `{"n":-0,"a":2,"\u0061":1.00,"large":9007199254740993,"e":1e+00}`, "allow", "machine_tool")
@@ -624,8 +615,6 @@ func TestPreparedToolDeclarationDigestEncodingEquivalence(t *testing.T) {
 			t.Fatal("nil normalization cannot confer trust")
 		}
 	})
-	// Arbitrary/unprepared bytes never acquire fast-path eligibility. Preserve nil,
-	// malformed RawMessage and non-JSON values through the exact baseline encoder.
 	for _, raw := range []json.RawMessage{nil, {}, json.RawMessage(`{"x":}`), json.RawMessage(`"\ud800"`), json.RawMessage(`{"x":"\u2028"}`)} {
 		t.Run("unprepared_raw", func(t *testing.T) {
 			prepared := preparedRuntimeToolDeclaration{projection: runtimecontrol.ToolProjection{ProviderInput: raw, CanonicalExecutionInput: raw}}

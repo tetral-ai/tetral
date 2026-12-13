@@ -1,4 +1,3 @@
-// Layer 1: the task notification payloads pinned as vectors.
 package runtimecontrol
 
 import (
@@ -9,8 +8,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/testvector"
 )
 
-// The Runtime's runtime-service test reads these vectors as the payloads the
-// Agent Controller delivers.
 func TestCanonicalTaskNotificationPayloadVectors(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

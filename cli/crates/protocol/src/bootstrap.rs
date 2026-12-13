@@ -1,11 +1,3 @@
-//! The bootstrap: the one JSON object that a launcher gives `tetral configure`
-//! on stdin, and that the CLI keeps as `credentials.json`.
-//!
-//! It is read under the strict pass of [`crate::strict`]; unknown members
-//! are ignored, and a missing, `null` or malformed member fails. A failure
-//! names the member and its rule and never quotes a value, so a key cannot
-//! reach an error message.
-
 use std::fmt;
 
 use serde::Serialize;
@@ -27,9 +19,6 @@ pub struct Bootstrap {
     pub expires_at: Rfc3339Utc,
 }
 
-/// Engine's base URL: an absolute `https` URL, or `http` to an IP literal in
-/// `127.0.0.0/8` or `[::1]`, with no user information, query or fragment,
-/// kept without a trailing `/`.
 pub type ServerUrl = Text<ServerUrlRule>;
 
 pub enum ServerUrlRule {}
@@ -42,23 +31,16 @@ impl TextRule for ServerUrlRule {
     }
 }
 
-/// The bootstrap's connection key: any nonempty text, the rule of the
-/// bootstrap input, where a key that Engine issues has the stricter
-/// [`ConnectionKey`](crate::connection::ConnectionKey). It never appears in
-/// `Debug` or `Display` output.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct BootstrapKey(Text<NonEmpty>);
 
 impl BootstrapKey {
-    /// The key's plaintext, for the `Authorization` header only; the
-    /// credential file gets it from [`Bootstrap::encode`].
     pub fn expose(&self) -> &str {
         self.0.as_str()
     }
 }
 
 impl From<&crate::connection::ConnectionKey> for BootstrapKey {
-    /// A key that Engine issued, which the bootstrap's rule always accepts.
     fn from(key: &crate::connection::ConnectionKey) -> BootstrapKey {
         BootstrapKey(Text::new(key.expose()).expect("an issued key is nonempty"))
     }
@@ -76,8 +58,6 @@ impl fmt::Display for BootstrapKey {
     }
 }
 
-/// Why a bootstrap was refused. It names a member and its rule, never a
-/// value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BootstrapError {
     #[error("the bootstrap is larger than {} bytes", grouped(*.limit))]
@@ -101,7 +81,6 @@ pub enum BootstrapError {
     },
 }
 
-/// `65536` as `65,536`.
 fn grouped(bytes: usize) -> String {
     let digits = bytes.to_string();
     let mut out = String::new();
@@ -119,7 +98,6 @@ impl Bootstrap {
         Bootstrap::decode_with_limit(input, BOOTSTRAP_MAX_BYTES)
     }
 
-    /// `decode` with another size limit, for tests.
     pub fn decode_with_limit(input: &[u8], max_bytes: usize) -> Result<Bootstrap, BootstrapError> {
         if input.len() > max_bytes {
             return Err(BootstrapError::TooLarge { limit: max_bytes });
@@ -149,8 +127,6 @@ impl Bootstrap {
         })
     }
 
-    /// The bootstrap as compact JSON with the key in plain text, the form
-    /// `credentials.json` holds.
     pub fn encode(&self) -> Vec<u8> {
         crate::encode(self)
     }
@@ -224,7 +200,6 @@ fn server_url_holds(text: &str) -> bool {
     }
 }
 
-/// The four octets of a dotted-quad IPv4 address with no leading zeros.
 fn ipv4_octets(host: &str) -> Option<[u8; 4]> {
     let parts: Vec<&str> = host.split('.').collect();
     let [a, b, c, d] = parts.as_slice() else {
@@ -239,12 +214,9 @@ fn ipv4_octets(host: &str) -> Option<[u8; 4]> {
     Some([octet(a)?, octet(b)?, octet(c)?, octet(d)?])
 }
 
-/// The longest host name and the longest label of one, in bytes, as DNS
-/// allows them.
 const HOST_NAME_MAX_BYTES: usize = 253;
 const LABEL_MAX_BYTES: usize = 63;
 
-/// Dot-separated labels of letters, digits and inner hyphens.
 fn is_hostname(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= HOST_NAME_MAX_BYTES

@@ -1,4 +1,3 @@
-// Package pdfcount owns bounded PDF page counting.
 package pdfcount
 
 import (

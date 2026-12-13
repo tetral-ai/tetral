@@ -82,9 +82,6 @@ type idleRegistration struct {
 	generation uint64
 	changed    chan struct{}
 	err        error
-
-	checkWatchers int
-	checked       chan struct{}
 }
 
 type idleChunk struct {
@@ -157,7 +154,7 @@ func (c *IdleCoalescer) signal() {
 	}
 }
 
-func (c *IdleCoalescer) join(ws workspace.ID, sessionID string, countChecks bool) (*idleWatch, error) {
+func (c *IdleCoalescer) join(ws workspace.ID, sessionID string) (*idleWatch, error) {
 	if c == nil || c.reader == nil {
 		return nil, errIdleChecksRequired
 	}
@@ -181,17 +178,11 @@ func (c *IdleCoalescer) join(ws workspace.ID, sessionID string, countChecks bool
 		entry.order = append(entry.order, registration)
 	}
 	registration.refs++
-	if countChecks {
-		registration.checkWatchers++
-		if registration.checked == nil {
-			registration.checked = make(chan struct{})
-		}
-	}
 	c.mu.Unlock()
 	if added {
 		c.signal()
 	}
-	return &idleWatch{coalescer: c, registration: registration, countChecks: countChecks}, nil
+	return &idleWatch{coalescer: c, registration: registration}, nil
 }
 
 func (c *IdleCoalescer) detachLocked(registration *idleRegistration) {
@@ -389,10 +380,6 @@ func (c *IdleCoalescer) publish(chunk idleChunk, signals map[string]SessionSigna
 			close(registration.changed)
 			registration.changed = make(chan struct{})
 		}
-		if registration.checked != nil {
-			close(registration.checked)
-			registration.checked = make(chan struct{})
-		}
 	}
 	if entry.removed {
 		return failed
@@ -411,20 +398,18 @@ func (c *IdleCoalescer) publish(chunk idleChunk, signals map[string]SessionSigna
 type idleWatch struct {
 	coalescer    *IdleCoalescer
 	registration *idleRegistration
-	countChecks  bool
 }
 
 type idleGeneration struct {
 	value   uint64
 	changed <-chan struct{}
-	checked <-chan struct{}
 }
 
 func (w *idleWatch) sample() (idleGeneration, error) {
 	w.coalescer.mu.Lock()
 	defer w.coalescer.mu.Unlock()
 	registration := w.registration
-	return idleGeneration{value: registration.generation, changed: registration.changed, checked: registration.checked}, registration.err
+	return idleGeneration{value: registration.generation, changed: registration.changed}, registration.err
 }
 
 func (w *idleWatch) changedSince(sample idleGeneration) (bool, error) {
@@ -439,12 +424,6 @@ func (w *idleWatch) close() {
 	defer c.mu.Unlock()
 	registration := w.registration
 	registration.refs--
-	if w.countChecks {
-		registration.checkWatchers--
-		if registration.checkWatchers == 0 {
-			registration.checked = nil
-		}
-	}
 	if registration.refs == 0 && !registration.detached {
 		c.detachLocked(registration)
 	}

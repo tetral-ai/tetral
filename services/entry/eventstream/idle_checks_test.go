@@ -388,7 +388,7 @@ func TestSharedIdleCheckStatementsFollowUniqueSessions(t *testing.T) {
 	seedIdleSessions(t, f.admin, ws, 129)
 	var watches []*idleWatch
 	join := func(session int) {
-		watch, err := f.idle.join(ws, idleSessionID(ws, session), false)
+		watch, err := f.idle.join(ws, idleSessionID(ws, session))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -729,7 +729,7 @@ func TestFailedIdleCheckClosesItsViewersAndReplacesTheRegistration(t *testing.T)
 	first := f.open(t, f.scope(failing, 1, ""), nil)
 	second := f.open(t, f.scope(failing, 2, "child"), nil)
 	other := f.open(t, f.scope(healthy, 1, ""), nil)
-	stale, err := f.idle.join(failing, idleSessionID(failing, 1), false)
+	stale, err := f.idle.join(failing, idleSessionID(failing, 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -817,7 +817,7 @@ func TestIdleCheckShutdownCancelsAndJoinsABlockedCheck(t *testing.T) {
 	ws, other := workspace.ID("ws_idle_shutdown"), workspace.ID("ws_idle_other")
 	seedIdleSessions(t, f.admin, ws, 1)
 	seedIdleSessions(t, f.admin, other, 1)
-	watch, err := f.idle.join(ws, idleSessionID(ws, 1), false)
+	watch, err := f.idle.join(ws, idleSessionID(ws, 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -843,7 +843,7 @@ func TestIdleCheckShutdownCancelsAndJoinsABlockedCheck(t *testing.T) {
 	waitCondition(t, func() bool { return f.trace.startedIn(ws) == 2 && blocked() })
 	registry := make(chan error, 1)
 	go func() {
-		extra, err := f.idle.join(other, idleSessionID(other, 1), false)
+		extra, err := f.idle.join(other, idleSessionID(other, 1))
 		if err == nil {
 			_, err = extra.sample()
 			extra.close()
@@ -877,7 +877,7 @@ func TestIdleCheckShutdownCancelsAndJoinsABlockedCheck(t *testing.T) {
 	if _, err := watch.sample(); !errors.Is(err, errIdleChecksClosed) {
 		t.Fatalf("registration after Close = %v", err)
 	}
-	if _, err := f.idle.join(ws, idleSessionID(ws, 1), false); !errors.Is(err, errIdleChecksClosed) {
+	if _, err := f.idle.join(ws, idleSessionID(ws, 1)); !errors.Is(err, errIdleChecksClosed) {
 		t.Fatalf("Join after Close = %v", err)
 	}
 
@@ -894,13 +894,13 @@ func TestSlowWorkspaceDoesNotStallOtherIdleChecks(t *testing.T) {
 	fast := []workspace.ID{"ws_idle_fast_1", "ws_idle_fast_2", "ws_idle_fast_3", "ws_idle_fast_4"}
 	seedIdleSessions(t, f.admin, slow, 300)
 	for session := 1; session <= 300; session++ {
-		if _, err := f.idle.join(slow, idleSessionID(slow, session), false); err != nil {
+		if _, err := f.idle.join(slow, idleSessionID(slow, session)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, ws := range fast {
 		seedIdleSessions(t, f.admin, ws, 1)
-		if _, err := f.idle.join(ws, idleSessionID(ws, 1), false); err != nil {
+		if _, err := f.idle.join(ws, idleSessionID(ws, 1)); err != nil {
 			t.Fatal(err)
 		}
 	}

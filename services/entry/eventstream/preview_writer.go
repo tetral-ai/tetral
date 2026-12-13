@@ -53,8 +53,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 		r = r.WithContext(ctx)
 	}
 
-	// This tenant-safe opening read proves session/thread visibility and the
-	// actual parent relation before policy, subscriptions, or SSE headers.
 	if _, err := currentPosition(r.Context()); err != nil {
 		httpapi.WriteError(w, r, err)
 		return
@@ -68,9 +66,7 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	// Every Session and Thread viewer of this Session shares one idle check;
-	// the reference is released on every exit.
-	idle, err := h.options.idleChecks.join(scope.WorkspaceID, scope.SessionID, h.options.completedCheckLimit > 0)
+	idle, err := h.options.idleChecks.join(scope.WorkspaceID, scope.SessionID)
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return
@@ -78,7 +74,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 	defer idle.close()
 	var viewer *PreviewViewer
 	if len(types) > 0 && scope.ThreadID == "" && h.options.previewHub != nil {
-		// The final head read below is the opening mark after subscription flush.
 		ctx, cancel := context.WithTimeout(r.Context(), h.options.streamConfig.PreviewSetupTimeout)
 		var err error
 		viewer, err = h.options.previewHub.Join(ctx, scope.WorkspaceID, scope.SessionID)
@@ -90,8 +85,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 			h.logPreviewStop(scope, "", "setup_unavailable")
 		}
 	}
-	// The generation saved before the final exact head read is the baseline of
-	// the first change read; any check published after it is noticed.
 	generation, err := idle.sample()
 	if err != nil {
 		httpapi.WriteError(w, r, err)
@@ -126,15 +119,8 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 		return
 	}
 	nextHeartbeat := time.Now()
-	// The formal change read runs only when forced: at opening, after a read
-	// that returned rows or an End group, when an admitted preview's Start is
-	// not yet behind the cursor, after preview loss, or when the shared idle
-	// check reports a changed Session. A preview wake alone runs the bounded
-	// preview slice without a formal read, so reads never follow each delta.
-	// There is no per-viewer periodic read.
 	forcePoll, haveSample := true, true
 	var waitFrom idleGeneration
-	completedChecks := 0
 	for {
 		if r.Context().Err() != nil {
 			return
@@ -142,8 +128,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 		var changes []StreamChange
 		selectedAt := time.Now()
 		if forcePoll {
-			// Sample the shared generation before the read; an empty read then
-			// waits only while the generation is still unchanged.
 			if !haveSample {
 				next, err := idle.sample()
 				if err != nil {
@@ -164,12 +148,8 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 				waitFrom = generation
 			}
 		}
-		// Rows or an End group were consumed and more may be waiting: read again
-		// without waiting once the preview slice and heartbeat check have run.
 		forcePoll = len(changes) > 0
 		for len(changes) > 0 {
-			// Zero each consumed element so the reader-returned batch no longer
-			// references its payload once the row is handled.
 			change := changes[0]
 			changes[0] = StreamChange{}
 			changes = changes[1:]
@@ -178,9 +158,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 				continue
 			}
 			if change.Event.Type == "span.model_request_end" && change.ModelRequestID != "" {
-				// Drop all original payloads, including the unconsumed suffix, before the
-				// first complete text read. Its cursor is still unacknowledged and queried
-				// again after the End group. Never retain two generated text bodies.
 				clear(changes)
 				changes = nil
 				request := state.requests[change.ModelRequestID]
@@ -211,15 +188,9 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 		if viewer != nil {
 			epoch, reason := viewer.Epoch()
 			if epoch != state.epoch {
-				// Capture durable loss high-water once per subscription/viewer loss. New
-				// requests after it can preview; already-started requests cannot replay.
 				position, err := currentPosition(r.Context())
 				var unreadable *httpapi.NotFoundError
 				if errors.As(err, &unreadable) {
-					// The session became unreadable after this feed opened. Stop
-					// previews and release the subscription; formal delivery continues
-					// until session.deleted is emitted or the feed's deletion gate
-					// closes the stream.
 					h.releasePreviewRequests(&state)
 					viewer.Close()
 					viewer = nil
@@ -277,8 +248,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 		if forcePoll {
 			continue
 		}
-		// After an empty read, read again at once if a check changed or failed
-		// the registration since the sample taken before that read.
 		changed, err := idle.changedSince(waitFrom)
 		if err != nil {
 			return
@@ -287,8 +256,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 			forcePoll = true
 			continue
 		}
-		// Otherwise wait for a changed check, the heartbeat timer, a preview
-		// wake or cancellation.
 		timer := time.NewTimer(max(time.Until(nextHeartbeat), 0))
 		var wake <-chan struct{}
 		if viewer != nil {
@@ -301,20 +268,6 @@ func (h *handler) streamEvents(w http.ResponseWriter, r *http.Request, scope Rea
 		case <-waitFrom.changed:
 			timer.Stop()
 			forcePoll = true
-		case <-waitFrom.checked:
-			// Test-only completed-check counter; the channel is nil in
-			// production, where an unchanged check wakes no viewer.
-			timer.Stop()
-			next, err := idle.sample()
-			if err != nil {
-				return
-			}
-			if next.value != waitFrom.value {
-				forcePoll = true
-			} else if completedChecks++; completedChecks >= h.options.completedCheckLimit {
-				return
-			}
-			waitFrom.checked = next.checked
 		case <-timer.C:
 		case <-wake:
 			timer.Stop()
@@ -341,9 +294,6 @@ func (h *handler) writeEndGroup(ctx context.Context, writer *sseWriter, scope Re
 			return errors.New("invalid request final page")
 		}
 		message := page[0]
-		// Defensive: drop the page's reference so only the current message holds
-		// the body during the write. The production reader does not retain pages,
-		// so this is not itself a residency guarantee.
 		page[0] = RequestFinalMessage{}
 		data, err := json.Marshal(normalizeEvent(message.Event))
 		if err != nil {
@@ -422,9 +372,6 @@ func (h *handler) previewFrame(ctx context.Context, writer *sseWriter, scope Rea
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// Missing or invalid identity is silent ineligibility. Any other
-			// failure is an unavailable admission read: record the preview stop
-			// while formal delivery continues.
 			var notFound *httpapi.NotFoundError
 			var invalid *httpapi.ValidationError
 			if !errors.As(err, &notFound) && !errors.As(err, &invalid) {
@@ -455,10 +402,6 @@ func (h *handler) previewFrame(ctx context.Context, writer *sseWriter, scope Rea
 	if request == nil || !request.observed || request.stopped || request.startPosition <= state.watermark || frame.ModelRequestStartEventID != request.startID || frame.ThreadID != request.threadID || !state.types[frame.EventType] {
 		return nil
 	}
-	// An admitted request_open whose Start is not yet behind the cursor forces a
-	// formal read before the next frame is taken. A frame taken while its Start
-	// is still ahead of the cursor is dropped, so no preview precedes its Start
-	// on this connection's durable cursor.
 	if cursor < request.startPosition {
 		return nil
 	}
@@ -540,9 +483,6 @@ func (h *handler) sequenceStop(scope ReadScope, requestID string, request *previ
 	}
 }
 
-// logRetainedHistoryGap records why a feed closed after retention pruned
-// eligible history beyond its cursor: a fixed reason and the scope only, with
-// thread.id only on a Thread feed.
 func (h *handler) logRetainedHistoryGap(scope ReadScope) {
 	fields := []any{"operation", "event_stream.feed", "workspace.id", string(scope.WorkspaceID), "session.id", scope.SessionID}
 	if scope.ThreadID != "" {
@@ -608,13 +548,10 @@ func (s *sseWriter) check(err error) error {
 	return err
 }
 
-// Write the reserved public encoding directly. Formatting the whole SSE frame
-// would copy it into fmt's complete-frame buffer while a socket write is held.
 func (s *sseWriter) event(name string, data []byte) error {
 	if err := s.setDeadline(); err != nil {
 		return err
 	}
-	// The small complete header preserves the event-prefix write barrier.
 	if err := s.writeString("event: " + name + "\ndata: "); err != nil {
 		return err
 	}

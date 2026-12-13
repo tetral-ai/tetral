@@ -74,7 +74,7 @@ func StableRuntimeID(parts ...string) string {
 	hasher := sha256.New()
 	var length [4]byte
 	for _, part := range parts {
-		binary.BigEndian.PutUint32(length[:], uint32(len([]byte(part)))) // #nosec G115 -- identifiers are bounded below uint32 at protocol validation.
+		binary.BigEndian.PutUint32(length[:], uint32(len([]byte(part)))) // #nosec G115
 		_, _ = hasher.Write(length[:])
 		_, _ = hasher.Write([]byte(part))
 	}

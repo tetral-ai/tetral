@@ -585,7 +585,7 @@ func TestPostgreSQLCredentialStoreEncryptionAtRestAndScoping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create vault: %v", err)
 	}
-	const token = "tetral_secret_value_xxxxxxxxxxxxxxxxxx" //nolint:gosec // G101: synthetic test token, not a real secret
+	const token = "tetral_secret_value_xxxxxxxxxxxxxxxxxx" //nolint:gosec
 	created, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "primary-key",
 		Auth:        staticBearerAuth(token),
@@ -666,18 +666,18 @@ func TestPostgreSQLCredentialStoreAuthVariantsPublicRedactionAndSecrets(t *testi
 
 	oauth, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "oauth",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:         "mcp_oauth",
 			MCPServerURL: "https://OAuth.Example.com/mcp",
 			AccessToken:  "oauth-access-secret",
 			ExpiresAt:    "2026-05-04T05:00:00Z",
-			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec
 				RefreshToken:  "oauth-refresh-secret",
 				ClientID:      "client-123",
 				TokenEndpoint: "https://Auth.Example.com/token",
 				Scope:         "read write",
 				Resource:      "https://resource.example.com",
-				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{ //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{ //nolint:gosec
 					Type:         "client_secret_basic",
 					ClientSecret: "oauth-client-secret",
 				},
@@ -720,7 +720,7 @@ func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *t
 
 	apiKey, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "anthropic",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:       "provider_api_key",
 			ProviderID: "anthropic",
 			AccessMode: "user_api_key",
@@ -788,7 +788,7 @@ func TestPostgreSQLCredentialStoreProviderCredentialsRedactPersistAndRotate(t *t
 
 	providerOAuth, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "openai",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:         "provider_oauth",
 			ProviderID:   "openai",
 			AccessMode:   "oauth",
@@ -1019,12 +1019,12 @@ func TestPostgreSQLCredentialStoreUpdateRotateSecretsAndRejectImmutableAuth(t *t
 			MCPServerURL: "https://oauth.example.com/mcp",
 			AccessToken:  "old-access",
 			ExpiresAt:    "2026-05-04T05:00:00Z",
-			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec // G101: synthetic test secret sentinels, not real credentials
+			Refresh: &vault.CredentialOAuthRefresh{ //nolint:gosec
 				RefreshToken:      "old-refresh",
 				ClientID:          "client-123",
 				TokenEndpoint:     "https://auth.example.com/token",
 				Resource:          "https://resource.example.com",
-				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{Type: "client_secret_basic", ClientSecret: "old-client-secret"}, //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+				TokenEndpointAuth: &vault.CredentialTokenEndpointAuth{Type: "client_secret_basic", ClientSecret: "old-client-secret"}, //nolint:gosec
 			},
 		},
 	})
@@ -1317,7 +1317,7 @@ func TestPostgreSQLCredentialStoreNormalizesAndRejectsProviderOAuthBeforePersist
 	if err != nil {
 		t.Fatalf("Create vault: %v", err)
 	}
-	validAuth := vault.CredentialAuth{ //nolint:gosec // synthetic credential values
+	validAuth := vault.CredentialAuth{ //nolint:gosec
 		Type:         "provider_oauth",
 		ProviderID:   "openai",
 		AccessMode:   "oauth",
@@ -1738,7 +1738,7 @@ func TestPostgreSQLCredentialStoreMCPUniquenessAndCap(t *testing.T) {
 	}
 	if _, err := creds.Create(ctx, "workspace_b", workspaceBVault.ID, vault.CreateCredentialRequest{
 		DisplayName: "workspace-b-mcp",
-		Auth:        vault.CredentialAuth{Type: "static_bearer", MCPServerURL: "https://workspace-b.example.com/service", Token: "workspace-b-token"}, //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+		Auth:        vault.CredentialAuth{Type: "static_bearer", MCPServerURL: "https://workspace-b.example.com/service", Token: "workspace-b-token"}, //nolint:gosec
 	}); err != nil {
 		t.Fatalf("workspace_b MCP credential must not consume default workspace cap: %v", err)
 	}
@@ -1829,7 +1829,7 @@ func TestPostgreSQLCredentialStoreMCPCreateCapIsSerializedByParentVaultLock(t *t
 	}
 	if _, err := creds.Create(ctx, workspace.DefaultID, v.ID, vault.CreateCredentialRequest{
 		DisplayName: "provider-over-mcp-cap",
-		Auth: vault.CredentialAuth{ //nolint:gosec // G101: synthetic test secret sentinel, not a real credential
+		Auth: vault.CredentialAuth{ //nolint:gosec
 			Type:       "provider_api_key",
 			ProviderID: "anthropic",
 			AccessMode: "user_api_key",

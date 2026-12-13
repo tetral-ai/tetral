@@ -9,8 +9,6 @@ import (
 )
 
 func TestPolicyObjectsRejectUnknownMembers(t *testing.T) {
-	// Managed rules are reserved protocol structure; this test does not
-	// advertise a managed-network capability for personal computers.
 	const control = `{"schema_version":1,"filesystem":{"rules":[{"path":"/project","access":"read"}]},"network":{"mode":"managed","rules":{"allow":[{"destination":{"kind":"host","value":"example.com"},"transport":"tcp","ports":[{"from":443,"to":443}]}],"deny":[],"listen":[{"address":"127.0.0.1","transport":"tcp","ports":[{"from":8080,"to":8080}]}]}}}`
 	if _, err := DecodeSandboxPolicy([]byte(control)); err != nil {
 		t.Fatalf("valid control: %v", err)

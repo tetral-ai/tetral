@@ -379,7 +379,6 @@ describe("SQLMcpCredentialResolver", () => {
       if (["storage", "transport", "timeout", "http_status", "response_shape", "encrypt", "write_back"].includes(failureKind)) {
         expect(resolution, failureKind).toMatchObject({ ok: false, error: "refresh_unavailable" });
       }
-      // The error behind the exit, where the connector had one, reaches the failure record.
       const recordedCause = {
         credential_state: undefined, configuration: undefined, storage: undefined, decrypt: "ciphertext is too short",
         transport: "issuer unavailable", timeout: "MCP OAuth refresh timed out.", http_status: undefined,

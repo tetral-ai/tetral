@@ -14,7 +14,7 @@ import (
 
 func TestBufWorkspaceListsEveryProtoModule(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
-	body, err := os.ReadFile(filepath.Join(root, "buf.yaml")) //nolint:gosec // repository-local config path.
+	body, err := os.ReadFile(filepath.Join(root, "buf.yaml")) //nolint:gosec
 	if err != nil {
 		t.Fatalf("read root buf.yaml: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestBufWorkspaceListsEveryProtoModule(t *testing.T) {
 
 func TestRuntimeServiceLocalBufGenerationFreshness(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
-	cmd := exec.Command("buf", "generate", "--template", "services/agent-runtime/buf.gen.yaml") //nolint:gosec // repository-local generation command.
+	cmd := exec.Command("buf", "generate", "--template", "services/agent-runtime/buf.gen.yaml") //nolint:gosec
 	cmd.Dir = root
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("runtime buf generate failed: %v\n%s", err, output)
@@ -70,7 +70,7 @@ func TestRuntimeServiceLocalBufGenerationFreshness(t *testing.T) {
 
 func TestGatewayServiceLocalBufGenerationFreshness(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
-	cmd := exec.Command("buf", "generate", "--template", "services/gateway/buf.gen.yaml") //nolint:gosec // repository-local generation command.
+	cmd := exec.Command("buf", "generate", "--template", "services/gateway/buf.gen.yaml") //nolint:gosec
 	cmd.Dir = root
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("gateway buf generate failed: %v\n%s", err, output)
@@ -80,7 +80,7 @@ func TestGatewayServiceLocalBufGenerationFreshness(t *testing.T) {
 
 func TestRuntimeAPIServiceLocalBufGenerationFreshness(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
-	cmd := exec.Command("buf", "generate", "--template", "services/agent-controller/buf.gen.yaml") //nolint:gosec // repository-local generation command.
+	cmd := exec.Command("buf", "generate", "--template", "services/agent-controller/buf.gen.yaml") //nolint:gosec
 	cmd.Dir = root
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("agent-controller buf generate failed: %v\n%s", err, output)
@@ -112,7 +112,7 @@ func staleGeneratedPaths(t *testing.T, root string, paths ...string) []string {
 		{"diff", "--name-only", "--"},
 		{"ls-files", "--others", "--exclude-standard", "--"},
 	} {
-		command := exec.Command("git", append(listing, paths...)...) //nolint:gosec // repository-local generated-output test pathspecs.
+		command := exec.Command("git", append(listing, paths...)...) //nolint:gosec
 		command.Dir = root
 		output, err := command.Output()
 		if err != nil {

@@ -172,7 +172,7 @@ func TestCredentialCreateDecodersCoverAuthVariants(t *testing.T) {
 		t.Fatalf("refresh auth secret not decoded: %+v", oauth.Auth.Refresh.TokenEndpointAuth)
 	}
 
-	maxPath := "/mcp/" + strings.Repeat("p", 2017) // the canonical URL is exactly 2048 bytes
+	maxPath := "/mcp/" + strings.Repeat("p", 2017)
 	staticBearer, err := DecodeCreateCredentialRequest([]byte(`{"auth":{"type":"static_bearer","mcp_server_url":"https://Bearer.Example.COM` + maxPath + `","token":"bearer-secret"}}`))
 	if err != nil {
 		t.Fatalf("Decode static_bearer: %v", err)

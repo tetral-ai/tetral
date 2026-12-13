@@ -40,9 +40,6 @@ func statementSamples(t *testing.T, telemetry *workload.Telemetry, operation str
 	return sample
 }
 
-// installStatementTelemetry installs the process logger and telemetry a
-// service builds from its environment, with TETRAL_DB_SLOW_QUERY_MS set to
-// slowQueryMs. records ends the process logger and returns what it wrote.
 func installStatementTelemetry(t *testing.T, slowQueryMs string) (records func() string, telemetry *workload.Telemetry) {
 	t.Helper()
 	t.Setenv("TETRAL_DB_SLOW_QUERY_MS", slowQueryMs)
@@ -112,8 +109,6 @@ func TestStatementWithinTheSlowQueryThresholdWritesNoRecord(t *testing.T) {
 	}
 }
 
-// The lock's acquisition is a sample of the same operation, so the statement
-// on the lock-holding connection is counted from inside the callback.
 func TestSessionLockStatementIsObservedLikeAnyStatement(t *testing.T) {
 	records, telemetry := installStatementTelemetry(t, "250")
 	client := NewClientForTesting(storagetest.NewPostgreSQLDB(t))

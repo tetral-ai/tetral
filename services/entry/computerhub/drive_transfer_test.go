@@ -11,8 +11,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
 )
 
-// A commit body that cannot be read is refused with Engine's sentence, and
-// its refusal record carries the read's own error after it.
 func TestCommitBodyReadFailureRecordsTheReadError(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer

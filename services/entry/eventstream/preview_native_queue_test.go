@@ -19,9 +19,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/eventwire"
 )
 
-// This speaks just INFO/CONNECT/PING/SUB/UNSUB/MSG over a real TCP socket.
-// It verifies the pinned official client's admission and queue semantics;
-// real broker permissions/TLS/SDK behavior belongs to the integration roots.
 type nativeProtocolFixture struct {
 	listener   net.Listener
 	mu         sync.Mutex
@@ -237,9 +234,6 @@ func TestNATSNativeHeartbeatOptionsConsumeTypedEnvironment(t *testing.T) {
 	}
 }
 
-// Two queued broker-ceiling reservations, one current message and two parser
-// copies require exactly 5MiB. Independent byte padding around that threshold
-// changes admission even though the frame-count budget never binds.
 func TestNATSNativeExactProcessByteReservationBoundary(t *testing.T) {
 	t.Parallel()
 	for _, offset := range []int{-1, 0, 1} {
@@ -252,8 +246,6 @@ func TestNATSNativeExactProcessByteReservationBoundary(t *testing.T) {
 			var once sync.Once
 			var delivered atomic.Int64
 			sub := nativeSubscribe(t, transport, "preview.v1.workspace.boundary", func(string, []byte) { delivered.Add(1); once.Do(func() { close(entered); <-release }) }, func(string) {})
-			// Cleanup is registered after the transport, so a failed assertion also
-			// unblocks and joins the held dispatcher before process cleanup.
 			var releaseOnce sync.Once
 			t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 			payload := []byte(strings.Repeat("x", 262144))
@@ -327,8 +319,6 @@ func TestNATSNativeSharedChannelAtAndOverByteAndCountBounds(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			// A valid-size frame can hold the dispatcher while every remaining
-			// native slot fills, independently of the number of subscriptions.
 			payload := []byte(strings.Repeat("x", 262144))
 			fixture.send(t, a.subject, payload, 1)
 			select {
@@ -359,8 +349,6 @@ func TestNATSNativeSharedChannelAtAndOverByteAndCountBounds(t *testing.T) {
 			}
 			fixture.send(t, a.subject, payload, 1)
 			flushNativeFixture(t, transport)
-			// The official slow-consumer callback removes the old native
-			// identity before waiting for the held application callback.
 			waitCondition(t, func() bool {
 				transport.mu.Lock()
 				defer transport.mu.Unlock()
@@ -521,9 +509,6 @@ func TestNATSNativeFreshRecoveryInvalidatesBeforeDelayedCloseCallback(t *testing
 	oldSub := sub.subscription
 	transport.mu.Unlock()
 	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	// Hold the official client's asynchronous callback queue. A supervisor
-	// replacement must invalidate old previews even while this notification
-	// and the subsequent ClosedHandler remain delayed.
 	old.SetDisconnectErrHandler(func(connection *nats.Conn, _ error) {
 		close(entered)
 		<-release

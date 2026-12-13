@@ -1,18 +1,6 @@
-//! The volumes a test makes for its machine's directory.
-//!
-//! A volume of 7 GiB for a test whose App Server must find its state root's
-//! volume short of free space. On Linux it is a tmpfs, which only root
-//! mounts: the test runs again as the root of a user and mount namespace of
-//! its own, and the volume goes with the namespace. On a Mac it is a sparse
-//! disk image the test attaches and detaches, which needs no root.
-//!
-//! A volume in the host's memory ([`MemoryVolume`]): `/dev/shm` on Linux, a
-//! RAM disk the test attaches and detaches on a Mac.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A directory in the host's memory. Dropping it detaches a Mac's RAM disk.
 pub struct MemoryVolume {
     path: PathBuf,
     #[cfg(target_os = "macos")]
@@ -24,9 +12,6 @@ impl MemoryVolume {
         &self.path
     }
 
-    /// The directory that `TETRAL_TESTS_MEMORY_DIR` names, which is a run's
-    /// own below `/dev/shm` (`scripts/verify-cli.py`), or `/dev/shm`; `None`
-    /// on a host without it.
     #[cfg(target_os = "linux")]
     pub fn attach() -> Option<MemoryVolume> {
         let path = std::env::var_os("TETRAL_TESTS_MEMORY_DIR")
@@ -34,7 +19,6 @@ impl MemoryVolume {
         path.is_dir().then_some(MemoryVolume { path })
     }
 
-    /// A new APFS volume of 2 GiB, which takes memory only as it fills.
     #[cfg(target_os = "macos")]
     pub fn attach() -> Option<MemoryVolume> {
         static VOLUMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -47,7 +31,6 @@ impl MemoryVolume {
             );
             String::from_utf8_lossy(&run.stdout).trim().to_owned()
         };
-        // In sectors of 512 bytes.
         let device = run(Command::new("hdiutil").args(["attach", "-nomount", "ram://4194304"]));
         let volume = MemoryVolume {
             path: PathBuf::from("/Volumes").join(format!(
@@ -75,16 +58,11 @@ impl Drop for MemoryVolume {
     }
 }
 
-/// The free bytes of the volume `directory` is on, as the App Server reads
-/// them.
 pub fn free_space(directory: &Path) -> u64 {
     let stat = rustix::fs::statvfs(directory).expect("statvfs of the volume");
     stat.f_bavail.saturating_mul(stat.f_frsize)
 }
 
-/// Runs `body` with a directory on an empty volume of 7 GiB. `test` is the
-/// name of the calling test, which on Linux runs a second time, alone, in
-/// the namespace that holds the volume; only that run reaches `body`.
 #[cfg(target_os = "linux")]
 pub fn on_small_volume(test: &str, body: impl FnOnce(&Path)) {
     const INSIDE: &str = "TETRAL_TESTS_SMALL_VOLUME";
@@ -95,7 +73,6 @@ pub fn on_small_volume(test: &str, body: impl FnOnce(&Path)) {
         return std::fs::write(done, "").expect("the second run's mark");
     }
     let point = tempfile::tempdir().expect("a temporary directory");
-    // A second run that finds no test named `test` runs nothing and exits 0.
     let outside = tempfile::tempdir().expect("a temporary directory");
     let done = outside.path().join("done");
     let status = Command::new("unshare")
@@ -118,7 +95,6 @@ pub fn on_small_volume(test: &str, body: impl FnOnce(&Path)) {
 
 #[cfg(target_os = "macos")]
 pub fn on_small_volume(_test: &str, body: impl FnOnce(&Path)) {
-    /// Detaches the image, with what is still mounted on its volume first.
     struct Detach<'a>(&'a Path);
     impl Drop for Detach<'_> {
         fn drop(&mut self) {

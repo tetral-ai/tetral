@@ -94,8 +94,6 @@ func TestDriveSkillCommitRefusalPreservesPublishedFiles(t *testing.T) {
 	}
 }
 
-// A Skill published into a drive whose Skills path is a file is refused as
-// a conflict that the same request would meet again.
 func TestDriveSkillPublicationIsRefusedWhereTheSkillsPathIsAFile(t *testing.T) {
 	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)

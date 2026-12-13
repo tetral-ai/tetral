@@ -11,47 +11,34 @@ import (
 	"strings"
 )
 
-// ProtocolVersion is the connection protocol version every envelope carries.
 const ProtocolVersion = 1
 
-// Message is a protocol message: one JSON value with a size limit.
 type Message interface {
-	// MaxBytes is the largest size of the message as received.
 	MaxBytes() int
 }
 
-// Received is a message as read, unknown members included.
 type Received struct {
 	Tree  any
 	Bytes int
 }
 
-// valueLimited is a message whose strict pass refuses it past maxValues JSON
-// values.
 type valueLimited interface {
 	maxValues() int
 }
 
-// receivedChecker is a message whose rules read it as received: its size,
-// or members that no type keeps.
 type receivedChecker interface {
 	checkReceived(Received) error
 }
 
-// checker is a type with rules beyond its members' types: relations between
-// members, or the rule of a string. The decoder applies it to every value it
-// reads, at every depth.
 type checker interface {
 	check() error
 }
 
-// Answer is a response that its request constrains.
 type Answer[R any] interface {
 	Message
 	checkAnswer(request R) error
 }
 
-// DecodeErrorKind says which pass refused a message.
 type DecodeErrorKind int
 
 const (
@@ -61,7 +48,6 @@ const (
 	Rule
 )
 
-// DecodeError is a refused message.
 type DecodeError struct {
 	Kind   DecodeErrorKind
 	Detail string
@@ -81,7 +67,6 @@ func (e *DecodeError) Error() string {
 	}
 }
 
-// ruleError is a broken rule beyond the schema.
 type ruleError string
 
 func (e ruleError) Error() string { return string(e) }
@@ -93,8 +78,6 @@ func rule(holds bool, broken string) error {
 	return ruleError(broken)
 }
 
-// Decode reads one message: its size, the strict pass with its value limit,
-// the members by their exact names, then the rules of every value.
 func Decode[M any, P interface {
 	*M
 	Message
@@ -124,8 +107,6 @@ func Decode[M any, P interface {
 	return message, nil
 }
 
-// DecodeAnswer reads a response as Decode does, then checks it against the
-// request it answers.
 func DecodeAnswer[R any, M any, P interface {
 	*M
 	Answer[R]
@@ -140,7 +121,6 @@ func DecodeAnswer[R any, M any, P interface {
 	return message, nil
 }
 
-// Encode writes a message as compact UTF-8 JSON.
 func Encode(message any) ([]byte, error) {
 	var buffer strings.Builder
 	encoder := json.NewEncoder(&buffer)
@@ -159,26 +139,18 @@ func classify(err error) *DecodeError {
 	return &DecodeError{Kind: Shape, Detail: err.Error()}
 }
 
-// treeDecoder is a type that reads itself from the tree.
 type treeDecoder interface {
 	decodeTree(tree any) error
 }
 
-// fieldPresence is a member type that may be absent or null: Opt, Maybe,
-// Nullable and Absent.
 type fieldPresence interface {
 	decodeMember(tree any, present bool, path string, options tags) error
 }
 
-// Closed marks a struct whose members the protocol fixes: an unknown member
-// is refused rather than ignored.
 type Closed struct{}
 
 var closedType = reflect.TypeFor[Closed]()
 
-// tags are the constraints of the `wire` struct tag: `min` and `max` bound an
-// integer or the length of an array, `unique` refuses an array with two equal
-// items and `const` fixes a value.
 type tags struct {
 	min, max   *int64
 	unique     bool
@@ -257,8 +229,6 @@ func decodeValue(value reflect.Value, tree any, path string, options tags) error
 		if !ok {
 			return fmt.Errorf("%s: want an integer", where(path))
 		}
-		// An integer token only: 7.0 and 7e0 are refused, and nothing is
-		// read through a float.
 		integer, err := strconv.ParseInt(number.String(), 10, 64)
 		if err != nil {
 			return fmt.Errorf("%s: want an integer, found %s", where(path), number)
@@ -330,10 +300,6 @@ func decodeStruct(value reflect.Value, tree any, path string) error {
 	return nil
 }
 
-// decodeMembers reads the members of one object into a struct's fields, and
-// those of an embedded struct as its own, as encoding/json writes them. It
-// records each member name it knows and reports whether the struct is
-// Closed.
 func decodeMembers(value reflect.Value, members map[string]any, path string, known map[string]bool) (bool, error) {
 	closed := false
 	for index := range value.NumField() {
@@ -380,7 +346,6 @@ func decodeMembers(value reflect.Value, members map[string]any, path string, kno
 	return closed, nil
 }
 
-// decodeAt reads a tree into target, a pointer, reporting errors under path.
 func decodeAt(target any, tree any, path string) error {
 	return decodeValue(reflect.ValueOf(target).Elem(), tree, path, tags{})
 }
@@ -412,7 +377,6 @@ func where(path string) string {
 func uniqueTrees(items []any) bool {
 	seen := map[string]bool{}
 	for _, item := range items {
-		// Encoding sorts object members, so equal values encode equally.
 		key, err := json.Marshal(item)
 		if err != nil || seen[string(key)] {
 			return false
@@ -422,12 +386,8 @@ func uniqueTrees(items []any) bool {
 	return true
 }
 
-// variant is one shape of a tagged union: an object whose member, the
-// union's tag, names the shape.
 type variant interface{ variantName() string }
 
-// decodeVariant reads a union's object: the tag picks one of variants, which
-// reads the other members.
 func decodeVariant[V variant](tree any, tag string, variants ...V) (V, error) {
 	var none V
 	members, ok := tree.(map[string]any)
@@ -448,7 +408,6 @@ func decodeVariant[V variant](tree any, tag string, variants ...V) (V, error) {
 	return none, fmt.Errorf("unknown %s %q", tag, name)
 }
 
-// encodeVariant writes a variant with its tag as the first member.
 func encodeVariant(tag string, value variant) ([]byte, error) {
 	body, err := json.Marshal(value)
 	if err != nil {
@@ -464,17 +423,13 @@ func encodeVariant(tag string, value variant) ([]byte, error) {
 	return append(append(head[:len(head)-1], ','), body[1:]...), nil
 }
 
-// Object is a JSON object the protocol leaves open, such as a tool's input,
-// kept as read.
 type Object map[string]any
 
-// Opt is a member that may be absent and is never null.
 type Opt[T any] struct {
 	Value T
 	Set   bool
 }
 
-// Some is a present Opt.
 func Some[T any](value T) Opt[T] { return Opt[T]{Value: value, Set: true} }
 
 func (o Opt[T]) IsZero() bool { return !o.Set }
@@ -492,13 +447,11 @@ func (o *Opt[T]) decodeMember(tree any, present bool, path string, options tags)
 	return decodeValue(reflect.ValueOf(&o.Value).Elem(), tree, path, options)
 }
 
-// Nullable is a member that must be present and may be null.
 type Nullable[T any] struct {
 	Value T
 	Valid bool
 }
 
-// NonNull is a Nullable holding a value.
 func NonNull[T any](value T) Nullable[T] { return Nullable[T]{Value: value, Valid: true} }
 
 func (n Nullable[T]) MarshalJSON() ([]byte, error) {
@@ -519,7 +472,6 @@ func (n *Nullable[T]) decodeMember(tree any, present bool, path string, options 
 	return decodeValue(reflect.ValueOf(&n.Value).Elem(), tree, path, options)
 }
 
-// Maybe is a member that may be absent, null or a value.
 type Maybe[T any] struct {
 	Value   T
 	Present bool
@@ -544,7 +496,6 @@ func (m *Maybe[T]) decodeMember(tree any, present bool, path string, options tag
 	return decodeValue(reflect.ValueOf(&m.Value).Elem(), tree, path, options)
 }
 
-// Absent is a member that must be absent; it is never written.
 type Absent struct{}
 
 func (Absent) IsZero() bool { return true }

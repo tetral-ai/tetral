@@ -13,11 +13,6 @@ import (
 	"testing"
 )
 
-// TestSessionStatusHasOneWriter pins runtimecontrol.RefreshSessionStatusTx as
-// the only writer of a Session's change between running and idle: apart from
-// Session creation's first row and Session termination, no Go source sets
-// session_runtime_status.status, and no Go source but the writer writes the
-// Session's own session.status_running or session.status_idle.
 func TestSessionStatusHasOneWriter(t *testing.T) {
 	planted := t.TempDir()
 	for rel, body := range map[string]string{
@@ -70,9 +65,6 @@ func plant() {
 	}
 }
 
-// sessionStatusAllowedWriters are the places allowed to set
-// session_runtime_status.status, by file and enclosing function ("" for the
-// whole file). Each must hold at least one status write.
 var sessionStatusAllowedWriters = []struct{ file, function string }{
 	{"internal/runtimecontrol/session_status.go", ""},
 	{"internal/session/postgresql_store.go", "(*postgresqlTransaction).CreateSession"},
@@ -160,9 +152,6 @@ type sessionStatusWrite struct {
 	function string
 }
 
-// goSourceSessionStatusWrites lists the status writes and Session status event
-// writes of one file, each with the line where its constant or literal starts
-// and its enclosing function.
 func goSourceSessionStatusWrites(path string) ([]sessionStatusWrite, error) {
 	fileSet := token.NewFileSet()
 	file, err := parser.ParseFile(fileSet, path, nil, 0)
@@ -194,7 +183,6 @@ func goSourceSessionStatusWrites(path string) ([]sessionStatusWrite, error) {
 				if sessionEventsInsert.MatchString(value) && (strings.Contains(value, "'session.status_running'") || strings.Contains(value, "'session.status_idle'")) {
 					writes = append(writes, sessionStatusWrite{line, "Session status event write", function})
 				}
-				// The parts of a constant string are substrings of its value.
 				return false
 			}
 			return true
@@ -203,8 +191,6 @@ func goSourceSessionStatusWrites(path string) ([]sessionStatusWrite, error) {
 	return writes, nil
 }
 
-// sqlWritesSessionStatus reports an INSERT into session_runtime_status, or an
-// UPDATE of it whose SET list sets status.
 func sqlWritesSessionStatus(sql string) bool {
 	if sessionStatusTableInsert.MatchString(sql) {
 		return true
@@ -237,8 +223,6 @@ func isInitialEventType(expression ast.Expr) bool {
 	return false
 }
 
-// initialEventWritesSessionStatus reports an InitialEvent of the constant type
-// session.status_running or session.status_idle that belongs to no thread.
 func initialEventWritesSessionStatus(literal *ast.CompositeLit) bool {
 	sessionStatus, noThread := false, true
 	for _, element := range literal.Elts {

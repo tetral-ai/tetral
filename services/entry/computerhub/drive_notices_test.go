@@ -7,10 +7,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// A pass that takes a queued drive.changed with instructions released before
-// and after it was queued writes it between them, in that order. A later
-// notice of the same drive, queued after the second instruction, merges into
-// it: one drive.changed at the earlier place with the higher seq.
 func TestPassWritesADriveNoticeBetweenTheInstructionsAroundIt(t *testing.T) {
 	t.Parallel()
 	f := newHubFixture(t, 720*time.Hour)
@@ -27,9 +23,6 @@ func TestPassWritesADriveNoticeBetweenTheInstructionsAroundIt(t *testing.T) {
 	held := f.streams.streams[stream.connectionID]
 	f.streams.mu.Unlock()
 
-	// Holding the stream's lock keeps the process's handling of both
-	// instructions' notices and the stream's next take until both are
-	// queued, so one pass takes all three.
 	held.mu.Lock()
 	before := f.issueInstruction(f.ctx, stream.connectionID, "sess_before")
 	held.bound = issueSeq(before)

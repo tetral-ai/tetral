@@ -10,8 +10,6 @@ import (
 	"unicode/utf8"
 )
 
-// These bounds equal the Gateway's protocol/src/preview-limits.json; the
-// package's test holds the two together.
 const MaxPreviewFrameBytes = 256 * 1024
 const MaxPreviewEventIdentities = 4096
 
@@ -34,8 +32,6 @@ func PreviewSubject(workspaceID, sessionID string) string {
 	return "preview.v1." + base64.RawURLEncoding.EncodeToString([]byte(workspaceID)) + "." + base64.RawURLEncoding.EncodeToString([]byte(sessionID))
 }
 
-// DecodePreviewFrame enforces one strict, bounded private vocabulary before
-// admission. JSON replacement of isolated surrogate halves is never a prefix.
 func DecodePreviewFrame(subject string, data []byte) (PreviewFrame, error) {
 	invalid := errors.New("invalid preview frame")
 	if len(data) > MaxPreviewFrameBytes || !utf8.Valid(data) || !validJSONUnicode(data) {
@@ -139,7 +135,6 @@ func validIdentity(value string) bool {
 	return true
 }
 
-// validJSONUnicode inspects escapes rather than the decoded replacement value.
 func validJSONUnicode(data []byte) bool {
 	for i := 0; i < len(data); i++ {
 		if data[i] != '"' {
@@ -184,9 +179,6 @@ func validJSONUnicode(data []byte) bool {
 	return true
 }
 
-// PublicPreviewEncodedBytes computes the exact public wrapper size before any
-// encoded output allocation. JSON string escaping matches Go's default HTML-
-// escaping rules. It does not retain/copy text or private scope fields.
 func PublicPreviewEncodedBytes(frame PreviewFrame) (int, error) {
 	if !utf8.ValidString(frame.EventID) {
 		return 0, errors.New("invalid preview identity")
@@ -207,9 +199,6 @@ func PublicPreviewEncodedBytes(frame PreviewFrame) (int, error) {
 	}
 }
 
-// MarshalPreviewEvent allocates only its exact reserved output. Separate from
-// durable row projection, the two fixed SDK wrappers contain no durable metadata
-// or internal scope/sequence fields. No intermediate encoded buffer is retained.
 func MarshalPreviewEvent(frame PreviewFrame) ([]byte, error) {
 	size, err := PublicPreviewEncodedBytes(frame)
 	if err != nil {

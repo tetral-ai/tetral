@@ -1,9 +1,3 @@
-//! The client error table: every code of a `/v1/client/*` error body with the
-//! HTTP status Engine sends it with, and the status and code pairs of each
-//! drive transfer endpoint (`DriveTransferEndpoints` of
-//! `drive-transfer-v1.schema.json`). A 5xx answer carries no defined body and
-//! is never decoded.
-
 use serde::{Deserialize, Serialize};
 
 use crate::connection::{CONNECTION_KEY_PREFIX, MESSAGE_MAX_BYTES};
@@ -39,7 +33,6 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    /// The one HTTP status the code is sent with.
     pub const fn status(self) -> u16 {
         use ErrorCode::*;
         match self {
@@ -61,7 +54,6 @@ impl ErrorCode {
         }
     }
 
-    /// The code as it is written on the wire.
     pub const fn as_str(self) -> &'static str {
         use ErrorCode::*;
         match self {
@@ -91,20 +83,13 @@ impl ErrorCode {
     }
 }
 
-/// The hashes one `content_missing` error lists, at most the changes of one
-/// commit.
 pub const MISSING_CONTENT_MAX: usize = drive_transfer::limits::COMMIT_MAX_CHANGES;
 
-/// The longest wait that a `previous_connection_active` error asks for.
 pub const RETRY_AFTER_MAX_MS: i64 = 45_000;
 
-/// The body of every `/v1/client/*` error response. `retry_after_ms` comes
-/// only with `previous_connection_active` and `missing_sha256` only with
-/// `content_missing`, each always with its code.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ErrorBody {
     pub code: ErrorCode,
-    /// Displayable text that never holds a connection key.
     pub message: String,
     #[serde(
         default,
@@ -145,7 +130,6 @@ impl Message for ErrorBody {
     }
 }
 
-/// Reads the error body of a connection endpoint's answer with `status`.
 pub fn decode_client_error(status: u16, input: &[u8]) -> Result<ErrorBody, DecodeError> {
     let body: ErrorBody = decode(input)?;
     rule(
@@ -155,8 +139,6 @@ pub fn decode_client_error(status: u16, input: &[u8]) -> Result<ErrorBody, Decod
     Ok(body)
 }
 
-/// An error body on a drive transfer endpoint. The protocol gives it no size
-/// of its own, so the largest drive transfer body bounds it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct DriveTransferErrorBody(pub ErrorBody);
@@ -169,7 +151,6 @@ impl Message for DriveTransferErrorBody {
     }
 }
 
-/// Reads the error body of `endpoint`'s answer with `status`.
 pub fn decode_drive_transfer_error(
     endpoint: DriveTransferEndpoint,
     status: u16,
@@ -193,13 +174,10 @@ pub enum DriveTransferEndpoint {
     DownloadContent,
 }
 
-/// One row of `DriveTransferEndpoints`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndpointSpec {
     pub method: &'static str,
-    /// The path, with `{drive_id}` and `{sha256}` for its parameters.
     pub path: &'static str,
-    /// The error codes the endpoint answers with, each with its own status.
     pub errors: &'static [ErrorCode],
 }
 

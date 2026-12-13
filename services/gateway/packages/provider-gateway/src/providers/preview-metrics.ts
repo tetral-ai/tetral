@@ -1,5 +1,4 @@
 export type PreviewStopReason = "unavailable" | "connection_lost" | "flush_failed" | "queue_bytes" | "queue_frames" | "frame_bytes" | "encoding" | "event_identities" | "credential_reload" | "shutdown";
-/** Local accounting only: server flush does not establish subscriber delivery. */
 export class PreviewPublisherMetrics {
   attempted = 0; accepted = 0; flushed = 0; dropped = 0; failures = 0;
   encodedFrames = 0; encodedBytes = 0; pendingBytes = 0; clientPendingBytes = 0; pendingFrames = 0;

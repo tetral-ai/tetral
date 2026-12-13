@@ -13,12 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/cli/reference/wire"
 )
 
-// The drive controls set what `protocol/README.md` leaves to Engine: a
-// commit by another writer, a drive's own limits, the removal of a version,
-// the ageing of change records and the workspace's upload budget.
-
-// decodedBy gives the error of package wire's decoder for message, so that a
-// control refuses a payload that the server could not send.
 func decodedBy[M any, P interface {
 	*M
 	wire.Message
@@ -31,13 +25,6 @@ func decodedBy[M any, P interface {
 	return err
 }
 
-// controlDriveCommit commits changes to a drive as another writer does
-// through the developer API: without a base, the deletions first, under one
-// seq, with the drive's notice after it. A change deletes its path, writes
-// `text`, or writes content `generated` from a seed; one that leaves its path
-// as it is makes no version. Each path must pass package wire's decoder and
-// the drive path rules; a commit refused for a later change has applied the
-// changes before it.
 func (server *Server) controlDriveCommit(body json.RawMessage) (any, error) {
 	var input struct {
 		DriveID  string `json:"drive_id"`
@@ -63,7 +50,6 @@ func (server *Server) controlDriveCommit(body json.RawMessage) (any, error) {
 	if err := decodedBy(wire.DrivePathParams{DriveID: wire.ID(input.DriveID)}); err != nil {
 		return nil, err
 	}
-	// A rejection is the message that carries a writer.
 	if err := decodedBy(wire.CommitResponse{Results: []wire.CommitResult{{Result: &wire.RejectedResult{
 		Reason: "conflict", Current: wire.Some(wire.CurrentVersion{VersionID: "ver", Writer: writer}),
 	}}}}); err != nil {
@@ -137,7 +123,6 @@ func (server *Server) controlDriveCommit(body json.RawMessage) (any, error) {
 	return map[string]any{"seq": seq, "changes": states}, nil
 }
 
-// controlDriveLimits sets a drive's own limits; a limit left out is none.
 func (server *Server) controlDriveLimits(body json.RawMessage) (any, error) {
 	var input struct {
 		DriveID  string `json:"drive_id"`
@@ -160,11 +145,6 @@ func (server *Server) controlDriveLimits(body json.RawMessage) (any, error) {
 	return map[string]any{}, nil
 }
 
-// controlDriveRemoveVersion makes a drive keep one version no longer, as
-// its retention does: its change record stays listed, and its content is
-// found only while another kept version names it. A deletion that is its
-// path's current version leaves the drive without a version of the path; a
-// file's current version is never removed.
 func (server *Server) controlDriveRemoveVersion(body json.RawMessage) (any, error) {
 	var input struct {
 		DriveID   string `json:"drive_id"`
@@ -190,8 +170,6 @@ func (server *Server) controlDriveRemoveVersion(body json.RawMessage) (any, erro
 	return map[string]any{}, nil
 }
 
-// controlDriveExpire removes the change records of a drive's commits before
-// before_seq, as the records' 30 days do.
 func (server *Server) controlDriveExpire(body json.RawMessage) (any, error) {
 	var input struct {
 		DriveID   string `json:"drive_id"`
@@ -218,8 +196,6 @@ func (server *Server) controlDriveExpire(body json.RawMessage) (any, error) {
 	return map[string]any{"removed": kept}, nil
 }
 
-// controlDriveBudget sets the workspace's upload budget to bytes_per_minute
-// and fills it.
 func (server *Server) controlDriveBudget(body json.RawMessage) (any, error) {
 	var input struct {
 		BytesPerMinute int64 `json:"bytes_per_minute"`
@@ -236,26 +212,18 @@ func (server *Server) controlDriveBudget(body json.RawMessage) (any, error) {
 	return map[string]any{}, nil
 }
 
-// DriveState is what the drive_state control reports of one drive.
 type DriveState struct {
-	DriveID string `json:"drive_id"`
-	// Seq is the seq of the latest commit that made a version, 0 before the
-	// first.
-	Seq int64 `json:"seq"`
-	// Files are the current files in path order.
-	Files []wire.FileEntry `json:"files"`
-	// Versions are every version the drive made, in the order made.
+	DriveID  string              `json:"drive_id"`
+	Seq      int64               `json:"seq"`
+	Files    []wire.FileEntry    `json:"files"`
 	Versions []DriveVersionState `json:"versions"`
-	// Records are the change records still listed.
-	Records []wire.ChangeRecord `json:"records"`
-	// Contents are the hashes of the content the drive holds, sorted.
-	Contents []string `json:"contents"`
+	Records  []wire.ChangeRecord `json:"records"`
+	Contents []string            `json:"contents"`
 }
 
 type DriveVersionState struct {
-	VersionID string `json:"version_id"`
-	Path      string `json:"path"`
-	// ContentSha256 is empty for a deletion.
+	VersionID     string           `json:"version_id"`
+	Path          string           `json:"path"`
 	ContentSha256 string           `json:"content_sha256,omitempty"`
 	SizeBytes     int64            `json:"size_bytes"`
 	Executable    bool             `json:"executable"`
@@ -264,8 +232,6 @@ type DriveVersionState struct {
 	made          int
 }
 
-// controlDriveState reports one drive. It is apart from the state control,
-// which a test reads often and a large drive would make slow.
 func (server *Server) controlDriveState(body json.RawMessage) (any, error) {
 	var input struct {
 		DriveID string `json:"drive_id"`

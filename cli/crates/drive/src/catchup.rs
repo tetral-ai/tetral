@@ -1,19 +1,10 @@
-//! What a catch-up writes: a finished first listing or relisting, and one
-//! page of change records, each as one [`Write`] against the tables as they
-//! stand. A record sets its path's drive-version columns and, unless the
-//! path holds an uncommitted change or the local entry stands in its way,
-//! the local entry the mounts show, with the `drive`-origin folders above
-//! it. Paths this computer's `drive_exclude` leaves out are dropped.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::paths::{self, ancestors, parent};
 use crate::state::{Cursor, FileRow, ListingRow, Tables, Write};
 
-/// The file id of a drive's top folder, the row of path `""`.
 pub const TOP_FOLDER_ID: i64 = 1;
 
-/// A file's state on the drive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub version_id: String,
@@ -22,17 +13,12 @@ pub struct Version {
     pub executable: bool,
 }
 
-/// One change of a path: its new state, or `None` for a deletion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub path: String,
     pub state: Option<Version>,
 }
 
-/// The `applied_seq` after a page of records: the last record's seq when it
-/// is the last page, otherwise the highest seq below the last record's,
-/// since that commit may go on in the next page; unchanged when there is
-/// none.
 pub fn page_applied_seq(current: i64, seqs: &[i64], has_more: bool) -> i64 {
     let Some(&last) = seqs.last() else {
         return current;
@@ -48,7 +34,6 @@ pub fn page_applied_seq(current: i64, seqs: &[i64], has_more: bool) -> i64 {
         .max(current)
 }
 
-/// One drive's `files` rows while records are applied to them.
 struct Work<'a> {
     drive_id: &'a str,
     rows: BTreeMap<String, FileRow>,
@@ -74,7 +59,6 @@ impl Work<'_> {
         })
     }
 
-    /// Whether any present entry lies below `folder`.
     fn holds_entry(&self, folder: &str) -> bool {
         let prefix = if folder.is_empty() {
             String::new()
@@ -87,7 +71,6 @@ impl Work<'_> {
             .any(|(path, row)| *path != folder && row.present)
     }
 
-    /// A folder gained or lost an entry.
     fn touch(&mut self, folder: &str) {
         let now = self.now_ns;
         if let Some(row) = self.rows.get_mut(folder) {
@@ -119,7 +102,6 @@ impl Work<'_> {
         }
     }
 
-    /// Whether the local entry keeps its state against `record`.
     fn blocked(&self, record: &Record, relisting: bool) -> bool {
         let path = record.path.as_str();
         let below_file = ancestors(path).iter().any(|folder| {
@@ -130,8 +112,6 @@ impl Work<'_> {
             && self
                 .row(path)
                 .is_some_and(|row| row.present && row.kind == "folder");
-        // A local-only path takes the drive's version only where this
-        // machine has not changed the entry since the version it applied.
         let replaceable = self.row(path).is_none_or(|row| {
             row.present && row.kind == "file" && row.content.as_deref() == Some("cache")
         });
@@ -161,7 +141,6 @@ impl Work<'_> {
             if let Some(version) = &record.state
                 && !self.rows.contains_key(path)
             {
-                // The drive holds a file the mount does not show.
                 let mut row = self.folder(path);
                 row.kind = "file".to_owned();
                 row.present = false;
@@ -248,7 +227,6 @@ impl Work<'_> {
         }
     }
 
-    /// The write that turns `before` into the rows as they are now.
     fn into_write(mut self, before: &BTreeMap<String, FileRow>) -> (Write, i64) {
         let classifications: Vec<_> = self
             .rows
@@ -331,10 +309,6 @@ fn listed(row: &ListingRow) -> Record {
     }
 }
 
-/// The final transaction of a listing of `drive_id` whose rows are in
-/// `listing`: a first listing when the drive has no `drive_cursor` row,
-/// with `generation` for the new row, otherwise a relisting. The cursor's
-/// `applied_seq` becomes `start_seq` and the drive's `listing` rows go.
 pub fn finish_listing(
     tables: &Tables,
     drive_id: &str,
@@ -386,8 +360,6 @@ pub fn finish_listing(
     write
 }
 
-/// The transaction of one page of change records of `drive_id`, in
-/// `(seq, index)` order, with the new `applied_seq`.
 pub fn apply_page(
     tables: &Tables,
     drive_id: &str,
@@ -414,7 +386,6 @@ pub fn apply_page(
     write
 }
 
-/// The `file_id`s of the present files whose content `write` replaces.
 pub fn replaced(tables: &Tables, write: &Write) -> Vec<i64> {
     write
         .files
@@ -436,9 +407,6 @@ pub fn replaced(tables: &Tables, write: &Write) -> Vec<i64> {
         .collect()
 }
 
-/// The write that brings the local entry at each of `paths` of `drive_id`
-/// to the drive version its row holds, as a record of that version would,
-/// unless something blocks it; `applied_seq` stays.
 pub(crate) fn restore(tables: &Tables, drive_id: &str, paths: &[String], now_ns: i64) -> Write {
     let cursor = tables.drive_cursor.get(drive_id).cloned();
     let mut work = work(tables, drive_id, now_ns);

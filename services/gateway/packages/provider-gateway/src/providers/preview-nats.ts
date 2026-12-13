@@ -34,7 +34,6 @@ async function readMaterial(path: string, limit: number): Promise<string> {
 }
 async function readCredentials(config: PreviewNatsConfig): Promise<Credentials> {
   const paths = [config.userPath, config.passwordPath, ...(config.tls === undefined ? [] : [config.tls.caPath, config.tls.certPath, config.tls.keyPath])];
-  // A read's error becomes the cause in the start's, a reload's and a connection's records, which name no path.
   const files = <T>(reads: Promise<T>): Promise<T> => reads.catch((error: unknown) => { throw withoutPath(error); });
   const resolved = await files(Promise.all(paths.map(path => realpath(path))));
   const contents = await files(Promise.all(resolved.map((path, index) => readMaterial(path, index < 2 ? maxCredentialBytes : maxCertificateMaterialBytes))));
@@ -70,7 +69,6 @@ function validateValidity(cert: X509Certificate): number {
   if (Date.now() < Date.parse(cert.validFrom) || Date.now() >= until) throw new Error("preview certificate is outside validity period");
   return until;
 }
-/** Native verified TLS-first transport. Each advertised DNS destination is verified by the official client. */
 type NativePreviewConnection = PreviewConnection & { status(): AsyncIterable<Status> };
 type NativePreviewConnect = (options: ConnectionOptions, signal?: AbortSignal) => Promise<NativePreviewConnection>;
 async function connectGeneration(config: PreviewNatsConfig, credentials: Credentials, nativeConnect: NativePreviewConnect, signal: AbortSignal): Promise<PreviewConnection> {
@@ -78,9 +76,6 @@ async function connectGeneration(config: PreviewNatsConfig, credentials: Credent
   const connection = await nativeConnect({ servers: [...config.servers], user: credentials.user, pass: credentials.password,
     reconnect: false, timeout: config.policy.connectTimeoutMs, pingInterval: config.policy.pingIntervalMs, maxPingOut: config.policy.maxPingOut,
     ...(credentials.tls === undefined ? {} : { tls: credentials.tls }) }, signal);
-  // Idle publishers must detect a vanished broker even when a TLS end callback
-  // has not completed. The official heartbeat supplies that protocol signal.
-  // Exit the iterator before joining close: native close also joins listeners.
   let staleClose: Promise<void> | undefined;
   const monitor = (async () => {
     for await (const status of connection.status()) {
@@ -100,14 +95,12 @@ async function connectGeneration(config: PreviewNatsConfig, credentials: Credent
     },
   };
 }
-/** Initial material is validated before startup; broker unavailability affects previews only. */
 export interface NatsPreviewPublisher {
   start(): void;
   close(): Promise<void>;
   createProducer(request: ProviderRequest): PreviewRequestProducer;
   readonly metrics: PreviewPublisher["metrics"];
 }
-/** Dependency substitution used by real-transport lifecycle compositions. */
 export interface NatsPreviewPublisherDependencies {
   readonly connectionFactory?: (nativeDial: () => Promise<PreviewConnection>) => Promise<PreviewConnection>;
   readonly nativeConnect?: NativePreviewConnect;
@@ -123,7 +116,6 @@ export async function createNatsPreviewPublisher(config: PreviewNatsConfig, logg
     return dependencies.connectionFactory?.(nativeDial) ?? nativeDial();
   };
   const publisher = new PreviewPublisher({ policy: config.policy, ...(logger === undefined ? {} : { logger }), connect: async () => {
-    // Revalidate projected files for every fresh connection, including recovery.
     const current = await readCredentials(config);
     const connection = await dial(current);
     credentials = current;
@@ -134,7 +126,7 @@ export async function createNatsPreviewPublisher(config: PreviewNatsConfig, logg
       const record = { event: failed ? "preview.credential_reload_failed" : "preview.credential_reload_recovered", "event.kind": failed ? "preview.credential_reload_failed" : "preview.credential_reload_recovered", component: "gateway", operation: "preview.credentials", "transport.stage": "credential_reload", "transport.outcome": failed ? "invalid_generation" : "recovered" };
       if (failed) logger?.error({ ...record, ...semanticErrorFields({ errorCode: "credential_reload", cause: causeOf(error) }) });
       else logger?.info(record);
-    } catch { /* Credential custody is independent of diagnostics. */ }
+    } catch {  }
   };
   const observe = async (): Promise<void> => {
     let candidate: PreviewConnection | undefined;
@@ -142,9 +134,6 @@ export async function createNatsPreviewPublisher(config: PreviewNatsConfig, logg
     try {
       const current = await readCredentials(config);
       if (publisher.metrics.connected && current.fingerprint !== credentials.fingerprint) {
-        // Syntactically valid replacement trust is now the intended policy.
-        // If it rejects the broker, retaining the old client could preserve a
-        // trust root that the operator deliberately removed.
         replacementFailed = true;
         candidate = await dial(current);
         let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -160,7 +149,6 @@ export async function createNatsPreviewPublisher(config: PreviewNatsConfig, logg
       try { await candidate?.close(); } catch { publisher.metrics.failures++; }
       if (!stopped && !malformed) diagnostic(true, error);
       malformed = true;
-      // Still-valid last-known-good may remain active; expiry cannot preserve it.
       if (replacementFailed || Date.now() >= credentials.expires) {
         try { await publisher.retireConnection("credential_reload"); } catch { publisher.metrics.failures++; }
       }

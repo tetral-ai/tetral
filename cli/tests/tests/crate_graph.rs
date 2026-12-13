@@ -1,13 +1,3 @@
-//! The crate-graph rules of `cli/README.md`, checked over `cargo metadata`.
-//! [`Violation::rule`] numbers them in the order that file states them:
-//! layering, paths outside the workspace, AGPL licences, test code in the
-//! release graph, and test seams.
-//!
-//! Beside the graph, no library crate prints: only the `tetral` binary may
-//! write to stdout, and every record goes through `observe`. Library crates
-//! also deny the print lints, but no build runs clippy, so this test reads
-//! their sources.
-
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -18,8 +8,6 @@ use tetral_tests::record::Case;
 
 const TEST_PACKAGE: &str = "tetral-tests";
 
-/// The layer table of `cli/README.md`: each workspace crate with the workspace
-/// crates it may depend on.
 const ALLOWED_DEPENDENCIES: &[(&str, &[&str])] = &[
     (
         "tetral",
@@ -95,7 +83,6 @@ fn workspace_dir() -> PathBuf {
         .to_path_buf()
 }
 
-/// The workspace's `cargo metadata`, noted in the case's record.
 fn metadata(case: &mut Case) -> Value {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let output = Command::new(cargo)
@@ -139,7 +126,6 @@ fn workspace_names(metadata: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// Removes `.` and `..` without touching the filesystem.
 fn normalize_lexically(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for component in path.components() {
@@ -156,11 +142,6 @@ fn normalize_lexically(path: &Path) -> PathBuf {
 
 const TEST_SEAMS: &str = "test-seams";
 
-/// The features of workspace crates that turn on together, followed through
-/// each crate's feature table and the dependencies its features enable, in
-/// every form a table entry takes: `name`, `dep:name`, `name/feature` and
-/// `name?/feature`. A weak `name?/feature` counts as enabled, so the check
-/// errs on the strict side.
 struct FeatureGraph<'a> {
     members: HashMap<&'a str, &'a Value>,
 }
@@ -181,14 +162,11 @@ impl<'a> FeatureGraph<'a> {
         FeatureGraph { members }
     }
 
-    /// The workspace crate a dependency names: a path dependency on a member,
-    /// never a registry package that shares a member's name.
     fn member(&self, dependency: &'a Value) -> Option<&'a str> {
         let name = str_value(&dependency["name"]);
         (dependency["path"].is_string() && self.members.contains_key(name)).then_some(name)
     }
 
-    /// The workspace crate that `package` names `key` in its manifest.
     fn target(&self, package: &'a Value, key: &str) -> Option<&'a str> {
         package["dependencies"]
             .as_array()
@@ -257,7 +235,6 @@ impl<'a> FeatureGraph<'a> {
     }
 }
 
-/// The name a manifest gives a dependency: its rename, or the package's name.
 fn manifest_key(dependency: &Value) -> &str {
     dependency["rename"]
         .as_str()
@@ -284,9 +261,6 @@ fn violations(metadata: &Value) -> Vec<Violation> {
         let is_member = members.contains(name);
         for dependency in package["dependencies"].as_array().into_iter().flatten() {
             let target = str_value(&dependency["name"]);
-            // A default that reaches the seams is the target crate's own breach.
-            // The harness itself needs explicit in-process socket contexts.
-            // Its exclusion from the release graph is checked separately.
             let enables_seams = name != TEST_PACKAGE
                 && dependency["kind"].is_null()
                 && features.reaches_test_seams(
@@ -349,7 +323,6 @@ fn violations(metadata: &Value) -> Vec<Violation> {
     found
 }
 
-/// Follows the normal dependencies of `tetral` through the resolved graph.
 fn test_code_in_release(metadata: &Value) -> Vec<Violation> {
     let names: HashMap<&str, &str> = packages(metadata)
         .iter()
@@ -394,7 +367,6 @@ fn test_code_in_release(metadata: &Value) -> Vec<Violation> {
 
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
-/// A package from crates.io, as Cargo lists one.
 fn registry_package(name: &str, license: &str) -> Value {
     json!({
         "name": name,
@@ -425,9 +397,6 @@ fn node_mut<'a>(metadata: &'a mut Value, id: &str) -> &'a mut Value {
         .unwrap_or_else(|| panic!("node {id} is in the resolved graph"))
 }
 
-/// Declares a dependency as Cargo would list it: in the package's
-/// dependencies and, when it names a package of the graph, as an edge of the
-/// resolved graph with its kind.
 fn add_dependency(
     metadata: &mut Value,
     from: &str,
@@ -698,7 +667,6 @@ fn breaches_reached_through_features_or_patches_are_reported() {
 
 const PRINT_MACROS: &[&str] = &["print", "println", "eprint", "eprintln", "dbg"];
 
-/// The sources of every library crate: every workspace crate but `tetral`.
 fn library_sources(crates: &Path) -> Vec<(PathBuf, String)> {
     fn walk(directory: &Path, sources: &mut Vec<(PathBuf, String)>) {
         for entry in fs::read_dir(directory).unwrap() {
@@ -725,8 +693,6 @@ fn library_crates() -> impl Iterator<Item = &'static str> {
         .filter(|name| *name != "tetral")
 }
 
-/// Each line that calls a print macro, read with comments and the contents
-/// of string and character literals blanked out.
 fn print_calls(sources: &[(PathBuf, String)]) -> Vec<(PathBuf, usize)> {
     let mut calls = Vec::new();
     for (path, text) in sources {
@@ -745,9 +711,6 @@ fn print_calls(sources: &[(PathBuf, String)]) -> Vec<(PathBuf, usize)> {
     calls
 }
 
-/// `text` with every character of a comment or inside a string, raw string or
-/// character literal replaced by a space, newlines kept, so that lines and
-/// columns stay where they were.
 fn code_only(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut code = String::with_capacity(text.len());
@@ -785,8 +748,6 @@ fn code_only(text: &str) -> String {
                 }
             }
         } else if c == '"' {
-            // A raw string is `r`, any number of `#`, then the quote, with no
-            // word character before the `r` but a `b` or `c` prefix.
             let hashes = chars[..i].iter().rev().take_while(|&&c| c == '#').count();
             let r = i.checked_sub(hashes + 1).filter(|&r| chars[r] == 'r');
             let raw = r.is_some_and(|r| {
@@ -847,8 +808,6 @@ fn code_only(text: &str) -> String {
                 i += 1;
             }
         } else if c == '\'' && chars.get(i + 2) == Some(&'\'') {
-            // A one-character literal; `'a` without a closing quote is a
-            // lifetime and stays code.
             code.push_str("' '");
             i += 3;
         } else {
@@ -885,7 +844,6 @@ fn each_injected_print_call_is_reported_once() {
         "eprintln!(\"done\")",
         "dbg!(done)",
     ] {
-        // Every library crate's sources, with the call in a nested module.
         let root = tempfile::tempdir().unwrap();
         let crates = root.path().join("crates");
         for name in library_crates() {

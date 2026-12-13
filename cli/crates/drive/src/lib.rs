@@ -36,7 +36,6 @@ pub use sync::{DriveSync, SyncConfig};
 pub use sync_point::{SyncOutcome, SyncPointRequest};
 pub use transfer::DriveTransfer;
 
-// `transfer/checked.rs` names this crate as its integration tests do.
 #[cfg(any(test, feature = "test-seams"))]
 extern crate self as drive;
 #[cfg(test)]

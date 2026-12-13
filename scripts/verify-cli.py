@@ -26,42 +26,18 @@ TARGETS = {
     "task-capacity": ("tool_admission", CAPACITY),
     "full-ledger": ("tool_admission", FULL_LEDGER),
 }
-# The tests the functional profile leaves to a profile of their own. The
-# task-capacity test is compiled on Linux only. On macOS the full-ledger
-# test's 4,030 Seatbelt launches take minutes, so it has a job of its own
-# there; on Linux it stays in the functional profile.
 DEDICATED = [RELEASE, CAPACITY] if platform.system() == "Linux" else [RELEASE, FULL_LEDGER]
-# What the functional profile's filter leaves out: the dedicated tests, and
-# the task-capacity test also where it is not compiled.
 LEFT_OUT = DEDICATED if platform.system() == "Linux" else [RELEASE, CAPACITY, FULL_LEDGER]
-# The checks of the reference control server, run inside its own Go module,
-# cli/reference. The tests' limit is below the whole run's, and that below the
-# limit of the workflow step that runs them, so that a package that hangs is
-# stopped by its own test binary, which names its running tests, and a run
-# that hangs elsewhere is stopped by this script, which writes its evidence.
 REFERENCE = [
     ("vet", ["go", "vet", "./..."]),
     ("lint", ["golangci-lint", "run", "./..."]),
     ("test", ["go", "test", "-json", "-race", "-count=1", "-timeout=5m", "./..."]),
 ]
 REFERENCE_LIMIT_SECONDS = 480
-# The whole run's limit of every other profile: more than twice the slowest
-# run measured on each system.
 RUN_LIMIT_SECONDS = {"Linux": 2700, "Darwin": 3000}
-# The PATH on which the Linux tests find the host's bwrap (SYSTEM_PATH in
-# cli/tests/src/machine.rs and cli/tests/src/isolation.rs).
 TEST_SYSTEM_PATH = "/usr/bin:/bin"
-# Before 0.13.0, bwrap remounts each submount from a snapshot of the mount
-# table and fails a launch when a mount goes away in between, as a concurrent
-# test's drive mount does.
 MINIMUM_BWRAP = (0, 13, 0)
-# The programs the tests start (cli/tests/src/binaries.rs), built before the
-# tests so that no test's time limit holds a build. `tetral` with its test
-# seams shares the workspace's build directory; the build with the host
-# bwrap's digest compiled in, which two Linux tests run, has its own.
 SEAMS = ["cargo", "build", "--locked", "-p", "tetral", "--features", "test-seams", "--target-dir"]
-# The reference control server, run inside cli/reference to the path the
-# tests build it to; their own build then finds it up to date.
 REFERENCE_SERVER = ["go", "build", "-o", "../target/test-seams/tetral-reference", "./cmd/tetral-reference"]
 
 
@@ -113,21 +89,6 @@ def validate_selection(profile, listing):
     return selected
 
 
-# What a run of the tests leaves when it is stopped or killed: processes its
-# tests started and mounts they made. A run keeps its tests' temporary
-# directories below a directory of its own and its tests in a session of
-# their own, and holds a lock while it lives, in which it records that
-# session. Clearing a run kills the processes of its session and those whose
-# working directory is below its directories, unmounts what is mounted there
-# and removes the directories. A run clears itself when it ends, also when it
-# is stopped with SIGINT or SIGTERM, and the next run clears the runs whose
-# locks are free, which a killed run's is.
-# Clearing also removes each `T` the run's tests listed, and only those.
-#
-# The directory is short because the tests' Unix sockets live below it, and
-# a socket's path is at most 103 bytes on macOS. On macOS it is in the home
-# directory: below /private/tmp a command sandboxed with nothing to read still
-# reads the tests' files, and the user's temporary directory is too long.
 RUNS = Path(
     os.environ.get("TETRAL_CLI_RUNS")
     or (
@@ -136,11 +97,8 @@ RUNS = Path(
         else f"/tmp/tetral-cli-runs-{os.getuid()}"
     )
 )
-# Where the tests keep the machines they ask to be in memory, on Linux.
 MEMORY = Path("/dev/shm")
 MEMORY_VARIABLE = "TETRAL_TESTS_MEMORY_DIR"
-# The file in a run's directory to which its tests add each `T`, the parent
-# of a state root's task directories, which lies outside the run's directory.
 TASK_PARENTS = "task-parents"
 TASK_PARENTS_VARIABLE = "TETRAL_TESTS_TASK_PARENTS"
 
@@ -204,9 +162,6 @@ def run_processes(session, directories):
     terminal = {int(row[0]) for row in rows if len(row) > 2 and row[2] not in ("?", "??")}
     working = {}
     if platform.system() != "Linux":
-        # lsof exits 1 when it could not read every process; what it printed
-        # holds. It never returns while an NFS mount whose server has ended
-        # is mounted, so `clear_run` unmounts the run's mounts before it.
         fields = subprocess.run(["lsof", "-a", "-d", "cwd", "-F", "pn"], capture_output=True, text=True).stdout
         for field in fields.splitlines():
             if field.startswith("p"):
@@ -252,8 +207,6 @@ def run_mounts(directories):
 def unmount(point, kind, minor):
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if kind.startswith("fuse"):
-        # A process killed while it waits for its own mount's answer never
-        # ends; the abort ends that wait.
         try:
             Path(f"/sys/fs/fuse/connections/{minor}/abort").write_text("1")
         except OSError:
@@ -321,9 +274,6 @@ def clear_run(session, directories):
         return left
 
     if platform.system() == "Darwin":
-        # The listing of processes waits on a mount whose server has ended,
-        # as the run's are once its tests have: they go first, also those
-        # of its in-memory machines, whose volumes go at the end.
         volumes = run_volumes(session)
         unmount_all(directories + volumes, keep=volumes)
     kill()
@@ -343,8 +293,6 @@ def clear_run(session, directories):
             remove_tree(directory)
         left += [f"directory {directory}" for directory in directories if os.path.lexists(directory)]
     if platform.system() == "Darwin":
-        # The RAM disks of the tests' in-memory machines, named for the test
-        # process that attached them.
         for volume in Path("/Volumes").glob("tetral-tests-*-*"):
             try:
                 os.kill(int(volume.name.split("-")[2]), 0)
@@ -368,7 +316,6 @@ def remove_tree(directory):
             pass
 
     allow(directory)
-    # Top down: each directory is allowed before the walk enters it.
     for root, names, _ in os.walk(directory):
         for name in names:
             if not os.path.islink(os.path.join(root, name)):
@@ -388,7 +335,6 @@ def clear_ended_runs():
         try:
             lock = path.open("r+")
         except FileNotFoundError:
-            # Another run cleared it meanwhile.
             continue
         with lock:
             try:
@@ -442,7 +388,6 @@ def main():
     def save():
         (evidence / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
 
-    # The lock of this run and the session of its tests, once they run.
     own = {"lock": None, "path": None, "session": 0, "directories": []}
 
     def run(label, command, capture=False, cwd=workspace, extra=None, session=False, read=None):
@@ -471,15 +416,12 @@ def main():
                     if read is not None:
                         line = read(line)
                     print(line, end="", flush=True)
-                    # Kept also when the run is killed.
                     log.write(line)
                     log.flush()
                     if capture:
                         output.append(line)
                 code = process.wait()
             except Stopped:
-                # What the command leaves is cleared with the run, so it
-                # gets a short time to end by itself.
                 if session:
                     process.terminate()
                 else:
@@ -490,9 +432,6 @@ def main():
                     process.kill()
                     process.wait()
                 if not session:
-                    # The group's other members, such as a test binary of
-                    # `go test` or a build script of Cargo, may outlive its
-                    # leader.
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
@@ -557,8 +496,6 @@ def main():
         if left:
             raise ValueError(f"an earlier run left what could not be cleared: {', '.join(left)}")
         name = f"run-{os.getpid()}-{secrets.token_hex(4)}"
-        # Locked before it is named as a lock, so that no other run's
-        # clearing finds it free.
         own["lock"] = (RUNS / f"{name}.new").open("w")
         fcntl.flock(own["lock"], fcntl.LOCK_EX)
         own["path"] = RUNS / f"{name}.lock"
@@ -584,8 +521,6 @@ def main():
         listing, test = commands(args.profile)
         report["selected_tests"] = validate_selection(args.profile, run("list", listing, capture=True))
         save()
-        # Each test's result and time, also of a run that failed, and never
-        # an earlier run's.
         results = workspace / "target" / "nextest" / "default" / "junit.xml"
         results.unlink(missing_ok=True)
         try:
@@ -609,7 +544,6 @@ def main():
     finally:
         signal.alarm(0)
         if own["lock"] is not None:
-            # A second signal must not end the clearing halfway.
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             found, left = clear_run(own["session"], own["directories"])

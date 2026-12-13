@@ -1,8 +1,3 @@
-//! Layer 2. Files of a drive on the real App Server against the reference control
-//! server, through real mounts: the names a drive refuses, the executable
-//! bit, the paths that stay on the machine, and the commits a command's
-//! changes become.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -92,8 +87,6 @@ printf nfd > "$(printf 'cafe\314\201.txt')"; echo "exit=$?""#,
     let lines: Vec<&str> = output.lines().collect();
     assert_eq!(lines.len(), 9, "{output}");
     for failed in 0..4 {
-        // GNU mv words EINVAL from rename(2) as a move into a subdirectory
-        // of itself.
         let einval = lines[failed * 2].ends_with("Invalid argument")
             || failed == 3 && lines[failed * 2].contains("to a subdirectory of itself");
         assert!(einval, "{output}");
@@ -112,8 +105,6 @@ printf nfd > "$(printf 'cafe\314\201.txt')"; echo "exit=$?""#,
     case.pass();
 }
 
-/// A command that prints whether the mount shows `path` as executable. A Mac
-/// mount grants every access check, so there the mode shows the bit.
 fn shows_executable(path: &str) -> String {
     if cfg!(target_os = "macos") {
         format!(
@@ -183,8 +174,6 @@ fn a_file_another_writer_committed_executable_runs_directly_on_the_mount() {
     let mut case = record.case(
         "commands that run ./first.sh, committed executable by another writer before the mount, and ./run.sh, committed after the mount's first command",
     );
-    // first.sh reaches the mount in its first listing, run.sh as a change
-    // record.
     let machine = DriveMachine::start_seeded(&mut case, &[(DRIVE, READ_WRITE)], |engine| {
         commit(
             engine,
@@ -253,8 +242,6 @@ fn an_empty_folder_stays_on_the_machine_and_a_folder_without_files_leaves_the_mo
     assert_eq!(list(), "full");
     let empty = in_drive(DRIVE, "empty");
     if cfg!(target_os = "macos") {
-        // A Mac keeps an entry's attributes in a drive in a `._` file beside
-        // it, as some Macs do for every entry a program makes.
         machine.output(&format!(
             "mkdir {empty} && xattr -w com.example.k kept {empty}"
         ));
@@ -300,8 +287,6 @@ fn creating_changing_and_deleting_a_file_are_three_commits_with_their_bases() {
 #[test]
 fn files_a_command_deleted_and_another_writer_restored_are_back_without_an_upload() {
     const FILES: usize = 3_000;
-    /// A file operation through a mount is stored before it returns, which
-    /// takes milliseconds on a disk: each step of 3,000 gets minutes.
     const LARGE_WORK: Duration = Duration::from_secs(600);
     let record = tetral_tests::record!();
     let mut case = record.case(
@@ -337,8 +322,6 @@ fn files_a_command_deleted_and_another_writer_restored_are_back_without_an_uploa
         .unwrap();
     }
     let written = writing.elapsed();
-    // The uploads start two seconds of the App Server's clock after the
-    // last write.
     machine.step(Duration::from_secs(2));
     wait_until_within(LARGE_WORK, "an accepted upload of each file", || {
         uploaded() == FILES

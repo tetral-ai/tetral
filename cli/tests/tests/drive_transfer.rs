@@ -1,7 +1,3 @@
-//! Layer 2. Drive transfer of the real App Server against the reference control
-//! server, through real mounts: what a command's writes become on the wire,
-//! and what a command reads after another writer's commits.
-
 use serde_json::json;
 use tetral_tests::app_server::wait_until;
 use tetral_tests::drives::{
@@ -38,8 +34,6 @@ fn one_command_writing_two_files_uploads_both_and_then_commits_them_together() {
         uploaded.contains(&sha256(b"one").as_str()) && uploaded.contains(&sha256(b"two").as_str())
     );
     assert!(uploads.iter().all(|upload| upload["status"] == 200));
-    // A commit that named content the drive did not hold yet would have
-    // been answered `409 content_missing`.
     let commits = drives::requests(&machine.engine, "commit", DRIVE);
     assert_eq!(commits.len(), 1, "{commits:?}");
     assert_eq!(commits[0]["status"], 200);
@@ -95,21 +89,15 @@ fn a_command_dispatched_after_a_commit_reads_it_also_after_a_resume() {
     });
     let read = || machine.output(&format!("cat {}", in_drive(DRIVE, "f.txt")));
     assert_eq!(read(), "v1");
-    // Removed and bound again, so that the commit's notice must reach the
-    // drive's second mount.
     let removed = machine.change_drives(SESSION, BINDING, &[]);
     machine.applied(&removed);
     let added = machine.change_drives(SESSION, BINDING, &[(DRIVE, READ_WRITE)]);
     machine.applied(&added);
-    // Read once more, so that v2 cannot arrive in the second mount's first
-    // listing.
     assert_eq!(read(), "v1");
     commit(&machine.engine, DRIVE, &[write("f.txt", "v2")]);
     assert_eq!(read(), "v2");
     case.observe("after the drive was removed and bound again, the command dispatched after the commit of v2 read v2");
 
-    // Listed and read first, so that a Mac's NFS client holds the folder
-    // and the files that the commit then changes.
     let look = format!("cd {} && ls && cat a.md b.md", in_drive(DRIVE, "skill"));
     assert_eq!(machine.output(&look), "a.md\nb.md\nc.md\na1b1");
     commit(
@@ -127,8 +115,6 @@ fn a_command_dispatched_after_a_commit_reads_it_also_after_a_resume() {
         "one commit that rewrote two files a command had read, deleted a third and added a fourth was whole before the next command, in the folder's listing too",
     );
 
-    // The resumed stream connects only once the server's clock moves, so the
-    // commit below finds no stream to send its notice on.
     let attempts = machine.machine().attempts();
     machine.engine.control(
         "events",
@@ -160,7 +146,6 @@ fn a_command_dispatched_after_a_commit_reads_it_also_after_a_resume() {
     case.pass();
 }
 
-/// The `drive.changed` events the server has written.
 fn notices(machine: &DriveMachine) -> usize {
     machine.engine.state()["events"]
         .as_array()

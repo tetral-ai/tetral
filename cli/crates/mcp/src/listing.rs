@@ -1,10 +1,3 @@
-//! One listing of a server's tools: `tools/list` without a cursor, then with
-//! each `nextCursor`, until an answer without one. Each answer is checked as
-//! a `2025-06-18` `ListToolsResult` in its raw JSON, and each tool keeps only
-//! `name`, `title`, `description`, `inputSchema`, `outputSchema` and
-//! `annotations`, as the values received. The listing fails at the first
-//! violation of the limits and sends nothing more.
-
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -14,7 +7,6 @@ use serde_json::{Map, Value};
 use crate::limits::Limits;
 use crate::transport::RawAnswer;
 
-/// The members of a tool that a list keeps.
 const KEPT: [&str; 6] = [
     "name",
     "title",
@@ -24,34 +16,26 @@ const KEPT: [&str; 6] = [
     "annotations",
 ];
 
-/// What the listing does after an answer.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Step {
-    /// Requests the next page with this cursor.
     Next(String),
-    /// The list is complete.
     Done(Vec<McpTool>),
-    /// The listing failed with this message.
     Failed(String),
 }
 
 #[derive(Debug)]
 pub(crate) struct Listing {
-    /// When it fails if it has not ended, on the seam clock.
     pub deadline: Duration,
-    /// The tag of the request whose answer it waits for.
     pub awaiting: u64,
     pages: usize,
     cursors: HashSet<String>,
     tools: Vec<Map<String, Value>>,
     names: HashSet<String>,
-    /// The compact JSON size of the kept tools as an array.
     bytes: usize,
     limits: Limits,
 }
 
 impl Listing {
-    /// A listing whose first request, tagged `first`, goes out at `now`.
     pub fn new(now: Duration, first: u64, limits: Limits) -> Listing {
         Listing {
             deadline: now + limits.listing,
@@ -69,7 +53,6 @@ impl Listing {
         "tools/list did not finish within 30 seconds".to_owned()
     }
 
-    /// Takes the answer to the awaited request.
     pub fn answer(&mut self, answer: RawAnswer) -> Step {
         match self.page(answer) {
             Ok(Some(cursor)) => Step::Next(cursor),
@@ -148,17 +131,14 @@ impl Listing {
     }
 }
 
-/// `code message` of a JSON-RPC error object, as far as it has them.
 fn describe_error(error: &Value) -> String {
     let code = error.get("code").map_or_else(String::new, Value::to_string);
     let message = error.get("message").and_then(Value::as_str).unwrap_or("");
     format!("{code} {message}")
 }
 
-/// One page's tools, each a JSON object, and its `nextCursor`.
 type Page = (Vec<Map<String, Value>>, Option<String>);
 
-/// The page of a valid `ListToolsResult`, or its first violation.
 fn valid(result: Value) -> Result<Page, String> {
     let Value::Object(mut result) = result else {
         return Err("the result is not an object".to_owned());

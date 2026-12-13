@@ -156,8 +156,6 @@ func TestPreviewMetricsCollectorReadsCoherentLatencySnapshotsDuringObservation(t
 	const family = "event_stream_formal_delivery_latency_seconds"
 	const observers, scrapes = 8, 2000
 	metrics := NewPreviewMetrics()
-	// Observers keep observing until the collector has finished every scrape,
-	// so each scrape overlaps live observations.
 	var collecting atomic.Bool
 	collecting.Store(true)
 	var submitted atomic.Uint64
@@ -193,8 +191,6 @@ func TestPreviewMetricsCollectorReadsCoherentLatencySnapshotsDuringObservation(t
 	}
 }
 
-// coherentTenMillisecondHistogram checks one scrape of a histogram whose every
-// observation is exactly 10ms.
 func coherentTenMillisecondHistogram(buckets map[string]float64, count, sum float64) error {
 	previous := 0.0
 	for _, le := range []string{"0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10", "+Inf"} {
@@ -211,8 +207,6 @@ func coherentTenMillisecondHistogram(buckets map[string]float64, count, sum floa
 			return fmt.Errorf("bucket %s=%g with count=%g", le, buckets[le], count)
 		}
 	}
-	// count/100 and the collector's nanos/1e9 are both correctly rounded
-	// quotients of exact integers for count*0.01 seconds.
 	if math.Abs(sum-count/100) > 1e-12 {
 		return fmt.Errorf("sum=%g with count=%g", sum, count)
 	}

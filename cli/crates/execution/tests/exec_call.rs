@@ -1,6 +1,3 @@
-//! An `exec_command` call's defaults and clamps, and the exit facts of a
-//! launched process's wait status.
-
 use std::path::Path;
 use std::time::Duration;
 

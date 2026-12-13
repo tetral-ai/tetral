@@ -1,17 +1,14 @@
-/** Gateway's one-step V3 boundary. Official adapters own wire parsing; no output history or tee is retained here. */
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Message, LanguageModelV3StreamPart, LanguageModelV3TextPart, LanguageModelV3FilePart, LanguageModelV3ReasoningPart, LanguageModelV3ToolCallPart, SharedV3Warning } from "@ai-sdk/provider";
 import { asSchema, safeParseJSON, safeValidateTypes } from "@ai-sdk/provider-utils";
 import { MissingToolResultsError } from "ai";
 import type { ModelMessage, TextStreamPart, ToolSet } from "ai";
 import type { GatewayModelStreamInput, GatewayModelStreamResult } from "./clients.js";
 
-/** Count-only lifecycle telemetry; these counters never reject content or retain records. */
 export interface ProviderModelStreamResources {
   readonly operationId: number;
   readonly sourceRecords: number;
   readonly active: boolean;
 }
-/** Convert only the resolved, lowered message surface owned by Gateway (no remote downloads). */
 export function languageModelPrompt(messages: readonly ModelMessage[]): LanguageModelV3Message[] {
   const prompt: LanguageModelV3Message[] = [];
   const pending = new Set<string>();
@@ -43,7 +40,6 @@ export function languageModelPrompt(messages: readonly ModelMessage[]): Language
           case "text": return part.text === "" && part.providerOptions == null ? [] : [part];
           case "reasoning": return [part];
           case "tool-call": if (!part.providerExecuted) pending.add(part.toolCallId); return [part];
-          // Gateway lowering does not generate assistant files, results, or approval requests.
           default: throw new Error("unsupported Gateway assistant content");
         }
       });
@@ -77,7 +73,6 @@ async function languageModelTools(tools: ToolSet | undefined): Promise<LanguageM
       ...(tool.inputExamples === undefined ? {} : {inputExamples:tool.inputExamples})}));
 }
 
-/** Preserve SDK's safe parsing fallback: malformed/schema-invalid calls still carry parsed JSON or their raw input. */
 export async function parsedToolInput(part: Extract<LanguageModelV3StreamPart,{type:"tool-call"}>, tools: ToolSet | undefined): Promise<unknown> {
   const tool = tools?.[part.toolName];
   if (tool !== undefined) {
@@ -120,7 +115,6 @@ export function streamLanguageModel(input: GatewayModelStreamInput): GatewayMode
         const next = await reader.read();
         if (next.done) {
           complete=true;
-          // The high-level SDK exposes terminal usage only after the adapter has joined EOF.
           const usage=finish === undefined ? {
             inputTokens:undefined,inputTokenDetails:{noCacheTokens:undefined,cacheReadTokens:undefined,cacheWriteTokens:undefined},
             outputTokens:undefined,outputTokenDetails:{textTokens:undefined,reasoningTokens:undefined},totalTokens:undefined,
@@ -151,19 +145,16 @@ export function streamLanguageModel(input: GatewayModelStreamInput): GatewayMode
           case "response-metadata":
             response={id:part.id ?? response.id,timestamp:part.timestamp ?? response.timestamp,modelId:part.modelId ?? response.modelId};
             break;
-          // These were raw/ignored by the Gateway raiser before this conversion.
           case "raw": case "source": case "file": case "tool-result": case "tool-approval-request": break;
         }
       }
     } catch (error) {
-      // The former high-level stream emitted initialization failures as error parts,
-      // but rejected its reader for body/pipeline failures. Preserve that distinction.
       if (reader !== undefined) throw error;
       yield {type:"error",error};
     }
     finally {
       if (reader !== undefined) {
-        if (!complete) try {await reader.cancel(input.abortSignal?.reason);} catch { /* Keep the primary provider failure. */ }
+        if (!complete) try {await reader.cancel(input.abortSignal?.reason);} catch {  }
         reader.releaseLock();
       }
     }
@@ -181,14 +172,9 @@ function imageMediaType(bytes: Uint8Array): string | undefined {
   return signatures.find(([,prefix]) => bytes.length >= prefix.length && prefix.every((byte,index)=>byte===null || bytes[index]===byte))?.[0];
 }
 
-/**
- * Reports adapter stream-start warnings as type and feature only. Messages and
- * details are adapter text and never leave this boundary; an observer failure
- * cannot change the stream.
- */
 function reportModelWarnings(warnings: readonly SharedV3Warning[], onWarnings: GatewayModelStreamInput["onWarnings"]): void {
   if (warnings.length === 0 || onWarnings === undefined) return;
   try {
     onWarnings(warnings.map(warning => warning.type === "other" ? {type:warning.type} : {type:warning.type,feature:warning.feature}));
-  } catch { /* Diagnostics fail open. */ }
+  } catch {  }
 }

@@ -6,8 +6,6 @@ import (
 	"unicode/utf8"
 )
 
-// Optional is a member a message may leave out; Set reports whether it is
-// present.
 type Optional[T any] struct {
 	Value T
 	Set   bool
@@ -15,42 +13,31 @@ type Optional[T any] struct {
 
 func Some[T any](v T) Optional[T] { return Optional[T]{Value: v, Set: true} }
 
-// Nullable is a member that may be absent, null or a value. The three stay
-// distinct, so an omitted member never reads as null or as a schema default.
 type Nullable[T any] struct {
 	Value   T
-	Present bool // the member holds Value
-	Null    bool // the member is null
+	Present bool
+	Null    bool
 }
 
 func Value[T any](v T) Nullable[T] { return Nullable[T]{Value: v, Present: true} }
 
 func Null[T any]() Nullable[T] { return Nullable[T]{Null: true} }
 
-// RawObject is a JSON object the protocol carries without reading it, such as
-// MCP arguments, held as its compact encoding with members and number text
-// as written.
 type RawObject []byte
 
-// encodable is every type of the package: each writes its own members.
 type encodable interface {
 	encode(e *encoder)
 }
 
-// Encode returns the compact JSON encoding of a protocol value: only the
-// members it holds, null only for a member set to null, integers as exact
-// decimal text, and the same string escaping as compactSize measures.
 func Encode(v encodable) []byte {
 	e := &encoder{}
 	v.encode(e)
 	return e.buf
 }
 
-// encoder writes compact JSON. Object members follow their schema
-// definition's order.
 type encoder struct {
 	buf   []byte
-	first []bool // per open object or array: nothing written in it yet
+	first []bool
 }
 
 func (e *encoder) begin(c byte) {
@@ -63,7 +50,6 @@ func (e *encoder) end(c byte) {
 	e.first = e.first[:len(e.first)-1]
 }
 
-// next starts a member or an item of the innermost object or array.
 func (e *encoder) next() {
 	n := len(e.first) - 1
 	if !e.first[n] {
@@ -126,7 +112,6 @@ func (e *encoder) valueMember(name string, v encodable) {
 	v.encode(e)
 }
 
-// optionalMember writes nothing for an absent member.
 func optionalMember[T any](e *encoder, name string, o Optional[T], write func(*encoder, T)) {
 	if o.Set {
 		e.key(name)
@@ -134,8 +119,6 @@ func optionalMember[T any](e *encoder, name string, o Optional[T], write func(*e
 	}
 }
 
-// nullableMember writes null only for a member set to null, and nothing for
-// an absent one.
 func nullableMember[T any](e *encoder, name string, n Nullable[T], write func(*encoder, T)) {
 	switch {
 	case n.Present:
@@ -156,7 +139,6 @@ func writeStringMap(e *encoder, m map[string]string) { e.stringMap(m) }
 func writeValue[T encodable](e *encoder, v T)        { v.encode(e) }
 func writeList[T encodable](e *encoder, items []T)   { list(e, items) }
 
-// appendValue appends the compact encoding of a parsed value.
 func appendValue(buf []byte, v *value) []byte {
 	switch v.kind {
 	case kindNull:

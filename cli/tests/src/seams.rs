@@ -1,14 +1,3 @@
-//! The harness side of the seam protocol that `state::seams` defines: a
-//! `tetral` built with the feature `test-seams` and started with
-//! `TETRAL_TEST_SEAMS=<socket>` reads its clock from here, in the file this
-//! side keeps beside the socket, waits at a held barrier until the test
-//! releases it, and counts named events here.
-//!
-//! Each step of the clock, each read of the clock through the socket (a
-//! process's first; it reads the file after), each barrier a process waits
-//! at and each count it reports goes on the test's timeline, and a failure's
-//! records get the clock, the barriers and the counters as they stand then.
-
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -21,20 +10,13 @@ use std::time::{Duration, Instant};
 
 use crate::timeline;
 
-/// The variable that names the seam socket to the process under test.
 pub const SOCKET_VARIABLE: &str = "TETRAL_TEST_SEAMS";
 const PROTOCOL: &str = "TETRAL_TEST_SEAMS_V1";
 
-/// How long a test waits for the process under test before it fails; it
-/// bounds a wait for something that must happen, never one for something
-/// that must not.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
-/// How long a failure's records wait for the clock's state, which the
-/// harness's threads each hold only briefly.
 const STANDING_WAIT: Duration = Duration::from_millis(100);
 
-/// The clock of a process under test, its barriers and its counters.
 pub struct Seams {
     socket: PathBuf,
     pub(crate) shared: Arc<Shared>,
@@ -44,9 +26,7 @@ pub struct Seams {
 pub(crate) struct Shared {
     state: Mutex<State>,
     changed: Condvar,
-    /// The file the process under test reads the clock from.
     clock: File,
-    /// The clock's name on the timeline.
     label: String,
     start: Duration,
 }
@@ -54,10 +34,8 @@ pub(crate) struct Shared {
 #[derive(Default)]
 pub(crate) struct State {
     clock: Duration,
-    /// How far tests have moved the clock.
     advanced: Duration,
     held: HashSet<String>,
-    /// Per held barrier, how many more processes may pass it.
     passes: HashMap<String, usize>,
     waiting: HashMap<String, usize>,
     counters: HashMap<String, u64>,
@@ -65,9 +43,6 @@ pub(crate) struct State {
 }
 
 impl Seams {
-    /// Serves the seams on a socket in `directory`. The clock starts at
-    /// `start` and moves only when the test advances it; every barrier is
-    /// open until the test holds it.
     pub fn serve(directory: &Path, start: Duration) -> Seams {
         let socket = directory.join("seams.sock");
         let listener = UnixListener::bind(&socket)
@@ -114,7 +89,6 @@ impl Seams {
         }
     }
 
-    /// The socket to pass in [`SOCKET_VARIABLE`].
     pub fn socket(&self) -> &Path {
         &self.socket
     }
@@ -123,8 +97,6 @@ impl Seams {
         self.shared.lock().clock
     }
 
-    /// Moves the clock by `step`. A process under test that reads the clock
-    /// after this returns reads the new time.
     pub fn advance(&self, step: Duration) {
         let mut state = self.shared.lock();
         let moved = state.clock + step;
@@ -141,18 +113,15 @@ impl Seams {
         self.shared.changed.notify_all();
     }
 
-    /// How far the clock has moved since its start.
     pub fn advanced(&self) -> Duration {
         self.shared.lock().advanced
     }
 
-    /// Makes every process that reaches the barrier `name` wait there.
     pub fn hold(&self, name: &str) {
         self.shared.lock().held.insert(name.to_owned());
         timeline::note(&self.shared.label, format!("the test holds barrier {name}"));
     }
 
-    /// Lets every waiting and later process pass the barrier `name`.
     pub fn release(&self, name: &str) {
         let mut state = self.shared.lock();
         state.held.remove(name);
@@ -165,8 +134,6 @@ impl Seams {
         self.shared.changed.notify_all();
     }
 
-    /// Lets one process pass the held barrier `name`, one that waits there
-    /// or the next to come; it stays held for the others.
     pub fn release_one(&self, name: &str) {
         *self
             .shared
@@ -181,35 +148,27 @@ impl Seams {
         self.shared.changed.notify_all();
     }
 
-    /// Waits until `count` processes wait at the held barrier `name`.
     pub fn wait_until_waiting(&self, name: &str, count: usize) {
         self.wait_for(|state| state.waiting.get(name).copied().unwrap_or(0) >= count);
     }
 
-    /// How many processes wait at the held barrier `name` now.
     pub fn waiting(&self, name: &str) -> usize {
         self.shared.lock().waiting.get(name).copied().unwrap_or(0)
     }
 
-    /// How often the counter `name` was reported.
     pub fn count(&self, name: &str) -> u64 {
         self.shared.lock().counters.get(name).copied().unwrap_or(0)
     }
 
-    /// Waits until the counter `name` reaches `count`.
     pub fn wait_for_count(&self, name: &str, count: u64) {
         self.wait_for(|state| state.counters.get(name).copied().unwrap_or(0) >= count);
     }
 
-    /// Moves the clock by `step`, short of a counted wait's deadline, and
-    /// waits until the wait counted as `counter` has read the clock twice
-    /// since, so the process under test has seen the new time and waits on.
     pub fn advance_within(&self, step: Duration, counter: &str) {
         self.advance(step);
         self.wait_for_more(counter, 2);
     }
 
-    /// Waits until the counter `name` has grown by `by` from now.
     pub fn wait_for_more(&self, name: &str, by: u64) {
         let start = self.count(name);
         self.wait_for_count(name, start + by);
@@ -221,7 +180,6 @@ impl Seams {
         while !condition(&state) {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                // Unlocked first: the failure's records read the state.
                 drop(state);
                 panic!("the process under test never got there");
             }
@@ -252,8 +210,6 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The clock, barriers and counters as they stand, for a failure's
-    /// records. It never blocks: the panicking thread may hold the state.
     pub(crate) fn standing(&self) -> String {
         let deadline = Instant::now() + STANDING_WAIT;
         let state = loop {
@@ -298,8 +254,6 @@ impl Shared {
         )
     }
 
-    /// `clock` as the timeline shows it: its time and its distance from the
-    /// start.
     fn time(&self, clock: Duration) -> String {
         format!(
             "{:.3} s (start + {:.3} s)",
@@ -308,8 +262,6 @@ impl Shared {
         )
     }
 
-    /// Sets the clock and writes it as `state::seams` reads it: its
-    /// nanoseconds twice, in one write.
     fn set_clock(&self, state: &mut State, clock: Duration) {
         state.clock = clock;
         let nanoseconds = u64::try_from(clock.as_nanos())
@@ -320,8 +272,6 @@ impl Shared {
             .expect("the clock's file");
     }
 
-    /// Answers the requests of one connection, one at a time, until the
-    /// process under test closes it.
     fn answer(&self, connection: UnixStream) {
         let mut requests = BufReader::new(&connection);
         let mut line = String::new();

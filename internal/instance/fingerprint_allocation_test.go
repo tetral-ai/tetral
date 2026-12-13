@@ -31,8 +31,6 @@ func TestFingerprintNestedObjectAllocationGrowth(t *testing.T) {
 	ready := protocol.Encode(protocol.Ready{ConnectionID: "conn", MessageID: "msg", OS: "linux", Arch: "x86_64", CLIVersion: "1.0.0", Capabilities: protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true}}})
 	input := func(depth int) []byte {
 		body := []byte(string(ready[:len(ready)-1]) + `,"unknown":` + strings.Repeat(`{"a":`, depth) + `0` + strings.Repeat(`}`, depth) + `}`)
-		// Public routes fingerprint bodies no protocol reader has bounded,
-		// so the depth here is encoding/json's, not the protocol's 127.
 		if len(body) > 65536 {
 			t.Fatal("fixture exceeds client body limit")
 		}
@@ -44,8 +42,6 @@ func TestFingerprintNestedObjectAllocationGrowth(t *testing.T) {
 			t.Fatal("invalid warmup fingerprint")
 		}
 	}
-	// Construct and warm both accepted inputs before runtime-wide counters.
-	// Do not run this test in parallel: it measures bytes, not allocation count.
 	allocated := func(body []byte) uint64 {
 		runtime.GC()
 		var before, after runtime.MemStats
@@ -62,8 +58,6 @@ func TestFingerprintNestedObjectAllocationGrowth(t *testing.T) {
 	low, high := allocated(small), allocated(large)
 	ratio := float64(high) / float64(low)
 	t.Logf("fingerprint allocated bytes: depth1000=%d, depth9999=%d; ratio %.2f", low, high, ratio)
-	// Tenfold depth growth allows ample linear overhead, but not copying the
-	// complete nested value into a new buffer at every ancestor object.
 	if ratio >= 25 {
 		t.Fatalf("allocation growth %.2f; want below25", ratio)
 	}

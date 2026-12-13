@@ -1,7 +1,3 @@
-//! The policy table: each policy with its exact rejection code, and the
-//! profile table: each policy with the exact entries of its profile and the
-//! access that Codex's own resolution of that profile gives.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -40,15 +36,12 @@ fn policy(rules: Value, network: &str) -> Value {
     json!({"schema_version": 1, "filesystem": {"rules": rules}, "network": {"mode": network}})
 }
 
-/// A managed policy of the fixtures changed the way the contract checker
-/// changes it for one semantic check.
 fn managed(fixtures: &HashMap<String, Value>, change: impl FnOnce(&mut Value)) -> Value {
     let mut policy = fixtures["managed_explicit_rules"].clone();
     change(&mut policy["network"]["rules"]);
     policy
 }
 
-/// A change of a policy's managed network rules.
 type Change = fn(&mut Value);
 
 #[test]
@@ -74,8 +67,6 @@ fn each_policy_gets_its_exact_rejection_code() {
         Some(fixtures["managed_explicit_rules"].clone()),
         UnsupportedPolicy,
     ));
-    // The contract checker's semantic checks of a policy: a policy it accepts
-    // passes validation and is refused only for being managed.
     let semantic: [(&str, Change, RejectionCode); 8] = [
         (
             "reversed_network_ports",
@@ -214,13 +205,10 @@ fn deny(at: &str) -> FileSystemSandboxEntry {
     FileSystemSandboxEntry::new(path(at), FileSystemAccessMode::Deny)
 }
 
-/// Write access for a path that need not exist.
 fn write_if_present(at: &str) -> FileSystemSandboxEntry {
     FileSystemSandboxEntry::skip_missing_path(path(at), FileSystemAccessMode::Write)
 }
 
-/// The entries of every profile under these inputs without drives: the
-/// platform's minimal reads and the mandatory protections.
 fn protections() -> Vec<FileSystemSandboxEntry> {
     vec![
         FileSystemSandboxEntry::new(
@@ -253,7 +241,6 @@ fn entries(permissions: &TaskPermissions) -> &[FileSystemSandboxEntry] {
     }
 }
 
-/// The profile holds exactly the protections and `extra`, each once.
 fn assert_entries(permissions: &TaskPermissions, extra: Vec<FileSystemSandboxEntry>) {
     let count = |entries: Vec<FileSystemSandboxEntry>| {
         let mut counts = HashMap::new();
@@ -266,8 +253,6 @@ fn assert_entries(permissions: &TaskPermissions, extra: Vec<FileSystemSandboxEnt
     assert_eq!(count(entries(permissions).to_vec()), count(expected));
 }
 
-/// The access that Codex's own resolution gives a path: `deny`, `read` or
-/// `write`.
 fn access(permissions: &TaskPermissions, at: &str) -> &'static str {
     let policy = permissions.profile().file_system_sandbox_policy();
     let at = Path::new(at);

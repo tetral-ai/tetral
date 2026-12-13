@@ -1,4 +1,3 @@
-//! Local download failures identify their actual Session, Drive and binding.
 mod support;
 use protocol::id::SafeId;
 use std::fs;
@@ -6,9 +5,6 @@ use std::sync::Arc;
 use support::cache::*;
 #[tokio::test]
 async fn local_download_failures_are_recorded_once_with_the_request_identities() {
-    // Where the local file system fails: the download's temporary file, a
-    // write into it, its store into the cache, or the open of a blob already
-    // in the cache.
     for case in ["temporary", "write", "store", "read"] {
         let records = support::Records::start();
         let root = tempfile::tempdir().unwrap();
@@ -37,7 +33,6 @@ async fn local_download_failures_are_recorded_once_with_the_request_identities()
                 stub.started().len() == 1
             })
             .await;
-            // The stub's write reopens the temporary file by its path.
             let temporary = fs::read_dir(root.path().join("cache/tmp"))
                 .unwrap()
                 .next()
@@ -72,7 +67,6 @@ async fn local_download_failures_are_recorded_once_with_the_request_identities()
         if let Some(second) = second {
             assert_eq!(second.await.unwrap_err().raw_os_error(), Some(5));
         }
-        // An owner barrier ensures its record has been emitted after its reply.
         cache
             .downloading(&SafeId::new("sess_download").unwrap())
             .await;

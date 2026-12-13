@@ -1,10 +1,3 @@
-//! Layer 2. Uploads of the real App Server against the reference control
-//! server at the server's limits, through real mounts: a file over the size
-//! limit, a commit whose accepted copy is still verified when the commit's
-//! time has passed, an upload slower than a result waits, an upload the
-//! workspace's budget refuses for a time, and more changes than a commit
-//! holds.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -15,17 +8,14 @@ use tetral_tests::drives::{
 };
 use tetral_tests::machine::answer_fault;
 
-/// What the work on a file of hundreds of megabytes may take.
 const LARGE_WORK: Duration = Duration::from_secs(300);
 
 const SECOND: Duration = Duration::from_secs(1);
 
-/// The uploads the server has answered for the drive.
 fn uploads(machine: &DriveMachine) -> Vec<Value> {
     drives::requests(&machine.engine, "upload_content", DRIVE)
 }
 
-/// The `not_synced` entry of `path` in a result's `drive_sync`.
 fn not_synced<'a>(terminal: &'a Value, path: &str) -> Option<&'a Value> {
     terminal["result"]["drive_sync"]["not_synced"]
         .as_array()?
@@ -37,10 +27,6 @@ fn not_synced<'a>(terminal: &'a Value, path: &str) -> Option<&'a Value> {
         })
 }
 
-/// The command that makes `to` of the drive a file of `bytes` zeros. It
-/// sets the file's size and writes no byte: a write through a mount is
-/// stored before it returns, and a file of this size written a megabyte at
-/// a time takes some fourteen seconds.
 fn zeros(bytes: u64, to: &str) -> String {
     format!(
         "dd if=/dev/zero of={} bs=1 count=0 seek={bytes} 2>/dev/null",
@@ -48,7 +34,6 @@ fn zeros(bytes: u64, to: &str) -> String {
     )
 }
 
-/// Whether a terminal report of `task` has come.
 fn ended(machine: &DriveMachine, task: &str) -> bool {
     machine
         .reports(task)
@@ -56,7 +41,6 @@ fn ended(machine: &DriveMachine, task: &str) -> bool {
         .any(|report| report["phase"] == "terminal")
 }
 
-/// The drive's files as `(path, size_bytes)`, in path order.
 fn sizes(machine: &DriveMachine) -> Vec<(String, u64)> {
     drives::state(&machine.engine, DRIVE)["files"]
         .as_array()
@@ -85,9 +69,6 @@ fn a_file_over_the_size_limit_is_rejected_by_the_servers_rule_and_one_at_the_lim
         zeros(500_000_001, "over.bin"),
         zeros(500_000_000, "max.bin")
     ));
-    // The commit's task waits between the commit's answer and the
-    // verification of the accepted copy: the ten seconds the commit had for
-    // its answer pass there, with the answer given and nothing verified.
     tetral_tests::app_server::wait_until_within(LARGE_WORK, "the commit's answer", || {
         seams.waiting(COMMIT_VERIFICATION) == 1
     });
@@ -173,10 +154,6 @@ fn an_upload_slower_than_a_result_waits_is_listed_uploading_and_committed_later_
         in_drive(DRIVE, "small.txt"),
         zeros(SIZE, "large.bin")
     ));
-    // The bytes the server has read of the large upload. It reads at the
-    // pace of its own clock, and the App Server ends an upload that sends no
-    // byte for ten seconds of its clock: both clocks move a second at a
-    // time, the App Server's once the server has read that second's bytes.
     let read = || -> u64 {
         machine.engine.state()["throttled"]
             .as_array()
@@ -226,7 +203,6 @@ fn an_upload_slower_than_a_result_waits_is_listed_uploading_and_committed_later_
         read()
     ));
 
-    // The clocks stand: a command that waited for the upload would not end.
     let next = machine.command("true");
     assert_eq!(outcome(&next).0, 0, "{next}");
     assert_eq!(drives::commits(&machine.engine, DRIVE).len(), 1);
@@ -248,8 +224,6 @@ fn an_upload_slower_than_a_result_waits_is_listed_uploading_and_committed_later_
     let commits = drives::commits(&machine.engine, DRIVE);
     assert_eq!(commits[1].as_array().map(Vec::len), Some(1), "{commits:?}");
     assert_eq!(commits[1][0]["path"], "large.bin", "{commits:?}");
-    // The server refuses a commit that names content it has not read in
-    // full, and the App Server would send it again: no commit was refused.
     let answered: Vec<Value> = drives::requests(&machine.engine, "commit", DRIVE)
         .iter()
         .map(|request| request["status"].clone())
@@ -324,9 +298,6 @@ fn an_upload_the_budget_refuses_is_listed_uploading_and_sent_again_after_its_ret
         },
     );
 
-    // The budget refills by the server's clock and the App Server waits by
-    // its own, so both move together. The refusal's Retry-After is the 60
-    // seconds in which the budget holds an upload again.
     for _ in 0..29 {
         machine.step_together(SECOND);
     }
@@ -386,8 +357,6 @@ fn more_changes_than_a_commit_holds_go_in_two_commits_with_the_deletions_first()
     let mut case = record.case(
         "a sync point with 9,990 deleted files and 11 new ones, one change more than a commit holds",
     );
-    // The new files' names sort before the deleted ones', so the order of
-    // the paths alone would put the writes first.
     let name = |index: usize| format!("f{index:04}");
     let new = |index: usize| format!("a{index:02}");
     let mut seeded = 0;
@@ -396,9 +365,6 @@ fn more_changes_than_a_commit_holds_go_in_two_commits_with_the_deletions_first()
             let files: Vec<Value> = (0..DELETED).map(|index| write(&name(index), "x")).collect();
             seeded = commit(engine, DRIVE, &files);
         });
-    // The changes are made outside any command, in an order that is not the
-    // paths': the new files first and backwards, then the deletions
-    // backwards.
     let mount = machine.mount(DRIVE);
     for index in (0..11).rev() {
         std::fs::write(mount.join(new(index)), new(index)).unwrap();

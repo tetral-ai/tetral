@@ -8,9 +8,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 )
 
-// These are shared provider-content limits at the real RuntimeAPI declaration
-// validators. Tool-result output, attachment totals and RuntimeAPI RPC capacity
-// describe different boundaries and intentionally have separate policies.
 func TestRuntimeAPIContentLimitsMatchCanonicalProviderPolicy(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("../../services/gateway/packages/protocol/src/content-limits.json")

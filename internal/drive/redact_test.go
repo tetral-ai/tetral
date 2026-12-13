@@ -93,7 +93,6 @@ func TestRestore(t *testing.T) {
 	if _, err := f.api.Redact(f.ctx, f.ws, driveID, *atAsOf.Results[2].VersionID, userWriter); err != nil {
 		t.Fatal(err)
 	}
-	// Eleven rewrites push the version at asOf past the count cap.
 	for i := 1; i <= 11; i++ {
 		f.commit(driveID, drive.ModeMachine, write("r/removed.txt", content(fmt.Sprintf("m%d", i)), basedOn(hashOf(fmt.Sprintf("m%d", i-1)))))
 	}
@@ -115,11 +114,11 @@ func TestRestore(t *testing.T) {
 		got[file.Path] = file.ContentSHA256
 	}
 	want := map[string]string{
-		"r/file.txt":      hashOf("f0"),  // V is a file version: written back.
-		"r/redacted.txt":  hashOf("s1"),  // V is redacted: listed, left as it is.
-		"r/deleted.txt":   hashOf("d1"),  // V is a deletion: no file at asOf, left as it is.
-		"r/new.txt":       hashOf("n1"),  // No V, created after asOf: left as it is.
-		"r/removed.txt":   hashOf("m11"), // No V, oldest kept is a modification: listed.
+		"r/file.txt":      hashOf("f0"),
+		"r/redacted.txt":  hashOf("s1"),
+		"r/deleted.txt":   hashOf("d1"),
+		"r/new.txt":       hashOf("n1"),
+		"r/removed.txt":   hashOf("m11"),
 		"r/unchanged.txt": hashOf("u0"),
 		"outside.txt":     hashOf("o1"),
 	}

@@ -81,7 +81,7 @@ func readGoMod(t *testing.T) string {
 	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-	body, err := os.ReadFile(filepath.Join(root, "go.mod")) //nolint:gosec // source tree path
+	body, err := os.ReadFile(filepath.Join(root, "go.mod")) //nolint:gosec
 	if err != nil {
 		t.Fatalf("read go.mod: %v", err)
 	}

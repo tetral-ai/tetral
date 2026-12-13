@@ -82,7 +82,7 @@ esac
 			if len(packages) == 0 {
 				packages = []string{"services/gateway"}
 			}
-			command := exec.Command(script, packages...) //nolint:gosec // Repository script with fixed package paths.
+			command := exec.Command(script, packages...) //nolint:gosec
 			command.Env = append(os.Environ(),
 				"PATH="+binDir+":"+os.Getenv("PATH"),
 				"TETRAL_BUN_AUDIT_RETRY_DELAY_SECONDS=0",
@@ -98,7 +98,7 @@ esac
 			if !test.wantSuccess && err == nil {
 				t.Fatalf("audit unexpectedly passed:\n%s", output)
 			}
-			runs, readErr := os.ReadFile(counter) //nolint:gosec // Test-owned temporary counter.
+			runs, readErr := os.ReadFile(counter) //nolint:gosec
 			if readErr != nil {
 				t.Fatalf("read fake bun counter: %v", readErr)
 			}
@@ -106,7 +106,7 @@ esac
 				t.Fatalf("bun audit runs = %s; want %s\n%s", got, test.wantRuns, output)
 			}
 			if test.wantDirectories != nil {
-				audited, readErr := os.ReadFile(directories) //nolint:gosec // Test-owned temporary record.
+				audited, readErr := os.ReadFile(directories) //nolint:gosec
 				if readErr != nil {
 					t.Fatalf("read fake bun directories: %v", readErr)
 				}

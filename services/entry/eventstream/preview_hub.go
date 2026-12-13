@@ -12,8 +12,6 @@ import (
 
 type PreviewSubscription interface{ Close() error }
 
-// A subscription is returned even when its initial setup cannot complete; its
-// process-owned transport restores the desired subscription after recovery.
 type PreviewTransport interface {
 	Subscribe(context.Context, string, func(string, []byte), func(string)) (PreviewSubscription, error)
 }
@@ -39,31 +37,21 @@ type previewEntry struct {
 }
 
 type PreviewHub struct {
-	transport PreviewTransport
-	config    StreamConfig
-	metrics   *PreviewMetrics
-	// subscriptionsMu serializes viewer joins and departures with transport
-	// subscription setup and teardown (Join, PreviewViewer.Close and Close).
-	// An entry's subscription is assigned before any path can close it, and a
-	// join cannot reuse a subscription that is still closing. Lock order is
-	// subscriptionsMu, then mu. The lock is hub-wide, so a slow Subscribe delays
-	// other joins and departures for up to its context bound, and a transport
-	// Close delays them until it returns.
+	transport       PreviewTransport
+	config          StreamConfig
+	metrics         *PreviewMetrics
 	subscriptionsMu sync.Mutex
-	// mu guards entries, queues and byte/frame accounting. It is never held
-	// across a transport call, and transport callbacks (offer, invalidate) take
-	// only mu, so a callback delivered during Subscribe or Close cannot deadlock.
-	mu            sync.Mutex
-	entries       map[string]*previewEntry
-	queue         []previewEnvelope
-	pendingBytes  int
-	pendingFrames int
-	viewerBytes   int
-	viewerFrames  int
-	wake          chan struct{}
-	done          chan struct{}
-	cancel        context.CancelFunc
-	closed        bool
+	mu              sync.Mutex
+	entries         map[string]*previewEntry
+	queue           []previewEnvelope
+	pendingBytes    int
+	pendingFrames   int
+	viewerBytes     int
+	viewerFrames    int
+	wake            chan struct{}
+	done            chan struct{}
+	cancel          context.CancelFunc
+	closed          bool
 }
 
 type PreviewViewer struct {
@@ -96,10 +84,6 @@ func NewPreviewHub(transport PreviewTransport, config StreamConfig, metrics *Pre
 	return h, nil
 }
 
-// Join registers a viewer for the authorized workspace/Session subject. The
-// first local viewer installs the transport subscription while holding
-// subscriptionsMu but not mu; ctx bounds that setup. On setup failure the
-// viewer is still returned, with its previews already invalidated.
 func (h *PreviewHub) Join(ctx context.Context, ws workspace.ID, sessionID string) (*PreviewViewer, error) {
 	subject := eventwire.PreviewSubject(string(ws), sessionID)
 	h.subscriptionsMu.Lock()
@@ -163,8 +147,6 @@ func (h *PreviewHub) invalidateLocked(entry *previewEntry, reason string) {
 		return
 	}
 	entry.generation++
-	// Discard every queued frame for the affected subscription. Keeping old
-	// request_open frames would re-admit an active request after reconnect.
 	kept := h.queue[:0]
 	for _, item := range h.queue {
 		if item.entry == entry {
@@ -240,8 +222,6 @@ func (h *PreviewHub) dispatch(ctx context.Context) {
 			} else if err != nil {
 				h.metrics.invalidFrames.Add(1)
 			}
-			// The current ingress envelope remains owned through fanout. Return
-			// its frame credit at the same point as its encoded byte credit.
 			h.pendingBytes -= len(item.data)
 			h.pendingFrames--
 			h.updatePendingLocked()
@@ -264,7 +244,6 @@ func signal(wake chan struct{}) {
 
 func (v *PreviewViewer) Wake() <-chan struct{} { return v.wake }
 
-// Take keeps the dequeued frame charged until Release, including blocked writes.
 func (v *PreviewViewer) Take() (eventwire.PreviewFrame, uint64, string, bool) {
 	h := v.hub
 	h.mu.Lock()

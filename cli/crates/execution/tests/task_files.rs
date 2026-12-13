@@ -1,4 +1,3 @@
-//! Real-filesystem checks of the task-owned cleanup boundary.
 use execution::store::TaskFiles;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};

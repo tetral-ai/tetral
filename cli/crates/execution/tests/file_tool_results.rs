@@ -1,9 +1,3 @@
-//! The result that a file tool's supervisor reads from its child's stdout,
-//! with real child processes: a valid result envelope of the call's tool,
-//! also one padded to exactly 14,680,064 bytes, is the call's result, and a
-//! child that writes nothing, writes no result, or writes one byte more gives
-//! `helper_failure`.
-
 use std::path::Path;
 use std::process::Stdio;
 
@@ -20,8 +14,6 @@ fn edit_call() -> FileCall {
     FileCall::of(&input).unwrap()
 }
 
-/// The outcome of a child that runs `script` in `sh` with `file` as `$0`,
-/// once the supervisor's side has read its stdout to the end.
 fn outcome(call: &FileCall, script: &str, file: &Path) -> Value {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

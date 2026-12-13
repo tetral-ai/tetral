@@ -1,15 +1,3 @@
-//! Mounts of a Session's drives: the capability probe, the mount check of
-//! each bound drive at `R/sessions/<session_id>/drives/<drive_id>`, the
-//! failure texts, the new-failure rule against the `mount_errors` rows,
-//! `TETRAL_DRIVES` and the detach.
-//!
-//! The check reads the mount table before anything touches the path, so a
-//! mount whose server does not answer is force-unmounted instead of hanging
-//! the check: on Linux it reads the mount point's line in
-//! `/proc/self/mountinfo` and unmounts with `fusermount3 -u -z`; on macOS
-//! it reads `getfsstat` and unmounts with `unmount(2)` and `MNT_FORCE`
-//! ([`crate::mount_macos`]).
-
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
@@ -20,14 +8,11 @@ use protocol::id::{Id, SafeId};
 
 use crate::DriveSync;
 
-/// Whether this App Server can mount drives, decided once at its start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mounting {
     Fuse,
-    /// The App Server's NFS server, which serves every drive mount.
     #[cfg(target_os = "macos")]
     Nfs(crate::nfs::Server),
-    /// The reason every bound drive fails with, such as `no FUSE: <error>`.
     Unavailable(String),
 }
 
@@ -36,7 +21,6 @@ impl Mounting {
         !matches!(self, Mounting::Unavailable(_))
     }
 
-    /// The port of the NFS server, while it listens.
     pub fn nfs_port(&self) -> Option<u16> {
         match self {
             #[cfg(target_os = "macos")]
@@ -46,8 +30,6 @@ impl Mounting {
     }
 }
 
-/// The Connection owner's registry of drive syncs, which forwards each
-/// `drive.changed` to the drive syncs that have its drive mounted.
 pub trait Registry: Send + Sync {
     fn add(&self, session_id: SafeId, sync: DriveSync);
     fn remove(&self, session_id: SafeId);
@@ -55,24 +37,19 @@ pub trait Registry: Send + Sync {
     fn detached(&self, drive_id: Id, session_id: SafeId);
 }
 
-/// A bound drive as the mount check takes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub drive_id: SafeId,
     pub read_only: bool,
-    /// This computer's `drive_exclude` entries for the drive.
     pub exclude: Vec<String>,
 }
 
-/// A mount failure of a drive with its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     pub drive_id: String,
     pub error: String,
 }
 
-/// The `TETRAL_DRIVES` value of a command of the Session whose directory is
-/// `session_dir`: set while it binds a drive on a machine that can mount.
 pub fn drives_variable(
     session_dir: &Path,
     binds_drives: bool,
@@ -81,9 +58,6 @@ pub fn drives_variable(
     (binds_drives && mounting.can_mount()).then(|| session_dir.join("drives"))
 }
 
-/// The capability probe: mounts an empty FUSE filesystem at
-/// `R/run/fuse-probe` through `fusermount3`, as drive mounts do, and
-/// unmounts it. Linux needs no recorded consent.
 #[cfg(target_os = "linux")]
 pub fn probe(root: &Path, _drives_enabled: bool) -> Mounting {
     let point = root.join("run").join("fuse-probe");
@@ -101,15 +75,11 @@ pub fn probe(root: &Path, _drives_enabled: bool) -> Mounting {
     }
 }
 
-/// On macOS drives mount once `tetral drives enable` recorded the user's
-/// consent and the NFS server listens.
 #[cfg(target_os = "macos")]
 pub fn probe(_root: &Path, drives_enabled: bool) -> Mounting {
     crate::mount_macos::probe(drives_enabled)
 }
 
-/// `<error>` of a failure text: the I/O error as Rust displays it, or
-/// `exit status <n>` for a command that exits with status `n`.
 pub(crate) fn command_error(
     output: std::io::Result<std::process::ExitStatus>,
 ) -> Result<(), String> {
@@ -123,9 +93,6 @@ pub(crate) fn command_error(
     }
 }
 
-/// `fusermount3 -u -z <point>`, which returns at once even when the
-/// mount's server does not answer. Its output stays off the App Server's
-/// record stream; the failure text is the exit status.
 #[cfg(target_os = "linux")]
 pub(crate) fn lazy_unmount(point: &Path) -> Result<(), String> {
     command_error(
@@ -140,9 +107,6 @@ pub(crate) fn lazy_unmount(point: &Path) -> Result<(), String> {
     )
 }
 
-/// Detaches mounts left in the Session's reserved drive directory, including
-/// those from an earlier App Server. Inspect mountinfo before touching a
-/// mount point so a dead or stopped FUSE server cannot block file cleanup.
 #[cfg(target_os = "linux")]
 pub fn detach_remaining(session_directory: &Path) -> Result<(), String> {
     let entries = match std::fs::read_dir(session_directory.join("drives")) {
@@ -167,11 +131,7 @@ pub fn detach_remaining(session_directory: &Path) -> Result<(), String> {
     crate::mount_macos::detach_remaining(session_directory)
 }
 
-/// A drive this App Server mounted.
 pub(crate) struct Mounted {
-    /// On Linux the `major:minor` of the mount, from
-    /// `/proc/self/mountinfo`; on macOS its source,
-    /// `127.0.0.1:/<port>/<session_id>/<drive_id>`.
     pub device: String,
     pub detached: Arc<AtomicBool>,
     #[cfg(target_os = "linux")]
@@ -179,9 +139,6 @@ pub(crate) struct Mounted {
 }
 
 impl Mounted {
-    /// Invalidates the kernel's cached pages of `ino` off the drive sync
-    /// owner: the kernel locks those pages for the notice, and a READ or
-    /// WRITE holding one waits for the owner's answer.
     pub(crate) fn invalidate(&self, ino: u64) {
         #[cfg(target_os = "linux")]
         {
@@ -203,9 +160,6 @@ impl Mounted {
     }
 }
 
-/// Prepares `point`, which the check found not listed: a missing point is
-/// created with mode `0700`, a folder is mounted over and anything else
-/// fails.
 fn mount_point(point: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(point) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -221,7 +175,6 @@ fn mount_point(point: &Path) -> Result<(), String> {
     }
 }
 
-/// Mounts `sync`'s drive `drive_id` at the prepared `point`.
 #[cfg(target_os = "linux")]
 pub(crate) fn mount(
     sync: DriveSync,
@@ -241,8 +194,6 @@ pub(crate) fn mount(
     )
     .map_err(|error| format!("mount: {error}"))?;
     let notifier = session.notifier();
-    // The session ends when the kernel ends the mount. It owns no mount, so
-    // its end never unmounts a later mount at the same point.
     std::thread::Builder::new()
         .name("tetral-fuse".to_owned())
         .spawn(move || session.run())
@@ -258,9 +209,6 @@ pub(crate) fn mount(
     })
 }
 
-/// Mounts a FUSE filesystem at `point` through `fusermount3`, which hands
-/// back the device's file descriptor over `_FUSE_COMMFD`. Its output stays
-/// off the App Server's record stream; the failure text is the exit status.
 #[cfg(target_os = "linux")]
 fn fusermount(point: &Path, read_only: bool) -> Result<std::os::fd::OwnedFd, String> {
     use std::os::fd::AsRawFd;
@@ -277,7 +225,6 @@ fn fusermount(point: &Path, read_only: bool) -> Result<std::os::fd::OwnedFd, Str
         None,
     )
     .map_err(|error| failed(error.into()))?;
-    // `fusermount3` inherits its end of the pair.
     rustix::io::fcntl_setfd(&theirs, rustix::io::FdFlags::empty())
         .map_err(|error| failed(error.into()))?;
     let options = format!(
@@ -316,8 +263,6 @@ fn fusermount(point: &Path, read_only: bool) -> Result<std::os::fd::OwnedFd, Str
     Err("mount: fusermount3 sent no device".to_owned())
 }
 
-/// Detaches a mount: later requests of its session answer `EIO`, and the
-/// mount point is unmounted at once, lazily on Linux and by force on macOS.
 pub(crate) fn detach(mounted: &Mounted, point: &Path) {
     mounted.detached.store(true, Ordering::Release);
     #[cfg(target_os = "linux")]
@@ -326,9 +271,6 @@ pub(crate) fn detach(mounted: &Mounted, point: &Path) {
     let _ = crate::mount_macos::force_unmount(point);
 }
 
-/// Judges `failures` in order against the drives' rows: a failure is new
-/// unless the row, as the failures judged before it would leave it, holds
-/// its text.
 pub(crate) fn new_failures(
     rows: &std::collections::BTreeMap<String, String>,
     failures: Vec<Failure>,
@@ -345,7 +287,6 @@ pub(crate) fn new_failures(
 }
 
 impl crate::sync::Owner {
-    /// The mount check of each drive of `bound`; the failures, in order.
     pub(crate) fn check_mounts(&mut self, bound: Vec<Bound>) -> Vec<Failure> {
         bound
             .into_iter()
@@ -401,7 +342,6 @@ impl crate::sync::Owner {
         )?;
         #[cfg(target_os = "macos")]
         let mounted = {
-            // `Fuse` on macOS exists only in tests of other behaviour.
             let Mounting::Nfs(server) = &self.mounting else {
                 return Err("mount: not supported".to_owned());
             };
@@ -424,8 +364,6 @@ impl crate::sync::Owner {
         Ok(())
     }
 
-    /// Detaches `drive`'s mount, if this App Server holds one, and ends its
-    /// catch-up.
     pub(crate) fn detach(&mut self, drive: &str) {
         self.open_files.retain(|(each, _), _| each != drive);
         self.mounts.remove(drive);
@@ -440,8 +378,6 @@ impl crate::sync::Owner {
         }
     }
 
-    /// A failed listing of `drive` ended: it goes to every check in
-    /// progress, or is held when it is new.
     pub(crate) fn listing_failed(&mut self, drive: &str, error: &str) {
         let failure = Failure {
             drive_id: drive.to_owned(),
@@ -470,7 +406,6 @@ impl crate::sync::Owner {
         new_failures(&self.state.tables().mount_errors, failures)
     }
 
-    /// The first catch-up since `drive`'s mount finished: its row goes.
     pub(crate) async fn caught_up_first(&mut self, drive: &str) -> Result<(), String> {
         self.clean.insert(drive.to_owned());
         if !self.state.tables().mount_errors.contains_key(drive) {
@@ -495,7 +430,6 @@ impl crate::sync::Owner {
             write.mount_errors.push((failure.drive_id, failure.error));
         }
         if !write.mount_errors.is_empty() {
-            // A failed write leaves the failure to be reported again.
             let _ = self.write(write).await;
         }
     }

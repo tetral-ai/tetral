@@ -13,8 +13,6 @@ import (
 	"google.golang.org/grpc"
 )
 
-// otlpReceiver is an in-process OTLP/gRPC trace collector that hands on the
-// trace ID of each span it receives.
 type otlpReceiver struct {
 	coltracepb.UnimplementedTraceServiceServer
 	traces chan string
@@ -42,8 +40,6 @@ func (r *otlpReceiver) next(t *testing.T) string {
 	}
 }
 
-// startOTLPReceiver serves a receiver on a loopback port and names it in
-// OTEL_EXPORTER_OTLP_ENDPOINT.
 func startOTLPReceiver(t *testing.T) *otlpReceiver {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -59,8 +55,6 @@ func startOTLPReceiver(t *testing.T) *otlpReceiver {
 	return receiver
 }
 
-// processFromEnvironment starts the process logger and telemetry a service
-// starts, from the diagnostic variables of the environment.
 func processFromEnvironment(t *testing.T) *ProcessLogger {
 	t.Helper()
 	cfg, err := DiagnosticConfigFromEnv(os.Getenv)
@@ -96,8 +90,6 @@ func TestSampleRatioZeroExportsOnlyTheSpanWithASampledParent(t *testing.T) {
 	_, child := Observe(trace.ContextWithRemoteSpanContext(context.Background(), parent), "lease.renew")
 	child.End(nil)
 	owner.CloseWithBudget()
-	// One worker exports spans in the order they end, so an exported root
-	// span would arrive first.
 	if got := receiver.next(t); got != parent.TraceID().String() {
 		t.Fatalf("received trace %s first; want only the sampled parent's %s", got, parent.TraceID())
 	}

@@ -1,5 +1,3 @@
-/** Test-only gates around the production factory's real native NATS transport.
- * The wrapper captures counts only. It never substitutes a broker or payload. */
 import type { PreviewConnection } from "../../services/gateway/packages/provider-gateway/src/providers/preview-publisher.js";
 
 export type PublicPublisherControl = "arm_flush" | "release_flush" | "arm_connect" | "release_connect" | "fail_connect";

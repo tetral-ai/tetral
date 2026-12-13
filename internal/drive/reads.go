@@ -11,15 +11,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// FileQuery lists current files whose path is after After and starts with the
-// raw bytes of Prefix, in UTF-8 byte order of path.
 type FileQuery struct {
 	After  string
 	Prefix string
 	Limit  int
 }
 
-// ListFiles returns at most query.Limit files and whether more exist.
 func (s *Service) ListFiles(ctx context.Context, ws workspace.ID, driveID string, query FileQuery) ([]File, bool, error) {
 	var files []File
 	err := s.read(ctx, ws, driveID, "drive.files_list", func(tx *dbconnect.Tx) error {
@@ -45,8 +42,6 @@ func (s *Service) ListFiles(ctx context.Context, ws workspace.ID, driveID string
 	return files, more, err
 }
 
-// CurrentFile reads the path's current file, or returns ErrNotFound when the
-// path has none.
 func (s *Service) CurrentFile(ctx context.Context, ws workspace.ID, driveID, path string) (File, error) {
 	var file File
 	err := s.read(ctx, ws, driveID, "drive.current_file_read", func(tx *dbconnect.Tx) error {
@@ -63,7 +58,6 @@ func (s *Service) CurrentFile(ctx context.Context, ws workspace.ID, driveID, pat
 	return file, err
 }
 
-// ListVersions lists a path's kept versions, oldest first.
 func (s *Service) ListVersions(ctx context.Context, ws workspace.ID, driveID, path string) ([]Version, error) {
 	var versions []Version
 	err := s.read(ctx, ws, driveID, "drive.versions_list", func(tx *dbconnect.Tx) error {
@@ -85,7 +79,6 @@ func (s *Service) ListVersions(ctx context.Context, ws workspace.ID, driveID, pa
 	return versions, err
 }
 
-// GetVersion reads one kept version.
 func (s *Service) GetVersion(ctx context.Context, ws workspace.ID, driveID, versionID string) (Version, error) {
 	var version Version
 	err := s.read(ctx, ws, driveID, "drive.version_read", func(tx *dbconnect.Tx) error {
@@ -105,8 +98,6 @@ func readKeptVersion(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, dri
 	return version, err
 }
 
-// OpenVersionContent opens a version's content. A deletion, a redacted version
-// and one not kept have none.
 func (s *Service) OpenVersionContent(ctx context.Context, ws workspace.ID, driveID, versionID string) (io.ReadCloser, Version, error) {
 	var version Version
 	var key string
@@ -128,8 +119,6 @@ func (s *Service) OpenVersionContent(ctx context.Context, ws workspace.ID, drive
 	return body, version, err
 }
 
-// OpenContent opens content by hash while a kept, unredacted version of the
-// drive names it.
 func (s *Service) OpenContent(ctx context.Context, ws workspace.ID, driveID, sha256 string) (io.ReadCloser, Content, error) {
 	held, err := s.FindContent(ctx, ws, driveID, sha256)
 	if err != nil {
@@ -148,10 +137,6 @@ func contentKey(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, driveID,
 	return key, err
 }
 
-// ChangeQuery lists change records after a cursor, in (seq, index) order. With
-// AfterIndex nil the cursor is AfterSeq in whole commits; with neither set the
-// list starts at the oldest listed record. SessionID keeps the records that
-// one Session's computers made.
 type ChangeQuery struct {
 	AfterSeq   *int64
 	AfterIndex *int
@@ -159,8 +144,6 @@ type ChangeQuery struct {
 	Limit      int
 }
 
-// ListChanges returns at most Limit records and whether more exist. A cursor
-// below the newest removed record returns ErrCursorExpired.
 func (s *Service) ListChanges(ctx context.Context, ws workspace.ID, driveID string, query ChangeQuery) ([]ChangeRecord, bool, error) {
 	var records []ChangeRecord
 	var more bool
@@ -212,7 +195,6 @@ func (s *Service) ListChanges(ctx context.Context, ws workspace.ID, driveID stri
 	return records, more, err
 }
 
-// LastSeq is the sequence number of the drive's latest commit, 0 before one.
 func (s *Service) LastSeq(ctx context.Context, ws workspace.ID, driveID string) (int64, error) {
 	var seq int64
 	err := s.db.WithWorkspaceReadOnlyTx(ctx, string(ws), "drive.last_seq_read", func(tx *dbconnect.Tx) error {
@@ -225,7 +207,6 @@ func (s *Service) LastSeq(ctx context.Context, ws workspace.ID, driveID string) 
 	return seq, err
 }
 
-// read runs fn in a read-only transaction once the drive is known to be active.
 func (s *Service) read(ctx context.Context, ws workspace.ID, driveID, operation string, fn func(*dbconnect.Tx) error) error {
 	return s.db.WithWorkspaceReadOnlyTx(ctx, string(ws), operation, func(tx *dbconnect.Tx) error {
 		var active bool

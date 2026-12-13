@@ -1,5 +1,3 @@
-//! Open-file lifetimes through real FUSE, including cache eviction, remote
-//! replacement, writes through another descriptor, unlink and last release.
 #![cfg(target_os = "linux")]
 
 mod support;
@@ -97,8 +95,6 @@ async fn one_open_reuses_an_evicted_blob_and_tracks_the_current_source() {
     session.sync.drive_changed(session.drive.clone(), 2);
     session.caught_up().await;
     let file = blocking(move || {
-        // The kernel drops its cached pages of the old content on a notice
-        // the owner sends off its own task, a moment after catching up.
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut byte = [0];
         loop {
@@ -118,7 +114,6 @@ async fn one_open_reuses_an_evicted_blob_and_tracks_the_current_source() {
     .await;
     assert_eq!(env.stub.downloads_started.load(Ordering::SeqCst), 2);
     assert_eq!(descriptors(&blob), 0, "the obsolete source is released");
-    // A second open writes; the original open follows the new Session source.
     let other_path = point.join("remote");
     let file = blocking(move || {
         let other = OpenOptions::new().write(true).open(&other_path).unwrap();

@@ -29,8 +29,6 @@ interface PendingFrame { readonly producer: RequestProducer; readonly eventId?: 
 interface EventState { readonly type: "agent.message" | "agent.thinking"; sequence: number; trailingHigh: string; stopped: boolean }
 const noopProducer: PreviewRequestProducer = { offer: () => undefined, close: () => undefined };
 
-/** One process client, one worker/flush and one reconnect supervisor; offers never await I/O. */
-/** What each stop reason says in a record's cause; a connection's own error follows it. */
 const previewStopCauses: Readonly<Record<PreviewStopReason, string>> = {
   unavailable: "no preview connection is open",
   connection_lost: "the preview connection closed",
@@ -80,7 +78,6 @@ export class PreviewPublisher {
     if (!this.offer(producer, { version: 1, ...identity, kind: "request_open" })) producer.stop("unavailable");
     return producer;
   }
-  /** A validated TLS generation replaces the client before retiring its predecessor. */
   async replaceConnection(candidate: PreviewConnection): Promise<void> {
     if (this.stopping) { await this.closeConnection(candidate); return; }
     const old = this.connection;
@@ -104,14 +101,10 @@ export class PreviewPublisher {
     try { size = previewFrameEncodedSize(frame); subject = previewSubject(frame.workspace_id, frame.session_id); }
     catch (error) { this.metrics.dropped++; producer.stopEvent(eventId, "encoding", error); return false; }
     if (size > this.policy.batchBytes) { this.metrics.dropped++; producer.stopEvent(eventId, "frame_bytes"); return false; }
-    // Reserve the bounded client copy and PUB framing at admission, so a full
-    // queue cannot force an uncharged batch into the NATS client's buffer.
     const wireBytes = Buffer.byteLength(`PUB ${subject} ${size}\r\n`) + size + 2 + Buffer.byteLength("PING\r\n");
     const charge = size + wireBytes;
     const reason = this.metrics.pendingBytes + charge > this.policy.queueBytes ? "queue_bytes" : undefined;
     if (reason !== undefined) { this.metrics.dropped++; producer.stopEvent("event_id" in frame ? frame.event_id : undefined, reason); return false; }
-    // Reserve the encoded buffer before allocation. Direct encoding creates no
-    // transient JSON string outside the same payload/client reservation.
     this.metrics.pendingBytes += charge; this.metrics.pendingFrames++;
     let data: Uint8Array;
     try { data = (this.options.encodeFrame ?? encodePreviewFrame)(frame); if (data.length !== size) throw new Error("preview encoder size mismatch"); }
@@ -157,8 +150,6 @@ export class PreviewPublisher {
       this.invalidate("flush_failed", connection, error);
     } finally {
       try {
-        // A retired client and this worker still own their batch until both
-        // settle. Replacement admission must account that retained storage.
         if (!flushed) await this.closeConnection(connection);
       } finally {
         for (const frame of batch) this.release(frame);
@@ -173,9 +164,6 @@ export class PreviewPublisher {
     this.connection = undefined; this.metrics.connected = false;
     if (connection !== undefined) void this.closeConnection(connection).catch(() => undefined);
     for (const producer of [...this.producers]) producer.stop(reason);
-    // The single worker retains its batch/client reservation through flush and
-    // old-client cleanup. Only queued frames have no remaining transport owner.
-    // Producer stop removed all queued frames; account any producer already closed.
     for (const frame of this.queue.splice(0)) { this.release(frame); this.metrics.dropped++; }
     if (this.degradation === undefined) this.log("preview.disconnected", reason, undefined, error);
     this.degradation = reason; this.wakeSupervisor?.();
@@ -197,8 +185,6 @@ export class PreviewPublisher {
           try { connection = await withTimeout(pending, this.policy.connectTimeoutMs); }
           catch (error) { expired = true; await joined; throw error; }
           if (this.stopping) { await this.closeConnection(connection); break; }
-          // A validated credential replacement can win while this dial is in
-          // flight. Never overwrite its client or leave that client unowned.
           if (this.connection !== undefined) { await this.closeConnection(connection); continue; }
           this.connection = connection; this.metrics.connected = true; this.watch(connection);
           if (this.degradation !== undefined) this.log("preview.recovered", this.degradation);
@@ -229,7 +215,7 @@ export class PreviewPublisher {
         const stopped = previewStopCauses[reason];
         (logger?.warn ?? logger?.error)?.call(logger, { ...record, ...semanticErrorFields({ errorCode: reason, cause: causeOf(error === undefined || error === null ? stopped : new Error(stopped, { cause: error })) }) });
       }
-    } catch { /* Diagnostics never change complete provider output. */ }
+    } catch {  }
   }
   private closeConnection(connection: PreviewConnection): Promise<void> {
     const previous = this.connectionCloses.get(connection);

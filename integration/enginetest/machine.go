@@ -10,7 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// The CLI-direction cases of the case file.
 const (
 	CaseReady          = "the_cli_sends_ready_on_a_new_connection"
 	CaseHeartbeat      = "the_cli_answers_each_heartbeat"
@@ -190,21 +189,11 @@ func (r *Reactions) End() (string, error) {
 	return "", fmt.Errorf("none of the %d cases still followed was played to its end", len(r.followed))
 }
 
-// Machine is a scripted machine on top of a CLI. Its default script opens
-// the stream, sends ready and answers each heartbeat; a test sends every
-// other report itself, through React or Play, which hold each event and
-// report to the step of the CLI-direction case that states it as the real
-// CLI's behaviour. A test that needs a step late, twice, changed or missing
-// replaces Ready or Heartbeat, or sends through CLI directly.
 type Machine struct {
 	CLI          *CLI
 	Capabilities protocol.Capabilities
-	// Ready answers connected on a new connection and Heartbeat answers a
-	// heartbeat. A nil Heartbeat hands heartbeats to Events unanswered.
-	Ready     func(m *Machine, connected Event) error
-	Heartbeat func(m *Machine, beat Event) error
-	// Events carries every event the script did not consume, and is closed
-	// when the stream ends.
+	Ready        func(m *Machine, connected Event) error
+	Heartbeat    func(m *Machine, beat Event) error
 	Events       chan Event
 	ConnectionID string
 
@@ -212,12 +201,10 @@ type Machine struct {
 	stream *Stream
 }
 
-// NewMachine returns a machine of cli that declares capabilities.
 func NewMachine(cli *CLI, capabilities protocol.Capabilities) *Machine {
 	return &Machine{CLI: cli, Capabilities: capabilities, Ready: (*Machine).ready, Heartbeat: (*Machine).heartbeat}
 }
 
-// Connect opens a stream as a new connection and runs Ready.
 func (m *Machine) Connect(ctx context.Context) error {
 	m.CLI.t().Helper()
 	connected, err := m.open(ctx, m.CLI.EventsQuery("", nil))
@@ -247,7 +234,6 @@ func (m *Machine) Resume(ctx context.Context) error {
 	return nil
 }
 
-// Close closes the stream; the connection keeps its lease.
 func (m *Machine) Close() {
 	if m.stream != nil {
 		_ = m.stream.Close()
@@ -273,7 +259,6 @@ func (m *Machine) open(ctx context.Context, query url.Values) (Event, error) {
 	return connected, nil
 }
 
-// pump reads the stream until it ends, answering heartbeats.
 func (m *Machine) pump() {
 	stream, events := m.stream, make(chan Event, 64)
 	m.Events = events
@@ -295,10 +280,6 @@ func (m *Machine) pump() {
 	}()
 }
 
-// React plays the whole of the CLI-direction case name at once: trigger is
-// its one event and reports are its requests, one each and in its order. No
-// report is sent unless the case states every one. A case of more steps is
-// played through Play. It returns the reports' answers.
 func (m *Machine) React(name string, trigger Event, reports ...[]byte) ([]Response, error) {
 	m.CLI.t().Helper()
 	reaction, err := m.Play(name)
@@ -348,8 +329,6 @@ func (m *Machine) heartbeat(beat Event) error {
 	return err
 }
 
-// SessionReport is the report of status answering a Session instruction,
-// with cwd for a prepared one.
 func SessionReport(connectionID string, instruction Event, status string) protocol.SessionStatus {
 	report := protocol.SessionStatus{ConnectionID: connectionID, MessageID: "status_" + instruction.Envelope.MessageID,
 		RequestMessageID: instruction.Envelope.MessageID, Status: status}
@@ -364,8 +343,6 @@ func SessionReport(connectionID string, instruction Event, status string) protoc
 	return report
 }
 
-// Report sends the Session report the real CLI sends for instruction once
-// it has done what the instruction asks: prepared, closed or applied.
 func (m *Machine) Report(instruction Event) (Response, error) {
 	m.CLI.t().Helper()
 	name, status := CasePrepared, "prepared"

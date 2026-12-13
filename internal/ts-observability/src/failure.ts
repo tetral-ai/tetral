@@ -41,12 +41,6 @@ const causeSchemeSecret = /\b(bearer|basic) +[A-Za-z0-9._~+\/-]{8,}=*/gi;
 const causePrefixedSecret = /\b(tetral_[a-z]{2}_|sk-ant-|sk-proj-|sk-|gh[opusr]_|github_pat_|xox[abprs]-|AIza)[A-Za-z0-9_-]{8,}/g;
 const causeSignedToken = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 
-/**
- * Keeps of each URL its scheme, host and path, turns control characters into
- * spaces, and cuts the text at 1,024 UTF-8 bytes. The Go library's shapeCause
- * is the same function; test-support/cause-shaping.json holds the rows both
- * are tested with.
- */
 export function shapeCause(text: string): string {
   const shaped = text.replace(causeUrlPattern, shapeCauseUrl).replace(/[\x00-\x1f\x7f]/g, " ")
     .replace(causeAssignedSecret, "$1$2[REDACTED]").replace(causeSchemeSecret, "$1 [REDACTED]")

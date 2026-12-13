@@ -6,9 +6,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// A transfer page keeps the longest prefix within 1,000 entries and
-// 4,194,304 bytes, counting the commas between entries, and says when it
-// left one out.
 func TestTransferPagesStopAtTheirBounds(t *testing.T) {
 	const empty = 40
 	fill := protocol.ListPageMaxJSONBytes - empty

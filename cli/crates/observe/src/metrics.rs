@@ -1,6 +1,3 @@
-//! The metrics registry: every declared series, kept in atomics and rendered
-//! in the Prometheus text format 0.0.4.
-
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -46,7 +43,6 @@ struct HistogramCells {
     sum_bits: AtomicU64,
 }
 
-/// Observations of durations in seconds, counted into the family's buckets.
 #[derive(Debug, Clone)]
 pub struct Histogram(Arc<HistogramCells>);
 
@@ -96,20 +92,16 @@ struct Family {
     series: Vec<Series>,
 }
 
-/// Every series of every declared family, each label combination created at
-/// zero, so that a scrape always shows exactly the declared families.
 #[derive(Debug)]
 pub struct Registry {
     families: Vec<Family>,
 }
 
-/// The process's registry, built from the CLI's catalogue.
 pub fn registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
     REGISTRY.get_or_init(|| Registry::new(catalogue()))
 }
 
-/// The process's metrics in the Prometheus text format 0.0.4.
 pub fn render() -> String {
     registry().render()
 }
@@ -142,8 +134,6 @@ impl Registry {
         }
     }
 
-    /// The series of a declared family and label set. Anything else is
-    /// undeclared and gets a handle that no scrape shows.
     fn cell(&self, name: &str, kind: MetricKind, labels: &[(&str, &str)]) -> Option<Cell> {
         let found = self
             .families

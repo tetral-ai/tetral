@@ -20,7 +20,6 @@ describe("Gateway complete block ownership",()=>{
   expect(DefaultProviderAssemblyBounds).toEqual({maxRetainedBytes:33554432,maxOpenBlocks:64,maxIdentities:4096,maxSegments:8192,coalesceCodeUnits:8192});
  });
  test("completed blocks do not consume the next block's live-content budget",()=>{
-  // This byte-boundary fixture checks the assembly contract, not model capacity.
   const {assembler,send}=setup({bounds:DefaultProviderAssemblyBounds});
   const textBytes=16*1024*1024-2;
   for(let index=0;index<3;index++) {
@@ -58,7 +57,6 @@ describe("Gateway complete block ownership",()=>{
   send({type:"text-start",id:"u"}); for(let i=0;i<16;i++) send({type:"text-delta",id:"u",delta:"b"}); expect(()=>send({type:"text-delta",id:"u",delta:"c"})).toThrow(ProviderAssemblyLimitError);
  });
  test("streamed tool input stays charged once until its complete call and completion needs closed lifecycle",()=>{
-  // 100000 streamed argument bytes plus the 2-byte empty metadata object.
   const {assembler,send}=setup(); send({type:"tool-input-start",id:"call",name:"Search"},{type:"tool-input-delta",id:"call",delta:"x".repeat(100000)}); expect(assembler.resources.retainedBytes).toBe(100002); expect(()=>send({type:"tool-call",id:"call",name:"Search",input:{q:"x"}})).toThrow(ProviderIncompleteStreamError);
   send({type:"tool-input-end",id:"call"}); expect(send({type:"tool-call",id:"call",name:"Search",input:{q:"x"}})[0]?.toolCallComplete).toEqual({modelToolCallId:"call",name:"Search",inputJson:'{"q":"x"}',providerMetadataJson:"{}"}); expect(assembler.resources.retainedBytes).toBe(0); expect(()=>send({type:"tool-call",id:"call",name:"Search",input:{q:"x"}})).toThrow(ProviderIncompleteStreamError);
  });
@@ -120,7 +118,6 @@ describe("streamed tool argument accounting",()=>{
  test("charges streamed arguments to the live budget until completion without retaining a second payload",()=>{
   const {assembler,send}=setup();
   send({type:"tool-input-start",id:"call",name:"Read"},{type:"tool-input-delta",id:"call",delta:"    {}"});
-  // Six streamed argument bytes plus the 2-byte empty metadata object.
   expect(assembler.resources).toMatchObject({cumulativeContentBytes:6,retainedBytes:8,segments:0});
   send({type:"tool-input-end",id:"call"});
   expect(send({type:"tool-call",id:"call",name:"Read",input:{}})[0]?.toolCallComplete?.inputJson).toBe("{}");

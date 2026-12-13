@@ -79,7 +79,6 @@ func TestDriveChangesTraverseCommitPositions(t *testing.T) {
 			}
 		})
 	}
-	// after without after_index passes the whole commit of that seq.
 	var beyond struct{ Data []position }
 	decodeDrive(t, api.json(http.MethodGet, "/v1/drives/"+id+"/changes?limit=1&after=2", ""), http.StatusOK, &beyond)
 	if len(beyond.Data) != 1 || beyond.Data[0] != (position{3, 0, "c2/f0000"}) {

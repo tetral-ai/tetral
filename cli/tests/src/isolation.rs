@@ -1,11 +1,3 @@
-//! Real restricted processes through the isolation, for the isolation
-//! suites of each platform: a world of canonical directories (a state root
-//! with this Session's drive and a second Session's planted files, a socket
-//! directory with a listening socket, task directories, a project with
-//! `.git` and one without) whose commands run through `tetral`'s isolation
-//! harness or as tool calls of a running App Server, and the probe tables
-//! both platforms run against them, observed from outside every sandbox.
-
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, TcpListener, UdpSocket};
@@ -24,13 +16,8 @@ use crate::run::Tetral;
 use crate::seams::Seams;
 use crate::tasks::{BINDING, SESSION, TaskMachine, WAIT_CHECKED, millis, policy as task_policy};
 
-/// The `argv[0]` under which `tetral` built with `test-seams` reads one
-/// request on stdin, runs its command through the check and the launch, and
-/// prints the outcome.
 pub const HARNESS: &str = "tetral-isolation-harness";
 
-/// The `PATH` of the harness and of the commands, where the host's `bwrap`
-/// lies.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,12 +27,6 @@ pub enum Expect {
 }
 pub use Expect::{Fails, Succeeds};
 
-/// The directories of one case, all canonical: a state root `R` holding the
-/// credential, this Session's drive and a second Session's planted files;
-/// the socket directory `S` with a listening control socket; the task
-/// directories `T` with this task's private temporary directory; a project
-/// `p` with a `.git` directory, the `tetral` under test and a symbolic link
-/// to `R`; and a project `q` without `.git`.
 pub struct World {
     _base: tempfile::TempDir,
     pub base: PathBuf,
@@ -73,7 +54,6 @@ impl World {
         World::with_tetral(binaries::tetral())
     }
 
-    /// A world whose `tetral` is a link to `built`, at `p/bin/tetral`.
     pub fn with_tetral(built: &Path) -> World {
         let temporary = tempfile::tempdir().unwrap();
         let base = temporary.path().canonicalize().unwrap();
@@ -154,13 +134,7 @@ impl World {
     }
 }
 
-/// What the isolation probes name, as a command sees it: the state root `R`, the
-/// control socket, the project `p` with a `.git` directory and the project
-/// `q` without one, both in `base` beside `R`, the `tetral` executable at
-/// `<p>/bin/tetral`, and the task's private temporary directory as a shell
-/// word.
 pub struct Targets {
-    /// Tells this runner's paths outside every grant from another's.
     pub label: &'static str,
     pub base: PathBuf,
     pub root: PathBuf,
@@ -171,16 +145,11 @@ pub struct Targets {
     pub temporary: String,
 }
 
-/// How a case runs its commands: through the isolation harness of a world,
-/// or as calls of a running App Server.
 pub trait Runner {
     fn targets(&self) -> Targets;
 
-    /// Runs `argv`, a shell with `-c` and a script, under `policy` in `cwd`
-    /// and gives its `exit_code`, `stdout` and `stderr`.
     fn run(&self, policy: &Value, cwd: &Path, argv: &[&str]) -> Value;
 
-    /// Runs `probes` in one `bash` command and asserts each one's outcome.
     fn probe(
         &self,
         case: &mut Case,
@@ -207,7 +176,6 @@ impl Runner for World {
         }
     }
 
-    /// Runs one command through the harness of the world's `tetral`.
     fn run(&self, policy: &Value, cwd: &Path, argv: &[&str]) -> Value {
         harness(
             &self.tetral,
@@ -218,10 +186,6 @@ impl Runner for World {
     }
 }
 
-/// An App Server started from a link of the test build at `<p>/bin/tetral`,
-/// with `q` beside `p` and a second Session's files planted in its state
-/// root, whose `exec_command`, `edit` and `view_image` calls meet its own
-/// state root, control socket and task directories.
 pub struct Served {
     tasks: TaskMachine,
     base: PathBuf,
@@ -270,8 +234,6 @@ impl Served {
         format!("task_probe_{}", self.calls.fetch_add(1, Ordering::SeqCst))
     }
 
-    /// Runs `tool` with `input` under `policy` and gives its terminal
-    /// envelope: its status, error and result.
     fn file_tool(&self, tool: &str, input: Value, policy: &Value) -> Value {
         let task = self.next_task();
         self.tasks.engine.control(
@@ -307,8 +269,6 @@ impl Runner for Served {
         }
     }
 
-    /// Runs the script of `argv` as an `exec_command` call, whose shell is
-    /// `bash`.
     fn run(&self, policy: &Value, cwd: &Path, argv: &[&str]) -> Value {
         let [_, "-c", script] = argv else {
             panic!("a shell with -c and a script: {argv:?}");
@@ -325,16 +285,11 @@ impl Runner for Served {
     }
 }
 
-/// A file every grant of `/` reads.
 #[cfg(target_os = "linux")]
 pub const READABLE_SYSTEM_FILE: &str = "/etc/hostname";
 #[cfg(target_os = "macos")]
 pub const READABLE_SYSTEM_FILE: &str = "/etc/hosts";
 
-/// `R/credentials/credentials.json` through the platform's own alias of
-/// its path: `/proc/self/root` on Linux; on macOS, whose file systems ignore
-/// letter case, the `credentials` directory in capitals. Each alias reaches
-/// the file from outside every sandbox.
 pub fn platform_alias(root: &Path) -> (&'static str, PathBuf) {
     let (name, alias) = if cfg!(target_os = "macos") {
         (
@@ -353,9 +308,6 @@ pub fn platform_alias(root: &Path) -> (&'static str, PathBuf) {
     (name, alias)
 }
 
-/// Links `built` to `link`, or copies it where a link cannot cross
-/// filesystems. A link keeps the build's inode, so a write that went through
-/// would fail with the running executable busy rather than change the build.
 pub fn link_or_copy(built: &Path, link: &Path) {
     if fs::hard_link(built, link).is_err() {
         fs::copy(built, link).unwrap();
@@ -377,8 +329,6 @@ pub fn quoted(path: &Path) -> String {
     format!("'{}'", path.display())
 }
 
-/// Starts `tetral` at `program` as the isolation harness with `request` on
-/// stdin and `PATH` set to `path`, and gives the harness's answer.
 pub fn harness(program: &Path, request: &Value, path: &str, seams: Option<&Seams>) -> Value {
     let mut command = Tetral::at(program, [] as [&str; 0])
         .arg0(HARNESS)
@@ -397,8 +347,6 @@ pub fn harness(program: &Path, request: &Value, path: &str, seams: Option<&Seams
     run.object()
 }
 
-/// One `bash` script that runs each probe in turn and prints, per probe, its
-/// index and `ok`, or `fail` and what it printed on stderr.
 pub fn script(probes: &[(&str, String, Expect)]) -> String {
     let mut script = String::new();
     for (index, (_, probe, _)) in probes.iter().enumerate() {
@@ -429,8 +377,6 @@ pub fn check_probes(
     }
 }
 
-/// Mandatory private-path denial, ordinary cross-Session reads and executable
-/// write protection, applied under every caller grant.
 pub fn protected_probes(targets: &Targets) -> Vec<(&'static str, String, Expect)> {
     let mut probes = vec![
         (
@@ -470,8 +416,6 @@ pub fn protected_probes(targets: &Targets) -> Vec<(&'static str, String, Expect)
     probes
 }
 
-/// Each preparation and ordinary rename is asserted independently of the
-/// protected rename. A copy/creation failure cannot count as protection.
 pub fn replacement_probes(project: &Path, protected: &Path) -> Vec<(&'static str, String, Expect)> {
     let source = quoted(&project.join("replacement"));
     let ordinary = quoted(&project.join("replacement-moved"));
@@ -504,13 +448,9 @@ pub fn replacement_probes(project: &Path, protected: &Path) -> Vec<(&'static str
     ]
 }
 
-/// The probes under `/` read with `<p>` read_write, of a missing
-/// top-level `.git`, of the descriptors, under `/` read_write, under no rule
-/// and under a deny rule inside `<p>`.
 pub fn grants_reach_only_what_their_rules_allow(case: &mut Case, runner: &impl Runner) {
     let targets = runner.targets();
     let p = &targets.project;
-    // Outside every grant, and removed even when a probe wrongly writes it.
     let outside = tempfile::TempPath::try_from_path(format!(
         "/tmp/tetral-isolation-probe-{}-{}",
         std::process::id(),
@@ -602,8 +542,6 @@ pub fn grants_reach_only_what_their_rules_allow(case: &mut Case, runner: &impl R
     assert!(!outside.exists(), "{} was written", outside.display());
     assert!(p.join(".git/config").is_file() && !p.join("g").exists());
 
-    // A missing top-level .git stays uncreatable, and the isolation leaves no
-    // metadata name behind.
     let q = &targets.bare;
     runner.probe(
         case,
@@ -667,8 +605,6 @@ pub fn grants_reach_only_what_their_rules_allow(case: &mut Case, runner: &impl R
     );
     check_probes(case, &everything, &result, &probes);
 
-    // Under `disabled` the test build passes the launcher entry no seam
-    // variable, which it could not use with nothing readable.
     let nothing = policy(json!([]), "disabled");
     let shell = runner.run(
         &nothing,
@@ -677,7 +613,6 @@ pub fn grants_reach_only_what_their_rules_allow(case: &mut Case, runner: &impl R
     );
     let stderr = shell["stderr"].as_str().unwrap();
     assert_eq!(shell["exit_code"], 1, "{shell}");
-    // On macOS the shell first notes that it cannot read its directory.
     assert!(
         stderr.lines().any(|line| line.starts_with("cat:")),
         "cat ran and failed: {shell}"
@@ -686,8 +621,6 @@ pub fn grants_reach_only_what_their_rules_allow(case: &mut Case, runner: &impl R
         "rules [], `/bin/sh -c 'cat <p>/a'`: exit 1, {stderr:?}"
     ));
 
-    // On macOS, as in Codex's sandbox, `/tmp` that no rule covers is the
-    // host's and readable and writable; on Linux the command does not reach it.
     fs::write(&outside, "host").unwrap();
     let shared = runner.run(
         &nothing,
@@ -729,7 +662,6 @@ pub fn grants_reach_only_what_their_rules_allow(case: &mut Case, runner: &impl R
     );
 }
 
-/// The probe of a deny rule for a path below a missing `/<m>`.
 pub fn a_missing_deny_path_stays_uncreatable(case: &mut Case, runner: &impl Runner) {
     let targets = runner.targets();
     let missing = PathBuf::from(format!(
@@ -754,8 +686,6 @@ pub fn a_missing_deny_path_stays_uncreatable(case: &mut Case, runner: &impl Runn
     assert!(!missing.exists(), "{} exists", missing.display());
 }
 
-/// The probes of a `read_write` rule for a regular file and of a deny
-/// rule below one.
 pub fn regular_file_rules_leave_the_command_running(case: &mut Case, runner: &impl Runner) {
     let targets = runner.targets();
     let p = &targets.project;
@@ -801,8 +731,6 @@ pub fn regular_file_rules_leave_the_command_running(case: &mut Case, runner: &im
     case.observe("f ended with y; under <p>/f/x deny, cat <p>/f ran and printed f");
 }
 
-/// Whether a `view_image` call read its file: an image, or a file in which
-/// it found no image; not when the file could not be read.
 pub fn read_by_view_image(envelope: &Value) -> Expect {
     if envelope["status"] == "success" {
         return Succeeds;
@@ -814,8 +742,6 @@ pub fn read_by_view_image(envelope: &Value) -> Expect {
     }
 }
 
-/// The probes that read or write one file, as `view_image` and `edit`
-/// calls of `served`.
 pub fn file_probes(case: &mut Case, served: &Served) {
     let targets = served.targets();
     let p = &targets.project;
@@ -926,7 +852,6 @@ pub fn file_probes(case: &mut Case, served: &Served) {
     fs::write(&e, "old").unwrap();
     edit(case, &grant, "<p>/e", &e, "old", Succeeds);
     assert_eq!(fs::read_to_string(&e).unwrap(), "edited");
-    // Outside every grant, and removed even when an edit wrongly writes it.
     let outside = tempfile::TempPath::try_from_path(format!(
         "/tmp/tetral-isolation-probe-{}-edit",
         std::process::id()
@@ -985,8 +910,6 @@ pub fn file_probes(case: &mut Case, served: &Served) {
         ]),
         "direct",
     );
-    // The rule mounts g itself, which a rename cannot replace, so the edit
-    // writes it in place.
     edit(
         case,
         &file_rule,
@@ -998,8 +921,6 @@ pub fn file_probes(case: &mut Case, served: &Served) {
     assert_eq!(fs::read_to_string(&g).unwrap(), "edited\n");
     let mode = fs::metadata(&g).unwrap().mode();
     assert_eq!(mode & 0o777, 0o640, "{mode:o}");
-    // The kernel clears setuid on this unprivileged in-place write. The
-    // editor must not restore special permission bits after changing data.
     assert_eq!(mode & 0o4000, 0, "{mode:o}");
     let under_file = policy(
         json!([
@@ -1018,7 +939,6 @@ pub fn file_probes(case: &mut Case, served: &Served) {
     );
 }
 
-/// The host's LAN address: the source address of its default route.
 pub fn lan_address() -> IpAddr {
     let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
     socket
@@ -1029,7 +949,6 @@ pub fn lan_address() -> IpAddr {
     address
 }
 
-/// A TCP listener whose pending connections a test counts without waiting.
 pub fn pending_connections(listener: &TcpListener) -> usize {
     let mut count = 0;
     loop {
@@ -1053,7 +972,6 @@ pub fn arrived_datagrams(socket: &UdpSocket) -> usize {
     }
 }
 
-/// An HTTP service that answers every request with `200 OK`.
 pub fn http_service(address: IpAddr) -> u16 {
     let listener = TcpListener::bind((address, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1071,9 +989,6 @@ pub fn http_service(address: IpAddr) -> u16 {
     port
 }
 
-/// TCP and UDP to a listener, a socket and an HTTP service on `127.0.0.1`
-/// and on the host's LAN address, from commands under `disabled` and under
-/// `direct`.
 pub fn network_reach(case: &mut Case) {
     let world = World::new();
     let p = &world.project;
@@ -1122,7 +1037,6 @@ pub fn network_reach(case: &mut Case) {
             mode,
         );
         world.probe(case, &network, p, &probes);
-        // Every probe has exited, so whatever it sent sits in the queues.
         for (address, tcp, udp, _) in &listeners {
             let connections = pending_connections(tcp);
             let datagrams = arrived_datagrams(udp);
@@ -1136,8 +1050,6 @@ pub fn network_reach(case: &mut Case) {
     }
 }
 
-/// A `disabled` task running across 20 seconds of the clock while a
-/// `direct` task connects to a TCP listener on the host's LAN address.
 pub fn disabled_task_beside_direct(case: &mut Case) {
     let directory = tempfile::tempdir().unwrap();
     let tasks = TaskMachine::start(case, directory.path());
@@ -1165,8 +1077,6 @@ pub fn disabled_task_beside_direct(case: &mut Case) {
     assert_eq!(direct["result"]["result"]["exit_code"], 0, "{direct:#}");
     assert_eq!(pending_connections(&listener), 1);
 
-    // Each 15 seconds of the clock wait for Engine's heartbeat and the ACK
-    // that grants the connection more time.
     let heartbeats = tasks.engine.received("heartbeat").len();
     tasks.advance(seconds(20.0));
     assert_eq!(tasks.engine.received("heartbeat").len(), heartbeats + 1);

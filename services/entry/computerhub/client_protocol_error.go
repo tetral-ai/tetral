@@ -10,10 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// protocolError answers POST /v1/client/protocol-error on the live
-// connection: it stores the report and its ACK in the replay ledger, writes
-// one client.protocol_error record after the commit and changes nothing
-// else. A replay returns the stored ACK and records nothing again.
 func (h *clientHandler) protocolError(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	body, err := readClientBody(r)
@@ -44,7 +40,6 @@ func (h *clientHandler) protocolError(w http.ResponseWriter, r *http.Request) {
 		if report.RequestMessageID.Set {
 			attrs = append(attrs, slog.String("request.message.id", report.RequestMessageID.Value))
 		}
-		// The CLI's own message is the report's only text and is not recorded.
 		workload.WriteFailure(ctx, h.logger, "client.protocol_error", report.Error.Code, workload.NoCause, attrs...)
 	}
 	writeClientAnswer(w, answer)

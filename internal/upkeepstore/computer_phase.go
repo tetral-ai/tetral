@@ -20,25 +20,12 @@ const (
 	computerPhaseBudget   = 45 * time.Second
 	computerPhasePageSize = 256
 
-	// Causes of cleanup_controller_requests_expired_total and
-	// controller_requests.expired.
 	RequestCauseClaimExpired   = "claim_expired"
 	RequestCausePendingExpired = "pending_expired"
 )
 
-// cleanupActor is the audit actor of the credentials the computer phase
-// revokes: Engine itself, through Cleanup.
 var cleanupActor = instance.Actor{CredentialKind: "engine", CredentialID: runtimecontrol.AgentControllerName}
 
-// ComputerPhase ends the connections whose lease passed and times out
-// Controller requests: a claimed request its instance has not fulfilled
-// within ClaimTimeout of its latest claim returns to pending, and a request
-// pending for PendingExpiry expires. It finds due rows across Workspaces
-// through Cleanup's two discovery functions and handles each in its own
-// Workspace transaction, whose writer locks the row and rechecks it, so a
-// lease renewed or a request claimed or fulfilled after discovery is left
-// alone. It takes pages of 256 until none is due, a page fails, or its 45 s
-// context ends.
 type ComputerPhase struct {
 	Database      incharge.Database
 	ClaimTimeout  incharge.Limit
@@ -46,7 +33,6 @@ type ComputerPhase struct {
 	Logger        *slog.Logger
 }
 
-// ComputerResult counts what one run of the phase ended.
 type ComputerResult struct {
 	ConnectionsEnded int
 	ClaimsExpired    int
@@ -55,9 +41,6 @@ type ComputerResult struct {
 
 type dueRow struct{ workspaceID, id string }
 
-// Run runs the phase once. The cutoffs are the database clock at its start:
-// that time for leases, minus ClaimTimeout for claims and minus
-// PendingExpiry for pending requests.
 func (p ComputerPhase) Run(ctx context.Context) (ComputerResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, computerPhaseBudget)
 	defer cancel()
@@ -153,9 +136,6 @@ func (p ComputerPhase) timeOutRequests(ctx context.Context, claimedBefore, pendi
 		})
 }
 
-// pages runs handle on every row discovery returns, a page of 256 at a time,
-// until a page is short, a page has failures or ctx ends. Handled rows are
-// no longer due, so each page starts from the oldest still due.
 func (p ComputerPhase) pages(ctx context.Context, operation, query string, args []any, handle func(dueRow) error) error {
 	for ctx.Err() == nil {
 		var page []dueRow

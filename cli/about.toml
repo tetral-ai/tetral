@@ -1,8 +1,3 @@
-# `cargo about generate`, run by scripts/package.sh, writes the Rust crate
-# licence section of THIRD-PARTY-NOTICES from about.hbs; packaging appends
-# supplemental source notices. The accepted licences are
-# those deny.toml allows; a crate under any other licence, or one whose
-# licence cannot be identified, fails the packaging.
 accepted = [
     "0BSD",
     "Apache-2.0",
@@ -20,9 +15,7 @@ accepted = [
     "Unlicense",
     "Zlib",
 ]
-# Development dependencies are not built into `tetral`.
 ignore-dev-dependencies = true
 
-# The workspace's own crates, which set `publish = false`, are not third-party.
 [private]
 ignore = true

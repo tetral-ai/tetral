@@ -22,9 +22,6 @@ var statusCodeNames = map[codes.Code]string{
 	codes.Unauthenticated:    "unauthenticated",
 }
 
-// StatusCodeName is the error.code of a gRPC status: its name in snake_case.
-// A number outside the status codes gRPC defines is "unknown", as gRPC
-// treats it.
 func StatusCodeName(code codes.Code) string {
 	if name, ok := statusCodeNames[code]; ok {
 		return name
@@ -32,10 +29,6 @@ func StatusCodeName(code codes.Code) string {
 	return "unknown"
 }
 
-// statusName is a gRPC status's name as gRPC spells it, for the grpc.code
-// field, the span's rpc.grpc.status_name and the metric label. A number
-// outside the status codes gRPC defines is "Unknown", which keeps the label
-// in its fixed set.
 func statusName(code codes.Code) string {
 	if _, ok := statusCodeNames[code]; !ok {
 		return codes.Unknown.String()

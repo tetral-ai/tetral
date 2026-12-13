@@ -1,8 +1,3 @@
-/**
- * Normalizes a complete RFC 3339 timestamp from the OAuth issuer into the UTC millisecond
- * representation shared by Vault and Gateway. Calendar components are checked before applying
- * the explicit offset so JavaScript cannot normalize an invalid day into a different valid date.
- */
 export function normalizeOpenAIOAuthExpiry(value: string): string | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (match === null) {
@@ -41,7 +36,6 @@ export function normalizeOpenAIOAuthExpiry(value: string): string | undefined {
   return new Date(localEpoch - offsetMinutes * 60_000).toISOString();
 }
 
-/** Accepts only the byte-canonical UTC millisecond form shared by all persisted copies. */
 export function parseCanonicalOpenAIOAuthExpiry(value: string): number | undefined {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
     return undefined;

@@ -1,4 +1,3 @@
-/** Explicit deployed-chain runner. Importing this module never invokes an environment adapter. */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -37,7 +36,6 @@ function requireContract(fact:unknown,message:string):asserts fact {if(!fact)thr
 function requireFact(fact:unknown,message:string):asserts fact {if(!fact)throw new RunnerFailure(message);}
 function canonical(value:unknown):string {return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item);}
 function atPath(value:JSONValue|undefined,path:string[]):unknown {let current:unknown=value;for(const key of path)current=current&&typeof current==='object'?(current as Record<string,unknown>)[key]:undefined;return current;}
-/** Fixtures contain references and independent identifiers, never credential material. */
 export function validateFixture(value:unknown):asserts value is LiveFixture {
  const fixture=value as LiveFixture;
  requireFact(fixture?.contract===DRIVER_CONTRACT,'Fixture contract is missing or unsupported.');
@@ -66,7 +64,6 @@ function protocolFacts(value:ProtocolFacts|undefined):SafeProtocolFacts {
  return {transportMode:value.transportMode,protocolVersion:value.protocolVersion,capabilitiesSha256:sha(canonical(caps)),tools:true,toolsListChanged:flag('tools','listChanged'),resources:caps.resources!==undefined,resourcesSubscribe:flag('resources','subscribe'),resourcesListChanged:flag('resources','listChanged'),prompts:caps.prompts!==undefined,logging:caps.logging!==undefined,completions:caps.completions!==undefined,tasks:caps.tasks!==undefined};
 }
 function boundedIdentity(value:unknown):value is string {return typeof value==='string'&&value.length>0&&value.length<=256;}
-/** Compare observations against independent fixture facts; driver verdicts have no authority. */
 export async function runInteroperability(fixture:LiveFixture,invoke:EnvironmentAdapter,options:{synthetic?:boolean;now?:()=>number;runId?:string}={}):Promise<RunEvidence>{
  validateFixture(fixture);const now=options.now??(()=>performance.now());const started=now();const runId=options.runId??randomUUID();
  const evidence:RunEvidence={kind:options.synthetic?'synthetic-offline':'live-external-chain',runId,fixtureSha256:sha(canonical(fixture)),driverSha256:fixture.driver.sha256,engineRevision:fixture.engineRevision,sdkRevision:fixture.sdkRevision,status:'INCONCLUSIVE',cleanup:'unconfirmed',steps:[],driverSourceSha256:fixture.driver.sourceSha256,driverRevisionSha256:sha(fixture.driver.revision)};
@@ -121,7 +118,6 @@ export async function runInteroperability(fixture:LiveFixture,invoke:Environment
  return evidence;
 }
 
-/** Each invocation receives structured stdin; stdout/stderr are never persisted verbatim. */
 async function readBounded(stream:ReadableStream<Uint8Array>,limit:number,retain:boolean):Promise<string>{
  const reader=stream.getReader();let size=0;const chunks:Uint8Array[]=[];
  try{for(;;){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.byteLength;if(size>limit){await reader.cancel();throw new RunnerFailure('Environment adapter output is oversized.');}if(retain)chunks.push(chunk.value);}return retain?Buffer.concat(chunks).toString('utf8'):'';}finally{reader.releaseLock();}

@@ -1,27 +1,3 @@
-//! What a failing test leaves besides its assertion: one timeline of the
-//! processes the harness started, the reference control server's traffic
-//! and the steps of the clocks the test moved, each line at its time since
-//! the test's start.
-//!
-//! The harness notes what it sees as it happens, in memory: each line a
-//! started process writes, each control the test sends the reference control
-//! server, and each step, barrier and counter of a seam clock. At a
-//! panic in any thread of the test, a hook writes the timeline, with what each
-//! live part gives at that moment (the reference control server's traffic and
-//! state, a seam clock's barriers and counters), beside the test's acceptance
-//! record as `<record>.timeline.log` and `<record>.<part>.json`, and prints
-//! where they are and the timeline's last lines. Under cargo-nextest each test
-//! is a process of its own, so the timeline is the test's.
-//!
-//! A SIGTERM writes the same records and then ends the process: cargo-nextest
-//! stops a test that passes its time limit with one, and kills it ten seconds
-//! later. The lines are written before the live parts are asked, since the
-//! runner stops the processes they would ask in the same moment.
-//!
-//! The drive crate's tests include this file as a module of their support,
-//! so it names nothing else of this package; a test without an acceptance
-//! record gets its records in the acceptance directory under its own name.
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -29,18 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The most lines kept; past it, the oldest go first.
 const MOST_LINES: usize = 100_000;
-/// The longest line kept, in characters.
 const LONGEST_LINE: usize = 2_000;
-/// How many of the last lines a failure prints.
 const PRINTED_LINES: usize = 20;
 
 static TIMELINE: LazyLock<Timeline> = LazyLock::new(Timeline::start);
 
-/// What a live part of the test gives when the test fails: lines for the
-/// timeline, each at its time since the test's start, and files to write
-/// beside it, each a name and its contents.
 #[derive(Default)]
 pub struct AtFailure {
     pub lines: Vec<(Duration, String)>,
@@ -68,31 +38,24 @@ struct Lines {
 struct Line {
     at: Duration,
     source: String,
-    /// Lines with the same source and key in a row are kept as one.
     key: Option<String>,
     text: String,
     repeats: u64,
     last: Duration,
 }
 
-/// Starts the test's clock, when nothing has yet; the acceptance record
-/// calls it at its creation.
 pub fn start() {
     LazyLock::force(&TIMELINE);
 }
 
-/// The time since the test's start.
 pub fn now() -> Duration {
     TIMELINE.start.elapsed()
 }
 
-/// `at`, a time of the wall clock, as a time since the test's start; zero
-/// for a time before it.
 pub fn since_start(at: SystemTime) -> Duration {
     at.duration_since(TIMELINE.start_wall).unwrap_or_default()
 }
 
-/// A name for the next part of `kind`: `<kind> 1`, `<kind> 2`, ...
 pub fn label(kind: &str) -> String {
     let mut labels = lock(&TIMELINE.labels);
     let count = labels.entry(kind.to_owned()).or_default();
@@ -100,18 +63,14 @@ pub fn label(kind: &str) -> String {
     format!("{kind} {count}")
 }
 
-/// Notes `text` from `source` now.
 pub fn note(source: &str, text: impl Into<String>) {
     TIMELINE.push(source, None, text.into());
 }
 
-/// Notes `text` from `source` now, as one line with the line before when
-/// that one has the same source and `key`.
 pub fn note_repeated(source: &str, key: &str, text: impl Into<String>) {
     TIMELINE.push(source, Some(key), text.into());
 }
 
-/// Whether a line from `source` holds `text`.
 pub fn holds(source: &str, text: &str) -> bool {
     lock(&TIMELINE.lines)
         .kept
@@ -119,14 +78,11 @@ pub fn holds(source: &str, text: &str) -> bool {
         .any(|line| line.source == source && line.text.contains(text))
 }
 
-/// Asks `part` for what it gives at a failure until the returned guard is
-/// dropped.
 pub fn at_failure(label: &str, part: impl Fn() -> AtFailure + Send + Sync + 'static) -> Registered {
     lock(&TIMELINE.parts).insert(label.to_owned(), Box::new(part));
     Registered(label.to_owned())
 }
 
-/// Keeps a part in the failure's records while it lives.
 pub struct Registered(String);
 
 impl Drop for Registered {
@@ -135,16 +91,10 @@ impl Drop for Registered {
     }
 }
 
-/// The variable that names the directory of acceptance records, where a
-/// test without a record of its own also gets its failure's records.
 pub const DIRECTORY_VARIABLE: &str = "TETRAL_ACCEPTANCE_DIR";
 
-/// The acceptance record of the test, once it has one.
 static RECORD: OnceLock<PathBuf> = OnceLock::new();
 
-/// Where the failure's records of this test go: beside its acceptance
-/// record, else in the acceptance directory under the test binary's and the
-/// test's names.
 fn stem() -> Option<PathBuf> {
     if let Some(record) = RECORD.get() {
         return Some(record.with_extension(""));
@@ -161,7 +111,6 @@ fn stem() -> Option<PathBuf> {
     )))
 }
 
-/// Puts the failure's records beside the acceptance record at `record`.
 pub fn beside(record: &Path) {
     let _ = RECORD.set(record.to_path_buf());
 }
@@ -174,13 +123,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Timeline {
     fn start() -> Timeline {
-        // A hook cannot be set while the thread panics; a first use then
-        // only notes.
         if !std::thread::panicking() {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |panic| {
                 previous(panic);
-                // Kept as a line, so a later panic's records hold this one.
                 let thread = std::thread::current();
                 TIMELINE.push(
                     "test",
@@ -236,11 +182,7 @@ impl Timeline {
         });
     }
 
-    /// Writes the failure's records, again at each panic, and prints where
-    /// they are at the first. A panic whose write is skipped is in the next.
     fn write(&self) {
-        // A panic while the records are written, on this thread or another,
-        // leaves them to the write under way.
         let Ok(_writing) = self.writing.try_lock() else {
             return;
         };
@@ -260,8 +202,6 @@ impl Timeline {
             .collect()
     }
 
-    // The drive crate's unit tests include this file under its deny of
-    // prints; a failure's notice goes to the test's stderr.
     #[allow(clippy::print_stderr)]
     fn write_records(&self, parts: &[(String, AtFailure)], announce: bool) {
         let mut rows: Vec<(Duration, String, String)> = Vec::new();
@@ -333,8 +273,6 @@ impl Timeline {
     }
 }
 
-/// Has a SIGTERM write the failure's records and end the process, and
-/// returns once the signal is taken.
 fn write_at_a_stop() {
     use tokio::signal::unix::{SignalKind, signal};
     let (taken, is_taken) = std::sync::mpsc::channel();

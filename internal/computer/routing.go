@@ -7,10 +7,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// AdmissionRouting is runtimecontrol.ComputerRouting for one admission
-// transaction. It keeps the request it recorded and the preparations it
-// issued, whose cold-start phases the caller records once the transaction
-// commits; a retried transaction starts from a new value.
 type AdmissionRouting struct {
 	Created *Request
 	Issued  []Binding

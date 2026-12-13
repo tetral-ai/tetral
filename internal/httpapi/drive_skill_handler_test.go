@@ -31,7 +31,6 @@ type zipEntry struct {
 
 func file(name, body string) zipEntry { return zipEntry{name: name, body: []byte(body), mode: 0o644} }
 
-// skillZip writes entries with Unix modes and no extra fields.
 func skillZip(t *testing.T, entries ...zipEntry) []byte {
 	t.Helper()
 	var archive bytes.Buffer
@@ -97,8 +96,6 @@ func TestDriveSkillArchiveRules(t *testing.T) {
 		last := skillpackage.MaxEntryBytes - len(md.body) + extra
 		return append(list, zipEntry{name: "report/data/last.bin", body: zeros[:last], mode: 0o644})
 	}
-	// sized builds an archive of exactly total bytes from stored entries,
-	// whose framing does not depend on their length.
 	sized := func(total int) []byte {
 		build := func(last int) []byte {
 			return skillZip(t, md,
@@ -188,8 +185,6 @@ func TestDriveSkillArchiveRules(t *testing.T) {
 	})
 }
 
-// A republish that drops a file and changes a mode is one commit: one
-// deletion and two writes, each version with its entry's executable bit.
 func TestDriveSkillRepublish(t *testing.T) {
 	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
@@ -232,9 +227,6 @@ func TestDriveSkillRepublish(t *testing.T) {
 	}
 }
 
-// Two publishes of one Skill that overlap leave the folder equal to one of
-// the two archives: each publish lists the folder inside its own commit, so
-// the later one deletes what the earlier one wrote and the archive lacks.
 func TestDriveSkillOverlappingPublishesLeaveOneArchive(t *testing.T) {
 	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
@@ -293,8 +285,6 @@ func TestDriveSkillOverlappingPublishesLeaveOneArchive(t *testing.T) {
 	t.Fatalf("folder after two overlapping publishes holds %d files %v; want exactly one archive's files", len(folder), files)
 }
 
-// waitForLockWaits returns once n sessions of the test database wait for a
-// lock.
 func waitForLockWaits(t *testing.T, admin *sql.DB, n int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -313,8 +303,6 @@ func waitForLockWaits(t *testing.T, admin *sql.DB, n int) {
 	}
 }
 
-// The entries of a Skills folder: folders holding SKILL.md directly, in byte
-// order of name, each checked when read.
 func TestDriveSkillEntries(t *testing.T) {
 	t.Parallel()
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
@@ -326,7 +314,6 @@ func TestDriveSkillEntries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// An agent's edit: an ordinary commit from a Session's computer.
 		agent := drive.Writer{Kind: drive.WriterSession, ID: "sesn_agent", ComputerID: "comp_agent"}
 		if _, err := api.drives.Commit(ctx, workspace.DefaultID, id, agent, drive.ModeMachine, []drive.Change{{Path: path, Base: drive.Base{Kind: drive.BaseAny}, ContentSHA256: content.SHA256}}); err != nil {
 			t.Fatal(err)
@@ -372,8 +359,6 @@ func TestDriveSkillEntries(t *testing.T) {
 	}
 	expectError(t, api.json(http.MethodGet, "/v1/drives/"+id+"/skills/a-b", ""), http.StatusNotFound, "not_found_error", "")
 
-	// Deleting a Skill leaves every other folder as it was: one whose name
-	// starts like it, and one whose name its own matches as a LIKE pattern.
 	for _, name := range []string{"a_b", "a_bc", "a-b"} {
 		write("skills/"+name+"/SKILL.md", valid(name))
 	}

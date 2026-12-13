@@ -1,11 +1,9 @@
 import { defaultUndeclaredNamePolicy, lookupMetric, UndeclaredNameError } from "./declarations.js";
 import type { Declarations, UndeclaredNamePolicy } from "./declarations.js";
 
-/** The only two bucket sets a duration histogram may use, in seconds. */
 export const requestDurationBuckets: readonly number[] = Object.freeze([0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]);
 export const longOperationDurationBuckets: readonly number[] = Object.freeze([0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800]);
 
-/** One rendered sample; `family` groups histogram series under one header. */
 export interface MetricSample {
   readonly name: string;
   readonly family: string;
@@ -20,19 +18,12 @@ interface Family {
   readonly help: string;
   readonly type: "counter" | "gauge" | "histogram";
   readonly labels: readonly string[];
-  /** Each label's declared values; undefined admits any value of a closed domain fixed in code. */
   readonly allowed: readonly (ReadonlySet<string> | undefined)[];
   readonly buckets: readonly number[];
   readonly series: Map<string, Series>;
 }
 interface Series { readonly labels: readonly string[]; value: number; count: number; sum: number; readonly buckets: number[] }
 
-/**
- * One service's metric families, each created from its declaration as the
- * README's Declarations section describes. Registering a name twice returns
- * the first family when its label order is the same and throws otherwise: one
- * name has one meaning per process.
- */
 export class MetricRegistry {
   readonly #families = new Map<string, Family>();
   readonly #declarations: Declarations | undefined;
@@ -49,12 +40,10 @@ export class MetricRegistry {
   gauge(name: string, help: string, labels: readonly string[] = []): Gauge {
     return new Gauge(this.#register(name, help, "gauge", labels));
   }
-  /** The histogram's buckets are the declared set. */
   histogram(name: string, help: string, labels: readonly string[] = []): Histogram {
     return new Histogram(this.#register(name, help, "histogram", labels));
   }
 
-  /** Every family in registration order, series sorted by their label values. */
   collect(): MetricSample[] {
     const samples: MetricSample[] = [];
     for (const family of this.#families.values()) {
@@ -102,7 +91,6 @@ export class MetricRegistry {
   }
 }
 
-/** Returns undefined for a label value its family refuses. */
 function seriesFor(family: Family, values: readonly string[]): Series | undefined {
   if (values.length !== family.labels.length) throw new Error(`metric family ${family.name} observed with the wrong label count`);
   if (values.some((value, i) => family.allowed[i]?.has(value) === false)) return undefined;
@@ -115,7 +103,6 @@ function seriesFor(family: Family, values: readonly string[]): Series | undefine
   return series;
 }
 
-/** Counter, Gauge and Histogram are handles to one family; a handle without one records nothing. */
 export class Counter {
   readonly #family: Family | undefined;
   constructor(family: Family | undefined) { this.#family = family; }
@@ -137,7 +124,6 @@ export class Gauge {
 export class Histogram {
   readonly #family: Family | undefined;
   constructor(family: Family | undefined) { this.#family = family; }
-  /** Exact bounds are inclusive; a negative or non-finite sample is dropped rather than shown as zero. */
   observe(value: number, ...labels: string[]): void {
     if (this.#family === undefined || !Number.isFinite(value) || value < 0) return;
     const series = seriesFor(this.#family, labels);
@@ -148,10 +134,6 @@ export class Histogram {
   }
 }
 
-/**
- * Prometheus text for samples of several registries. Samples of one family
- * are grouped under its single HELP/TYPE header, in first-appearance order.
- */
 export function renderMetrics(samples: readonly MetricSample[]): string {
   const families = new Map<string, MetricSample[]>();
   for (const sample of samples) {

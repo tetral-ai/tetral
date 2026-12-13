@@ -1,33 +1,14 @@
-/**
- * @packageDocumentation
- *
- * Adapts the shared JSON observability logger to the MCP connector's fixed
- * service identity and configuration-failure record shape. The process command
- * creates the logger here and uses the helper for rejected configuration;
- * connector components emit records through the returned interface. Other
- * command and cleanup failures use fixed phase classifications at the process
- * entry and signal boundaries. Encoding and output delegate to the shared
- * TypeScript observability package.
- */
-
 import { createTetralJsonLogger, serviceDeclarations } from "@tetral/ts-observability";
 import type { DiagnosticConfig, TetralDiagnosticLogger, TetralJsonLogger, TetralLogRecord, UndeclaredNamePolicy } from "@tetral/ts-observability";
 import observabilityTable from "../../../observability.json";
 import type { McpOAuthRefreshCompletedEvent } from "./credential-update-path.js";
 
-/** Every event, operation, metric family and span this process writes. */
 export const mcpConnectorDeclarations = serviceDeclarations(observabilityTable);
 
-/** Defines the structured record shape accepted by the connector logger. */
 export type McpConnectorLogRecord = TetralLogRecord;
 
-/**
- * Defines the shared JSON logger specialized for connector records. The
- * process logger also supplies `warn`, which connector warnings use.
- */
 export type McpConnectorLogger = TetralJsonLogger<McpConnectorLogRecord> & Partial<Pick<TetralDiagnosticLogger<McpConnectorLogRecord>, "warn">>;
 
-/** Creates a structured logger whose service identity is always `mcp-connector`; it refuses events its table does not declare. */
 export function createJsonLogger(options: {
   readonly write: (line: string) => unknown;
   readonly sinkFailures?: (() => number) | undefined;
@@ -48,7 +29,6 @@ export function createJsonLogger(options: {
   });
 }
 
-/** Builds the bounded owner-exit record for one OAuth refresh decision. */
 export function mcpOAuthRefreshCompletedLogRecord(event: McpOAuthRefreshCompletedEvent): McpConnectorLogRecord {
   return {
     event: "mcp_oauth_refresh_completed", "event.kind": "mcp_oauth_refresh_completed",
@@ -63,7 +43,6 @@ export function mcpOAuthRefreshCompletedLogRecord(event: McpOAuthRefreshComplete
   };
 }
 
-/** Emits the event and its issuer-attempt metric without joining refresh custody. */
 export function recordMcpOAuthRefreshCompleted(
   logger: Pick<McpConnectorLogger, "info"> | undefined,
   recordRefreshAttempt: ((outcome: "success" | "failed") => void) | undefined,
@@ -73,7 +52,6 @@ export function recordMcpOAuthRefreshCompleted(
     if (event.refreshAttemptMetric !== undefined) recordRefreshAttempt?.(event.refreshAttemptMetric);
     logger?.info(mcpOAuthRefreshCompletedLogRecord(event));
   } catch {
-    // Credential rotation and fail-closed resolution are authoritative.
   }
 }
 
@@ -82,17 +60,6 @@ export interface McpExecutionObservation {
   readonly elapsedMs: number; readonly remainingMs: number;
 }
 
-/**
- * Fixed owner-phase observation; never derives diagnostics from dependency messages.
- *
- * A phase completion without a claim identity, such as a client phase of explicit
- * discovery or notification re-listing that no claimed execution observes, carries
- * the control-only `diagnostic.repeat` marker for every outcome: `completed`,
- * `failed`, `mcp_timeout` and `mcp_authentication_failed`. The marker admits these
- * Info records to the shared repeated-event limiter and is never written. Limiter
- * windows are keyed by event and reason (here the outcome), so each distinct phase
- * outcome emits its first record and later repeats in the window are summarized.
- */
 export function mcpPhaseCompletedLogRecord(input: {
   readonly workspaceId: string; readonly sessionId: string; readonly mcpServerName?: string;
   readonly phase: string; readonly outcome: string; readonly durationMs: number;

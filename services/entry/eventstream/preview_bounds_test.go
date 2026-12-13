@@ -10,10 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// The producer fixture pads literal ASCII JSON to independently chosen encoded
-// lengths. It deliberately leaves '<' unescaped, as a JavaScript producer can;
-// the independently marshaled public wrapper therefore includes Go HTML escape
-// expansion as well as the complete SDK envelope.
 func paddedPreview(t *testing.T, session string, size int, html bool) ([]byte, int) {
 	t.Helper()
 	text := ""

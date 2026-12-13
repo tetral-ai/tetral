@@ -1,5 +1,3 @@
-//! A record field cannot hold a `String` or a `&str` (see `RecordValue`).
-
 #[test]
 fn a_string_field_does_not_compile() {
     let cases = trybuild::TestCases::new();

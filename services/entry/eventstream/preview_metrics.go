@@ -17,11 +17,6 @@ type nativePreviewMetrics struct {
 	currentBytes, currentFrames   atomic.Int64
 }
 
-// Local elapsed observations use time.Since's monotonic clock. Each latency is
-// one histogram family with the request buckets through the shared exposition,
-// with only constant le labels and no identity labels. One mutex covers the
-// whole histogram so a scrape copies count, sum and buckets from the same set
-// of observations.
 type deliveryLatency struct {
 	mu           sync.Mutex
 	count, nanos uint64
@@ -33,8 +28,6 @@ type deliveryLatencySnapshot struct {
 	buckets      [len(deliveryLatencyBounds) + 1]uint64
 }
 
-// deliveryLatencyBounds are workload.RequestDurationBuckets as durations, so
-// an observation on a bound counts in that bound's bucket exactly.
 var deliveryLatencyBounds = [11]time.Duration{}
 
 func init() {

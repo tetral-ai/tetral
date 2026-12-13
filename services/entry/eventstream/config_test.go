@@ -91,13 +91,10 @@ func TestNATSHeartbeatConfigRangesAndFailFast(t *testing.T) {
 		}
 	}
 	for _, config := range []NATSConfig{{PingInterval: -time.Second}, {PingInterval: time.Hour + time.Millisecond}, {MaxPingsOutstanding: -1}, {MaxPingsOutstanding: 17}} {
-		// Local typed validation must precede credential reads and any dial.
 		if _, err := NewNATSPreviewTransport(t.Context(), config, DefaultStreamConfig(), nil, nil); err == nil || err.Error() != "invalid NATS heartbeat settings" {
 			t.Fatalf("typed fail-fast config=%+v error=%v", config, err)
 		}
 	}
-	// Zero timeouts select the owning defaults; negative values fail before
-	// credential reads, the server requirement and any dial.
 	for _, config := range []NATSConfig{{ConnectTimeout: -time.Second}, {ReconnectWait: -time.Second}} {
 		if _, err := NewNATSPreviewTransport(t.Context(), config, DefaultStreamConfig(), nil, nil); err == nil || err.Error() != "invalid NATS timeout settings" {
 			t.Fatalf("typed fail-fast config=%+v error=%v", config, err)

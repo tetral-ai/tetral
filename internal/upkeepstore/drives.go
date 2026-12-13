@@ -15,7 +15,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// drivePageSize is how many drives one discovery page holds.
 const drivePageSize = 100
 
 type discoveredDrive struct {
@@ -23,12 +22,6 @@ type discoveredDrive struct {
 	driveID     string
 }
 
-// RunDrives runs the daily drive cleanup once: every drive of every Workspace
-// in (workspace_id, drive_id) order, then the due blobs of every Workspace
-// that holds a due blob cleanup entry, whether or not it still has a drive. A
-// failed drive is logged as drive.cleanup_failed and the run goes on; the run
-// then fails after the blobs. Failed discovery or ctx ending stops the run at
-// once.
 func RunDrives(ctx context.Context, client incharge.Database, blobs blob.BlobStore, logger *slog.Logger) error {
 	cleaner := drive.NewCleaner(client, blobs)
 	failed := 0

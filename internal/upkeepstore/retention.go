@@ -10,17 +10,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/incharge"
 )
 
-// Retention phase names. They are also the fixed values of the phase label on
-// tetral_cleanup_retention_budget_exhausted_total.
 const (
 	RetentionPhaseIdempotency   = "idempotency"
 	RetentionPhaseStreamChanges = "stream_changes"
 )
 
-// Retention limits are internal constants. Each phase admits at most
-// retentionBatchBudget transactions per invocation, each locking at most
-// retentionBatchLimit candidates under its own two-second deadline, so one
-// Cron invocation deletes at most 2,560 receipts and 2,560 change rows.
 const (
 	retentionBatchLimit     = 256
 	retentionBatchBudget    = 10
@@ -28,17 +22,10 @@ const (
 	retentionCutoffDeadline = time.Second
 )
 
-// Retention prunes expired API idempotency receipts and expired event-stream
-// change rows through the Cleanup-only security-definer functions
-// tetral_prune_event_idempotency and tetral_prune_event_changes. Cleanup has
-// no direct read or write grant on either table or on feed retention metadata.
 type Retention struct {
 	Database incharge.Database
 }
 
-// RetentionResult summarizes one retention phase. BudgetExhausted is true only
-// when the phase used every batch and the last batch's probe found another
-// eligible row, which the next invocation will delete.
 type RetentionResult struct {
 	Phase           string
 	Batches         int
@@ -51,9 +38,6 @@ func NewRetention(database incharge.Database) *Retention {
 	return &Retention{Database: database}
 }
 
-// Cutoff reads the database clock once and returns it minus 24 hours. One
-// invocation uses this single cutoff for both retention phases; the functions
-// additionally cap any cutoff at their own database clock minus 24 hours.
 func (r *Retention) Cutoff(ctx context.Context) (time.Time, error) {
 	if r == nil {
 		return time.Time{}, &ValidationError{Message: "cleanup retention store is required"}
@@ -69,8 +53,6 @@ func (r *Retention) Cutoff(ctx context.Context) (time.Time, error) {
 	return cutoff, nil
 }
 
-// PruneIdempotencyReceipts deletes receipts created at or before cutoff in
-// (created_at, workspace_id, session_id, idempotency_key_digest) order.
 func (r *Retention) PruneIdempotencyReceipts(ctx context.Context, cutoff time.Time) (RetentionResult, error) {
 	var afterCreatedAt sql.NullTime
 	var afterWorkspace, afterSession sql.NullString
@@ -94,10 +76,6 @@ func (r *Retention) PruneIdempotencyReceipts(ctx context.Context, cutoff time.Ti
 	})
 }
 
-// PruneStreamChanges deletes change rows changed at or before cutoff in
-// (changed_at, workspace_id, session_id, stream_position) order. The same
-// transaction advances each affected feed's pruned_through watermark from the
-// rows it actually deleted.
 func (r *Retention) PruneStreamChanges(ctx context.Context, cutoff time.Time) (RetentionResult, error) {
 	var afterChangedAt sql.NullTime
 	var afterWorkspace, afterSession sql.NullString
@@ -121,20 +99,11 @@ func (r *Retention) PruneStreamChanges(ctx context.Context, cutoff time.Time) (R
 	})
 }
 
-// retentionBatch is one committed pruning transaction: rows deleted, rows
-// locked and examined, and whether the probe after its page found another
-// eligible row.
 type retentionBatch struct {
 	deleted, examined int
 	moreRemaining     bool
 }
 
-// run executes at most retentionBatchBudget batch transactions, each under its
-// own deadline derived from ctx. The phase continues only after a committed
-// full batch whose probe found another eligible row; a short batch or an empty
-// probe ends it, and a failed batch rolls back and ends it with its error, so
-// no continuation is used after a failure. Spending the whole budget while the
-// last probe still found an eligible row is successful partial maintenance.
 func (r *Retention) run(ctx context.Context, phase string, prune func(context.Context, *dbconnect.Tx) (retentionBatch, error)) (RetentionResult, error) {
 	result := RetentionResult{Phase: phase}
 	if r == nil {

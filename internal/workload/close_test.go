@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// A collector that never answers costs the spans their export, not the
-// records their place in the sink.
 func TestCloseWritesQueuedRecordsBeforeASpanExportThatNeverEnds(t *testing.T) {
 	RegisterDeclarations("failure-test", []byte(failureTestTable))
 	lines := &recordedLines{}
@@ -20,8 +18,6 @@ func TestCloseWritesQueuedRecordsBeforeASpanExportThatNeverEnds(t *testing.T) {
 	owner.state.telemetry = owner.Telemetry
 	_, span := owner.Telemetry.tracing.tracer.Start(context.Background(), "queued")
 	span.End()
-	// With a burst of 1 the second and third failure wait in the limiter and
-	// reach the queue only as the close's summary.
 	for range 3 {
 		WriteFailure(context.Background(), owner.Logger, "dependency.failed", "unavailable", CauseOf(errors.New("connection refused")))
 	}

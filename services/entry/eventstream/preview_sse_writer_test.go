@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// Fixture stores only the borrowed body slice while its actual Write is held.
-// A formatter-created full-frame copy cannot satisfy this identity barrier.
 type borrowedSSEBodyWriter struct {
 	header                    http.Header
 	borrowed                  []byte
@@ -88,8 +86,6 @@ func TestSSEWriterBorrowsReservedEncodingAcrossHeldBodyWrite(t *testing.T) {
 	if deadlines != 1 || flushes != 0 {
 		t.Fatalf("event uses separate part deadlines or premature flush: deadlines=%d flushes=%d", deadlines, flushes)
 	}
-	// Only the complete small header has returned so far; held payload bytes
-	// are recorded after the body Write returns, with no fabricated sent count.
 	if got := metrics.sentBytes.Load(); got != uint64(len("event: event_delta\ndata: ")) {
 		t.Fatalf("held sent bytes=%d", got)
 	}

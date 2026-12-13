@@ -1,4 +1,3 @@
-// Layer 1: the case matcher in process.
 package enginetest
 
 import (
@@ -6,14 +5,11 @@ import (
 	"testing"
 )
 
-// The matcher decides whether a case holds, so each of its rules is held to
-// one value that matches and one that does not.
 func TestACaseMatchesOnlyWhatItStates(t *testing.T) {
 	hello := "hello\n"
 	for _, row := range []struct {
 		name, want, got string
-		// refusal is part of the mismatch's message, "" for a match.
-		refusal string
+		refusal         string
 	}{
 		{"an object matches one with more members", `{"a":1}`, `{"a":1,"b":2}`, ""},
 		{"a missing member", `{"a":1}`, `{"b":2}`, "/a: missing"},

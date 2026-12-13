@@ -20,9 +20,6 @@ type processGuard struct {
 	finished bool
 }
 
-// RunProcess is the executable boundary. Reusable service runners cannot exit
-// their caller: only this explicit entry installs a fatal shutdown deadline.
-// Completion includes all deferred cleanup in run.
 func RunProcess(run func(context.Context) error) error {
 	signalCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -41,8 +38,6 @@ func RunProcess(run func(context.Context) error) error {
 	return run(ctx)
 }
 
-// ConfigureProcessShutdown receives the owning command's validated application
-// drain and join allocation. Configuration cannot restart a shutdown deadline.
 func ConfigureProcessShutdown(ctx context.Context, budget time.Duration, owner *ProcessLogger) {
 	if ctx == nil {
 		return
@@ -63,8 +58,6 @@ func ConfigureProcessShutdown(ctx context.Context, budget time.Duration, owner *
 	guard.arm()
 }
 
-// BeginProcessShutdown starts a single absolute deadline shared by all listeners
-// and cleanup owners. It is a no-op outside RunProcess.
 func BeginProcessShutdown(ctx context.Context) {
 	if ctx == nil {
 		return
@@ -81,8 +74,6 @@ func BeginProcessShutdown(ctx context.Context) {
 	guard.arm()
 }
 
-// ProcessCleanup arms the process boundary before a potentially blocking close.
-// Use as defer ProcessCleanup(ctx, closeResources), preserving ownership order.
 func ProcessCleanup(ctx context.Context, cleanup func()) {
 	BeginProcessShutdown(ctx)
 	cleanup()
@@ -98,8 +89,6 @@ func (g *processGuard) arm() {
 		if g.finished {
 			return
 		}
-		// ProcessLogger has a bounded nonblocking producer. A blocked or panicking
-		// sink cannot delay the exit; delivery of this final record is best effort.
 		if g.owner != nil {
 			WriteFailure(context.Background(), g.owner.Logger, "workload.shutdown.incomplete", "process_shutdown_timeout",
 				CauseOf(fmt.Errorf("shutdown still running %s after it began; the process exits", g.budget)),

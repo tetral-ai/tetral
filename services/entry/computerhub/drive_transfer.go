@@ -20,27 +20,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// The drive transfer routes serve a binding's drives to its CLI. After the
-// principal is verified at the edge and hubstore.Authorize passes, each request runs
-// these checks in order, and the first failing one answers:
-//
-//  1. shape: path parameters, query, headers and a commit's body
-//     (400 invalid_message; 416 range_not_satisfiable for more than one
-//     range);
-//  2. connection_id is the instance's live connection (409 stale_connection);
-//  3. binding_id names a binding of that connection whose prepared report is
-//     stored and whose closed report is not (409 stale_binding);
-//  4. drive_id is in the binding's drive set, read_write for an upload and a
-//     commit (403 drive_access_denied);
-//  5. a commit's change count (413 request_too_large); an upload's
-//     Content-Length (400 invalid_message, 413 file_too_large), then the
-//     Workspace's upload budget (429 rate_limited with Retry-After).
-//
-// A commit's body is read first through a 16 MiB bound, and a longer one
-// answers 413 request_too_large once hubstore.Authorize passes, before check 1.
-// hubstore.Authorize and checks 1 to 4 run in one transaction (checkTransfer); the
-// read or write that follows runs in internal/drive's own transactions, and
-// no total write deadline bounds a listing or a download.
 const (
 	routeDriveFiles   = "/v1/client/drives/{drive_id}/files"
 	routeDriveChanges = "/v1/client/drives/{drive_id}/changes"
@@ -48,15 +27,12 @@ const (
 	routeDriveCommits = "/v1/client/drives/{drive_id}/commits"
 )
 
-// checkTransfer authorizes the request and runs checks 1 to 4, and returns
-// the binding it names.
 func (h *clientHandler) checkTransfer(ctx context.Context, id hubstore.ClientIdentity, request hubstore.TransferRequest) (computer.Binding, error) {
 	var binding computer.Binding
 	binding, err := h.store().CheckTransfer(ctx, id, request)
 	return binding, err
 }
 
-// firstFailure is the first non-nil error of errs.
 func firstFailure(errs ...error) error {
 	for _, err := range errs {
 		if err != nil {
@@ -66,10 +42,6 @@ func firstFailure(errs ...error) error {
 	return nil
 }
 
-// writeTransferFailure answers a failure of the drive work after the checks:
-// a drive deleted meanwhile as 403 drive_access_denied, an expired cursor as
-// 410 drive_cursor_expired, a missing content as 404 content_not_found, and
-// anything else as writeClientFailure does.
 func writeTransferFailure(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, drive.ErrDriveNotFound):
@@ -83,7 +55,6 @@ func writeTransferFailure(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// listDriveFiles answers GET /v1/client/drives/{drive_id}/files.
 func (h *clientHandler) listDriveFiles(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	params, paramsErr := protocol.DecodeDrivePathParams(map[string]string{"drive_id": chi.URLParam(r, "drive_id")})
@@ -101,7 +72,6 @@ func (h *clientHandler) listDriveFiles(w http.ResponseWriter, r *http.Request) {
 	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(page)})
 }
 
-// listDriveChanges answers GET /v1/client/drives/{drive_id}/changes.
 func (h *clientHandler) listDriveChanges(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	params, paramsErr := protocol.DecodeDrivePathParams(map[string]string{"drive_id": chi.URLParam(r, "drive_id")})
@@ -119,22 +89,15 @@ func (h *clientHandler) listDriveChanges(w http.ResponseWriter, r *http.Request)
 	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(page)})
 }
 
-// refusedTransfer is what an upload's or a commit's refusal record names:
-// its operation, and the IDs of its request once its shape check passed.
 type refusedTransfer struct {
 	operation, driveID, connectionID, bindingID string
-	// failed is Engine's own error behind the refusal, when there is one.
-	failed error
+	failed                                      error
 }
 
-// transferAnswer keeps the status and the body of an upload's or a commit's
-// answer for its refusal record.
 type transferAnswer struct {
 	http.ResponseWriter
-	status int
-	body   []byte
-	// quotesRequest is set for a schema refusal, whose message can quote
-	// members and values of the CLI's request.
+	status        int
+	body          []byte
 	quotesRequest bool
 }
 
@@ -155,8 +118,6 @@ func (a *transferAnswer) Write(p []byte) (int, error) {
 	return a.ResponseWriter.Write(p)
 }
 
-// logRefusal writes drive.transfer_refused when answer refused the request
-// with a client error, so that Engine's log holds the code the CLI got.
 func (h *clientHandler) logRefusal(ctx context.Context, refused *refusedTransfer, answer *transferAnswer) {
 	var body struct {
 		Code    protocol.ErrorCode `json:"code"`
@@ -171,8 +132,6 @@ func (h *clientHandler) logRefusal(ctx context.Context, refused *refusedTransfer
 			attrs = append(attrs, slog.String(field.name, field.value))
 		}
 	}
-	// The cause is the message Engine answered the CLI with, where that is
-	// Engine's own text alone.
 	cause := body.Message
 	if answer.quotesRequest {
 		cause = "the request does not match its schema"
@@ -184,14 +143,10 @@ func (h *clientHandler) logRefusal(ctx context.Context, refused *refusedTransfer
 	workload.WriteFailure(ctx, h.logger, "drive.transfer_refused", string(body.Code), workload.CauseOf(failure), attrs...)
 }
 
-// contentParams decodes the path parameters of a content route.
 func contentParams(r *http.Request) (protocol.ContentPathParams, error) {
 	return protocol.DecodeContentPathParams(map[string]string{"drive_id": chi.URLParam(r, "drive_id"), "sha256": chi.URLParam(r, "sha256")})
 }
 
-// uploadDriveContent answers PUT /v1/client/drives/{drive_id}/content/{sha256}:
-// after the checks and the budget it streams the body into the drive, which
-// keeps it only when its SHA-256 is the URL's.
 func (h *clientHandler) uploadDriveContent(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	params, paramsErr := contentParams(r)
@@ -200,7 +155,6 @@ func (h *clientHandler) uploadDriveContent(w http.ResponseWriter, r *http.Reques
 	answer := &transferAnswer{ResponseWriter: w}
 	w = answer
 	defer h.logRefusal(ctx, refused, answer)
-	// The server moves Content-Length out of the header map.
 	header := r.Header.Clone()
 	if r.ContentLength >= 0 {
 		header.Set("Content-Length", strconv.FormatInt(r.ContentLength, 10))
@@ -240,8 +194,6 @@ func (h *clientHandler) uploadDriveContent(w http.ResponseWriter, r *http.Reques
 	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(protocol.UploadContentResponse{ContentSHA256: content.SHA256, SizeBytes: content.SizeBytes})})
 }
 
-// downloadDriveContent answers GET /v1/client/drives/{drive_id}/content/{sha256}
-// with the whole content, or with the one range of its Range header (206).
 func (h *clientHandler) downloadDriveContent(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	params, paramsErr := contentParams(r)
@@ -279,8 +231,6 @@ func (h *clientHandler) downloadDriveContent(w http.ResponseWriter, r *http.Requ
 	_, _ = io.Copy(w, body)
 }
 
-// commitDriveChanges answers POST /v1/client/drives/{drive_id}/commits with
-// a machine commit written by the binding's Session and computer.
 func (h *clientHandler) commitDriveChanges(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	params, paramsErr := protocol.DecodeDrivePathParams(map[string]string{"drive_id": chi.URLParam(r, "drive_id")})
@@ -330,7 +280,6 @@ func (h *clientHandler) commitDriveChanges(w http.ResponseWriter, r *http.Reques
 	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(commitResponse(result))})
 }
 
-// commitChanges maps a commit's changes to drive changes in request order.
 func commitChanges(changes []protocol.CommitChange) []drive.Change {
 	mapped := make([]drive.Change, 0, len(changes))
 	for _, change := range changes {
@@ -348,7 +297,6 @@ func commitChanges(changes []protocol.CommitChange) []drive.Change {
 	return mapped
 }
 
-// commitResponse maps a commit's outcome to its answer.
 func commitResponse(result drive.CommitResult) protocol.CommitResponse {
 	response := protocol.CommitResponse{Seq: protocol.Null[int64](), Results: make([]protocol.CommitResult, 0, len(result.Results))}
 	if result.Seq != nil {
@@ -380,7 +328,6 @@ func commitResponse(result drive.CommitResult) protocol.CommitResponse {
 	return response
 }
 
-// driveWriter is a version's writer as the drive transfer names it.
 func driveWriter(writer drive.Writer) protocol.DriveWriter {
 	mapped := protocol.DriveWriter{Type: string(writer.Kind)}
 	switch writer.Kind {

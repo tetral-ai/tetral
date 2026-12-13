@@ -1,10 +1,3 @@
-//! The mount check against real FUSE mounts under a temporary state root:
-//! a mount of this App Server is left alone, a mount whose server is
-//! stopped is force-unmounted without the check hanging, mount points and
-//! their failures, the new-failure rule across checks and restarts, failed
-//! listings at checks, a state root reached through a symbolic link,
-//! `TETRAL_DRIVES`, I/O under a detached mount, and a record replacing a
-//! file that a read through the mount is waiting on.
 #![cfg(target_os = "linux")]
 
 use std::collections::VecDeque;
@@ -35,7 +28,6 @@ use state::clock::Clock;
 const SESSION: &str = "sess_a";
 const HELPER: &str = "TETRAL_TEST_FUSE_HELPER";
 
-/// How the stub answers a list request.
 #[derive(Debug, Clone, Copy)]
 enum Answer {
     Listed,
@@ -43,16 +35,11 @@ enum Answer {
     Invalid,
 }
 
-/// A drive of one file whose list answers the test scripts; unscripted
-/// requests are answered normally.
 #[derive(Default)]
 struct Stub {
     files: Mutex<VecDeque<Answer>>,
     changes: Mutex<VecDeque<Answer>>,
-    /// The next list of changes waits for the notice, then answers these
-    /// records.
     held_changes: Mutex<Option<(Arc<tokio::sync::Notify>, serde_json::Value)>>,
-    /// The bytes each download answers.
     content: Vec<u8>,
 }
 
@@ -159,7 +146,6 @@ impl TaskOwnership for Tasks {
     }
 }
 
-/// The registry calls: `+drive` for a mount, `-drive` for a detach.
 #[derive(Default)]
 struct Calls(Mutex<Vec<String>>);
 
@@ -182,7 +168,6 @@ impl Registry for Calls {
 
 struct Harness {
     _directory: tempfile::TempDir,
-    /// The state root as given; a symbolic link in one test.
     root: PathBuf,
     stub: Arc<Stub>,
     cache: ContentCache,
@@ -232,8 +217,6 @@ impl Harness {
         }
     }
 
-    /// A new drive sync over the same sync state, as after an App Server
-    /// restart; the old one's mounts are detached first.
     async fn restart(&mut self, drives: &[&str]) {
         for drive in drives {
             self.sync.detach(&Id::new(*drive).unwrap());
@@ -256,7 +239,6 @@ impl Harness {
         self.root.join("sessions").join(SESSION)
     }
 
-    /// `P`, under the canonical root.
     fn point(&self, drive: &str) -> PathBuf {
         self.root
             .canonicalize()
@@ -275,14 +257,12 @@ impl Harness {
         self.calls.0.lock().unwrap().clone()
     }
 
-    /// A preparation's mounts; their new failures, then reported.
     async fn prepare(&self, drives: &[&str]) -> Vec<(String, String)> {
         let failures = self.sync.mount_drives(bound(drives)).await;
         self.sync.reported(failures.clone());
         texts(failures)
     }
 
-    /// The check before a command; its new failures, then reported.
     async fn check(&self, drives: &[&str]) -> Vec<(String, String)> {
         let failures = tokio::time::timeout(
             Duration::from_secs(20),
@@ -303,7 +283,6 @@ impl Harness {
 }
 
 impl Drop for Harness {
-    /// Lazily unmounts what a failed test left mounted under the root.
     fn drop(&mut self) {
         let Ok(root) = self.root.canonicalize() else {
             return;
@@ -371,8 +350,6 @@ fn failure(drive: &str, error: &str) -> (String, String) {
 
 const NOT_A_DIRECTORY: &str = "mount point: Not a directory (os error 20)";
 
-/// Runs `work` on a blocking thread, since FUSE requests from this process
-/// are served by tasks of the test's runtime.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(work).await.unwrap()
 }
@@ -388,7 +365,6 @@ async fn a_mount_of_this_app_server_is_left_alone_and_mount_points_are_made_or_m
         .prepare(&["drive_new", "drive_old", "drive_file"])
         .await;
     assert_eq!(failures, [failure("drive_file", NOT_A_DIRECTORY)]);
-    // Set while one of the bound drives failed.
     assert_eq!(
         DriveSyncPort::drives_variable(&harness.sync),
         harness.point("drive_new").parent().map(Path::to_path_buf)
@@ -408,7 +384,6 @@ async fn a_mount_of_this_app_server_is_left_alone_and_mount_points_are_made_or_m
     };
     assert_eq!(listed, ["a.txt"], "old.txt stays hidden under the mount");
 
-    // A hard link fails with EPERM and stores nothing.
     let before = harness.sync.tables().await;
     let linked = {
         let point = harness.point("drive_old");
@@ -435,8 +410,6 @@ async fn a_mount_of_this_app_server_is_left_alone_and_mount_points_are_made_or_m
     );
 }
 
-/// Mounts an empty filesystem at the path in `HELPER` and waits; run as
-/// the helper process of the test below.
 #[test]
 fn helper_server() {
     let Some(point) = std::env::var_os(HELPER) else {
@@ -448,7 +421,6 @@ fn helper_server() {
     session.run().unwrap();
 }
 
-/// Kills the helper even when the test fails.
 struct Helper(Child);
 
 impl Drop for Helper {
@@ -489,11 +461,8 @@ async fn a_mount_whose_server_is_stopped_is_force_unmounted_and_the_drive_mounte
     )
     .unwrap();
 
-    // A check that inspected the mount point first would never return.
     assert!(harness.check(&["drive_a"]).await.is_empty());
     assert!(harness.device("drive_a").is_some(), "the drive is mounted");
-    // The device number of the released helper mount may be given again,
-    // so the listing tells the mounts apart.
     let listed = blocking(move || {
         std::fs::read_dir(point)
             .unwrap()
@@ -583,8 +552,6 @@ async fn failed_listings_are_reported_at_the_checks_once_per_distinct_error() {
     ];
     assert_eq!(three, [vec![failure("drive_a", denied)], vec![], vec![]]);
 
-    // A failed listing after a preparation's mount is held, and reported
-    // with the next check's own failed listing.
     let harness = Harness::start().await;
     harness.stub.files.lock().unwrap().push_back(Answer::Denied);
     assert!(harness.prepare(&["drive_a"]).await.is_empty());
@@ -611,8 +578,6 @@ async fn failed_listings_are_reported_at_the_checks_once_per_distinct_error() {
     assert!(harness.sync.tables().await.mount_errors.is_empty());
     harness.detach_all(&["drive_a"]).await;
 
-    // A check dropped while it waits for a catch-up leaves later failed
-    // listings to the next check.
     let harness = Harness::start().await;
     assert!(harness.check(&["drive_a"]).await.is_empty());
     let notice = Arc::new(tokio::sync::Notify::new());
@@ -686,7 +651,6 @@ async fn io_under_a_detached_mount_fails_with_eio_and_records_nothing() {
         .spawn()
         .unwrap();
     harness.sync.detach(&Id::new("drive_a").unwrap());
-    // The drive is mounted again; the old mount's requests still fail.
     assert!(harness.check(&["drive_a"]).await.is_empty());
     let output = blocking(move || {
         child.stdin.take().unwrap().write_all(b"go\n").unwrap();
@@ -732,8 +696,6 @@ async fn a_record_replacing_a_file_whose_read_waits_for_the_catch_up_answers_the
         }]),
     ));
     harness.sync.connected();
-    // The read of `a.txt`, whose blob is not cached, waits for the catch-up
-    // with the kernel's page of the file locked.
     let file = harness.point("drive_a").join("a.txt");
     let read = tokio::task::spawn_blocking(move || std::fs::read(file));
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -749,15 +711,7 @@ async fn a_record_replacing_a_file_whose_read_waits_for_the_catch_up_answers_the
         .expect("the read is answered")
         .unwrap()
         .unwrap();
-    // Known defect: this read should return `new`, the drive's current
-    // version. The kernel cuts its answer at the one byte the file had when
-    // the read began, and drops the answer to the reader's next request for
-    // the attributes when the owner's notice of the replacement arrives
-    // between that request and its answer, so the read ends at the old
-    // size. Until the mount closes that race, the new content at the old
-    // length is accepted here, and nothing else.
     assert!(read == b"new" || read == b"n", "{read:?}");
-    // Once the kernel has taken the notice, the file reads whole.
     let point = harness.point("drive_a");
     let whole = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -780,7 +734,6 @@ async fn a_record_replacing_a_file_whose_read_waits_for_the_catch_up_answers_the
     harness.detach_all(&["drive_a"]).await;
 }
 
-/// A report outbox for owners whose tests make no drive sync report.
 struct NoReports;
 
 impl protocol::ports::ReportSink for NoReports {
@@ -832,7 +785,6 @@ async fn directory_cookies_survive_removal_insertion_and_rename() {
         std::fs::remove_file(folder.join("a")).unwrap();
         std::fs::rename(folder.join("c"), folder.join("0-renamed")).unwrap();
         std::fs::write(folder.join("0-inserted"), b"new").unwrap();
-        // Reopen to discard userspace buffering, then resume the kernel directory stream.
         let mut resumed = Dir::new(std::fs::File::open(&folder).unwrap()).unwrap();
         resumed.seek(cookie).unwrap();
         let mut names: Vec<_> = resumed

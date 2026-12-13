@@ -29,7 +29,6 @@ const failureTestTable = `{"service": "failure-test",
       "errors": {"unavailable": {"class": "dependency", "message_safe": "dependency unavailable", "cause": true}}}},
   "operations": {}, "metrics": {}, "spans": {}}`
 
-// answeredError keeps its cause out of the text a caller is answered with.
 type answeredError struct {
 	text  string
 	cause error
@@ -38,9 +37,6 @@ type answeredError struct {
 func (e answeredError) Error() string        { return e.text }
 func (e answeredError) RecordedCause() error { return e.cause }
 
-// failureRecords runs write against a failure-test logger with the
-// test-binary failure replaced by a list, and returns the problems the writer
-// named and the records it then wrote, which are the production ones.
 func failureRecords(t *testing.T, write func(*slog.Logger)) (problems []string, records []map[string]any) {
 	t.Helper()
 	RegisterDeclarations("failure-test", []byte(failureTestTable))
@@ -68,7 +64,7 @@ func TestFailureRecordAgreesWithItsCodeDeclaration(t *testing.T) {
 	for _, row := range []struct {
 		name    string
 		write   func(*slog.Logger)
-		problem string // part of the problem that fails a test binary; "" passes
+		problem string
 		record  map[string]any
 	}{
 		{name: "declared with a cause, written with one",
@@ -161,11 +157,9 @@ func TestFailureRecordAgreesWithItsCodeDeclaration(t *testing.T) {
 			if row.problem == "" && len(problems) != 0 {
 				t.Fatalf("the writer failed the record: %v", problems)
 			}
-			// Every problem names its writing site, which is this file.
 			if row.problem != "" && (len(problems) != 1 || !strings.Contains(problems[0], row.problem) || !strings.Contains(problems[0], "failure_test.go:")) {
 				t.Fatalf("problems = %v; want one naming %q and this file as the site", problems, row.problem)
 			}
-			// A row without a record is written below the level set.
 			if row.record == nil && len(records) == 0 {
 				return
 			}
@@ -181,7 +175,6 @@ func TestFailureRecordAgreesWithItsCodeDeclaration(t *testing.T) {
 	}
 }
 
-// The rows are the ones the TypeScript library's shapeCause is tested with.
 func TestWithoutPathsLeavesConfiguredPathsOutOfAnErrorsText(t *testing.T) {
 	const path = "/var/run/secrets/tetral/token"
 	notFound := &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}

@@ -1,9 +1,3 @@
-//! A Drive sync owner's catch-up against a stub `DriveTransfer` whose list
-//! answers the test holds and gives one by one: first listings over pages,
-//! pages that end inside a commit, a relisting after `410`, records against
-//! pending changes, local-only and excluded paths, folders, notices, the
-//! check before a command, and failed listings.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -28,7 +22,6 @@ use tokio::sync::{mpsc, oneshot};
 
 const DRIVE: &str = "drive_a";
 
-/// A list request the stub got, with the way to answer it.
 enum Call {
     Files {
         after_path: Option<String>,
@@ -87,7 +80,6 @@ impl DriveTransfer for Stub {
         unimplemented!()
     }
 
-    /// Commits are never answered: these tests watch catch-up alone.
     fn commit(&self, _: Request<Commit>) -> Transfer<'_, CommitResponse> {
         Box::pin(std::future::pending())
     }
@@ -108,7 +100,6 @@ fn hash(text: &str) -> String {
     format!("{byte:02x}").repeat(32)
 }
 
-/// A listed file: version `v_<path>` of content hashed from `content`.
 fn file(path: &str, content: &str) -> Value {
     json!({
         "path": path,
@@ -119,7 +110,6 @@ fn file(path: &str, content: &str) -> Value {
     })
 }
 
-/// A page of `files` in path order, as Engine lists them.
 fn files_page(mut files: Vec<Value>, has_more: bool, start_seq: Option<i64>) -> ListFilesResponse {
     files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     let mut page = json!({ "files": files, "has_more": has_more });
@@ -129,7 +119,6 @@ fn files_page(mut files: Vec<Value>, has_more: bool, start_seq: Option<i64>) -> 
     serde_json::from_value(page).unwrap()
 }
 
-/// A change record; `content` `None` deletes.
 fn record(seq: i64, index: i64, path: &str, content: Option<&str>) -> Value {
     match content {
         Some(content) => json!({
@@ -149,7 +138,6 @@ fn changes_page(records: Vec<Value>, has_more: bool) -> ListChangesResponse {
     serde_json::from_value(json!({ "records": records, "has_more": has_more })).unwrap()
 }
 
-/// A Drive sync with its stub's calls.
 struct Harness {
     sync: DriveSync,
     calls: mpsc::UnboundedReceiver<Call>,
@@ -213,7 +201,6 @@ impl Harness {
             .expect("the stub is alive")
     }
 
-    /// No request was scheduled while the owner handled everything sent so far.
     async fn no_call(&mut self) {
         assert_eq!(
             self.sync.inspect().await.listing_requests,
@@ -251,8 +238,6 @@ impl Harness {
         }
     }
 
-    /// The drive-version columns of the drive's files: path to version and
-    /// hash.
     async fn versions(&self) -> BTreeMap<String, (String, String)> {
         self.sync
             .tables()
@@ -268,8 +253,6 @@ impl Harness {
             .collect()
     }
 
-    /// Waits until the owner's tables hold what `ready` looks for, since an
-    /// answer reaches the owner after the stub gave it.
     async fn until(&self, what: &str, ready: impl Fn(&Tables) -> bool) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while !ready(&self.sync.tables().await) {
@@ -296,7 +279,6 @@ impl Harness {
         );
     }
 
-    /// The error a failed listing unmounted the drive with.
     async fn unmounted_with(&self) -> String {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
@@ -324,7 +306,6 @@ impl Harness {
         self.sync.tables().await.drive_cursor[DRIVE].applied_seq
     }
 
-    /// Mounts the drive and lists it in one page of `files` at `start_seq`.
     async fn listed(&mut self, files: Vec<Value>, start_seq: i64, exclude: Vec<String>) {
         self.sync.mounted(Id::new(DRIVE).unwrap(), exclude);
         self.files(None, files_page(files, false, Some(start_seq)))
@@ -392,7 +373,6 @@ async fn a_first_listing_over_three_pages_with_commits_meanwhile_ends_equal_to_t
             files_page(all[2_000..].to_vec(), false, None),
         )
         .await;
-    // Two commits made while the pages were read.
     let changed = all[10]["path"].as_str().unwrap().to_owned();
     let gone = all[2_100]["path"].as_str().unwrap().to_owned();
     harness
@@ -438,7 +418,6 @@ async fn a_page_that_ends_inside_a_commit_keeps_applied_seq_before_it() {
     harness
         .changes((5, None), Ok(changes_page(records, true)))
         .await;
-    // The owner wrote the first page before it asked for the second.
     let Call::Changes {
         after_seq: 7,
         after_index: Some(599),
@@ -488,10 +467,8 @@ async fn an_expired_cursor_lists_the_drive_again_and_keeps_pending_changes_and_f
         .await;
     let listed = harness.sync.tables().await;
     let generation = listed.drive_cursor[DRIVE].generation;
-    // The local content of the write pending on `a`.
     let a = content.join(harness.row("a").await.unwrap().file_id.to_string());
     std::fs::write(&a, "local a").unwrap();
-    // Two pending writes, written behind the owner and seen when it starts again.
     drop(harness);
     let mut state = SyncState::open(&directory.path().join("sync-state.db"))
         .await
@@ -532,7 +509,6 @@ async fn an_expired_cursor_lists_the_drive_again_and_keeps_pending_changes_and_f
     let tables = harness.sync.tables().await;
     assert_eq!(kept(&tables), before);
     assert_eq!(tables.drive_cursor[DRIVE].generation, generation);
-    // The pending write keeps its local entry; the others follow the drive.
     assert_eq!(
         harness.row("a").await.unwrap().local_sha256,
         Some(hash("a"))
@@ -564,11 +540,9 @@ async fn records_follow_the_rules_of_pending_changes_folders_and_excluded_paths(
         .await;
     assert!(harness.row("datasets/big").await.is_none());
     assert!(harness.row("datasets").await.is_none());
-    // `kept/x` gets a pending write; `local` becomes a folder made here.
     let tables = harness.sync.tables().await;
     let mut local = tables.files[&(DRIVE.to_owned(), "local".to_owned())].clone();
     local.origin = Some("local".to_owned());
-    // `link` is a symbolic link made here.
     let link = FileRow {
         path: "link".to_owned(),
         file_id: 900,
@@ -632,14 +606,11 @@ async fn records_follow_the_rules_of_pending_changes_folders_and_excluded_paths(
         tables.pending_changes[&(DRIVE.to_owned(), "kept/x".to_owned())].base_sha256,
         Some(hash("base"))
     );
-    // The last file of a drive-origin folder takes the folder with it; a
-    // folder made here stays.
     assert!(harness.row("remote/only").await.is_none());
     assert!(harness.row("remote").await.is_none());
     assert!(harness.row("local/only").await.is_none());
     assert!(harness.row("local").await.is_some());
     assert!(harness.row("datasets/more").await.is_none());
-    // The link stays, taking only the drive's version.
     let link = harness.row("link").await.unwrap();
     assert_eq!(
         (
@@ -720,7 +691,6 @@ async fn a_check_waits_for_the_notified_seq_and_a_catch_up_begun_after_connected
     harness.no_call().await;
     assert!(!check.is_finished());
     held.send(Ok(changes_page(Vec::new(), false))).ok().unwrap();
-    // The catch-up after `connected` found nothing yet: seq 6 is not applied.
     harness
         .changes(
             (5, None),
@@ -733,8 +703,6 @@ async fn a_check_waits_for_the_notified_seq_and_a_catch_up_begun_after_connected
         .unwrap();
     assert_eq!(harness.applied_seq().await, 6);
 
-    // A notice whose catch-up finds nothing yet keeps the check waiting
-    // until a later one applies its seq.
     harness.sync.drive_changed(Id::new(DRIVE).unwrap(), 7);
     harness
         .changes((6, None), Ok(changes_page(Vec::new(), false)))
@@ -761,7 +729,6 @@ async fn a_check_waits_for_the_notified_seq_and_a_catch_up_begun_after_connected
         .expect("the check ends")
         .unwrap();
 
-    // A `connected` alone starts a catch-up, which the check waits for.
     harness.sync.connected();
     let check = ready(&harness.sync);
     let held = match harness.call().await {
@@ -837,7 +804,6 @@ async fn a_permanent_list_answer_unmounts_the_drive_and_a_new_listing_starts_cle
     assert_eq!(harness.versions().await, expected(&[file("a", "a")]));
 }
 
-/// A report outbox for owners whose tests make no drive sync report.
 struct NoReports;
 
 impl protocol::ports::ReportSink for NoReports {

@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// The controlled HTTPS issuer counts each request before its response. These
-// tests join callers before inspecting counts; client activity is not the oracle.
 func boundsDirectRule(issuer *controlledIssuer) FederationRule {
 	rule := issuer.rule
 	rule.DiscoveryURL = ""
@@ -115,7 +113,6 @@ func TestAssertionVerifierConcurrentRefreshSingleflight(t *testing.T) {
 				issuer.keys[kid] = issuer.key
 				issuer.mu.Unlock()
 			}
-			// Signing helpers can fail the test, so they run outside workers.
 			assertion := signIssuerAssertion(t, issuer.key, kid, rule, nil)
 			entered, release := boundsBlockIssuer(t, issuer, 32)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -127,8 +124,6 @@ func TestAssertionVerifierConcurrentRefreshSingleflight(t *testing.T) {
 			if got := issuer.count("/keys"); got != before+1 {
 				t.Fatalf("pending refresh reached issuer %d times, want %d", got, before+1)
 			}
-			// Keep the leader blocked while a second valid caller exhausts its
-			// own deadline. A cooldown-before-join bug returns invalid early.
 			waitCtx, waitCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			_, err := verifier.Verify(waitCtx, rule, assertion)
 			waitCancel()
@@ -189,8 +184,6 @@ func TestAssertionVerifierRefreshAndCacheCapacity(t *testing.T) {
 	verifier, _ := boundsVerifier(t)
 	rule := boundsDirectRule(issuer)
 	assertion := signIssuerAssertion(t, issuer.key, "initial", rule, nil)
-	// More independent registrations than cache capacity must remain serviceable
-	// through eviction while retaining the documented memory bound.
 	const warmed = 130
 	for n := range warmed {
 		rule.ID = fmt.Sprintf("capacity-warm-%d", n)
@@ -262,7 +255,6 @@ func TestAssertionVerifierRefreshAndCacheCapacity(t *testing.T) {
 	if cacheSize > 128 || revisionSize > 128 || active != 16 {
 		t.Fatalf("pressure exceeded capacity or lost active refresh accounting: cache=%d revisions=%d refreshes=%d", cacheSize, revisionSize, active)
 	}
-	// A waiting caller owns its own cancellation and cannot cancel the leader.
 	if waitRule.ID == "" {
 		t.Fatal("cache pressure lost every current active registration")
 	}
@@ -327,8 +319,6 @@ func TestAssertionVerifierActiveRefreshSurvivesCachePressure(t *testing.T) {
 	for range 16 {
 		boundsWaitEntered(t, entered)
 	}
-	// Requests refused by the refresh bound still exercise registration/cache
-	// capacity. They must not erase a valid active revision's publication right.
 	for n := range 256 {
 		refused := rule
 		refused.ID = fmt.Sprintf("pressure-refused-%d", n)
@@ -350,7 +340,6 @@ func TestAssertionVerifierActiveRefreshSurvivesCachePressure(t *testing.T) {
 			t.Fatalf("valid active refresh lost its current revision under cache pressure: %v", err)
 		}
 	}
-	// Every admitted registration must now verify from its own completed cache.
 	for n := range 16 {
 		activeRule := rule
 		activeRule.ID = fmt.Sprintf("pressure-active-%d", n)
@@ -425,9 +414,6 @@ func TestAssertionVerifierFailedRefreshCooldown(t *testing.T) {
 	}
 }
 
-// joinSignalContext reports its first Done call. Verify reads Done only when a
-// caller waits on a joined refresh or derives its own refresh context, so while
-// the initiating caller is held at the issuer barrier the signal proves a join.
 type joinSignalContext struct {
 	context.Context
 	once   sync.Once
@@ -439,8 +425,6 @@ func (c *joinSignalContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-// boundsJoinLiveCaller starts a live caller and returns once it has joined the
-// refresh currently held at the issuer barrier.
 func boundsJoinLiveCaller(t *testing.T, verifier *AssertionVerifier, rule FederationRule, assertion string) <-chan error {
 	t.Helper()
 	base, cancel := context.WithCancel(context.Background())
@@ -461,10 +445,6 @@ func boundsJoinLiveCaller(t *testing.T, verifier *AssertionVerifier, rule Federa
 	return result
 }
 
-// A refresh abandoned because its initiating caller's own context ended is not
-// issuer evidence. It records no failure, cooldown or forced-refresh use, and it
-// never discards keys that already loaded. Live failures keep their cooldown in
-// TestAssertionVerifierFailedRefreshCooldown.
 func TestAssertionVerifierCallerCancellationDoesNotRecordIssuerFailure(t *testing.T) {
 	t.Parallel()
 	for _, deadline := range []bool{false, true} {
@@ -494,7 +474,6 @@ func TestAssertionVerifierCallerCancellationDoesNotRecordIssuerFailure(t *testin
 			if err := boundsWaitResult(t, initiator); !errors.Is(err, ctx.Err()) {
 				t.Fatalf("initiating caller lost its own context error: %T: %v", err, err)
 			}
-			// The joined live caller leads a new bounded refresh of its own.
 			boundsWaitEntered(t, entered)
 			release()
 			if err := boundsWaitResult(t, live); err != nil {
@@ -508,9 +487,6 @@ func TestAssertionVerifierCallerCancellationDoesNotRecordIssuerFailure(t *testin
 			}
 		})
 	}
-	// An abandoned forced refresh does not consume the unknown-kid forced
-	// refresh. The verifier clock stays inside the 30-second window that a
-	// recorded forced refresh would close for this kid.
 	t.Run("abandoned forced refresh keeps unknown-kid refresh", func(t *testing.T) {
 		issuer := newControlledIssuer(t)
 		verifier, _ := boundsVerifier(t)
@@ -659,8 +635,6 @@ func TestAssertionVerifierSameRevisionKeyRetirement(t *testing.T) {
 	if issuer.count("/keys") != 3 {
 		t.Fatal("known current signer triggered an unnecessary refresh after retirement")
 	}
-	// The prior request refreshed a previously known key at normal TTL expiry.
-	// Its now-unknown kid may force one refresh; repeats must honor cooldown.
 	_, err = verifier.Verify(context.Background(), rule, old)
 	assertInvalidAssertion(t, err)
 	afterForced := issuer.count("/keys")

@@ -42,7 +42,6 @@ for(const options of [
  } finally {client.close();await fixture.shutdown();}
 });
 
-// These are agentController ownership controls, not substitutes for the real-adapter parity tests.
 const terminalPart:Extract<import("@ai-sdk/provider").LanguageModelV3StreamPart,{type:"finish"}>={
  type:"finish",finishReason:{unified:"stop",raw:"end_turn"},
  usage:{inputTokens:{total:7,noCache:5,cacheRead:2,cacheWrite:undefined},outputTokens:{total:3,text:2,reasoning:1}},

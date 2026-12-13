@@ -1,4 +1,3 @@
-//! The shared cache owner's queue gauges advance without new owner messages.
 mod support;
 use protocol::id::SafeId;
 use std::sync::Arc;
@@ -45,7 +44,6 @@ async fn waiting_downloads_and_uploads_age_until_their_slots_are_granted() {
     assert_eq!(metric("tetral_downloads_in_progress"), 8.0);
     assert_eq!(metric("tetral_uploads_in_progress"), 8.0);
     clock.advance(Duration::from_secs(3));
-    // No handle method posts a cache message during this observation.
     within("both queue ages advance", || {
         metric("tetral_downloads_oldest_queued_seconds") == 3.0
             && metric("tetral_uploads_oldest_queued_seconds") == 3.0

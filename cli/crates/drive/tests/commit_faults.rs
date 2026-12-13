@@ -1,4 +1,3 @@
-//! A batch failure is recorded once by the owner with request correlation.
 mod support;
 use drive::state::Write;
 use drive::transfer::Ended;

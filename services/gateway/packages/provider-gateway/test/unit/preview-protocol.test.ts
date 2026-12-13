@@ -50,7 +50,6 @@ describe("private preview protocol", () => {
       expect(previewFrameEncodedSize(frame)).toBe(expected.length);
       expect(encodePreviewFrame(frame)).toEqual(expected);
     }
-    // JSON expansion is rejected during sizing, before a serialized allocation.
     expect(() => previewFrameEncodedSize(delta("\x00".repeat(65536)))).toThrow();
   });
 });

@@ -128,7 +128,7 @@ func (c *deadlineHTTPClient) Do(r *http.Request) (*http.Response, error) {
 	c.mu.Lock()
 	c.deadlines = append(c.deadlines, d)
 	c.mu.Unlock()
-	// #nosec G704 -- the test constructs requests only for its httptest server.
+	// #nosec G704
 	return c.client.Do(r)
 }
 
@@ -196,7 +196,6 @@ func TestS3DeleteDeadlineDoesNotBoundPutOrGet(t *testing.T) {
 	if err != nil || string(data) != "contents" {
 		t.Fatalf("Get: %q %v", data, err)
 	}
-	// Use a comfortable configured bound for the ordinary successful delete.
 	store.deleteTimeout = time.Second
 	if err := store.Delete(context.Background(), "key"); err != nil {
 		t.Fatal(err)

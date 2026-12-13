@@ -1,5 +1,3 @@
-//! Binding loss through real FUSE: unavailable content never keeps process
-//! teardown waiting, and a later binding resumes only on a new file request.
 #![cfg(target_os = "linux")]
 
 mod support;
@@ -84,7 +82,6 @@ async fn binding_loss_reaps_a_blocked_reader_and_fails_missing_content_until_new
         binding_id: Id::new("bind_b").unwrap(),
     });
     session.sync.tables().await;
-    // The retained byte proves no partial blob was published or discarded.
     let progress = env.cache.downloading(&SafeId::new("sess_a").unwrap()).await;
     assert_eq!(progress.len(), 1);
     assert_eq!(progress[0].1, 1);
@@ -124,8 +121,6 @@ async fn binding_loss_ends_initial_namespace_waiters_and_new_requests_fail_until
             .await
             .is_pending()
     );
-    // Lookup was enqueued before this owner barrier and is waiting for the
-    // held initial listing, rather than for a missing content blob.
     assert!(session.sync.tables().await.drive_cursor.is_empty());
     session.sync.binding_gone();
     let ended = tokio::time::timeout(Duration::from_secs(2), &mut lookup)

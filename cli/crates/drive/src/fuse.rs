@@ -1,11 +1,3 @@
-//! The `fuser` adapter: one FUSE session per Session and drive, serving the
-//! operation table ([`crate::ops`]) with inode numbers equal to `file_id`.
-//! Each request runs as a task that replies when its operation completes,
-//! so a read waiting for a download blocks no other request. Entries and
-//! attributes are valid for 0 seconds and opens never keep cached pages;
-//! the owner has an inode's pages invalidated, off its own task, when a
-//! record replaces its content. Once detached, every request answers `EIO`.
-
 use std::ffi::OsStr;
 use std::future::Future;
 use std::os::unix::ffi::OsStrExt;
@@ -27,7 +19,6 @@ use crate::ops::{Attr, Kind, SetAttr, Special};
 
 const TTL: Duration = Duration::ZERO;
 
-/// The FUSE filesystem of one drive of one Session.
 pub struct Adapter {
     sync: DriveSync,
     drive_id: Id,
@@ -36,8 +27,6 @@ pub struct Adapter {
 }
 
 impl Adapter {
-    /// An adapter whose requests run on `runtime`; setting `detached` makes
-    /// every later request answer `EIO`.
     pub fn new(
         sync: DriveSync,
         drive_id: Id,
@@ -52,8 +41,6 @@ impl Adapter {
         }
     }
 
-    /// Runs `operation` for a request as a task, or answers `EIO` once
-    /// detached.
     fn run<R, F>(&self, reply: R, operation: impl FnOnce(DriveSync, Id, R) -> F + Send + 'static)
     where
         R: Fails + Send + 'static,
@@ -76,7 +63,6 @@ impl Adapter {
     }
 }
 
-/// A reply that can carry an error.
 trait Fails {
     fn fail(self, error: Errno);
 }
@@ -467,8 +453,6 @@ impl Filesystem for Adapter {
                 Ok(entries) => entries,
                 Err(error) => return reply.error(errno(error)),
             };
-            // File IDs survive renames and are never reused. A positional
-            // index skips entries when an earlier page is deleted.
             entries.sort_unstable_by_key(|entry| entry.attr.ino);
             let dots = [
                 (1, ino.0, FileType::Directory, b".".to_vec()),

@@ -1,8 +1,3 @@
-//! Durable asynchronous Drive failure notices. Settlement records them in the
-//! Session database; current-binding attempts use the ordinary report budget.
-//! Only a matching ACK removes notices. Refusal or Dropped retries after one
-//! second, while computer removal deletes the database and stops the owner.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,10 +13,8 @@ use crate::outcome::{self, Facts};
 use crate::sync::Owner;
 use crate::transfer::Binding;
 
-/// The most bytes of a drive sync report's compact JSON.
 pub const REPORT_MAX_BYTES: usize = protocol::tool::limits::DRIVE_SYNC_REPORT_JSON_BYTES;
 
-/// The report body of `rejected` for `binding`, as the outbox names it.
 pub fn body(
     binding: &Binding,
     session_id: &SafeId,
@@ -39,7 +32,6 @@ pub fn body(
         task_id: task_id.clone(),
         drive_sync,
     };
-    // The room the envelope leaves, with the longest name the outbox gives.
     let longest = Id::new(LONGEST_REPORT_MESSAGE_ID).expect("an Id");
     let empty = empty_outcome();
     let envelope = size(&report(empty.clone(), longest)) - size(&empty);
@@ -69,7 +61,6 @@ fn size(value: &impl SizedJson) -> usize {
     value.json_len()
 }
 
-/// The compact JSON size of a report or of its `drive_sync`.
 trait SizedJson {
     fn json_len(&self) -> usize;
 }
@@ -86,7 +77,6 @@ impl SizedJson for DriveSyncOutcome {
     }
 }
 
-/// Part of the same transaction that settles a rejected pending change.
 pub(crate) fn retain(tables: &mut crate::state::Tables, rejection: &crate::commit::Rejected) {
     let id = tables
         .failure_notices
@@ -124,8 +114,6 @@ impl Owner {
         self.report_delivery.retry_at
     }
 
-    /// Changing connections retires local associations; admitted bytes still
-    /// belong to their existing outbox lifetime. New attempts use this binding.
     pub(crate) fn reports_rebound(&mut self) {
         self.report_delivery.attempts.clear();
         self.report_delivery.retry_at = None;
@@ -136,7 +124,6 @@ impl Owner {
             return;
         };
         if outcome == ReportOutcome::Acked {
-            // A failed state write keeps the records for another attempt.
             let _ = self
                 .write(crate::state::Write {
                     notices_removed: notices,

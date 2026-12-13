@@ -6,7 +6,6 @@ import { BasicTracerProvider, ParentBasedSampler, TraceIdRatioBasedSampler } fro
 import type { ReadableSpan, SpanExporter, SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { activeSpanContext } from "./context.js";
 
-/** Bounds the spans waiting for export; a full queue refuses the span instead of holding the request that ended it. */
 const spanQueueCapacity = 2048;
 const spanExportBatch = 256;
 const spanExportIntervalMs = 1_000;
@@ -16,13 +15,11 @@ const traceparentPattern = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
 const zeroTraceId = "0".repeat(32);
 const zeroSpanId = "0".repeat(16);
 
-/** Formats a span context as a version 00 traceparent value, the only propagated header. */
 export function formatTraceparent(spanContext: SpanContext): string {
   const sampled = (spanContext.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED;
   return `00-${spanContext.traceId}-${spanContext.spanId}-${sampled ? "01" : "00"}`;
 }
 
-/** Reads a version 00 traceparent; anything else, tracestate included, is ignored. */
 export function parseTraceparent(value: unknown): SpanContext | undefined {
   if (typeof value !== "string") return undefined;
   const match = traceparentPattern.exec(value);
@@ -30,22 +27,16 @@ export function parseTraceparent(value: unknown): SpanContext | undefined {
   return { traceId: match[1]!, spanId: match[2]!, traceFlags: Number.parseInt(match[3]!, 16) & TraceFlags.SAMPLED, isRemote: true };
 }
 
-/** The traceparent of ctx's span, or undefined without one. */
 export function activeTraceparent(ctx: Context = context.active()): string | undefined {
   const spanContext = activeSpanContext(ctx);
   return spanContext === undefined ? undefined : formatTraceparent(spanContext);
 }
 
-/** ctx continuing the caller's traceparent; an absent or invalid value leaves ctx unchanged. */
 export function contextWithTraceparent(ctx: Context, value: unknown): Context {
   const caller = parseTraceparent(value);
   return caller === undefined ? ctx : trace.setSpanContext(ctx, caller);
 }
 
-/**
- * Hands ended sampled spans to one export loop through a fixed queue. The
- * loop runs on a timer, never in the request that ended the span.
- */
 export class BoundedSpanProcessor implements SpanProcessor {
   readonly #exporter: SpanExporter;
   readonly #queue: ReadableSpan[] = [];
@@ -84,7 +75,7 @@ export class BoundedSpanProcessor implements SpanProcessor {
     if (this.#timer !== undefined) clearInterval(this.#timer);
     await this.#drain();
     this.#stopped = true;
-    try { await this.#exporter.shutdown(); } catch { /* export is best effort */ }
+    try { await this.#exporter.shutdown(); } catch {  }
   }
 
   #drain(): Promise<void> {
@@ -120,9 +111,7 @@ export interface TracingOptions {
   readonly deploymentEnvironment: string;
   readonly instanceId: string;
   readonly sampleRatio: number;
-  /** Receives sampled spans through the bounded queue; undefined keeps spans and trace IDs local. */
   readonly exporter?: SpanExporter | undefined;
-  /** Further processors, which see every span synchronously; tests attach in-memory exporters here. */
   readonly spanProcessors?: readonly SpanProcessor[] | undefined;
 }
 
@@ -147,15 +136,10 @@ export function createTracing(options: TracingOptions): Tracing {
   return {
     tracer: provider.getTracer("@tetral/ts-observability"),
     processor,
-    shutdown: async () => { try { await provider.shutdown(); } catch { /* export is best effort */ } },
+    shutdown: async () => { try { await provider.shutdown(); } catch {  } },
   };
 }
 
-/**
- * The OTLP/gRPC exporter for endpoint. It connects lazily: an unreachable
- * collector drops spans in the export loop and never delays startup or a
- * request.
- */
 export function otlpTraceExporter(endpoint: string): SpanExporter | undefined {
   try {
     return new OTLPTraceExporter({ url: endpoint });

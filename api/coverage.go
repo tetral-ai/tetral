@@ -8,13 +8,8 @@ import (
 	"strings"
 )
 
-// CoverageFileEnv names the file a test's developer client appends each
-// Checked line to.
 const CoverageFileEnv = "TETRAL_API_COVERAGE_FILE"
 
-// Checked is one thing a developer client held to the file: an answer of
-// Status to Operation, with its error type when it is an error answer, or a
-// stream event of Operation.
 type Checked struct {
 	Operation string `json:"operation"`
 	Status    string `json:"status"`
@@ -22,7 +17,6 @@ type Checked struct {
 	Event     string `json:"event"`
 }
 
-// The three kinds of thing Engine's full suite must check.
 const (
 	kindOperation = "operation"
 	kindError     = "error type"
@@ -46,10 +40,6 @@ func (d declaration) reaches(c Checked) [][2]string {
 	return nil
 }
 
-// Required lists what Engine's full suite must check: a success answer of
-// every operation, an event on every stream, every declared error type on
-// some operation and every declared stream event on some stream, less the
-// list of the unreachable.
 func Required() ([]Checked, error) {
 	declared, unreachable, err := read()
 	if err != nil {
@@ -96,10 +86,6 @@ func Required() ([]Checked, error) {
 	return required, nil
 }
 
-// Unreached compares what Engine's full suite checked with the file. It
-// lists everything Required that was not checked, and every entry of the
-// list of the unreachable that was checked after all, names nothing the file
-// declares or gives no reason.
 func Unreached(checked []Checked) ([]string, error) {
 	declared, unreachable, err := read()
 	if err != nil {
@@ -108,7 +94,6 @@ func Unreached(checked []Checked) ([]string, error) {
 	return unreached(declared, unreachable, checked), nil
 }
 
-// names maps each kind to its names, with a value per name.
 type names[V any] map[string]map[string]V
 
 func read() (declaration, names[string], error) {

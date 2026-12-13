@@ -1,24 +1,13 @@
-//! The protocol errors the CLI reports: `message_conflict` for a
-//! `message_id` reused with other content and `invalid_message` for every
-//! other one, each with a fixed text naming its class. A report never holds
-//! the invalid content and never guesses a Session or task identity.
-
 use protocol::id::Id;
 use protocol::ports::Submission;
 use protocol::tool::{ProtocolError, ProtocolErrorCode, ProtocolErrorReport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtocolErrorKind {
-    /// Not one JSON object, or not the envelope's schema.
     Unparseable,
-    /// A Session instruction without one of its identities.
     MissingIdentity,
-    /// The `message_id` of an earlier instruction with other content.
     Conflict,
-    /// A payload that fails its schema.
     InvalidPayload,
-    /// A `session.drives` whose `binding_id` names no `session.prepare`
-    /// received on this connection.
     UnknownBinding,
 }
 
@@ -47,8 +36,6 @@ impl ProtocolErrorKind {
     }
 }
 
-/// The report of a protocol error on `connection`, correlated with the
-/// message `request_message_id` when it is known.
 pub fn report(
     connection: Id,
     kind: ProtocolErrorKind,

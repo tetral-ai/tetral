@@ -1,15 +1,11 @@
 package protocol
 
-// ReceivedToolStatus is a tool report as Engine received it: its fields, its
-// compact size, and the parsed JSON it stores.
 type ReceivedToolStatus struct {
 	Status ToolStatus
-	Size   int // bytes of compact JSON
+	Size   int
 	tree   *value
 }
 
-// DecodeReceivedToolStatus decodes a tool report as DecodeToolStatus does and
-// keeps what storing it needs.
 func DecodeReceivedToolStatus(data []byte) (ReceivedToolStatus, error) {
 	var tree *value
 	status, err := decodeReport(data, toolStatus, toolTokens(func(s ToolStatus, v *value) error {
@@ -22,8 +18,6 @@ func DecodeReceivedToolStatus(data []byte) (ReceivedToolStatus, error) {
 	return ReceivedToolStatus{Status: status, Size: compactSize(tree), tree: tree}, nil
 }
 
-// Helper is the report's result envelope, unset for a rejection or a
-// control error without a result.
 func (r ReceivedToolStatus) Helper() Optional[HelperEnvelope] {
 	switch s := r.Status.(type) {
 	case ExecutionReport:
@@ -34,7 +28,6 @@ func (r ReceivedToolStatus) Helper() Optional[HelperEnvelope] {
 	return Optional[HelperEnvelope]{}
 }
 
-// Image is the image a view_image result holds.
 func (r ReceivedToolStatus) Image() (MediaResult, bool) {
 	helper := r.Helper()
 	if !helper.Set || helper.Value.Tool != ToolViewImage {
@@ -44,9 +37,6 @@ func (r ReceivedToolStatus) Image() (MediaResult, bool) {
 	return media, ok
 }
 
-// WithAttachment is the report with its image's data_base64 member replaced
-// by the member attachment holding reference, a JSON object. The size is
-// unchanged: it stays the size the report was received with.
 func (r ReceivedToolStatus) WithAttachment(reference []byte) (ReceivedToolStatus, error) {
 	attachment, err := parse(reference)
 	if err != nil {
@@ -69,7 +59,6 @@ func (r ReceivedToolStatus) WithAttachment(reference []byte) (ReceivedToolStatus
 	return r, nil
 }
 
-// replaceMember is a copy of object v whose member key holds replacement.
 func replaceMember(v *value, key string, replacement *value) *value {
 	out := *v
 	out.members = append([]member(nil), v.members...)
@@ -81,11 +70,8 @@ func replaceMember(v *value, key string, replacement *value) *value {
 	return &out
 }
 
-// Body is the report's compact JSON.
 func (r ReceivedToolStatus) Body() []byte { return appendValue(nil, r.tree) }
 
-// ResultJSON is the compact JSON of the report's result envelope, or nil
-// without one.
 func (r ReceivedToolStatus) ResultJSON() []byte {
 	helper, ok := r.tree.get("result")
 	if !ok {

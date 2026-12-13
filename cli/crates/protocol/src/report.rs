@@ -1,8 +1,3 @@
-//! Tool-status reports before the Report outbox names them: their
-//! identities and bodies, and the bounds of a result envelope's error, so
-//! that no error is saved that Engine could never accept. Every crate that
-//! answers a tool instruction builds its reports with these.
-
 use serde_json::Value;
 
 use crate::field::PositiveInt;
@@ -12,31 +7,20 @@ use crate::tool::{
     ControlErrorCode, ControlReport, ExecutionReport, HelperEnvelope, Object, ProtocolError,
     RejectionCode, ReportHeader, ReportPhase, ToolError, ToolStatus,
 };
-/// The message of the control error `task_not_found`, which also answers
-/// every control of a task whose start was rejected.
 pub const TASK_NOT_FOUND: &str = "task_id names no task of the named binding on this connection";
 
-/// The most bytes of an error's `message`.
 pub const ERROR_MESSAGE_MAX_BYTES: usize = 4_096;
 
-/// The most bytes of an error's `path`. Linux and macOS refuse a longer
-/// path, so the cut never shortens the path of a file that exists.
 pub const ERROR_PATH_MAX_BYTES: usize = 4_096;
 
-/// The most bytes of the compact JSON of an error's `detail`.
 pub const ERROR_DETAIL_MAX_BYTES: usize = 32_768;
 
-/// What stands between the head and the tail of a cut text.
 const SEAM: &str = "\n[... truncated ...]\n";
 
-/// Below this many Unicode scalar values a cut string keeps a plain prefix.
 const SEAM_MIN_SCALARS: usize = 32;
 
-/// The steps that rebuild an oversized `detail`: each string cut to the first
-/// number of Unicode scalar values, each array to the second number of items.
 const DETAIL_STEPS: [(usize, usize); 4] = [(4_096, 50), (1_024, 20), (256, 10), (64, 3)];
 
-/// The bounds of an error, each a constant but for tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ErrorBounds {
     pub message_max_bytes: usize,
@@ -54,37 +38,29 @@ impl Default for ErrorBounds {
     }
 }
 
-/// The identities of a report other than its connection's and its own
-/// `message_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Correlation {
     pub session_id: Id,
     pub binding_id: Id,
     pub tool_use_event_id: Id,
     pub task_id: Id,
-    /// The instruction the report answers.
     pub request_message_id: Id,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
-    /// A `running` or `terminal` execution result.
     Result {
         phase: ReportPhase,
         report_seq: PositiveInt,
         result: Box<HelperEnvelope>,
     },
-    /// The instruction was not admitted.
     Rejected(ProtocolError<RejectionCode>),
-    /// A control's reply: its result, its error, or both.
     Control {
         result: Option<Box<HelperEnvelope>>,
         error: Option<ProtocolError<ControlErrorCode>>,
     },
 }
 
-/// A tool-status report before the outbox gives it its connection's and its
-/// own `message_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     pub correlation: Correlation,
@@ -102,8 +78,6 @@ impl Report {
         }
     }
 
-    /// Whether it is the last report of its instruction: a `terminal` or
-    /// `rejected` report, or a control's reply.
     pub fn is_final(&self) -> bool {
         !matches!(
             self.body,
@@ -148,15 +122,11 @@ impl Report {
         }
     }
 
-    /// The bytes of its compact JSON on `connection_id`, with the longest
-    /// `message_id` the outbox gives.
     pub fn encoded_len(&self, connection_id: &Id) -> usize {
         let longest = Id::new(LONGEST_REPORT_MESSAGE_ID).expect("an identity");
         crate::encode(&self.status(connection_id.clone(), longest)).len()
     }
 
-    /// The submission of this report on `connection_id`; a final report
-    /// names the instruction it ends.
     pub fn submission(self, connection_id: Id) -> Submission {
         let final_for = self
             .is_final()
@@ -168,7 +138,6 @@ impl Report {
         submission
     }
 
-    /// Its result envelope: a result's, or a control reply's when it has one.
     pub fn envelope_mut(&mut self) -> Option<&mut HelperEnvelope> {
         match &mut self.body {
             Body::Result { result, .. } => Some(result),
@@ -178,17 +147,11 @@ impl Report {
     }
 }
 
-/// A result envelope with its error bounded and `error` present exactly
-/// when `status` is `error`, as the protocol type requires.
 pub fn bounded(mut envelope: HelperEnvelope, bounds: ErrorBounds) -> HelperEnvelope {
     envelope.error = envelope.error.map(|error| bounded_error(error, bounds));
     envelope
 }
 
-/// An error with its `message` cut to `message_max_bytes` and its `path` to
-/// `path_max_bytes` on UTF-8 boundaries, each keeping its head and tail
-/// around the seam, and its `detail` rebuilt smaller while its compact JSON
-/// exceeds `detail_max_bytes`.
 pub fn bounded_error(mut error: ToolError, bounds: ErrorBounds) -> ToolError {
     error.message = cut_bytes(&error.message, bounds.message_max_bytes);
     error.path = error
@@ -238,8 +201,6 @@ fn fit_value(value: &Value, scalars: usize, items: usize) -> Value {
     }
 }
 
-/// `text` cut to at most `max` Unicode scalar values: its head and its tail
-/// around the seam, or a plain prefix below [`SEAM_MIN_SCALARS`].
 fn cut_scalars(text: &str, max: usize) -> String {
     let count = text.chars().count();
     if count <= max {
@@ -257,8 +218,6 @@ fn cut_scalars(text: &str, max: usize) -> String {
     cut
 }
 
-/// `text` cut to at most `max` bytes on UTF-8 boundaries: its head and its
-/// tail around the seam, or a plain prefix when the seam does not fit.
 fn cut_bytes(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();

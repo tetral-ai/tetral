@@ -1,27 +1,15 @@
-//! Local changes: the rows one operation through a mount changes, built as
-//! one [`Write`], and the pending changes it records with their bases. A
-//! change made while a commit that carries its path is in flight gets its
-//! base from that commit's answer ([`accepted_in_flight`]).
-
 use std::collections::BTreeMap;
 
 use crate::paths;
 use crate::state::{FileRow, PendingChange, Tables, Write};
 
-/// The content a recorded write carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Written<'a> {
-    /// New bytes, still to be uploaded.
     Bytes,
-    /// Only the executable bit changed.
     Mode,
-    /// A renamed entry's content: the cache blob of this hash, which the
-    /// drive holds, or `None` for a content file.
     Moved(Option<&'a str>),
 }
 
-/// The rows of one drive that one operation changes, over the tables as
-/// they stand.
 pub(crate) struct Edit<'a> {
     tables: &'a Tables,
     drive_id: &'a str,
@@ -33,7 +21,6 @@ pub(crate) struct Edit<'a> {
 }
 
 impl<'a> Edit<'a> {
-    /// `None` while the drive has no `drive_cursor` row.
     pub(crate) fn new(tables: &'a Tables, drive_id: &'a str, now_ns: i64) -> Option<Edit<'a>> {
         let cursor = tables.drive_cursor.get(drive_id)?;
         Some(Edit {
@@ -61,7 +48,6 @@ impl<'a> Edit<'a> {
         id
     }
 
-    /// The row at `path`, present or not.
     pub(crate) fn row(&self, path: &str) -> Option<&FileRow> {
         match self.files.get(path) {
             Some(row) => row.as_ref(),
@@ -69,7 +55,6 @@ impl<'a> Edit<'a> {
         }
     }
 
-    /// The present entry at `path`.
     pub(crate) fn entry(&self, path: &str) -> Option<&FileRow> {
         self.row(path).filter(|row| row.present)
     }
@@ -82,8 +67,6 @@ impl<'a> Edit<'a> {
         self.files.insert(path.to_owned(), None);
     }
 
-    /// The paths of the rows at and below `folder`, present or not, in
-    /// UTF-8 byte order.
     pub(crate) fn paths_at_or_below(&self, folder: &str) -> Vec<String> {
         let mut paths: Vec<String> = self
             .tables
@@ -100,7 +83,6 @@ impl<'a> Edit<'a> {
         paths
     }
 
-    /// Whether any present entry lies below `folder`.
     pub(crate) fn holds_entry(&self, folder: &str) -> bool {
         self.paths_at_or_below(folder)
             .iter()
@@ -111,15 +93,11 @@ impl<'a> Edit<'a> {
         paths::local_only(path, kind, |each| self.entry(each).is_some())
     }
 
-    /// Git/ignored paths may continue an earlier pending change. Platform
-    /// metadata and NFS temporary paths never start or continue one.
     pub(crate) fn records(&self, path: &str) -> bool {
         paths::platform_local_only(path).is_none()
             && (self.local_only(path, "file").is_none() || self.pending(path).is_some())
     }
 
-    /// Sets the `local_only` column of every row at and below `folder`
-    /// after an entry named `.git` came or went, or a subtree moved.
     pub(crate) fn refresh_local_only(
         &mut self,
         folder: &str,
@@ -149,15 +127,12 @@ impl<'a> Edit<'a> {
                 row.local_only = reason;
                 self.set_row(row);
                 if enroll {
-                    // Classification and enrollment commit together. Mode preserves
-                    // a known cache hash; session bytes follow ordinary hashing.
                     self.record_write(&path, Written::Mode, task);
                 }
             }
         }
     }
 
-    /// A folder gained, lost or renamed an entry.
     pub(crate) fn touch(&mut self, folder: &str) {
         if let Some(row) = self.entry(folder) {
             let mut row = row.clone();
@@ -178,11 +153,6 @@ impl<'a> Edit<'a> {
         self.tables.inflight_commits.contains_key(&self.key(path))
     }
 
-    /// The base of a change of `path`: the pending change's, or for the
-    /// first change since its last commit, rejection or abandonment the
-    /// drive version this machine applied, none when the drive holds no
-    /// file there. While a commit carrying the path is in flight, the
-    /// change is marked so that its answer sets the base.
     fn base(&mut self, path: &str) -> Option<String> {
         if self.in_flight(path) && !self.changed_during_flight.iter().any(|each| each == path) {
             self.changed_during_flight.push(path.to_owned());
@@ -196,7 +166,6 @@ impl<'a> Edit<'a> {
         self.row(path).and_then(|row| row.synced_sha256.clone())
     }
 
-    /// Records a write of the present file at `path`.
     pub(crate) fn record_write(&mut self, path: &str, written: Written<'_>, task_id: Option<&str>) {
         let base_sha256 = self.base(path);
         let row = self.entry(path).expect("a written file is present").clone();
@@ -227,9 +196,6 @@ impl<'a> Edit<'a> {
         self.pending.insert(path.to_owned(), Some(change));
     }
 
-    /// Records the deletion of the file that was at `path`. With no base
-    /// and no commit of the path in flight the drive holds nothing to
-    /// delete, so the path keeps no pending change.
     pub(crate) fn record_delete(&mut self, path: &str, task_id: Option<&str>) {
         let base_sha256 = self.base(path);
         if base_sha256.is_none() && !self.in_flight(path) {
@@ -252,7 +218,6 @@ impl<'a> Edit<'a> {
         self.pending.insert(path.to_owned(), Some(change));
     }
 
-    /// The write that turns the tables into the rows as edited.
     pub(crate) fn into_write(self) -> Write {
         let mut write = Write::default();
         for (path, row) in self.files {
@@ -305,10 +270,6 @@ impl<'a> Edit<'a> {
     }
 }
 
-/// The write that gives the change of `path` made while an accepted commit
-/// carrying the path was in flight its base: the content that commit
-/// committed, or none after a deletion, in which case a deletion keeps no
-/// pending change. Nothing when the path was not changed during the flight.
 pub fn accepted_in_flight(tables: &Tables, drive_id: &str, path: &str) -> Write {
     let key = (drive_id.to_owned(), path.to_owned());
     let mut write = Write::default();

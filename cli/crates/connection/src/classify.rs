@@ -1,7 +1,3 @@
-//! The first steps of handling a downstream event once the stream's first
-//! valid `connected` came: whether it can be parsed, and for a Session
-//! instruction its identities and content fingerprint.
-
 use protocol::connection::Envelope;
 use protocol::fingerprint::fingerprint;
 use protocol::id::Id;
@@ -9,47 +5,33 @@ use serde_json::Value;
 
 use crate::protocol_error::ProtocolErrorKind;
 
-/// A downstream event as its first steps read it.
 #[derive(Debug)]
 pub enum Read {
-    /// It cannot be parsed. `message_id` is its `message_id` when one can be
-    /// read as an `Id`; no other identity is guessed.
     Unparseable {
         kind: ProtocolErrorKind,
         message_id: Option<Id>,
     },
     Session(SessionMessage),
-    /// A message that is not a Session instruction, and its data.
     Other(Envelope, String),
 }
 
-/// A Session instruction whose envelope and identities can be read.
 #[derive(Debug, Clone)]
 pub struct SessionMessage {
     pub envelope: Envelope,
-    /// The event's data as it arrived.
     pub data: String,
-    /// The envelope's content fingerprint ([`fingerprint`]).
     pub fingerprint: String,
     pub session_id: String,
     pub binding_id: String,
-    /// Present for tool and local MCP instructions.
     pub tool_use_event_id: Option<String>,
     pub task_id: Option<String>,
 }
 
 impl SessionMessage {
-    /// Whether it moves an idle exit's start: a `tool.execute`,
-    /// `tool.stdin`, `tool.cancel` or `mcp.call`.
     pub fn is_activity(&self) -> bool {
         self.envelope.kind.is_tool_instruction()
     }
 }
 
-/// Reads `data`: strictly as one JSON object passing the envelope's schema,
-/// then, for a Session instruction, its nonempty `session_id` and
-/// `binding_id` and, for a tool or local MCP instruction, its nonempty
-/// `tool_use_event_id` and `task_id`.
 pub fn read(data: String) -> Read {
     let Ok(envelope) = protocol::decode::<Envelope>(data.as_bytes()) else {
         return Read::Unparseable {
@@ -96,8 +78,6 @@ pub fn read(data: String) -> Read {
     })
 }
 
-/// The `message_id` of a message that cannot be parsed, when it is one JSON
-/// object whose `message_id` is an `Id`.
 fn readable_message_id(data: &str) -> Option<Id> {
     let value: Value = serde_json::from_str(data).ok()?;
     serde_json::from_value(value.get("message_id")?.clone()).ok()

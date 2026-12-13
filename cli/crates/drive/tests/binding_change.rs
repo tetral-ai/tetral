@@ -1,7 +1,3 @@
-//! A `session.drives` on a drive sync with real FUSE mounts: the final
-//! upload of a removed drive and of a drive made read-only before the
-//! detach and the remount, the end at 30 seconds with a held PUT, and the
-//! connection's end during the final upload.
 #![cfg(target_os = "linux")]
 
 mod support;
@@ -34,8 +30,6 @@ fn id(text: &str) -> Id {
     Id::new(text).unwrap()
 }
 
-/// A Session whose two drives list `f` and are mounted `read_write`, each
-/// with a pending write of `f`.
 async fn mounted(env: &mut Env) -> (Session, Unmount) {
     env.mounting = Mounting::Fuse;
     env.stub.list("f", "old");
@@ -74,7 +68,6 @@ async fn removed_and_read_only_drives_upload_first_and_abandon_what_is_held_at_3
     let change = change(&keeper);
     let handling =
         tokio::spawn(async move { sync.change_binding(change, std::future::pending()).await });
-    // Both uploads start while both drives are still mounted as they were.
     let puts = [env.call().await, env.call().await];
     assert_eq!(puts[0].sha256(), support::sha256(b"new"));
     assert_eq!(puts[1].sha256(), support::sha256(b"new"));
@@ -82,7 +75,6 @@ async fn removed_and_read_only_drives_upload_first_and_abandon_what_is_held_at_3
         assert!(current_device(&point(&session, drive)).unwrap().is_some());
     }
     assert!(!handling.is_finished());
-    // A change written during the final upload is abandoned with the rest.
     let late = point(&session, support::DRIVE).join("g");
     tokio::task::spawn_blocking(move || std::fs::write(late, "late"))
         .await
@@ -110,7 +102,6 @@ async fn removed_and_read_only_drives_upload_first_and_abandon_what_is_held_at_3
         expected
     );
 
-    // The removed drive is detached, its rows and content folder gone.
     assert_eq!(
         current_device(&point(&session, support::DRIVE)).unwrap(),
         None
@@ -139,7 +130,6 @@ async fn removed_and_read_only_drives_upload_first_and_abandon_what_is_held_at_3
             .join(support::DRIVE)
             .exists()
     );
-    // The other is mounted again, read-only, showing the drive's version.
     let file = point(&session, OTHER).join("f");
     let read = tokio::task::spawn_blocking(move || {
         let content = std::fs::read_to_string(&file);
@@ -193,8 +183,6 @@ async fn the_connections_end_during_the_final_upload_changes_nothing() {
         .expect("stopped within 10 s")
         .unwrap();
     assert!(stopped.is_none());
-    // Crossing the original deadline must not turn the cancelled change
-    // into an abandonment later, while its original requests remain held.
     env.advance(Duration::from_secs(31)).await;
     session.tables().await;
     session.tables().await;
@@ -210,7 +198,6 @@ async fn the_connections_end_during_the_final_upload_changes_nothing() {
     session.sync.detach_all();
 }
 
-/// `EROFS`.
 fn libc_erofs() -> i32 {
     rustix::io::Errno::ROFS.raw_os_error()
 }

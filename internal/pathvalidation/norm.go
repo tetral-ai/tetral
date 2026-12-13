@@ -2,8 +2,6 @@ package pathvalidation
 
 import "golang.org/x/text/unicode/norm"
 
-// streamSafeNonStarters is the longest run of non-starters the Stream-Safe Text
-// Format (UAX #15) allows.
 const streamSafeNonStarters = 30
 
 func IsNFC(value string) bool {
@@ -14,8 +12,6 @@ func NormalizeNFC(value string) string {
 	return norm.NFC.String(value)
 }
 
-// IsStreamSafe reports whether value's NFKD form has no run of more than 30
-// non-starters.
 func IsStreamSafe(value string) bool {
 	run := 0
 	decomposed := norm.NFKD.String(value)

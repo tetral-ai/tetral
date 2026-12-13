@@ -163,10 +163,6 @@ func runQuiet(ctx context.Context, name string, arguments ...string) error {
 	return runCommand(command, nil)
 }
 
-// A failure names the program and its subcommand only: the other arguments
-// can hold a fixture's credentials. The tail is a file, not a pipe, so Wait
-// still returns when the command exits while a descendant, such as the node
-// process that bun x starts, holds it open.
 func runCommand(command *exec.Cmd, stdout io.Writer) error {
 	tail, err := os.CreateTemp("", "tetral-command-output-")
 	if err != nil {
@@ -217,7 +213,6 @@ func outputTail(tail []byte, cut bool) string {
 	}
 	lines := logSafeLines(tail)
 	if cut && len(lines) > 1 {
-		// A cut tail can begin inside its first line.
 		lines = lines[1:]
 	}
 	lines = lines[max(0, len(lines)-commandTailLines):]
@@ -227,10 +222,6 @@ func outputTail(tail []byte, cut bool) string {
 	return "\n  | " + strings.Join(lines, "\n  | ")
 }
 
-// The Actions runner also ends a line at a bare carriage return, so each one
-// becomes a line break that gets the excerpt prefix and no line starts a `::`
-// workflow command. The runner reads a legacy `##[` command anywhere in a
-// line, so that sequence is broken up. Other control characters are dropped.
 func logSafeLines(body []byte) []string {
 	text := strings.ReplaceAll(terminalStyle.ReplaceAllString(string(body), ""), "\r\n", "\n")
 	text = strings.Map(func(r rune) rune {

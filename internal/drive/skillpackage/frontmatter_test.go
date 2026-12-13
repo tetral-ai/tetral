@@ -61,8 +61,6 @@ func TestFrontmatterConsumptionIsBounded(t *testing.T) {
 		valid        bool
 	}{{"valid header before endless body", skillText, true}, {"endless unterminated header", "---\n", false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			// The public rule permits CRLF on both delimiters. The source refuses a
-			// read beyond that bound, so removing the limiter fails promptly.
 			const bound = skillpackage.MaxFrontmatterBytes + 2*len("---\r\n")
 			reader := &boundedEndlessReader{prefix: tc.prefix, remaining: bound}
 			_, err := skillpackage.ReadFrontmatter(reader)

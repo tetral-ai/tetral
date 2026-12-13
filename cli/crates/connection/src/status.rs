@@ -1,16 +1,11 @@
-//! What the Connection owner reports: the status fields it owns, and the
-//! state's record and metrics, written at each change of state.
-
 use observe::{Counter, Gauge, RecordEnum};
 use protocol::id::Id;
 use protocol::local::{ConnectionState, ErrorObject};
 use protocol::time::Rfc3339Utc;
 
-/// The fields of `GET /v1/status` that the Connection owner owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionStatus {
     pub state: ConnectionState,
-    /// The held connection in `registering`, `online` and `resuming`.
     pub connection_id: Option<Id>,
     pub credential_id: Id,
     pub expires_at: Rfc3339Utc,
@@ -45,15 +40,12 @@ impl RecordEnum for StateName {
     }
 }
 
-/// How a connection was taken after the first: the same connection on a new
-/// stream, or a new connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reconnect {
     Resume,
     New,
 }
 
-/// The state as the record and the metrics show it.
 pub struct Reported {
     state: ConnectionState,
     gauges: Vec<(ConnectionState, Gauge)>,
@@ -62,7 +54,6 @@ pub struct Reported {
 }
 
 impl Reported {
-    /// Starts at `state`, which the gauges show at once.
     pub fn new(state: ConnectionState) -> Reported {
         let registry = observe::registry();
         let gauges = STATES
@@ -85,7 +76,6 @@ impl Reported {
         reported
     }
 
-    /// Records `state` when it differs from the last one.
     pub fn change(&mut self, state: ConnectionState) {
         if state != self.state {
             self.state = state;

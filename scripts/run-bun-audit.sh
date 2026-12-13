@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Runs a Bun dependency audit in each package directory while distinguishing
-# registry outages from findings. Every package is audited and printed before
-# the script fails, so one package's findings cannot hide another's.
 
 set -euo pipefail
 

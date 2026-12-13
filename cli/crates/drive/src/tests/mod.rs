@@ -1,5 +1,3 @@
-//! Drive-owner tests that inspect held work at the owning mailbox.
-
 mod catchup;
 mod content_syncs;
 mod final_upload;

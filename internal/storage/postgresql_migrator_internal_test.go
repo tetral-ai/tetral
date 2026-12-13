@@ -65,8 +65,6 @@ func TestSchemaMigrationErrorDoesNotExposeDriverCause(t *testing.T) {
 	if errors.Is(err, err.cause) {
 		t.Fatal("schema error must not unwrap to its private driver cause")
 	}
-	// A failed read names the database's refusal by its SQLSTATE alone; only
-	// a syntax or access refusal is a fault of the schema.
 	for i, row := range []struct {
 		cause error
 		kind  SchemaErrorKind

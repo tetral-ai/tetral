@@ -1,6 +1,3 @@
-//! Which flushes, `fsync`s and uploads sync a `session` content file, counted
-//! by a syncer that stands in for `File::sync_all` and can fail a sync.
-
 use super::support;
 
 use std::fs::File;
@@ -19,39 +16,20 @@ use support::{Call, Env, Keeper, NO_TASK, RESULT_WAIT, Session, error_body, outc
 
 #[derive(Clone, Copy, Debug)]
 enum Step {
-    /// `a` created, empty.
     Create,
-    /// `node_modules/a` created, empty: a local-only file, never uploaded.
     CreateLocal,
-    /// One byte written into `a`, with no close.
     Write,
-    /// `a` truncated to one byte.
     Truncate,
-    /// `a` opened, its descriptor held.
     Open,
-    /// `a`'s last descriptor released, as its close does.
     Release,
-    /// `a` opened and then unlinked, so that only its descriptor reaches it.
     OpenAndUnlink,
-    /// `a` unlinked with no descriptor held.
     Unlink,
-    /// Checks that the owner holds the write generations of no file.
     Forgotten,
-    /// A flush or `fsync` of `a`.
     Sync,
-    /// A flush or `fsync` of `a` whose sync fails.
     FailedSync,
-    /// The owner closed and started again from its sync state, until the
-    /// upload of `a` that the start resends reaches the drive.
     Restart,
-    /// A sync point, until the upload of `a` reaches the drive.
     Upload,
-    /// The drive, with nothing to upload, removed from the binding and bound
-    /// again, so that the next file created takes the same file ID.
     Rebind,
-    /// The listed file `c` read, renamed to `d`, and its commit answered
-    /// `409 content_missing`, until the upload of its cache blob reaches the
-    /// drive.
     BlobUpload,
 }
 

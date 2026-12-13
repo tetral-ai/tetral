@@ -1,7 +1,5 @@
-/** Maintained HTTP dispatcher with demand-driven decoded response reads. */
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
-// The explicit public package entry avoids Bun's built-in `undici` compatibility shim.
 import { Agent, interceptors } from "undici/index.js";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 
@@ -12,7 +10,6 @@ export interface ProviderTransport {
 
 export function createProviderTransport(options: {readonly ca?: string} = {}): ProviderTransport {
   const agent = new Agent(options.ca === undefined ? {} : {connect:{ca:options.ca}});
-  // Pinned official experimental interceptor owns decoding and upstream pause/resume.
   const dispatcher = agent.compose(interceptors.decompress({skipErrorResponses:false,maxSize:0}));
   const active = new Set<(reason?: unknown) => Promise<void>>();
   let closing: Promise<void> | undefined;
@@ -37,7 +34,7 @@ export function createProviderTransport(options: {readonly ca?: string} = {}): P
       },
       destroy(error,callback) {
         void uploadReader.cancel(error).catch(()=>{}).then(()=>{
-          try {uploadReader.releaseLock();} catch { /* Pending cancellation owns the reader. */ }
+          try {uploadReader.releaseLock();} catch {  }
           callback(error);
         });
       },
@@ -50,15 +47,14 @@ export function createProviderTransport(options: {readonly ca?: string} = {}): P
     const cancelAndJoin = (reason?: unknown): Promise<void> => {
       if (joining !== undefined) return joining;
       terminal=true;
-      if (reason !== undefined) try {webController?.error(reason);} catch { /* The Web reader may already be cancelled. */ }
-      // Schedule after assignment so abort listeners cannot recursively create a second join.
+      if (reason !== undefined) try {webController?.error(reason);} catch {  }
       joining=Promise.resolve().then(async()=>{
         controller.abort(reason);
         responseBody?.destroy(reason instanceof Error ? reason : undefined);
         upload?.destroy();
-        try {await iterator?.return?.();} catch { /* Keep the initiating failure. */ }
-        if (responseBody !== undefined) try {await finished(responseBody);} catch { /* Keep first cause. */ }
-        if (upload !== undefined) try {await finished(upload);} catch { /* Keep first cause. */ }
+        try {await iterator?.return?.();} catch {  }
+        if (responseBody !== undefined) try {await finished(responseBody);} catch {  }
+        if (upload !== undefined) try {await finished(upload);} catch {  }
       }).finally(()=>{signal.removeEventListener("abort",onAbort);active.delete(cancelAndJoin);});
       return joining;
     };
@@ -97,14 +93,12 @@ export function createProviderTransport(options: {readonly ca?: string} = {}): P
       },{highWaterMark:0});
       return new Response(stream,{status:result.statusCode,headers});
     } catch (error) {
-      // A header completion can race signal cancellation before response ownership is assigned.
       responseBody?.destroy(error instanceof Error ? error : undefined);
       await cancelAndJoin(error);
-      if (responseBody !== undefined) try {await finished(responseBody);} catch { /* Preserve first cause. */ }
+      if (responseBody !== undefined) try {await finished(responseBody);} catch {  }
       throw error;
     }
   },{
-    // Optional Bun connection hint; it has no wire semantics.
     preconnect:(()=>{}) satisfies FetchFunction["preconnect"],
   });
   return {fetch:fetchImpl,close:(deadline)=>{
@@ -113,8 +107,6 @@ export function createProviderTransport(options: {readonly ca?: string} = {}): P
       let timer:ReturnType<typeof setTimeout> | undefined;
       let deadlineJoin:Promise<unknown> | undefined;
       try {
-        // Agent.close clears its client map. Abort our live request owners, rather than
-        // relying on a later Agent.destroy to find already-closing connections.
         if (deadline !== undefined) timer=setTimeout(()=>{
           const reason=new Error("Provider transport shutdown deadline exceeded");
           deadlineJoin=Promise.allSettled([...active].map(cancel=>cancel(reason)));

@@ -1,14 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Defines the lowering package's public provider-error vocabulary and converts
- * failures into bounded `NormalizedProviderEvent` payloads. It keeps timeout,
- * cancellation, lowering, provider-specific, and unknown stream failures on
- * explicit classification paths, with unknown stream failures collapsing to a
- * retryable transport error. Request lowering and provider-gateway stream,
- * credential, and pool code construct these errors; the module emits generated
- * Gateway protocol values and performs no provider calls or retries itself.
- */
 import { NormalizedProviderEventType } from "./normalized-stream.js";
 import type { NormalizedProviderEvent } from "./normalized-stream.js";
 import type {
@@ -16,7 +5,6 @@ import type {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { MaxIdBytes, MaxProviderErrorMessageBytes, truncateUtf8Bytes } from "@tetral/gateway-protocol/src/bounds.js";
 
-/** Public provider-error fields accepted before defaults and numeric bounds are applied. */
 export interface ProviderErrorInput {
   readonly code?: string | undefined;
   readonly message?: string | undefined;
@@ -26,19 +14,13 @@ export interface ProviderErrorInput {
   readonly retryAfterMs?: number | undefined;
 }
 
-/** Provider-native status and code fields used by provider-specific classifiers. */
 export interface ProviderSpecificErrorInput {
   readonly statusCode?: number | undefined;
   readonly providerCode?: string | undefined;
 }
 
-/** Timeout boundaries surfaced across pre-stream setup and provider stream control. */
 export type ProviderStreamTimeoutKind = "first_byte_timeout" | "inter_chunk_timeout" | "overall_timeout";
 
-/**
- * Carries a deliberate, caller-safe provider error out of request lowering or a
- * provider client; `cause` is the Gateway's own error behind it, for its record.
- */
 export class ProviderRequestLoweringError extends Error {
   constructor(readonly providerError: ProviderErrorInput, options?: ErrorOptions) {
     super(providerError.message ?? "Provider request could not be lowered.", options);
@@ -46,7 +28,6 @@ export class ProviderRequestLoweringError extends Error {
   }
 }
 
-/** Identifies which overall request or stream-activity deadline expired without exposing details. */
 export class ProviderStreamTimeoutError extends Error {
   constructor(readonly kind: ProviderStreamTimeoutKind) {
     super(timeoutMessage(kind));
@@ -54,12 +35,6 @@ export class ProviderStreamTimeoutError extends Error {
   }
 }
 
-/**
- * Builds a terminal provider-error event for the already-correlated gRPC stream.
- * The input message is bounded but is otherwise trusted to already be safe for
- * Runtime; callers do not pass provider bodies, headers, credentials, or stack
- * traces through this function.
- */
 export function providerErrorEvent(input: ProviderErrorInput): NormalizedProviderEvent {
   return {
     type: NormalizedProviderEventType.ProviderError,
@@ -70,7 +45,6 @@ export function providerErrorEvent(input: ProviderErrorInput): NormalizedProvide
   };
 }
 
-/** Applies stable defaults and non-negative integer bounds to a provider error. */
 export function normalizeProviderError(input: ProviderErrorInput): ProviderError {
   const code = boundedIdentifier(input.code) ?? "provider_unknown";
   return {
@@ -83,12 +57,6 @@ export function normalizeProviderError(input: ProviderErrorInput): ProviderError
   };
 }
 
-/**
- * Classifies failures escaping request lowering, pre-stream setup, or stream consumption.
- * Recognized cancellation and timeout errors retain their distinct semantics;
- * every unmatched failure becomes a retryable stream error without forwarding
- * the original error text.
- */
 export function classifyProviderStreamError(error: unknown): ProviderErrorInput {
   if (error instanceof ProviderRequestLoweringError) {
     return error.providerError;
@@ -111,11 +79,6 @@ export function classifyProviderStreamError(error: unknown): ProviderErrorInput 
       statusCode: 504,
     };
   }
-  // INVARIANT: unmatched provider stream failures (server 5xx, dropped
-  // connections, and other unclassified in-stream errors) classify
-  // retryable=true / fatal=false, regardless of the SDK error's isRetryable
-  // flag. Anchored to the retry gate (mirrors OpenCode session/retry.ts#
-  // retryable), not the SDK classifier alone.
   return {
     code: "provider_stream_error",
     message: "Provider stream failed.",
@@ -125,15 +88,7 @@ export function classifyProviderStreamError(error: unknown): ProviderErrorInput 
   };
 }
 
-/**
- * Maps the OpenAI-family provider codes that alter retry or operator action.
- * Unrecognized combinations return `undefined` so the provider-gateway pool can
- * continue through its generic status and transport classification.
- */
 export function classifyOpenAIProviderError(input: ProviderSpecificErrorInput): ProviderErrorInput | undefined {
-  // INVARIANT: OpenAI-family HTTP 404 classifies retryable=true / fatal=false.
-  // The provider emits 404 for transient conditions, not only a genuine missing
-  // resource.
   if (input.statusCode === 404) {
     return {
       code: "provider_stream_error",

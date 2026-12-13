@@ -12,12 +12,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// bodyLimit is the largest body the contract has (a commit and its answer,
-// 16 MiB); a longer one is outside it whatever it holds.
 const bodyLimit = protocol.CommitRequestMaxJSONBytes
 
-// sentRequest is one request of a CLI on its way: checked when its body is
-// known, then its answer against it.
 type sentRequest struct {
 	checks  *checker
 	name    string
@@ -27,11 +23,8 @@ type sentRequest struct {
 	invalid bool
 	x       exchange
 
-	// body is the request's JSON body; recorded follows a body that is
-	// only known as the transport reads it.
-	body     []byte
-	recorded *recording
-	// within is whether the request, once checked, is within the contract.
+	body            []byte
+	recorded        *recording
 	checked, within bool
 }
 
@@ -40,7 +33,6 @@ func (s *sentRequest) report(format string, args ...any) {
 	s.checks.report("%s: %s", s.name, fmt.Sprintf(format, args...))
 }
 
-// sending checks request before it leaves, as far as its body is known.
 func (c *checker) sending(request *http.Request, invalid bool) *sentRequest {
 	c.t.Helper()
 	s := &sentRequest{checks: c, name: request.Method + " " + request.URL.Path, request: request, invalid: invalid}
@@ -69,8 +61,6 @@ func (c *checker) sending(request *http.Request, invalid bool) *sentRequest {
 	return s
 }
 
-// check holds the request to the contract and reports it when it is
-// outside it unmarked, or within it marked.
 func (s *sentRequest) check() {
 	s.checks.t.Helper()
 	s.checked = true
@@ -118,8 +108,6 @@ func (s *sentRequest) outside() error {
 	return nil
 }
 
-// sentHeaders is request's headers with the Content-Length the transport
-// writes for it.
 func sentHeaders(request *http.Request) map[string][]string {
 	headers := request.Header.Clone()
 	headers.Del("Content-Length")
@@ -130,13 +118,9 @@ func sentHeaders(request *http.Request) map[string][]string {
 	return headers
 }
 
-// answered checks the answer's status and headers, and its body once the
-// caller has read it to its end.
 func (s *sentRequest) answered(response *http.Response) {
 	s.checks.t.Helper()
 	if s.recorded != nil && s.recorded.complete {
-		// A body the transport did not read to its end was not sent
-		// whole, so nothing is known of it.
 		s.body = s.recorded.data.Bytes()
 		s.check()
 	}
@@ -198,7 +182,6 @@ func (s *sentRequest) answered(response *http.Response) {
 	})
 }
 
-// accepted records what an accepted request tells the stream rules.
 func (s *sentRequest) accepted(answer []byte) {
 	switch {
 	case s.route.path == "/v1/client/ready":
@@ -220,8 +203,6 @@ func (s *sentRequest) accepted(answer []byte) {
 	}
 }
 
-// readBody calls check with the answer's body once the caller has read it
-// to its end; a body the caller leaves unread is not checked.
 func (s *sentRequest) readBody(response *http.Response, check func([]byte)) {
 	response.Body = &answerBody{ReadCloser: response.Body, sent: s, check: check}
 }
@@ -251,7 +232,6 @@ func (b *answerBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// recording keeps a request body as the transport reads it.
 type recording struct {
 	io.ReadCloser
 	data     bytes.Buffer

@@ -9,44 +9,10 @@ import type { TetralSemanticErrorFields } from "./failure.js";
 import { processInstanceId } from "./instance.js";
 import { invalidEvent, redactLogRecord, safeDiagnosticEvent, safeResourceValue } from "./fields.js";
 import type { TetralLogFieldValue } from "./fields.js";
-/**
- * @packageDocumentation
- *
- * Provides the shared structured JSON logger used by the Provider Gateway and
- * MCP Connector service logger modules, and the process
- * telemetry (tracing, operation observations, pressure points, cold starts)
- * those services record through. Callers specialize the record type and
- * supply a prompt-return sink. The logger bounds, filters, redacts and limits
- * records before serialization; sink failures are contained. Production
- * callers select standard error, while tests may inject an in-memory sink.
- * This package provides in-memory metrics primitives and opens no listener.
- *
- * Accepted records emit one JSON object followed by a newline. Debug is off by
- * default; repeated event/reason pairs emit an initial record and bounded
- * summaries. The logger-supplied `time`, `level`, `event`, `msg`, `log.type`,
- * `trace_id`, `span_id` and the configured or defaulted `service.name`,
- * `service.version`, `deployment.environment`, `service.instance.id`, and
- * `process.pid` fields overwrite fields with the same names in the caller's
- * record. A missing `instanceId` option defaults to one random identifier per
- * process, and missing version and environment options use `"unknown"`;
- * record fields whose value is `undefined` are omitted.
- *
- * Redaction is a syntactic, field-level safeguard: matching sensitive key names
- * or token-shaped string values replace the complete scalar value with
- * `"[REDACTED]"`. It is not a complete semantic-safety boundary and does not
- * prove that arbitrary messages or unmatched values are safe. Callers remain
- * responsible for supplying only approved, bounded operational fields and for
- * excluding raw secrets, payloads, content, dependency bodies, and stack
- * traces.
- */
 
 export type { TetralLogFieldValue } from "./fields.js";
 export { redactLogRecord } from "./fields.js";
 
-/**
- * Defines the common structured fields and permits service-specific scalar
- * fields. An `undefined` value requests omission from the emitted record.
- */
 type TetralLogRecordFields = {
   readonly event?: string;
   readonly kind?: string;
@@ -80,10 +46,8 @@ type TetralNonErrorFields = {
   readonly "error.message"?: never;
 };
 
-/** A record is a failure record, built with {@link semanticErrorFields}, or carries no error field. */
 export type TetralLogRecord = TetralLogRecordFields & (TetralSemanticErrorFields | TetralNonErrorFields);
 
-/** The minimal methods consumers need; full process loggers also expose debug and warn. */
 export interface TetralJsonLogger<TRecord extends TetralLogRecord = TetralLogRecord> {
   readonly info: (record: TRecord) => void;
   readonly error: (record: TRecord) => void;
@@ -91,7 +55,6 @@ export interface TetralJsonLogger<TRecord extends TetralLogRecord = TetralLogRec
 export interface TetralDiagnosticLogger<TRecord extends TetralLogRecord = TetralLogRecord> extends TetralJsonLogger<TRecord> {
   readonly debug: (record: TRecord) => void;
   readonly warn: (record: TRecord) => void;
-  /** Flush bounded suppression summaries; sink failures remain best effort. */
   readonly flush: () => void;
   readonly close: () => void;
   readonly stats: () => Readonly<DiagnosticStats>;
@@ -105,22 +68,17 @@ export interface DiagnosticStats {
   readonly limiterEntries: number;
 }
 export interface TetralJsonLoggerOptions {
-  /** Must return promptly. False indicates backpressure/drop; exceptions are contained. */
   readonly write: (line: string) => unknown;
   readonly serviceName: string;
-  /** Optional nonrecursive production sink failure counter, including asynchronous errors. */
   readonly sinkFailures?: (() => number) | undefined;
   readonly deploymentEnvironment?: string | undefined;
   readonly serviceVersion?: string | undefined;
   readonly instanceId?: string | undefined;
   readonly clock?: (() => Date) | undefined;
-  /** Monotonic duration clock, independent of UTC timestamps. */
   readonly monotonicClock?: (() => number) | undefined;
   readonly diagnostics?: DiagnosticConfig | undefined;
-  /** The service's table; with one, an event that neither it nor the library table declares is refused. */
   readonly declarations?: Declarations | undefined;
   readonly undeclared?: UndeclaredNamePolicy | undefined;
-  /** Replaces how a broken rule fails a test run; the library's own tests read the failure through it. */
   readonly ruleFailure?: ((error: Error) => void) | undefined;
 }
 export { diagnosticDefaults, diagnosticEnvKeys, parseDiagnosticConfig, parseDiagnosticConfigResult } from "./config.js";
@@ -136,7 +94,6 @@ interface Window {
   level: LogLevel; event: string; reason: string;
   sample: Record<string, TetralLogFieldValue>;
 }
-/** Safe bounded records and repeated-event state; diagnostic loss never changes business outcomes. */
 export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralLogRecord>(
   options: TetralJsonLoggerOptions,
 ): TetralDiagnosticLogger<TRecord> {
@@ -186,7 +143,6 @@ export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralL
       "suppressed.count": window.suppressed, "first_seen": window.first, "last_seen": window.last,
     }, time);
   };
-  // A caller that contains logging failures cannot hide a broken rule from the test run.
   const fail = options.ruleFailure ?? ((error: Error): never => {
     queueMicrotask(() => { throw error; });
     throw error;
@@ -196,7 +152,6 @@ export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralL
   };
   const emit = (level: LogLevel, record: TRecord): void => {
     const filtered = levels[level] < levels[cfg.level];
-    // A test run checks every failure record, whatever the level set.
     if (filtered && policy !== "throw") { counts.filtered++; return; }
     try {
       const time = now();
@@ -216,7 +171,6 @@ export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralL
       const entry = record[semanticErrorOutcome] === true;
       const passed = Object.keys(record).filter((key) => key.startsWith("error.") && record[key] !== undefined);
       const code = typeof record["error.code"] === "string" ? record["error.code"] : "";
-      // A broken rule names the event, the code and the rule; FailureRecordError adds the writing site.
       const broken = (rule: string): void => failureProblem(`event "${event}"${code === "" ? "" : `, error code "${code}"`}: ${rule}`);
       let undeclaredEventReported = false;
       if (!entry && (level === "error" || passed.length > 0)) {
@@ -230,12 +184,10 @@ export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralL
           if (key !== "error.code") broken(`the site passes ${key} as a field; the entry sets it from the code's declaration`);
         }
         if (declared === undefined && options.declarations === undefined) {
-          // A logger given no table has no declarations to follow, as for its events: the record carries the code and the cause.
           for (const key of Object.keys(fields)) if (key.startsWith("error.")) delete fields[key];
           fields["error.code"] = code;
           if (cause !== "") fields["error.message"] = cause;
         } else if (declared === undefined) {
-          // The record is then written as any other record of an undeclared event.
           broken(`the event is not declared for service ${options.serviceName}`);
           undeclaredEventReported = true;
           for (const key of Object.keys(fields)) if (key.startsWith("error.")) delete fields[key];
@@ -249,7 +201,6 @@ export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralL
           fields["error.class"] = fixed.class;
           fields["error.code"] = code;
           fields["error.message_safe"] = fixed.message_safe;
-          // The cause is shaped by causeOf and exempt from the whole-value field rules.
           if (fixed.cause === true && cause !== "") fields["error.message"] = cause;
         }
       }
@@ -315,16 +266,12 @@ export function createTetralJsonLogger<TRecord extends TetralLogRecord = TetralL
     },
     stats: () => {
       let sinkFailures = counts.sinkFailures;
-      try { const failures = options.sinkFailures?.() ?? 0; if (Number.isSafeInteger(failures) && failures >= 0) sinkFailures += failures; } catch { /* diagnostics must remain best effort */ }
+      try { const failures = options.sinkFailures?.() ?? 0; if (Number.isSafeInteger(failures) && failures >= 0) sinkFailures += failures; } catch {  }
       return { ...counts, sinkFailures, limiterEntries: windows.size };
     },
   };
 }
 
-/**
- * RFC 3339 UTC with exactly six fractional digits, from the wall clock unless one is injected.
- * `Date.now()` stops at milliseconds, so `performance.now()` supplies only the digits below them.
- */
 function recordTime(clock: (() => Date) | undefined): string {
   const micros = clock === undefined ? Date.now() * 1000 + Math.floor((performance.now() % 1) * 1000) : clock().getTime() * 1000;
   const iso = new Date(Math.floor(micros / 1000)).toISOString();
@@ -339,7 +286,6 @@ function recordEvent(fields: Readonly<Record<string, TetralLogFieldValue>>): str
   return invalidEvent;
 }
 
-/** Fixed series, no request/workspace/credential labels; independent of the log sink. */
 export function diagnosticMetricsText<TRecord extends TetralLogRecord>(logger: TetralJsonLogger<TRecord>): string {
   if (!("stats" in logger) || typeof logger.stats !== "function") return "";
   try {

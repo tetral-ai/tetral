@@ -12,8 +12,6 @@ func nestedReady(depth int) []byte {
 	return []byte(string(ready[:len(ready)-1]) + `,"unknown":` + strings.Repeat("[", depth) + "0" + strings.Repeat("]", depth) + "}")
 }
 
-// The limit's own cases are protocol/nesting.cases.json; this holds the
-// pointer of the first container past it.
 func TestParserNestingLimitAndErrorPointers(t *testing.T) {
 	_, err := DecodeReady(nestedReady(127))
 	var failure *DecodeError
@@ -38,9 +36,6 @@ func TestParserNestingLimitAndErrorPointers(t *testing.T) {
 	}
 }
 
-// A tool input is admitted only when the tool.execute that carries it, two
-// levels deeper, is within the nesting limit, so every admitted input can be
-// sent and read back.
 func TestAToolInputIsAdmittedOnlyWithinTheLimitOfItsToolExecute(t *testing.T) {
 	input := func(depth int) []byte {
 		return []byte(`{"cmd":"ls","x":` + strings.Repeat("[", depth-1) + "0" + strings.Repeat("]", depth-1) + "}")
@@ -63,14 +58,7 @@ func TestAToolInputIsAdmittedOnlyWithinTheLimitOfItsToolExecute(t *testing.T) {
 	}
 }
 
-// The parser keeps one incremental path and renders a pointer only for an
-// error: decoding the same values under 120 ancestors with 100-byte keys
-// allocates about what it does under one-byte keys. Rendering the pointer at
-// each value would allocate the ancestors' keys once per value, about 65
-// times more here.
 func TestParserPathAllocationDoesNotGrowWithAncestorKeys(t *testing.T) {
-	// The inputs and a warm-up come before the process-wide counters; the
-	// test must not run in parallel.
 	ready := func(key string) []byte {
 		values := strings.Repeat("0,", 5000) + "0"
 		chain := strings.Repeat(`{"`+key+`":`, 120) + "[" + values + "]" + strings.Repeat("}", 120)

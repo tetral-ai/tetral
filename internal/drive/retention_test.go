@@ -22,7 +22,6 @@ func TestCountCapKeepsTenOldVersionsAndEveryChangeRecord(t *testing.T) {
 	if err != nil || len(versions) != 11 || *versions[0].ContentSHA256 != hashOf("v2") {
 		t.Fatalf("versions = %d, %v; want v2 to v12", len(versions), err)
 	}
-	// The record of v0, whose version the cap removed, stays listed.
 	zero := int64(0)
 	records, more, err := f.api.ListChanges(f.ctx, f.ws, driveID, drive.ChangeQuery{AfterSeq: &zero, Limit: 100})
 	if err != nil || more || len(records) != 13 || records[0].VersionID != *first.Results[0].VersionID {
@@ -30,8 +29,6 @@ func TestCountCapKeepsTenOldVersionsAndEveryChangeRecord(t *testing.T) {
 	}
 }
 
-// Rows are aged in Postgres; no cleanup runs, so only the read rules can hide
-// them.
 func TestReadsDropVersionsPastThirtyDays(t *testing.T) {
 	f := newFixture(t)
 	for _, tc := range []struct {

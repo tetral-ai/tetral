@@ -1,15 +1,9 @@
-//! W3C Trace Context `traceparent` values, used only when well formed.
-
-/// A `traceparent` of version `00` whose trace and parent IDs are not all
-/// zeros.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceContext {
     value: String,
 }
 
 impl TraceContext {
-    /// Returns a context only for a value matching
-    /// `^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$` with neither ID all zeros.
     pub fn parse(value: &str) -> Option<TraceContext> {
         let parts: Vec<&str> = value.split('-').collect();
         let [version, trace_id, parent_id, flags] = parts.as_slice() else {
@@ -33,12 +27,10 @@ impl TraceContext {
         })
     }
 
-    /// The 32 hexadecimal characters of the trace ID, as records carry it.
     pub fn trace_id(&self) -> &str {
         &self.value[3..35]
     }
 
-    /// The value to send as the `traceparent` header.
     pub fn header_value(&self) -> &str {
         &self.value
     }

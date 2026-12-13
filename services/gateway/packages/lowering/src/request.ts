@@ -1,31 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Pure request lowering from a validated Runtime-to-Gateway provider request
- * into the intermediate message, tool, structured-output, and call-option plan
- * consumed by the provider client registry. Provider-gateway settles what
- * stands at the place of each media reference before calling the registry,
- * which supplies that with the model's fixed ProviderRules; the registry then
- * converts this module's output to AI SDK values and starts the provider
- * stream. This module calls only protocol-shape, rules, and lowering-error code
- * and performs no credential lookup, attachment read, network call, or durable
- * write.
- *
- * Lowering first verifies that the request model and required limits agree with
- * the selected rules. It renders sanitized system segments, provider context
- * and completed tool call/result pairs. A user entry's media stays in that
- * entry's message, at the position of its reference: an image, a PDF or the
- * text that stands in its place, one settled value for each reference in
- * request order. Reasoning rules run during that render, so empty
- * parts are settled before cache control marks the first eligible
- * system messages and last surviving non-system messages. Tool schemas and the
- * approval-reviewer structured-output schema are parsed, sanitized, transformed,
- * and tagged for the provider adapter. Call options merge frozen defaults with a
- * validated effort variant, dynamic thinking budget, request-derived cache key,
- * headers, sampling values, and the provider's output-token omission or clamp.
- * OpenAI-compatible reasoning metadata receives its final SDK key remap only at
- * the explicit adapter boundary exported by this module.
- */
 import {
   ProviderContextRole,
   ProviderRequestKind,
@@ -45,7 +17,6 @@ import { reviewerThreadRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { ProviderRequestLoweringError } from "./errors.js";
 import type { ProviderRules } from "./rules/rules.js";
 
-/** Complete intermediate request plan consumed by the provider client registry. */
 export interface LoweredProviderRequest {
   readonly messages: readonly LoweredProviderMessage[];
   readonly tools: Readonly<Record<string, LoweredToolDefinition>>;
@@ -53,54 +24,45 @@ export interface LoweredProviderRequest {
   readonly options: LoweredProviderOptions;
 }
 
-/** Ordered provider-message union produced after normalization and cache marking. */
 export type LoweredProviderMessage =
   | LoweredSystemMessage
   | LoweredUserMessage
   | LoweredAssistantMessage
   | LoweredToolMessage;
 
-/** Sanitized system content, optionally carrying provider cache options. */
 export interface LoweredSystemMessage {
   readonly role: "system";
   readonly content: string | readonly LoweredTextPart[];
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Sanitized user content with each image and document at its place. */
 export interface LoweredUserMessage {
   readonly role: "user";
   readonly content: readonly LoweredUserContentPart[];
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Assistant text, reasoning, or tool-call content ready for SDK conversion. */
 export interface LoweredAssistantMessage {
   readonly role: "assistant";
   readonly content: readonly LoweredAssistantContentPart[];
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Tool results paired with the assistant tool calls emitted immediately before them. */
 export interface LoweredToolMessage {
   readonly role: "tool";
   readonly content: readonly LoweredToolResultPart[];
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Content variants accepted by the provider adapter for a user message. */
 export type LoweredUserContentPart = LoweredTextPart | LoweredImagePart | LoweredFilePart;
-/** Content variants accepted by the provider adapter for an assistant message. */
 export type LoweredAssistantContentPart = LoweredTextPart | LoweredReasoningPart | LoweredToolCallPart;
 
-/** Sanitized provider-visible text with optional part-level provider options. */
 export interface LoweredTextPart {
   readonly type: "text";
   readonly text: string;
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Resolved image bytes retained in memory until the provider adapter consumes them. */
 export interface LoweredImagePart {
   readonly type: "image";
   readonly image: Uint8Array;
@@ -108,7 +70,6 @@ export interface LoweredImagePart {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Resolved file bytes with a filename and the media type. */
 export interface LoweredFilePart {
   readonly type: "file";
   readonly data: Uint8Array;
@@ -117,7 +78,6 @@ export interface LoweredFilePart {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Reasoning text whose accepted provider metadata is preserved for round-trip replay. */
 export interface LoweredReasoningPart {
   readonly type: "reasoning";
   readonly text: string;
@@ -125,7 +85,6 @@ export interface LoweredReasoningPart {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Parsed assistant tool call with identifiers sanitized for the selected model. */
 export interface LoweredToolCallPart {
   readonly type: "tool-call";
   readonly toolCallId: string;
@@ -134,7 +93,6 @@ export interface LoweredToolCallPart {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** A tool result paired to its call, holding the stored output in the provider client's form. */
 export interface LoweredToolResultPart {
   readonly type: "tool-result";
   readonly toolCallId: string;
@@ -143,17 +101,11 @@ export interface LoweredToolResultPart {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/**
- * The stored output of a tool result: its one text, marked as an error text
- * when the result is an error, or its ordered parts. An output of parts keeps
- * no error mark.
- */
 export type LoweredToolResultOutput =
   | { readonly type: "text"; readonly value: string }
   | { readonly type: "error-text"; readonly value: string }
   | { readonly type: "content"; readonly value: readonly LoweredUserContentPart[] };
 
-/** Intermediate tool definition whose input schema is consumed by the provider adapter. */
 export interface LoweredToolDefinition {
   readonly description: string;
   readonly inputSchema: LoweredJsonSchema;
@@ -161,22 +113,15 @@ export interface LoweredToolDefinition {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/**
- * SDK-free schema plan consumed for tool input and request-level structured
- * output. A tool definition's output schema is retained but is not currently
- * sent by the provider adapter.
- */
 export interface LoweredJsonSchema {
   readonly kind: "ai-sdk-json-schema";
   readonly schema: unknown;
 }
 
-/** Explicit provider-wire strategy retained through provider construction. */
 export type LoweredStructuredOutput =
   | { readonly strategy: "native_json_schema"; readonly schema: LoweredJsonSchema }
   | { readonly strategy: "json_object"; readonly schema: LoweredJsonSchema };
 
-/** Call-level provider options, headers, sampling values, and optional output limit. */
 export interface LoweredProviderOptions {
   readonly providerOptions: Readonly<Record<string, unknown>>;
   readonly headers: Readonly<Record<string, string>>;
@@ -191,13 +136,11 @@ interface LoweredMessageEnvelope {
   readonly systemCacheCandidate: boolean;
 }
 
-/** External catalog limits and the settled media of the request, in request order. */
 export interface LowerProviderRequestOptions {
   readonly modelOutputTokenLimit: number;
   readonly resolvedMedia?: readonly ResolvedRequestMedia[] | undefined;
 }
 
-/** What stands at the place of one media reference, settled outside this pure module. */
 export type ResolvedRequestMedia =
   | { readonly kind: "image"; readonly mediaType: string; readonly data: Uint8Array }
   | { readonly kind: "pdf"; readonly data: Uint8Array }
@@ -205,30 +148,6 @@ export type ResolvedRequestMedia =
 
 const PdfFilename = "document.pdf";
 
-/**
- * Lowers one complete provider request according to its exact model rules.
- *
- * Messages are rendered and filtered before cache points are selected. System
- * messages stay first, provider context entries retain their order, and each
- * Assistant entry becomes one Assistant message whose ordered content keeps
- * concurrent Tool Calls grouped. Settled media stays at its reference's place.
- * Tool schemas and the request-level structured
- * output schema use the selected schema strategy; the latter is accepted only
- * for an approval-reviewer request on a model that enables it. Provider options
- * retain the model's frozen defaults for an empty variant and for a variant that
- * a reviewer thread's request names and the rules do not list, validate any other
- * nonempty effort variant, and either omit or clamp the output-token field as
- * directed by the rules. The output schema of a request for the OpenAI family
- * requires every property of each object and allows no other, the form that its
- * strict JSON schema format accepts.
- *
- * @param request - Validated protocol snapshot for one provider invocation.
- * @param rules - Closed provider/model behavior selected for `request.model`.
- * @param options - Catalog output limit and the media settled by the caller.
- * @returns An intermediate request plan for the provider client registry.
- * @throws When model/rule identity, settled media, JSON, tool state, schema use,
- * or effort selection violates the lowering invariants.
- */
 export function lowerProviderRequest(request: ProviderRequest, rules: ProviderRules, options: LowerProviderRequestOptions): LoweredProviderRequest {
   if (request.model?.providerId !== rules.providerId || request.model.modelId !== rules.modelId) {
     throw new Error("gateway_protocol_error: provider rules do not match request model");
@@ -239,17 +158,6 @@ export function lowerProviderRequest(request: ProviderRequest, rules: ProviderRu
   if (!Number.isInteger(options.modelOutputTokenLimit) || options.modelOutputTokenLimit <= 0) {
     throw new Error("gateway_protocol_error: model output token limit is required");
   }
-  // Fixed lowering order -- reordering these steps changes the outbound wire bytes:
-  //   1. Message normalization builds the envelope list
-  //      (lowerSystemSegment, lowerProviderContext).
-  //      Normalization is what drops empty/omitted parts, so a message removed
-  //      here is absent from the list the next step observes.
-  //   2. applyCacheControl marks cache points over that already-normalized list,
-  //      so a message dropped in step 1 can never receive a cache marker.
-  //   3. Output-schema and provider-option assembly (lowerRequestStructuredOutput,
-  //      lowerProviderOptions) run last and do not touch message content.
-  // UPDATE-WITH: lowerSystemSegment, lowerProviderContext,
-  // applyCacheControl, lowerRequestStructuredOutput, lowerProviderOptions (this file).
   const media = [...(options.resolvedMedia ?? [])];
   const envelopes = [
     ...request.system.map((segment) => lowerSystemSegment(segment)),
@@ -269,12 +177,6 @@ export function lowerProviderRequest(request: ProviderRequest, rules: ProviderRu
   };
 }
 
-/**
- * Moves assistant `reasoning_content` from the model's canonical provider key
- * to the `openaiCompatible` key expected by the OpenAI-compatible SDK adapter.
- * Other provider families and reasoning strategies are returned unchanged, and
- * unrelated provider options remain on the message.
- */
 export function remapOpenAICompatibleMessageMetadataForSDK(
   messages: readonly LoweredProviderMessage[],
   rules: ProviderRules,
@@ -333,11 +235,6 @@ function lowerProviderContext(
     : lowerProviderContextEntry(entry, rules, toolCalls, providerToolCallIds, toolResults, media));
 }
 
-/**
- * The media references of a request in the order their settled media are
- * consumed: entry by entry and item by item, a user item's own reference and
- * each media part of a tool result at its place.
- */
 export function providerRequestMediaRefs(context: readonly ProviderContextEntry[]): ProviderMediaRef[] {
   return context.flatMap((entry) => entry.content.flatMap((item) => item.media !== undefined
     ? [item.media]
@@ -570,15 +467,6 @@ function lowerToolCall(
   };
 }
 
-/**
- * Hands a stored tool result to the provider's client. One text is an output
- * of the type text, or error-text when the result is an error. A list keeps
- * its parts in order as content, each media reference replaced by its settled
- * media. For the openai-compatible family the result holds its text parts
- * joined with a line feed, and its media are appended to toolMedia, which the
- * caller places in one user message after the tool results of the assistant
- * turn.
- */
 function lowerToolResult(
   result: ProviderToolResult,
   rules: ProviderRules,
@@ -789,8 +677,6 @@ function dynamicThinkingBudgetTokens(
 }
 
 function effectiveOutputTokenLimit(request: ProviderRequest, options: LowerProviderRequestOptions): number {
-  // An unset request limit (proto3 zero) means the provider's own documented
-  // model output limit governs; an explicit request value only ever narrows it.
   const requested = request.limits?.maxOutputTokens ?? 0;
   return requested > 0 ? Math.min(requested, options.modelOutputTokenLimit) : options.modelOutputTokenLimit;
 }
@@ -1279,6 +1165,5 @@ function invalidProviderToolContext(message: string): ProviderRequestLoweringErr
 }
 
 function sanitizeText(value: string): string {
-  // Preserve scalar replacement without building a per-character rope for valid text.
   return value.toWellFormed();
 }

@@ -58,9 +58,6 @@ export async function runPlatformKeyCLI(options: PlatformKeyCLIOptions): Promise
       await writeText(options.stdout, usageText());
       return 0;
     }
-    // One serial operator command needs one connection. Bun 1.4.5 starts every
-    // connection of a pool at its first query; one connection keeps the command
-    // from dialing siblings it never uses. Keep the real close await.
     sql = options.sqlFactory?.(parsed.databaseUrl) ?? new Bun.SQL(parsed.databaseUrl, { max: 1 });
     if (parsed.command === "insert") {
       observePhase(options.observePhase, "stdin_begin");
@@ -337,13 +334,6 @@ function usageText(): string {
   ].join("\n");
 }
 
-// An unexpected error still names its class and message. Collapsing every
-// non-CLI failure into one fixed string hid a schema type mismatch behind
-// "platform key operation failed" and cost an operator a full debugging cycle;
-// the redaction pass below is what keeps that safe, not the erasure. Every
-// secret the CLI holds must be in the redaction set — connection string,
-// master key, and the plaintext provider key read from stdin — because lower
-// layers embed their inputs in failure messages.
 function safeCLIErrorMessage(
   error: unknown,
   env: Record<string, string | undefined>,
@@ -365,9 +355,6 @@ function safeCLIErrorMessage(
   return message;
 }
 
-// Only closed phases and elapsed time enter this explicit diagnostic rail.
-// The caller owns a private regular file and descriptor; no stdio or SQL error
-// is copied. A failed observer never changes the operation or native close.
 export function createPlatformKeyPhaseObserver(env: Record<string, string | undefined>): ((phase: PlatformKeyPhase) => void) | undefined {
   const configured = env.TETRAL_PLATFORM_KEY_DIAGNOSTIC_FD;
   if (configured === undefined || !/^[1-9][0-9]*$/.test(configured)) return undefined;
@@ -402,7 +389,7 @@ export function createPlatformKeyPhaseObserver(env: Record<string, string | unde
 }
 
 function observePhase(observer: PlatformKeyCLIOptions["observePhase"], phase: PlatformKeyPhase): void {
-  try { observer?.(phase); } catch { /* Diagnostics cannot own the CLI outcome. */ }
+  try { observer?.(phase); } catch {  }
 }
 
 if (import.meta.main) {
@@ -415,7 +402,6 @@ if (import.meta.main) {
     stderr,
     observePhase: observer,
   });
-  // FileSink.write buffers small messages; process.exit does not flush them.
   await stdout.flush();
   await stderr.flush();
   observePhase(observer, "exit_begin");

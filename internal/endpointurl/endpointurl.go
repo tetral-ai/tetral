@@ -1,4 +1,3 @@
-// Package endpointurl validates and canonicalizes public HTTPS endpoint URLs.
 package endpointurl
 
 import (
@@ -13,18 +12,12 @@ const (
 	maxDNSLabelLength    = 63
 )
 
-// ValidationError indicates an unsafe or malformed public endpoint URL.
 type ValidationError struct {
 	Message string
 }
 
 func (e *ValidationError) Error() string { return e.Message }
 
-// CanonicalizePublicURL enforces Engine's public-endpoint rules and
-// returns a canonical string form with a lowercased host.
-//
-// Error messages never echo the raw URL or any secret-bearing component.
-// They reference only fieldPath and the offending component class.
 func CanonicalizePublicURL(raw string, fieldPath string) (string, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {

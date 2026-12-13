@@ -1,15 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Raises SDK stream parts into Gateway-private normalized fragments.
- * It guards stable synthesized IDs for id-less
- * fragments, streamed tool names, metadata redaction, finish-reason mapping,
- * finish-only usage, and a single successful terminal event. Provider client
- * adapters call the raiser after converting SDK parts to `GatewayStreamPart`;
- * it calls usage normalization and bounded redaction, while outer
- * provider-gateway orchestration converts thrown SDK errors and aborts into
- * terminal provider-error events.
- */
 import {
   ProviderFinishReason,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
@@ -21,12 +9,6 @@ import type { ProviderUsageInput, ProviderUsageWireFamily } from "./usage.js";
 
 import { MaxMetadataBytes } from "@tetral/gateway-protocol/src/bounds.js";
 
-/**
- * Closed set of adapted SDK parts consumed by `ProviderStreamRaiser`.
- * Non-forwarded SDK parts arrive as `raw`, `finish-step` supplies the preferred
- * terminal provider-usage frame, and SDK error or abort parts are thrown by the
- * provider client adapter before reaching this union.
- */
 export type GatewayStreamPart =
   | { readonly type: "text-start"; readonly id?: string | undefined; readonly metadata?: unknown }
   | { readonly type: "text-delta"; readonly id?: string | undefined; readonly textDelta?: string | undefined; readonly delta?: string | undefined; readonly metadata?: unknown }
@@ -42,7 +24,6 @@ export type GatewayStreamPart =
   | { readonly type: "finish"; readonly finishReason?: string | undefined; readonly usage?: ProviderUsageInput | undefined; readonly metadata?: unknown }
   | { readonly type: "raw"; readonly value?: unknown };
 
-/** Supplies usage-family accounting and route-effective limits for finish events. */
 export interface ProviderStreamRaiserOptions {
   readonly usageWireFamily: ProviderUsageWireFamily;
   readonly modelLimits: {
@@ -52,37 +33,6 @@ export interface ProviderStreamRaiserOptions {
   };
 }
 
-// ProviderStreamRaiser maps provider SDK stream parts to Gateway-private
-// normalized fragments while holding a single terminal latch and synthesizing
-// stable fragment ids. Gateway's ProviderBlockAssembler consumes these
-// fragments; none of them cross the Runtime RPC, and Runtime validates only the
-// complete-frame protocol it receives.
-//
-// Terminal latch state table:
-//   state    | meaning                      | writers               | readers      | legal transitions
-//   ---------+------------------------------+-----------------------+--------------+-------------------------------------
-//   open     | stream accepting parts       | constructor init      | map() guard  | open -> terminal on a "finish" part
-//   terminal | a "finish" event was emitted | map() "finish" branch | map() guard  | none; any further part throws
-//
-// "raw" and "finish-step" parts are handled ahead of the terminal guard: "raw"
-// yields no event and "finish-step" only records finalStepUsage, so both are
-// accepted in either state and neither drives a transition.
-//
-// Additional producer guards (each throws on violation):
-//   - fragment ids: an id-less part gets a synthesized id (kind_N) that stays
-//     stable for the active run of a kind and is cleared at its end; ids the
-//     provider supplies pass through unchanged.
-//   - a "tool-call" whose name contradicts the name streamed on its tool-input
-//     parts is rejected.
-//   - a missing tool name is rejected.
-// These are producer-side safeguards, not complete stream-wire validation.
-// Gateway block assembly owns full fragment lifecycle, duplicate and completeness
-// checks, attachment-rejection placement, and terminal validation.
-/**
- * Stateful producer that maps one provider stream to ordered Gateway events.
- * A `finish` part latches the raiser terminal; subsequent forwardable parts
- * throw, while `raw` remains dropped and `finish-step` remains usage-only.
- */
 export class ProviderStreamRaiser {
   private readonly activeImplicitIds = new Map<string, string>();
   private readonly toolInputNames = new Map<string, string>();
@@ -92,11 +42,6 @@ export class ProviderStreamRaiser {
 
   constructor(private readonly options: ProviderStreamRaiserOptions) {}
 
-  /**
-   * Raises one adapted SDK part into zero or one Gateway events.
-   * The method throws on post-finish output, contradictory tool names, or a
-   * missing required tool name, leaving outer orchestration to raise the error.
-   */
   map(part: GatewayStreamPart): readonly NormalizedProviderEvent[] {
     if (part.type === "raw") {
       return [];

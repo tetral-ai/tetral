@@ -75,8 +75,6 @@ func TestPreviewProcessShutdownCancelsAndJoinsLiveSSEReads(t *testing.T) {
 			if metrics.activeStreams.Load() != 1 {
 				t.Fatal("live SSE connection not owned")
 			}
-			// Only the opted-in Session viewer owns preview state, so the final
-			// zero-gauge check proves its release rather than its absence.
 			wantPreview := int64(0)
 			if mode == "session_preview" {
 				wantPreview = 1
@@ -98,8 +96,6 @@ func TestPreviewProcessShutdownCancelsAndJoinsLiveSSEReads(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("process shutdown did not join writer/cancellation observer")
 			}
-			// Canceling a blocked writer expires its socket deadline; the final
-			// HTTP chunk can be absent. Require closed body with no published data.
 			if n, err := io.Copy(io.Discard, response.Body); n != 0 || (err != nil && !errors.Is(err, io.ErrUnexpectedEOF)) {
 				t.Fatalf("canceled SSE bytes=%d error=%v", n, err)
 			}

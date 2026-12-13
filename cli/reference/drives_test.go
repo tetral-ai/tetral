@@ -1,5 +1,3 @@
-// Layer 1: the reference control server's drive transfer endpoints, its
-// drive store and its drive controls, in the test's own process.
 package reference
 
 import (
@@ -16,15 +14,11 @@ import (
 	"time"
 )
 
-// driveClient sends drive transfer requests for inst_a's binding bind_1.
 type driveClient struct {
 	ts           *testServer
 	connectionID string
 }
 
-// mounted brings inst_a online with drive mounting declared and stores the
-// prepared report of bind_1 of sess_1, which holds drive_1 read_write and
-// drive_ro read_only.
 func (ts *testServer) mounted() (*eventStream, *driveClient) {
 	ts.t.Helper()
 	stream := ts.mustOpen("tetral_ck_a", "inst_a", "cred_a", nil)
@@ -55,8 +49,6 @@ func (client *driveClient) query() url.Values {
 	return url.Values{"protocol_version": {"1"}, "connection_id": {client.connectionID}, "binding_id": {"bind_1"}}
 }
 
-// request sends one drive transfer request for drive_1 and reads its whole
-// answer.
 func (client *driveClient) request(method, path string, query url.Values, header map[string]string, body []byte) reply {
 	target := client.ts.api.URL + "/v1/client/drives/drive_1/" + path
 	if query != nil {
@@ -67,8 +59,6 @@ func (client *driveClient) request(method, path string, query url.Values, header
 	for name, value := range header {
 		request.Header.Set(name, value)
 	}
-	// A connection of its own: the client sends a request again by itself
-	// only on a connection it has used before.
 	single := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	response, err := single.Do(request)
 	if err != nil {
@@ -89,7 +79,6 @@ func (client *driveClient) upload(content string) reply {
 		map[string]string{"Content-Type": "application/octet-stream"}, []byte(content))
 }
 
-// commit commits the writes of new files, each path with its content.
 func (client *driveClient) commit(files map[string]string) reply {
 	changes := []any{}
 	for path, content := range files {
@@ -111,8 +100,6 @@ func (client *driveClient) download(hash, byteRange string) reply {
 	return client.request(http.MethodGet, "content/"+hash, client.query(), header, nil)
 }
 
-// otherWriter commits changes to drive_1 as another writer and returns the
-// control's result.
 func (ts *testServer) otherWriter(changes ...map[string]any) (result struct {
 	Seq     *int64 `json:"seq"`
 	Changes []struct {
@@ -138,11 +125,8 @@ func TestEveryPayloadTakingControlRefusesAnInvalidUnmarkedPayload(t *testing.T) 
 	rows := []struct {
 		control string
 		input   map[string]any
-		// refusal is part of the error the control answers: the decoder's
-		// for the payload, or the control's own rule.
 		refusal string
-		// marked is set where outside_contract lets the same payload through.
-		marked bool
+		marked  bool
 	}{
 		{"prepare", instruction(map[string]any{"session_id": "sess_1", "binding_id": "bind_1"}), `missing member "cwd"`, true},
 		{"close", instruction(map[string]any{"session_id": "sess_1"}), `missing member "binding_id"`, true},
@@ -196,8 +180,6 @@ func TestEveryPayloadTakingControlRefusesAnInvalidUnmarkedPayload(t *testing.T) 
 	}
 }
 
-// A path may be 1,024 bytes and a rule 512: a change of the longest path that
-// breaks a path rule is still answered with its rejection.
 func TestACommitOfTheLongestPathIsRejectedWithItsRule(t *testing.T) {
 	ts := startServer(t)
 	_, client := ts.mounted()
@@ -227,8 +209,6 @@ func TestAnswerFaultsReachTheDriveTransferEndpoints(t *testing.T) {
 	const held = "held content"
 	endpoints := []struct {
 		name string
-		// send sends one request of the endpoint that the store answers 200,
-		// or 206 for the download.
 		send func(client *driveClient) reply
 		json bool
 	}{
@@ -244,7 +224,6 @@ func TestAnswerFaultsReachTheDriveTransferEndpoints(t *testing.T) {
 		{"commit", func(client *driveClient) reply { return client.commit(map[string]string{"new.txt": held}) }, true},
 		{"download_content", func(client *driveClient) reply { return client.download(hashOf(held), "bytes=0-3") }, false},
 	}
-	// served counts the endpoint's requests that the store answered itself.
 	served := func(ts *testServer, endpoint string) (count int) {
 		for _, entry := range ts.state().Requests {
 			if entry.Endpoint == endpoint && entry.Status/100 == 2 {
@@ -419,7 +398,6 @@ func boolCount(value bool) int {
 	return 0
 }
 
-// driveSeq is the seq of a drive's latest commit, as drive_state reports it.
 func (ts *testServer) driveSeq(driveID string) int64 {
 	ts.t.Helper()
 	var state struct {
@@ -480,7 +458,6 @@ func TestGeneratedContentGivesTheSameBytesToEveryRange(t *testing.T) {
 		t.Fatalf("the whole content: %d, %d bytes with hash %s; want %d bytes with the hash %s that the control gave",
 			whole.status, len(whole.body), hashOf(string(whole.body)), size, hash)
 	}
-	// Starts on and off the cipher's 16-byte blocks and the copy buffer's edge.
 	for _, bounds := range [][2]int{{0, 0}, {1, 16}, {15, 17}, {16, 31}, {65_535, 65_537}, {199_999, 199_999}} {
 		part := client.download(hash, fmt.Sprintf("bytes=%d-%d", bounds[0], bounds[1]))
 		if part.status != http.StatusPartialContent || !bytes.Equal(part.body, whole.body[bounds[0]:bounds[1]+1]) {

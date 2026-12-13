@@ -6,19 +6,13 @@ import (
 	"testing"
 )
 
-// TestEnsureDataDirRejectsGroupOrOtherAccessibleDir proves EnsureDataDir refuses
-// a pre-existing data directory whose mode grants group/other access, and accepts
-// an owner-only (0700) directory. The data directory holds service-owned staging
-// state, so loosened permissions must fail before serving.
 func TestEnsureDataDirRejectsGroupOrOtherAccessibleDir(t *testing.T) {
 	t.Run("rejects 0755 pre-existing dir", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "data")
 		if err := os.Mkdir(dir, 0700); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
-		// Chmod overrides umask so the loosened bits are actually set on disk.
-		// The loosened mode is the condition under test: EnsureDataDir must reject it.
-		if err := os.Chmod(dir, 0755); err != nil { //nolint:gosec // G302: deliberately group/other accessible to drive the rejection path under test.
+		if err := os.Chmod(dir, 0755); err != nil { //nolint:gosec
 			t.Fatalf("chmod 0755: %v", err)
 		}
 		info, err := os.Stat(dir)
@@ -39,7 +33,7 @@ func TestEnsureDataDirRejectsGroupOrOtherAccessibleDir(t *testing.T) {
 		if err := os.Mkdir(dir, 0700); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
-		if err := os.Chmod(dir, 0700); err != nil { //nolint:gosec // G302: owner-only mode forced past umask to assert the accept path.
+		if err := os.Chmod(dir, 0700); err != nil { //nolint:gosec
 			t.Fatalf("chmod 0700: %v", err)
 		}
 		info, err := os.Stat(dir)
@@ -56,21 +50,12 @@ func TestEnsureDataDirRejectsGroupOrOtherAccessibleDir(t *testing.T) {
 	})
 }
 
-// TestEnsureDataDirCreatesMissingLeafOwnerOnly (P5c) proves EnsureDataDir creates a
-// NON-EXISTENT leaf under a GROUP-WRITABLE parent and that the leaf it creates always
-// passes its OWN subsequent &0077==0 mode gate — regardless of parent mode or umask.
-// This mirrors the round-02 emptyDir mount, whose parent is group-writable: if the
-// creation mode were loosened (or umask leaked group/other bits onto the new dir),
-// EnsureDataDir would create a directory its own next line rejects, a self-inflicted
-// startup failure. So the leaf must be created owner-only and then accepted.
 func TestEnsureDataDirCreatesMissingLeafOwnerOnly(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "parent")
 	if err := os.Mkdir(parent, 0700); err != nil {
 		t.Fatalf("mkdir parent: %v", err)
 	}
-	// Force the parent group/other-writable past umask so the leaf is created beneath
-	// a permissive parent, the condition under which a loosened creation mode would leak.
-	if err := os.Chmod(parent, 0775); err != nil { //nolint:gosec // G302: group-writable parent is the condition under test, mirroring the emptyDir mount.
+	if err := os.Chmod(parent, 0775); err != nil { //nolint:gosec
 		t.Fatalf("chmod parent 0775: %v", err)
 	}
 	parentInfo, err := os.Stat(parent)

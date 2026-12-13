@@ -1,46 +1,31 @@
-//! The `drive_sync` of a result: which facts it carries, and its fitting
-//! into 65,536 bytes of compact JSON with at most 100 entries per list,
-//! entries added in the order `unmounted`, `rejected`, `not_synced`,
-//! `downloading`, each list in UTF-8 byte order, and a total for each list
-//! with entries left out. Drive sync reports are fitted with it too.
-
 use protocol::field::{Count, List, PositiveInt};
 use protocol::tool::{
     DRIVE_SYNC_LISTED_MAX, DriveDownload, DriveMountFailure, DriveNotSynced, DriveRejection,
     DriveSyncOutcome,
 };
 
-/// The most bytes of a `drive_sync`'s compact JSON.
 pub const MAX_BYTES: usize = 65_536;
 
-/// Everything one `drive_sync` may report.
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
     pub committed: u64,
     pub deleted: u64,
     pub rejected: Vec<DriveRejection>,
     pub not_synced: Vec<DriveNotSynced>,
-    /// Only for a `running` result.
     pub downloading: Vec<DriveDownload>,
-    /// Only for the first result of an `exec_command` or `view_image`.
     pub unmounted: Vec<DriveMountFailure>,
 }
 
-/// A fitted `drive_sync`, and the `unmounted` entries it holds, which are
-/// then reported.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fitted {
     pub drive_sync: Option<DriveSyncOutcome>,
     pub placed: Vec<DriveMountFailure>,
 }
 
-/// The `drive_sync` of `facts`, or none when they hold nothing to report.
 pub fn fit(facts: Facts) -> Fitted {
     fit_within(facts, MAX_BYTES)
 }
 
-/// [`fit`] into at most `max` bytes, for a report whose envelope leaves
-/// less room.
 pub fn fit_within(mut facts: Facts, max: usize) -> Fitted {
     let present = facts.committed > 0
         || facts.deleted > 0
@@ -85,8 +70,6 @@ pub fn fit_within(mut facts: Facts, max: usize) -> Fitted {
     }
 }
 
-/// The outcome with the first `kept` entries of each list, and the total of
-/// each list with entries left out.
 fn build(facts: &Facts, kept: [usize; 4], lens: [usize; 4]) -> DriveSyncOutcome {
     let total = |list: usize| {
         (kept[list] < lens[list])

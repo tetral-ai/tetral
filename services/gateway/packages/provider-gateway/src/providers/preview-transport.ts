@@ -4,9 +4,6 @@ import { NatsConnectionImpl, setTransportFactory } from "@nats-io/transport-node
 import type { ConnectionOptions, NatsConnection, Server } from "@nats-io/transport-node";
 import { NodeTransport } from "@nats-io/transport-node/lib/node_transport.js";
 
-/** The pinned transport applies timeout per seed and cannot close a pre-INFO
- * socket through close(). This adapter owns sockets and one complete dial
- * budget, while the official client still owns TLS verification and protocol. */
 class ConnectAttempt {
   readonly controller = new AbortController();
   readonly sockets = new Set<Socket>();
@@ -46,15 +43,11 @@ class OwnedNodeTransport extends NodeTransport {
   }
   override async connect(server: Server, options: ConnectionOptions): Promise<void> {
     this.attempt.assertActive();
-    // With resolve:false, this is the original destination hostname. Keep its
-    // DNS identity for verification rather than substituting a resolved IP.
     await super.connect({ ...server, tlsName: server.hostname }, options);
   }
   override dial(server: { hostname: string; port: number }): Promise<Socket> {
     this.attempt.assertActive();
     const socket = new Socket({ signal: this.attempt.controller.signal });
-    // TLS wrapping can leave the underlying TCP socket without a native error
-    // listener while its abort signal remains live. Custody includes that event.
     socket.on("error", () => undefined);
     socket.setNoDelay(true);
     this.socket = socket; this.attempt.track(socket);
@@ -71,8 +64,6 @@ class OwnedNodeTransport extends NodeTransport {
   override async tlsFirst(server: { hostname: string; port: number }) {
     this.socket = await this.dial(server);
     this.attempt.assertActive();
-    // Native tlsFirst merges these options into tls.connect. The signal owns
-    // its local TLS socket even before the superclass assigns this.socket.
     const tls = { ...this.options.tls, signal: this.attempt.controller.signal };
     this.options.tls = tls;
     const socket = await super.tlsFirst(server);
@@ -80,7 +71,6 @@ class OwnedNodeTransport extends NodeTransport {
     return socket;
   }
   override discard(): void {
-    // Preserve socket close listeners used by the owning attempt's join.
     this.done = true; this.socket?.destroy();
   }
   override async close(error?: Error): Promise<void> {
@@ -89,8 +79,6 @@ class OwnedNodeTransport extends NodeTransport {
   }
 }
 
-/** A stable factory obtains ownership from each async connect invocation. It
- * never captures a changing process-global candidate or recovery attempt. */
 export async function connectOwnedPreviewTransport(options: ConnectionOptions, signal?: AbortSignal): Promise<NatsConnection> {
   const attempt = new ConnectAttempt(options.timeout ?? 1000, signal);
   setTransportFactory({ factory: () => new OwnedNodeTransport() });

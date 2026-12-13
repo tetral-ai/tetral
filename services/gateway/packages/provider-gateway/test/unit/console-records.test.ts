@@ -1,4 +1,3 @@
-// Layer 1: the workspace's production sources, parsed in process.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -7,9 +6,6 @@ import * as ts from "typescript";
 const workspace = join(import.meta.dir, "../../../..");
 const dbconnect = join(workspace, "../../internal/ts-dbconnect");
 
-// Every record of the Gateway workspace and of the database library it runs
-// goes through @tetral/ts-observability, which redacts and bounds it. A
-// console call writes around that.
 test("no production source of the workspace or its database library calls the console", () => {
   const calls: string[] = [];
   const sources = readdirSync(workspace, { recursive: true, encoding: "utf8" }).filter((file) =>

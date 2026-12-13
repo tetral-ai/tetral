@@ -33,7 +33,6 @@ export function previewSubject(workspace: string, session: string): string {
   if (!validId(workspace) || !validId(session)) throw new Error("invalid preview scope");
   return `preview.v1.${Buffer.from(workspace, "utf8").toString("base64url")}.${Buffer.from(session, "utf8").toString("base64url")}`;
 }
-/** Strict private schema. Public wrappers are projected separately by Event Stream. */
 function validateFrame(frame: PreviewFrame): void {
   if (frame.kind === "event_delta" && (typeof frame.text !== "string" || frame.text.length > PreviewLimits.maxFrameBytes)) throw new Error("preview frame too large");
   const base = ["version", "workspace_id", "session_id", "thread_id", "model_request_id", "model_request_start_event_id", "request_kind", "kind"];
@@ -48,7 +47,6 @@ function validateFrame(frame: PreviewFrame): void {
     if (frame.kind !== "event_start" && frame.kind !== "event_delta") throw new Error("invalid preview kind");
   }
 }
-/** Walk the fixed scalar JSON schema without creating a serialized string. */
 function walkJSONString(value: string, byte: (value: number) => void): void {
   byte(34);
   for (let index = 0; index < value.length; index++) {
@@ -83,7 +81,6 @@ function walkFrame(frame: PreviewFrame, byte: (value: number) => void): void {
   }
   byte(125);
 }
-/** Exact UTF-8 size before allocating the sole encoded frame buffer. */
 export function previewFrameEncodedSize(frame: PreviewFrame): number {
   validateFrame(frame);
   let size = 0;

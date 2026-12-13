@@ -1,6 +1,5 @@
 import { causeOf, semanticErrorFields } from "./failure.js";
 
-/** The fixed phases of a process's life in which a command or its cleanup fails. */
 export type ProcessFailurePhase =
   | "configuration"
   | "dependency"
@@ -13,7 +12,6 @@ export type ProcessFailurePhase =
   | "mcp_clients"
   | "database";
 
-/** The failure record of a command, or of its cleanup, that failed in phase with error. */
 export function processFailureLogRecord(
   phase: ProcessFailurePhase,
   error: unknown,
@@ -31,12 +29,10 @@ export function processFailureLogRecord(
   } as const;
 }
 
-/** An executable owns one absolute application shutdown deadline, never a library worker. */
 export interface ExecutableProcessBoundary {
   beginShutdown(deadline: number, reportTimeout: () => void): () => void;
 }
 
-/** The failure record of an application shutdown that passed its deadline. */
 export function processShutdownFailureLogRecord() {
   return {
     event: "workload.shutdown_deadline_exceeded",
@@ -52,7 +48,6 @@ export function processShutdownFailureLogRecord() {
   } as const;
 }
 
-/** Executable failure fuse; reusable commands receive no process-exit policy by default. */
 export async function runProcessEntry(
   run: (boundary: ExecutableProcessBoundary) => Promise<unknown>,
 ): Promise<void> {
@@ -78,7 +73,6 @@ export async function runProcessEntry(
             try {
               reportTimeout();
             } catch {
-              /* diagnostics cannot delay executable failure */
             }
             process.exit(1);
           },
@@ -98,7 +92,6 @@ export async function runProcessEntry(
   }
 }
 
-/** Commands own cleanup and diagnostics; this adapter owns only signal exit status. */
 export function registerProcessSignalHandlers(
   shutdown: () => Promise<void>,
 ): () => void {
