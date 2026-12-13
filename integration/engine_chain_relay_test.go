@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,13 +48,14 @@ func (relayCodec) Name() string { return "proto" }
 var _ encoding.Codec = relayCodec{} //nolint:staticcheck
 
 type relayedCall struct {
-	method  string
-	request []byte
-	answers [][]byte
-	code    codes.Code
-	ended   bool
-	began   time.Time
-	closed  time.Time
+	method    string
+	request   []byte
+	answers   [][]byte
+	code      codes.Code
+	ended     bool
+	forwarded bool
+	began     time.Time
+	closed    time.Time
 }
 
 type holdPoint int
@@ -75,6 +77,9 @@ type heldCall struct {
 	taken    bool
 	decided  sync.Once
 	arriving sync.Once
+	ahead    func(request []byte)
+	call     *relayedCall
+	at       time.Time
 }
 
 func (h *heldCall) await(limit time.Duration) {
@@ -162,6 +167,54 @@ func (r *relay) hold(method string, point holdPoint, matches func(request []byte
 	return hold
 }
 
+func (r *relay) holdAround(method string, point holdPoint, matches func(request []byte) bool, ahead func(request []byte)) *heldCall {
+	r.t.Helper()
+	hold := &heldCall{t: r.t, method: method, point: point, matches: matches, arrived: make(chan struct{}), verdict: make(chan bool, 1), opened: make(chan struct{}), ahead: ahead}
+	r.mu.Lock()
+	r.holds = append(r.holds, hold)
+	r.mu.Unlock()
+	return hold
+}
+
+func (r *relay) stateOf(hold *heldCall) (forwarded, ended bool, answers [][]byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if hold.call == nil {
+		return false, false, nil
+	}
+	return hold.call.forwarded, hold.call.ended, append([][]byte(nil), hold.call.answers...)
+}
+
+func (r *relay) withdraw(hold *heldCall) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if hold.taken {
+		return false
+	}
+	hold.taken = true
+	r.holds = slices.DeleteFunc(r.holds, func(each *heldCall) bool { return each == hold })
+	return true
+}
+
+func (r *relay) countOf(method string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	count := 0
+	for _, call := range r.calls {
+		if call.method == method {
+			count++
+		}
+	}
+	return count
+}
+
+func (h *heldCall) request() []byte {
+	if h.call == nil {
+		return nil
+	}
+	return h.call.request
+}
+
 func (r *relay) holdEvery(method string, matches func(request []byte) bool) *heldCall {
 	r.t.Helper()
 	hold := r.hold(method, beforeTheCall, matches)
@@ -179,6 +232,9 @@ func (r *relay) begin(method string, request []byte) (*relayedCall, *heldCall) {
 	for _, hold := range r.holds {
 		if (!hold.taken || hold.every) && hold.method == method && (hold.matches == nil || hold.matches(request)) {
 			hold.taken = true
+			if !hold.every {
+				hold.call = call
+			}
 			return call, hold
 		}
 	}
@@ -189,7 +245,10 @@ func (r *relay) held(ctx context.Context, hold *heldCall, point holdPoint) error
 	if hold == nil || hold.point != point {
 		return nil
 	}
-	hold.arriving.Do(func() { close(hold.arrived) })
+	hold.arriving.Do(func() {
+		hold.at = time.Now()
+		close(hold.arrived)
+	})
 	select {
 	case forwarded := <-hold.verdict:
 		if !forwarded {
@@ -221,6 +280,9 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 		request.data = change(request.data)
 	}
 	call, hold := r.begin(method, request.data)
+	if hold != nil && hold.ahead != nil {
+		hold.ahead(request.data)
+	}
 	end := func(err error) error {
 		r.mu.Lock()
 		call.code, call.ended, call.closed = status.Code(err), true, time.Now()
@@ -244,6 +306,9 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 	if err := backend.SendMsg(request); err != nil {
 		return end(err)
 	}
+	r.mu.Lock()
+	call.forwarded = true
+	r.mu.Unlock()
 	if err := backend.CloseSend(); err != nil {
 		return end(err)
 	}

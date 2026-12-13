@@ -26,6 +26,7 @@ const (
 	stormRounds      = 3
 	stormReschedules = 3
 	stormChildren    = 3
+	stormPokes       = 40
 )
 
 type stormProvider struct {
@@ -159,6 +160,9 @@ type storm struct {
 	reviews  *stormReviews
 	failing  int
 	feeds    reconciliation
+	targets  *targetedLosses
+	signaled func()
+	poked    int
 }
 
 func (s *storm) note(action, format string, args ...any) {
@@ -738,7 +742,7 @@ func (s *storm) leftOf(session *stormSession) string {
 
 func (s *storm) stored(session *stormSession) string {
 	s.t.Helper()
-	var open, unread, untaken, threads string
+	var open, unread, untaken, threads, bound string
 	if err := s.c.admin.QueryRow(`SELECT
 		(SELECT COALESCE(string_agg(tool_name || ' ' || status || ' ' || COALESCE(decision, 'undecided') || ' ' || tool_use_event_id, '; ' ORDER BY created_at), '')
 			FROM session_tool_calls WHERE session_id = $1 AND result_event_id IS NULL),
@@ -747,11 +751,16 @@ func (s *storm) stored(session *stormSession) string {
 		(SELECT COALESCE(string_agg(input_kind || ' ' || status || ', delivery tried ' || delivery_tries || ' times, refused: ' || delivery_refused::text, '; ' ORDER BY accept_order), '')
 			FROM session_runtime_inbox WHERE session_id = $1 AND status NOT IN ('committed', 'cancelled')),
 		(SELECT COALESCE(string_agg(COALESCE(task_name, 'main') || ' ' || status || ' stopped by ' || COALESCE(stop_reason, 'nothing') || ', in a run: ' || (run_id IS NOT NULL)::text
-			|| ', recovered ' || recovery_tries || ' times, turn error ' || COALESCE(turn_error, 'none'), '; ' ORDER BY created_at), '')
-			FROM session_threads WHERE session_id = $1)`, session.id).Scan(&open, &unread, &untaken, &threads); err != nil {
+			|| ', recovered ' || recovery_tries || ' times, turn error ' || COALESCE(turn_error, 'none')
+			|| ', retry ' || COALESCE(round(extract(epoch FROM retry_at - now()))::text || ' s from now', 'none')
+			|| ', last request ' || COALESCE((SELECT request_kind || ' ' || state || ' ' || COALESCE(error_kind, '') || ' ' || round(extract(epoch FROM now() - started_at))::text || ' s ago'
+				FROM session_model_requests request WHERE request.session_id = thread.session_id AND request.session_thread_id = thread.id ORDER BY start_sequence DESC LIMIT 1), 'none'), '; ' ORDER BY created_at), '')
+			FROM session_threads thread WHERE session_id = $1),
+		(SELECT COALESCE((SELECT 'bound at generation ' || binding.binding_generation || ' to a process that is ' || CASE WHEN process.is_current THEN 'current' ELSE 'not current' END || ' and ' || process.phase
+			FROM session_runtime_bindings binding JOIN runtime_processes process USING (runtime_id, runtime_process_id) WHERE binding.session_id = $1), 'unbound'))`, session.id).Scan(&open, &unread, &untaken, &threads, &bound); err != nil {
 		s.t.Fatal(err)
 	}
-	return fmt.Sprintf("the calls without a result [%s], the machine results not read [%s], the inputs not taken [%s], the threads [%s]; it waits for %v", open, unread, untaken, threads, s.waiting(session))
+	return fmt.Sprintf("the calls without a result [%s], the machine results not read [%s], the inputs not taken [%s], the threads [%s], %s; it waits for %v", open, unread, untaken, threads, bound, s.waiting(session))
 }
 
 func (s *storm) watchesTheSubAgents() {
@@ -808,11 +817,59 @@ func (s *storm) until(what string, limit time.Duration, check func() (bool, stri
 	}
 }
 
+func (s *storm) sessionWith(id string) *stormSession {
+	for _, session := range s.sessions {
+		if session.id == id {
+			return session
+		}
+	}
+	return nil
+}
+
+func (s *storm) pokes() {
+	s.t.Helper()
+	var speaking []*stormSession
+	for _, session := range s.sessions {
+		if !session.silent {
+			speaking = append(speaking, session)
+		}
+	}
+	s.poked++
+	s.sends(speaking[s.poked%len(speaking)], 0)
+}
+
+func (s *storm) strikes() {
+	s.t.Helper()
+	s.targets.arms()
+	target := s.targets.arrived()
+	if target == nil {
+		return
+	}
+	strike, problem := s.targets.judges(target)
+	if problem != "" {
+		s.breaks("%s", problem)
+	}
+	if !strike {
+		return
+	}
+	s.targets.disarmsBut(target)
+	s.signaled = target.hold.lose
+	s.loses("a loss held at "+target.String(), target.signal)
+	s.signaled = nil
+	s.targets.struck(target)
+	s.reached["Runtimes lost at a held call"]++
+	if session := s.sessionWith(target.session); session != nil && !session.silent {
+		s.sends(session, 0)
+	}
+}
+
 func (s *storm) pauses() {
 	s.t.Helper()
 	arrived, stored, still := s.arrived(), s.eventsStored(), time.Now()
 	deadline := time.Now().Add(400 * time.Millisecond)
+	defer s.targets.disarmsBut(nil)
 	for time.Now().Before(deadline) {
+		s.strikes()
 		s.takesWhatTheMachinesWereSent()
 		if s.arrived() != arrived {
 			return
@@ -1062,6 +1119,7 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	var failed []uint64
 	own := len(stormSeeds)
 	outcomes := make([]*stormOutcome, len(seeds))
+	book := newTargetedLossBook(inTheStormOfMessages)
 	t.Run("seeds", func(t *testing.T) {
 		for at, seed := range seeds {
 			of := &stormOutcome{}
@@ -1069,7 +1127,7 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 			t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 				t.Parallel()
 				defer func() { of.failed = t.Failed() }()
-				aStormOf(t, seed, of)
+				aStormOf(t, seed, book, of)
 			})
 		}
 	})
@@ -1101,6 +1159,9 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	for _, what := range stormUnreached(reached) {
 		t.Errorf("the storms of the own seeds %v had no %s; want each at least once", stormSeeds, what)
 	}
+	for _, left := range book.unstruck() {
+		t.Errorf("no storm of the seeds %v lost its Runtime at %s; want each loss held at a call once", seeds, left)
+	}
 	if t.Failed() {
 		return
 	}
@@ -1118,7 +1179,7 @@ type stormOutcome struct {
 	failed  bool
 }
 
-func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
+func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormOutcome) {
 	t.Helper()
 	every := []string{"edit", "exec_command", "view_image", "write_stdin", "execute", "wait"}
 	asksBeforeAnEdit := map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}
@@ -1234,6 +1295,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 			s.sends(session, 0)
 		}
 	}
+	s.targets = c.targetedLosses(v.controller, book, func(id string) bool { return s.sessionWith(id) != nil })
 	for _, action := range plan {
 		s.acts(action)
 		s.watchesTheSubAgents()
@@ -1253,8 +1315,15 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		s.theMachinesWork(true)
 		s.releases(100)
 		s.watchesTheSubAgents()
-		return s.rests()
+		s.strikes()
+		rests, state := s.rests()
+		if left := book.unstruck(); rests && len(left) != 0 && s.poked < stormPokes {
+			s.pokes()
+			return false, fmt.Sprintf("the losses held at %s have not come about", strings.Join(left, ", "))
+		}
+		return rests, state
 	})
+	s.targets.disarmsBut(nil)
 	outcome.reviews = s.verifiesTheReviews()
 	s.verifies()
 	outcome.feeds = s.feeds

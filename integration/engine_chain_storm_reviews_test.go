@@ -225,6 +225,24 @@ func (s *storm) releasesOf(percent int, of *stormSession) int {
 	return released
 }
 
+func (s *storm) releasesBeside(lead *stormSession) {
+	s.t.Helper()
+	state, err := s.v.provider.stateWithoutBodies()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for _, arrival := range state.Arrivals {
+		if arrival.Role != "reviewer" || arrival.Session != lead.marker || arrival.Thread == "main" || !strings.HasSuffix(arrival.Decision, ", held") ||
+			arrival.Finished || arrival.Disconnected || s.reviews.released[arrival.Sequence] {
+			continue
+		}
+		if status, body := s.v.provider.control(http.MethodPost, fmt.Sprintf("/arrivals/%d/release", arrival.Sequence), nil, nil); status != http.StatusOK {
+			s.t.Fatalf("release the review the model holds as arrival %d: %d %s", arrival.Sequence, status, body)
+		}
+		s.reviews.released[arrival.Sequence] = true
+	}
+}
+
 func (s *storm) loses(action string, signal syscall.Signal) {
 	s.t.Helper()
 	kind, what := "kill", "Runtimes killed"
@@ -241,6 +259,9 @@ func (s *storm) loses(action string, signal syscall.Signal) {
 	reviews := len(s.openReviews())
 	before := s.clock()
 	s.v.runtime.signal(signal)
+	if s.signaled != nil {
+		s.signaled()
+	}
 	after := s.clock()
 	s.v.runtime.awaitExit(30 * time.Second)
 	s.v.startRuntime()
@@ -302,20 +323,34 @@ func (s *storm) actsOnReviews(action string) bool {
 			s.note(action+" missed", "no review of a thread of %s is asked", lead.marker)
 			return true
 		}
-		whose := "a sub-agent"
-		if found.reviewed == c.mainThread(lead.id) {
-			whose = "the main thread"
+		main := c.mainThread(lead.id)
+		whose, decisions := "a sub-agent", 2
+		if found.reviewed == main {
+			whose, decisions = "the main thread", 1
 		} else {
 			s.sends(lead, 0)
 		}
 		s.note(action, "the threads of %s work on while a review of %s is asked", lead.marker, whose)
-		asked := s.agentRequestsOf(lead)
-		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		completions := func() int {
+			return c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'agent_mail' AND mail_cause = 'child_completion'`, lead.id, main)
+		}
+		asked, completed, beside := s.agentRequestsOf(lead), completions(), false
+		for until := time.Now().Add(4 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
 			s.theMachinesWork(false)
-			if s.agentRequestsOf(lead) != asked {
+			open := slices.DeleteFunc(s.openReviews(), func(review openReview) bool { return review.session != lead })
+			if len(open) == 0 || completions() != completed {
 				break
 			}
-			if !slices.ContainsFunc(s.openReviews(), func(open openReview) bool { return open.session == lead }) {
+			if slices.ContainsFunc(open, func(review openReview) bool { return review.reviewed == main }) &&
+				c.count(`SELECT count(*) FROM session_threads WHERE session_id = $1 AND parent_thread_id = $2 AND status IN ('running', 'rescheduling')`, lead.id, main) != 0 {
+				if !beside {
+					beside = true
+					s.note(action, "a child of %s works on while a review of its main thread is asked; the reviews of its children are let go", lead.marker)
+				}
+				s.releasesBeside(lead)
+				continue
+			}
+			if s.agentRequestsOf(lead)-asked >= decisions {
 				break
 			}
 		}

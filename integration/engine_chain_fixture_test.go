@@ -452,7 +452,7 @@ func (c *engineChain) replaces(name string, signal syscall.Signal) int {
 		}
 		_ = log.Close()
 	})
-	if err := os.WriteFile(filepath.Join(c.home, "run", name+".pid"), fmt.Appendf(nil, "%d %s %s\n", cmd.Process.Pid, fields[1], fields[2]), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(c.home, "run", name+".pid"), fmt.Appendf(nil, "%d %s %s\n", cmd.Process.Pid, fields[1], fields[2]), 0o600); err != nil { //nolint:gosec
 		c.t.Fatal(err)
 	}
 	c.run("status", "--wait", "60", "--pid", strconv.Itoa(cmd.Process.Pid), name)

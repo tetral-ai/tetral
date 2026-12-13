@@ -65,7 +65,13 @@ func newConversationWith(t *testing.T, program string, places int, settings ...s
 
 func (v *conversation) startRuntime(settings ...string) {
 	v.c.t.Helper()
-	v.runtime = v.c.startRuntime("runtime-1", 40, 41, v.places, append([]string{
+	v.launchRuntime(settings...)
+	v.runtime.awaitReady()
+}
+
+func (v *conversation) launchRuntime(settings ...string) {
+	v.c.t.Helper()
+	v.runtime = v.c.launchRuntime("runtime-1", 40, 41, v.places, append([]string{
 		"TETRAL_AGENT_CONTROLLER_GRPC_ADDR=" + v.controller.address, "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR=" + v.gateway.address,
 	}, append(slices.Clone(v.settings), settings...)...)...)
 }

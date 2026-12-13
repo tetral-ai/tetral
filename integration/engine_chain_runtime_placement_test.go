@@ -21,7 +21,9 @@ import (
 type runtimeProcess struct {
 	c      *engineChain
 	cmd    *exec.Cmd
+	id     string
 	grpc   string
+	http   string
 	ended  chan struct{}
 	failed bool
 }
@@ -45,6 +47,25 @@ func (p *runtimeProcess) awaitExit(limit time.Duration) (failed bool) {
 }
 
 func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
+	c.t.Helper()
+	p := c.launchRuntime(id, grpcOffset, httpOffset, capacity, settings...)
+	p.awaitReady()
+	return p
+}
+
+func (p *runtimeProcess) awaitReady() {
+	p.c.t.Helper()
+	p.c.eventually(p.id+" listening on "+p.grpc, 30*time.Second, func() (bool, string) {
+		answer, err := http.Get("http://" + p.http + "/ready")
+		if err != nil {
+			return false, err.Error()
+		}
+		_ = answer.Body.Close()
+		return answer.StatusCode == http.StatusOK, answer.Status
+	})
+}
+
+func (c *engineChain) launchRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
 	c.t.Helper()
 	if current, _, _ := c.currentProcess(id); current != "" {
 		c.lost.Store(true)
@@ -80,7 +101,7 @@ func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity i
 	if err := cmd.Start(); err != nil {
 		c.t.Fatal(err)
 	}
-	p := &runtimeProcess{c: c, cmd: cmd, grpc: address(grpcOffset), ended: make(chan struct{})}
+	p := &runtimeProcess{c: c, cmd: cmd, id: id, grpc: address(grpcOffset), http: address(httpOffset), ended: make(chan struct{})}
 	go func() {
 		p.failed = cmd.Wait() != nil
 		close(p.ended)
@@ -94,14 +115,6 @@ func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity i
 			<-p.ended
 		}
 		_ = log.Close()
-	})
-	c.eventually(id+" listening on "+p.grpc, 30*time.Second, func() (bool, string) {
-		answer, err := http.Get("http://" + address(httpOffset) + "/ready")
-		if err != nil {
-			return false, err.Error()
-		}
-		_ = answer.Body.Close()
-		return answer.StatusCode == http.StatusOK, answer.Status
 	})
 	return p
 }
