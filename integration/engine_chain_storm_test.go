@@ -148,6 +148,7 @@ type storm struct {
 	open     []*stormCall
 	cancels  map[string]toolInstruction
 	executed map[string]string
+	ranFor   map[string]string
 	inputs   map[string]bool
 	ended    map[string]bool
 	claimed  map[string]stormClaim
@@ -157,6 +158,7 @@ type storm struct {
 	broken   []string
 	reviews  *stormReviews
 	failing  int
+	feeds    reconciliation
 }
 
 func (s *storm) note(action, format string, args ...any) {
@@ -259,6 +261,7 @@ func (s *storm) arrives(machine *connectedMachine, instruction toolInstruction) 
 			return
 		}
 		s.executed[use] = instruction.message
+		s.ranFor[use] = session.id
 		s.reviews.tasks[task] = use
 		tool, _ := instruction.payload["tool"].(string)
 		input, _ := instruction.payload["input"].(map[string]any)
@@ -904,7 +907,7 @@ func (s *storm) losesAProcess(action string) {
 			machine.away.Store(false)
 		}
 		for session, streams := range s.reviews.streams {
-			s.reviews.streams[session] = append(streams, s.c.follow(s.v.key, session))
+			s.reviews.streams[session] = append(streams, s.c.followFeed(s.v.key, session))
 		}
 	}
 	s.reached[lost.plural+" "+done]++
@@ -1102,11 +1105,15 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 		return
 	}
 	t.Run("the verifier of the reviews turns red on what it must catch", func(t *testing.T) { theReviewVerifierCatches(t, facts, reached) })
+	t.Run("the reconciliation of the feeds and what the Gateway, the provider and the machines received turns red on what it must catch", func(t *testing.T) {
+		theReconciliationCatches(t, outcomes[0].feeds)
+	})
 }
 
 type stormOutcome struct {
 	reached map[string]int
 	reviews reviewFacts
+	feeds   reconciliation
 	judged  bool
 	failed  bool
 }
@@ -1149,7 +1156,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	s := &storm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), machines: []*connectedMachine{laptop}, reviews: reviews, //nolint:gosec
-		cancels: map[string]toolInstruction{}, executed: map[string]string{}, inputs: map[string]bool{}, ended: map[string]bool{}, claimed: map[string]stormClaim{}, hits: map[string]int{}, reached: map[string]int{}}
+		cancels: map[string]toolInstruction{}, executed: map[string]string{}, ranFor: map[string]string{}, inputs: map[string]bool{}, ended: map[string]bool{}, claimed: map[string]stormClaim{}, hits: map[string]int{}, reached: map[string]int{}}
 	outcome.reached = s.reached
 	t.Cleanup(func() {
 		t.Logf("the storm of seed %d, %d steps:\n%s", seed, len(s.lines), strings.Join(s.lines, "\n"))
@@ -1190,9 +1197,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 			t.Fatalf("the Session of %s holds the computers %v; want one", session.marker, created["computers"])
 		}
 		session.computer, _ = held[0].(map[string]any)["id"].(string)
-		if session.reviewed {
-			reviews.streams[session.id] = []*followedEvents{c.follow(v.key, session.id)}
-		}
+		reviews.streams[session.id] = []*followedEvents{c.followFeed(v.key, session.id)}
 		s.sessions = append(s.sessions, session)
 	}
 	told := map[string]any{"seed": strconv.FormatUint(seed, 10), "max_tool_rounds": stormRounds, "rate_limit_percent": 6, "cut_percent": 6, "usage": map[string]any{"input_tokens": 1200, "output_tokens": 34},
@@ -1252,6 +1257,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	})
 	outcome.reviews = s.verifiesTheReviews()
 	s.verifies()
+	outcome.feeds = s.feeds
 	outcome.judged = true
 }
 
@@ -1573,6 +1579,14 @@ func (s *storm) verifies() {
 		s.reached["reads of a Session from what is stored"] += len(v.loadsOf(session.id))
 	}
 	c.awaitNoThreadInMemory()
+	feeds := make([]watchedFeed, 0, len(s.sessions))
+	for _, session := range s.sessions {
+		feeds = append(feeds, watchedFeed{id: session.id, marker: session.marker, streams: s.reviews.streams[session.id]})
+	}
+	s.feeds = c.reconciles(v.key, feeds, v.gateway, state.Arrivals, s.ranFor)
+	for _, problem := range judgeTheFeeds(s.feeds) {
+		t.Errorf("%s", problem)
+	}
 	for _, problem := range lossesNoTurnAccountsFor(ranOut, c.logRecords("agent-controller")) {
 		t.Errorf("%s", problem)
 	}

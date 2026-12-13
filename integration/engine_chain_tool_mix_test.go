@@ -105,6 +105,7 @@ type followedEvents struct {
 	mu     sync.Mutex
 	of     map[string][]map[string]any
 	order  []map[string]any
+	after  int64
 }
 
 func (c *engineChain) follow(key, session string) *followedEvents {

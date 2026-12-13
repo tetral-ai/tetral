@@ -2127,6 +2127,7 @@ func (s *scriptStorm) verifies() {
 	if len(state.Violations) != 0 {
 		t.Errorf("the fake provider recorded %q", state.Violations)
 	}
+	storedForTheServer := map[string]int{}
 	for _, session := range s.sessions {
 		events := c.sessionEvents(v.key, session.id)
 		messages := 0
@@ -2155,6 +2156,9 @@ func (s *scriptStorm) verifies() {
 			uses, results := map[string]int{}, map[string]int{}
 			for _, event := range streams[of] {
 				id, _ := event["id"].(string)
+				if input, _ := event["input"].(map[string]any); event["type"] == "agent.mcp_tool_use" && event["mcp_server_name"] == remoteMcpGitHub {
+					storedForTheServer[fmt.Sprint(input["query"])]++
+				}
 				switch event["type"] {
 				case "agent.tool_use", "agent.mcp_tool_use":
 					uses[id]++
@@ -2519,6 +2523,9 @@ func (s *scriptStorm) verifies() {
 		}
 		if started[asked]++; started[asked] == 2 {
 			t.Errorf("the remote MCP server received the call %s more than once", asked)
+		}
+		if storedForTheServer[fmt.Sprint(arguments["query"])] == 0 {
+			t.Errorf("the remote MCP server received the call %s, which no thread of its Session stores", asked)
 		}
 		s.reached["calls a remote MCP server got"]++
 	}

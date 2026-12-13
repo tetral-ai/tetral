@@ -408,7 +408,25 @@ TETRAL_CHAOS_SEED=918273645,7 go test ./integration -count=1 -timeout 15m -v \
   -run 'TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld'
 ```
 
-Every seed must end with no rule broken and nothing left. A seed that fails
+Every seed must end with no rule broken and nothing left, and with what the
+store, the Gateway, the provider, the machines and the public surfaces saw
+reconciled. Each Session's stream is followed from its creation and opened
+again after each loss of the entry. Each stream delivers exactly the Session's
+public change rows after the point it opened, in their order, a revision bump
+as a second delivery of its event and the `agent.message` events of a model
+request at the request's end, as
+[the stream's contract](../services/entry/eventstream/README.md#two-cursor-sources)
+gives; only the last stream stays open, and its last delivery of each event
+shows the `processed_at` and `delivery_status` the list shows. The list shows
+exactly the stored public events in their order, and no event of another
+Session. No input is left `queued`, `delivering` or `accepted`. Every model
+request the Gateway was asked is stored and finished there at most once, the
+provider answers no more requests of a Session than its Runtimes asked the
+Gateway, and every call a machine ran is a stored call of the Session it ran
+for. The first own seed's reconciliation is then doctored once for each of
+these rules, and each doctored copy must be found wrong. In the storm of
+scripts every call the remote MCP server received is a stored call of its
+Session. A seed that fails
 still has what it reached counted and logged with the seeds of the run; the
 counts over all seeds and the verifier of the reviews are then not judged.
 A turn that ran out of retries is logged with all its thread shows, and a
