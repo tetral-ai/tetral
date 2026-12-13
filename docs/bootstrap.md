@@ -63,7 +63,7 @@ install -d -o root -g tetral -m 0750 /etc/tetral
 install -d -o root -g root /opt/tetral
 tar -xzf tetral-engine-v1.0.0-linux-amd64.tar.gz -C /tmp
 cp /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/tetral.env.example /etc/tetral/tetral.env
-cp /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/*.service /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/tetral.target /etc/systemd/system/
+cp /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/*.service /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/*.timer /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/tetral.target /etc/systemd/system/
 install -D -m 0644 /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/systemd/journald-tetral.conf /etc/systemd/journald.conf.d/tetral.conf
 systemctl restart systemd-journald
 ```
@@ -202,6 +202,16 @@ written for:
 | Owner | the operator named in `/etc/tetral/OWNER`, who also receives the alert when a backup fails or the newest one is older than 36 hours |
 | Not backed up | uploads still in transit (`data/drive-upload-stage/`, `.put-*` files), the logs and the journal, `run/` |
 
+`tetral-backup.timer` runs `tetral-backup.service` every night between 03:00
+and 03:30, and at the next start when the server was off. The service runs
+`/etc/tetral/backup`, the operator's own executable that takes the four
+things below and copies them off the machine, and after it, whatever its end,
+`deploy/backup-mark.sh`, which writes the result for node_exporter
+(`tetral_backup.prom`, below): the time of the run, whether it succeeded, and
+the time of the last success. Enable the timer once the script is in place,
+`systemctl enable --now tetral-backup.timer`; before an upgrade,
+`systemctl start tetral-backup`.
+
 A backup is one consistent point of four things, copied off the machine:
 
 1. **The database.** `pg_dump --format=custom` of the Engine's database, or
@@ -239,3 +249,79 @@ names is not in the store. Start the target only when it passes. After the
 start: an old Session's events read, a stored credential still works against
 its provider, a drive file's bytes match, a machine reconnects with the CLI,
 and a new message is answered.
+
+## Alerts
+
+One channel tells the owner when the server needs a person: Prometheus,
+Alertmanager and node_exporter on the same server (the Debian and Ubuntu
+packages `prometheus`, `prometheus-alertmanager` and
+`prometheus-node-exporter`), set up from `deploy/observability/`:
+
+- `prometheus.yml` scrapes the five processes on `127.0.0.1` at the default
+  port base 7700 (the entry's metrics port, Agent Controller, the Gateway,
+  the Script Host and `runtime-1`) and node_exporter; a Runtime added later
+  adds its HTTP address under the job `tetral`.
+- `tetral-alerts.yml` goes to `/etc/prometheus/`;
+  `promtool test rules tetral-alerts.test.yml` checks it.
+- `alertmanager.yml` goes to `/etc/prometheus/alertmanager.yml` with the
+  owner's address and the SMTP account, its password in the file it names.
+- node_exporter reads `tetral_backup.prom` from its textfile directory,
+  `/var/lib/prometheus/node-exporter` (`TETRAL_BACKUP_METRICS_DIR` of
+  `tetral-backup.service` moves it).
+
+An alert is mailed once, grouped with the others of its name, again every
+12 hours while it holds, and once more when it ends. While a process is down
+its consequences (not ready, stalled Sessions, internal errors) are held
+back.
+
+| Alert | When | First look |
+| --- | --- | --- |
+| `TetralProcessDown` | a process has not answered for 5 minutes | `systemctl status tetral-NAME`, `journalctl -u tetral-NAME -n 200`, `tetral-server --home /var/lib/tetral status` |
+| `TetralProcessNotReady` | a Runtime or the Gateway answers but has not been ready for 5 minutes | `tetral-server status`, the unit's journal |
+| `TetralSessionStalled` | a Session has owed work at every scan for 10 minutes | the next section |
+| `TetralInternalErrors` | a developer was answered `internal error` in the last 15 minutes, by cause | `journalctl -u 'tetral-*' --since -1h -o cat \| grep session.internal_error` names the Session and the cause |
+| `TetralDiskFilling` | a disk has been more than 80% full for 10 minutes | the entry refuses writes below `TETRAL_DISK_STOP_FREE_BYTES` ([`services/entry`](../services/entry/README.md)); free space or grow the disk first |
+| `TetralMemoryLow` | less than 10% of the memory has been available for 10 minutes | `systemctl status 'tetral-*'` shows each unit's memory against its budget above |
+| `TetralBackupFailed` | the last backup failed | `journalctl -u tetral-backup`, then `systemctl start tetral-backup` |
+| `TetralBackupStale`, `TetralBackupNeverTaken` | no backup has succeeded for 36 hours | `systemctl list-timers tetral-backup.timer` |
+
+## A Session that does not move
+
+Within two minutes of `TetralSessionStalled`, as root:
+
+1. **Name it.**
+   `journalctl -u tetral-agent-controller --since -1h -o cat | grep delivery.session.stalled`
+   gives its `workspace.id` and `session.id`.
+2. **Export it.**
+   `sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral export SESSION > /root/SESSION.json`
+   writes its threads, inputs, bindings and events without any text, tool
+   input or output, or key, and
+   `journalctl -u 'tetral-*' --since -1h -o cat | grep SESSION` its records
+   (on a server they are in the journal, not in the export).
+3. **Read it.** A Session that waits for its developer is not stalled: its
+   newest event is `session.status_idle` with `requires_action`, its inputs
+   are `committed`, and the alert never names it. A stalled one has an input
+   `queued` or `delivering`:
+   - with no binding and `delivery.step` records that say `waiting`: no
+     Runtime takes it; `tetral-server status` and the Runtimes' journal;
+   - with `delivery_tries` rising and `delivery.step.failed` records: its
+     calls fail, for the cause their `error.code` names; at 10 tries the
+     input ends with `internal error` by itself;
+   - with a thread whose `recovery_id` is set: its Runtime was lost and the
+     recovery is what is owed.
+4. **Contain it.** With a key of its workspace
+   (`tetral-server api-key create WORKSPACE containment`, revoked after),
+   interrupt it:
+   `curl -X POST https://engine.example.com/v1/sessions/SESSION/events -H "x-api-key: KEY" -H "content-type: application/json" -d '{"events":[{"type":"user.interrupt"}]}'`.
+   An interrupt goes ahead of every other work, and its last try ends the
+   thread. Once the Session shows `idle`, an archive
+   (`POST /v1/sessions/SESSION/archive`) stops it for good and voids the
+   inputs it has not started. The interrupt waits too when no Runtime takes
+   the Session; then the cause is the Runtimes, not the Session.
+5. **See the others move.** At the next scan
+   `tetral_agent_controller_stalled_sessions` is 0 and
+   `delivery.session.resumed` names the Session, and
+   `journalctl -u 'tetral-agent-runtime@*' --since -5min -o cat | grep -c run.completed`
+   keeps rising: a Session has a worker of its own and holds a place only
+   while a call of it is out
+   ([delivery](../services/agent-controller/delivery/README.md)).

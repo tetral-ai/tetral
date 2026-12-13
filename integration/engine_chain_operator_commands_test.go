@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -125,6 +127,8 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 		Workspace string           `json:"workspace_id"`
 		Session   map[string]any   `json:"session"`
 		Threads   []map[string]any `json:"threads"`
+		Inputs    []map[string]any `json:"inputs"`
+		Bindings  []map[string]any `json:"bindings"`
 		Events    []map[string]any `json:"events"`
 		Records   []string         `json:"records"`
 	}
@@ -141,6 +145,13 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 	}
 	if export.Workspace != "first" || export.Session["id"] != session || len(export.Threads) != 1 || !types["user.message"] || !types["agent.message"] || len(export.Records) == 0 {
 		t.Fatalf("the export names the workspace %q, the Session %v, %d threads, the event types %v and %d records; want the Session, its thread, both messages and its records", export.Workspace, export.Session["id"], len(export.Threads), types, len(export.Records))
+	}
+	var inputs []string
+	for _, input := range export.Inputs {
+		inputs = append(inputs, fmt.Sprintf("%v %v tries=%v", input["input_kind"], input["status"], input["delivery_tries"]))
+	}
+	if want := []string{"messages committed tries=1"}; !reflect.DeepEqual(inputs, want) || len(export.Bindings) != 1 || export.Bindings[0]["runtime_id"] != "runtime-1" {
+		t.Fatalf("the export names the inputs %q and the bindings %v; want %q and the one binding to runtime-1", inputs, export.Bindings, want)
 	}
 	for _, record := range export.Records {
 		if !strings.Contains(record, session) {

@@ -146,6 +146,7 @@ milliseconds.
 | `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_WORKERS` | 1024 (at most 65536, never below the places) | Sessions with a worker at once; past it a Session waits for a later scan, the Workspace with the fewest at work first, and one that owes an interrupt never waits |
 | `TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS` | 3 | the sub-agents of one Session that are open at once (`running`, `rescheduling` or `idle`); a creation or the reopening of a closed sub-agent at the limit is refused |
 | `TETRAL_AGENT_CONTROLLER_DELIVERY_SCAN_INTERVAL_MS` | 2000 | the periodic scan, beside the wake by notification |
+| `TETRAL_AGENT_CONTROLLER_STALLED_AFTER_MS` | 600000 | how long a Session found owing work at every scan waits before it counts as stalled ([delivery](delivery/README.md#records)) |
 | `TETRAL_AGENT_CONTROLLER_ADMISSION_TIMEOUT_MS` | 3000 | the commit of a tool call's admission |
 | `TETRAL_AGENT_CONTROLLER_RELEASE_RUNTIME_BINDING_TIMEOUT_MS` | 5000 | one `ReleaseRuntimeBinding` |
 | `TETRAL_AGENT_CONTROLLER_ATTACHMENT_LIFETIME_SECONDS` | 3600 | how long an image store attachment stays live |

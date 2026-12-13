@@ -130,6 +130,7 @@ func TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *t
 	c.init()
 	provider := c.withModel()
 	c.removeRuntime("runtime-1")
+	c.env = append(c.env, "TETRAL_AGENT_CONTROLLER_STALLED_AFTER_MS=1000")
 	key := c.createWorkspace("first")
 	c.start()
 	session := c.createSession(key, c.createAgent(key, "agent"))
@@ -148,6 +149,10 @@ func TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *t
 		}
 	}
 	t.Logf("%d looks with no Runtime, input owed, no try used, no error", c.waitingLooks(session))
+	owed, stalled := c.measured(controllerMetrics, "tetral_agent_controller_owed_sessions"), c.measured(controllerMetrics, "tetral_agent_controller_stalled_sessions")
+	if stalledFor, said := c.controllerSaid("delivery.session.stalled", session); owed != 1 || stalled != 1 || !said || stalledFor < 1000 {
+		t.Fatalf("with no Runtime the controller counts %v owed and %v stalled Sessions and recorded the stall %v after %d ms; want the one Session stalled after a second", owed, stalled, said, stalledFor)
+	}
 	c.writeRuntime("runtime-1", 40, 41, 4)
 	c.startRuntime("runtime-1", 40, 41, 4)
 	c.awaitDelivered(session, 1, "runtime-1")
@@ -155,6 +160,22 @@ func TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *t
 	if got := c.messageEvents(session); got != events {
 		t.Fatalf("the delivered input's event: %s; want the original %s", got, events)
 	}
+	c.eventually("the delivered Session is no longer counted as owed", 30*time.Second, func() (bool, string) {
+		owed, stalled := c.measured(controllerMetrics, "tetral_agent_controller_owed_sessions"), c.measured(controllerMetrics, "tetral_agent_controller_stalled_sessions")
+		_, resumed := c.controllerSaid("delivery.session.resumed", session)
+		return owed == 0 && stalled == 0 && resumed, fmt.Sprintf("owed %v, stalled %v, resumed recorded %v", owed, stalled, resumed)
+	})
+}
+
+func (c *engineChain) controllerSaid(event, session string) (int64, bool) {
+	c.t.Helper()
+	for _, record := range c.logRecords("agent-controller") {
+		if record["msg"] == event && record["session.id"] == session {
+			owed, _ := record["duration_ms"].(float64)
+			return int64(owed), true
+		}
+	}
+	return 0, false
 }
 
 func TestEngineChainRuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {

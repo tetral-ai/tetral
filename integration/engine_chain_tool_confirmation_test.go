@@ -150,6 +150,10 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 		t.Fatalf("the model was asked %d times while the edit waited; want once", len(arrivals))
 	}
 	waited := c.awaitRuns("runtime-1", session, 1)
+	c.eventually("a Session that waits for the developer's answer owes nothing", 30*time.Second, func() (bool, string) {
+		owed := c.measured(controllerMetrics, "tetral_agent_controller_owed_sessions")
+		return owed == 0, fmt.Sprint(owed)
+	})
 	if want := (runRecord{outcome: "idle", modelRequests: 1, answeredCall: uses[0], trace: traceOf(first.traceparent)}); waited[0] != want || want.trace == "" {
 		t.Fatalf("before the answer the Runtime recorded the run %+v; want %+v, in the trace of the command it sent", waited[0], want)
 	}

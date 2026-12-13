@@ -219,6 +219,7 @@ func (c *Controller) scan(ctx context.Context) error {
 	afterWorkspaceID, afterSessionID := "", ""
 	waiting := map[string][][2]string{}
 	var order []string
+	var seen [][2]string
 	for {
 		page, err := c.Store.DiscoverOwedSessions(ctx, afterWorkspaceID, afterSessionID, discoveryPageSize)
 		if err != nil {
@@ -226,6 +227,7 @@ func (c *Controller) scan(ctx context.Context) error {
 		}
 		for _, owed := range page {
 			session := [2]string{owed.WorkspaceID, owed.SessionID}
+			seen = append(seen, session)
 			switch {
 			case c.wake(session):
 			case owed.Urgent:
@@ -245,6 +247,7 @@ func (c *Controller) scan(ctx context.Context) error {
 		}
 		afterWorkspaceID, afterSessionID = page[len(page)-1].WorkspaceID, page[len(page)-1].SessionID
 	}
+	c.noteOwed(ctx, seen)
 	working := map[string]int{}
 	c.mu.Lock()
 	for session := range c.active {
@@ -263,6 +266,22 @@ func (c *Controller) scan(ctx context.Context) error {
 		}
 		waiting[next] = waiting[next][1:]
 		working[next]++
+	}
+}
+
+func (c *Controller) noteOwed(ctx context.Context, sessions [][2]string) {
+	stalledAfter := c.Config.StalledAfter
+	if stalledAfter <= 0 {
+		stalledAfter = defaultStalledAfter
+	}
+	stalled, resumed := c.Metrics.sawOwed(sessions, time.Now(), stalledAfter)
+	for _, change := range stalled {
+		c.log(ctx, slog.LevelWarn, "delivery.session.stalled", slog.String("workspace.id", change.session[0]),
+			slog.String("session.id", change.session[1]), slog.Int64("duration_ms", change.owed.Milliseconds()))
+	}
+	for _, change := range resumed {
+		c.log(ctx, slog.LevelInfo, "delivery.session.resumed", slog.String("workspace.id", change.session[0]),
+			slog.String("session.id", change.session[1]), slog.Int64("duration_ms", change.owed.Milliseconds()))
 	}
 }
 

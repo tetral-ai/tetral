@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/tetral-alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:9093"]
+
+scrape_configs:
+  - job_name: tetral
+    static_configs:
+      - targets: ["127.0.0.1:7701"]
+        labels: {process: entry}
+      - targets: ["127.0.0.1:7711"]
+        labels: {process: agent-controller}
+      - targets: ["127.0.0.1:7713"]
+        labels: {process: gateway}
+      - targets: ["127.0.0.1:7716"]
+        labels: {process: script-host}
+      - targets: ["127.0.0.1:7741"]
+        labels: {process: runtime-1}
+  - job_name: node
+    static_configs:
+      - targets: ["127.0.0.1:9100"]

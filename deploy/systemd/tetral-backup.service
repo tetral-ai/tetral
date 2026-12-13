@@ -1,0 +1,12 @@
+[Unit]
+Description=Tetral Engine backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/etc/tetral/backup
+ExecStopPost=/opt/tetral/current/deploy/backup-mark.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tetral-backup

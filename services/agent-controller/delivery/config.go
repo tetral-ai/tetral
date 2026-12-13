@@ -15,12 +15,14 @@ const (
 	EnvMaxSessions    = "TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS"
 	EnvMaxWorkers     = "TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_WORKERS"
 	EnvScanIntervalMS = "TETRAL_AGENT_CONTROLLER_DELIVERY_SCAN_INTERVAL_MS"
+	EnvStalledAfterMS = "TETRAL_AGENT_CONTROLLER_STALLED_AFTER_MS"
 
 	defaultMaxSessions  = 8
 	maxMaxSessions      = 256
 	defaultMaxWorkers   = 1024
 	maxMaxWorkers       = 65536
 	defaultScanInterval = 2 * time.Second
+	defaultStalledAfter = 10 * time.Minute
 	pauseBase           = time.Second
 	pauseMaximum        = time.Minute
 	discoveryPageSize   = 256
@@ -32,10 +34,11 @@ type Config struct {
 	MaxSessions   int
 	MaxWorkers    int
 	ScanInterval  time.Duration
+	StalledAfter  time.Duration
 }
 
 func ConfigFromEnv(getenv func(string) string, shared agentcontroller.Shared) (Config, error) {
-	cfg := Config{Shared: shared, MaxSessions: defaultMaxSessions, MaxWorkers: defaultMaxWorkers, ScanInterval: defaultScanInterval}
+	cfg := Config{Shared: shared, MaxSessions: defaultMaxSessions, MaxWorkers: defaultMaxWorkers, ScanInterval: defaultScanInterval, StalledAfter: defaultStalledAfter}
 	var err error
 	if raw := getenv(EnvMaxSessions); raw != "" {
 		if cfg.MaxSessions, err = parsePositiveInt(raw, EnvMaxSessions); err != nil {
@@ -58,6 +61,11 @@ func ConfigFromEnv(getenv func(string) string, shared agentcontroller.Shared) (C
 	}
 	if raw := getenv(EnvScanIntervalMS); raw != "" {
 		if cfg.ScanInterval, err = parsePositiveMilliseconds(raw, EnvScanIntervalMS); err != nil {
+			return Config{}, err
+		}
+	}
+	if raw := getenv(EnvStalledAfterMS); raw != "" {
+		if cfg.StalledAfter, err = parsePositiveMilliseconds(raw, EnvStalledAfterMS); err != nil {
 			return Config{}, err
 		}
 	}

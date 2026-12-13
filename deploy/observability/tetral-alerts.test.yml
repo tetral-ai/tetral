@@ -1,0 +1,143 @@
+rule_files:
+  - tetral-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="tetral", process="entry", instance="127.0.0.1:7701"}'
+        values: "1 0x6 1x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TetralProcessDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TetralProcessDown
+        exp_alerts:
+          - exp_labels: {job: tetral, process: entry, instance: "127.0.0.1:7701"}
+            exp_annotations:
+              summary: "entry has not answered for 5 minutes"
+              handbook: "bootstrap.md, Alerts: journalctl -u tetral-entry and tetral-server status"
+      - eval_time: 9m
+        alertname: TetralProcessDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'tetral_agent_controller_stalled_sessions{job="tetral", process="agent-controller", instance="127.0.0.1:7711"}'
+        values: "0 1x4 0x5"
+      - series: 'tetral_agent_controller_owed_sessions{job="tetral", process="agent-controller", instance="127.0.0.1:7711"}'
+        values: "3x10"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TetralSessionStalled
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TetralSessionStalled
+        exp_alerts:
+          - exp_labels: {job: tetral, process: agent-controller, instance: "127.0.0.1:7711"}
+            exp_annotations:
+              summary: "1 Sessions have owed work without moving for longer than the stall limit"
+              handbook: "bootstrap.md, A Session that does not move"
+      - eval_time: 6m
+        alertname: TetralSessionStalled
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'tetral_session_internal_errors_total{job="tetral", process="agent-controller", instance="127.0.0.1:7711", cause="runtime_lost"}'
+        values: "0x5 1x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TetralInternalErrors
+        exp_alerts:
+          - exp_labels: {cause: runtime_lost}
+            exp_annotations:
+              summary: "developers were answered internal error (cause runtime_lost) in the last 15 minutes"
+              handbook: "bootstrap.md, A Session that does not move"
+      - eval_time: 25m
+        alertname: TetralInternalErrors
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/var/lib/tetral", fstype="ext4"}'
+        values: "30x5 15x15"
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/var/lib/tetral", fstype="ext4"}'
+        values: "100x20"
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/run", fstype="tmpfs"}'
+        values: "1x20"
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/run", fstype="tmpfs"}'
+        values: "100x20"
+      - series: 'node_memory_MemAvailable_bytes{job="node"}'
+        values: "50x20"
+      - series: 'node_memory_MemTotal_bytes{job="node"}'
+        values: "100x20"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: TetralDiskFilling
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: TetralDiskFilling
+        exp_alerts:
+          - exp_labels: {job: node, mountpoint: /var/lib/tetral, fstype: ext4}
+            exp_annotations:
+              summary: "/var/lib/tetral is more than 80% full"
+              handbook: "bootstrap.md, Alerts"
+      - eval_time: 16m
+        alertname: TetralMemoryLow
+        exp_alerts: []
+
+  - interval: 1h
+    input_series:
+      - series: 'tetral_backup_last_run_succeeded{job="node"}'
+        values: "1 1 0 1"
+      - series: 'tetral_backup_last_success_timestamp_seconds{job="node"}'
+        values: "0 3600 3600 10800"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: TetralBackupFailed
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: TetralBackupFailed
+        exp_alerts:
+          - exp_labels: {job: node}
+            exp_annotations:
+              summary: "the last backup failed"
+              handbook: "bootstrap.md, Backup and restore: journalctl -u tetral-backup"
+      - eval_time: 3h
+        alertname: TetralBackupFailed
+        exp_alerts: []
+
+  - interval: 1h
+    input_series:
+      - series: 'tetral_backup_last_success_timestamp_seconds{job="node"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 30h
+        alertname: TetralBackupStale
+        exp_alerts: []
+      - eval_time: 37h
+        alertname: TetralBackupStale
+        exp_alerts:
+          - exp_labels: {job: node}
+            exp_annotations:
+              summary: "the newest backup is older than 36 hours"
+              handbook: "bootstrap.md, Backup and restore"
+
+  - interval: 1h
+    input_series:
+      - series: 'up{job="node"}'
+        values: "1x40"
+    alert_rule_test:
+      - eval_time: 35h
+        alertname: TetralBackupNeverTaken
+        exp_alerts: []
+      - eval_time: 37h
+        alertname: TetralBackupNeverTaken
+        exp_alerts:
+          - exp_labels: {job: node}
+            exp_annotations:
+              summary: "no backup has succeeded on this server in 36 hours"
+              handbook: "bootstrap.md, Backup and restore"

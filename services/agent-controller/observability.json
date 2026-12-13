@@ -102,6 +102,26 @@
         }
       }
     },
+    "delivery.session.resumed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "duration_ms": "integer",
+        "session.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "delivery.session.stalled": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "duration_ms": "integer",
+        "session.id": "string",
+        "workspace.id": "string"
+      }
+    },
     "delivery.settled_work_still_owed": {
       "level": "ERROR",
       "log_type": "app",
@@ -1257,6 +1277,11 @@
       "audience": "operators",
       "labels": {}
     },
+    "tetral_agent_controller_owed_sessions": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
+    },
     "tetral_agent_controller_retention_budget_exhausted_total": {
       "type": "counter",
       "audience": "operators",
@@ -1266,6 +1291,11 @@
           "stream_changes"
         ]
       }
+    },
+    "tetral_agent_controller_stalled_sessions": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
     }
   },
   "spans": {

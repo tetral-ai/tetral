@@ -322,6 +322,8 @@ type exportedSession struct {
 	Workspace  string           `json:"workspace_id"`
 	Session    map[string]any   `json:"session"`
 	Threads    []map[string]any `json:"threads"`
+	Inputs     []map[string]any `json:"inputs"`
+	Bindings   []map[string]any `json:"bindings"`
 	Events     []map[string]any `json:"events"`
 	Records    []string         `json:"records"`
 	Notes      []string         `json:"notes"`
@@ -377,7 +379,7 @@ func Export(ctx context.Context, home Home, sessionID string, out io.Writer) err
 		return err
 	}
 	exported := exportedSession{ExportedBy: "tetral-server " + buildinfo.Version, Notes: []string{
-		"no message text, tool input or output, attachment, credential or key is exported: an event is its type, its ids, its times and the size of its payload",
+		"no message text, tool input or output, attachment, credential or key is exported: an event is its type, its ids, its times and the size of its payload, an input its kind, its state, its tries, its times and the size of its content",
 		"the records are the lines of this home's logs that name the Session, as the processes wrote them",
 	}}
 	for _, id := range ids {
@@ -390,6 +392,15 @@ func Export(ctx context.Context, home Home, sessionID string, out io.Writer) err
 			exported.Workspace, exported.Session = id, sessions[0]
 			if exported.Threads, err = rowsAsMaps(ctx, tx, `SELECT id, parent_thread_id, role, visibility, status, task_name, is_trunk, run_id, run_interrupted, run_interrupted_by, recovery_id, recovery_tries, created_at, last_active_at, closed_at, archived_at, updated_at
 				FROM session_threads WHERE workspace_id=$1 AND session_id=$2 ORDER BY created_at, id`, id, sessionID); err != nil {
+				return err
+			}
+			if exported.Inputs, err = rowsAsMaps(ctx, tx, `SELECT runtime_input_id, session_thread_id, input_kind, status, rejection_reason_code, run_id, target_runtime_id, binding_generation,
+				delivery_tries, delivery_refused, octet_length(content_json) AS content_bytes, created_at, updated_at, committed_at
+				FROM session_runtime_inbox WHERE workspace_id=$1 AND session_id=$2 ORDER BY accept_order`, id, sessionID); err != nil {
+				return err
+			}
+			if exported.Bindings, err = rowsAsMaps(ctx, tx, `SELECT binding_id, binding_generation, runtime_id, runtime_process_id, config_generation, bound_at, updated_at
+				FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2`, id, sessionID); err != nil {
 				return err
 			}
 			exported.Events, err = rowsAsMaps(ctx, tx, `SELECT event_id, session_thread_id, sequence, revision, type, visibility, delivery_status, model_request_id, model_tool_call_id, tool_use_event_id,

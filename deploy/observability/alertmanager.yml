@@ -1,0 +1,22 @@
+global:
+  smtp_smarthost: smtp.example.com:587
+  smtp_from: tetral-alerts@example.com
+  smtp_auth_username: tetral-alerts@example.com
+  smtp_auth_password_file: /etc/prometheus/alertmanager-smtp-password
+
+route:
+  receiver: owner
+  group_by: [alertname]
+  group_wait: 1m
+  group_interval: 10m
+  repeat_interval: 12h
+
+receivers:
+  - name: owner
+    email_configs:
+      - to: owner@example.com
+        send_resolved: true
+
+inhibit_rules:
+  - source_matchers: [alertname="TetralProcessDown"]
+    target_matchers: [alertname=~"TetralProcessNotReady|TetralSessionStalled|TetralInternalErrors"]
