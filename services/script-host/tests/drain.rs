@@ -34,6 +34,7 @@ async fn sigterm_keeps_open_sessions_refuses_new_ones_and_exits_after_the_last_c
 
     supervisor.signal(libc::SIGTERM);
     draining(&supervisor).await;
+    assert_eq!(supervisor.get("/health").await.unwrap().status, 200);
     assert_eq!(
         supervisor.check(Credentials::default()).await.unwrap(),
         ServingStatus::NotServing

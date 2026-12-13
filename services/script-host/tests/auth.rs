@@ -99,6 +99,7 @@ async fn only_a_runtime_role_token_reaches_a_host_or_keeps_an_engine_session() {
         ServingStatus::Serving
     );
     assert_eq!(supervisor.get("/ready").await.unwrap().status, 200);
+    assert_eq!(supervisor.get("/health").await.unwrap().status, 200);
 
     let tenant = supervisor.tenant(TENANT).await;
     let mut session = tenant.session().await;

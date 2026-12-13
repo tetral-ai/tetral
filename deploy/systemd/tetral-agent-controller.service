@@ -1,0 +1,33 @@
+[Unit]
+Description=Tetral Engine Agent Controller
+PartOf=tetral.target
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=tetral
+Group=tetral
+EnvironmentFile=/etc/tetral/tetral.env
+EnvironmentFile=-/etc/tetral/agent-controller.env
+ExecStart=/opt/tetral/current/bin/tetral-server --home /var/lib/tetral exec agent-controller
+ExecStartPost=/opt/tetral/current/bin/tetral-server --home /var/lib/tetral status --wait 120 --pid $MAINPID agent-controller
+Restart=on-failure
+RestartSec=2
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStartSec=150
+TimeoutStopSec=60
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tetral-agent-controller
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=tetral.target

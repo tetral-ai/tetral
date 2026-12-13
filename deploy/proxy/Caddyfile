@@ -1,0 +1,14 @@
+engine.example.com {
+	request_body {
+		max_size 512MB
+	}
+	reverse_proxy 127.0.0.1:7700 {
+		header_up X-Forwarded-For {remote_host}
+		flush_interval -1
+		transport http {
+			response_header_timeout 0
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}

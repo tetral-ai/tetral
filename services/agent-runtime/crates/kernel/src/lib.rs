@@ -19,7 +19,7 @@ pub use defect::{Defect, capture_panic_location, install_panic_hook, write_task_
 pub use either::{Either, either};
 pub use mark::Mark;
 pub use number::unique_number;
-pub use process::{ProcessIdentity, ProcessStart, run_process};
+pub use process::{ProcessIdentity, ProcessStart, run_process, version_answer};
 pub use queue::{
     AskEnd, DEFAULT_QUEUE_BOUND, QueueReceiver, QueueSender, SendEnd, Slot, Slots, bounded_queue,
     slots,

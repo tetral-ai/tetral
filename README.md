@@ -118,6 +118,10 @@ A model answers only after its provider's key is in the platform key pool:
 another `id`, `grpc_address` and `http_address` (and `capacity`, the number of
 Sessions it takes), and the next `start` starts that Runtime too.
 
+To run it on a server, under systemd and behind a reverse proxy, with
+upgrade, rollback, backup and restore, follow the
+[operator's handbook](docs/bootstrap.md).
+
 The processes speak to each other without encryption: keep them on one
 machine or a private network. Stored objects go to `.tetral-server/objects/`, a folder
 for one machine.

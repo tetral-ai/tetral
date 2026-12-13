@@ -18,13 +18,15 @@ is restated here.
 | `cli/README.md` | The Tetral CLI: its Cargo workspace, crates, state owners, dependencies, and build and test commands; each crate's own `README.md` is its orientation. |
 | `protocol/README.md` | The protocol between the CLI and Engine: connections, tool execution, the MCP proxy, drive transfer and drives on a machine, with every limit, timeout and error code; its schemas and fixtures sit beside it. |
 | `docs/*.md` | Cross-service guides, for example testing, authentication (`docs/authentication.md`) and reading a Session's events (`docs/session-events.md`). |
+| `docs/bootstrap.md` | The operator's handbook: installing a release on a server under systemd, the reverse proxy, upgrade and rollback, backup and restore. The unit and proxy templates it installs are in `deploy/`. |
 | `CONTRIBUTING.md` | The pre-PR self-check every contribution runs. |
 
 ## Service map
 
 | Service | Role |
 |---------|------|
-| `cmd/tetral-server` | The launcher: `init`, `start`, `stop`, `workspace create`, `provider-key add` (`internal/launcher`). |
+| `cmd/tetral-server` | The launcher and the operator's commands: `init`, `migrate`, `start`, `stop`, `status`, `exec`, workspaces, API keys, provider keys, `export`, `verify-install`, `verify-restore` (`internal/launcher`). |
+| `cmd/tetral-release` | Packs a built release: `MANIFEST.json`, `checksums.txt` and the archive (`internal/release`, `make release`). |
 | `services/entry` | The public entry: one process and the one address clients use. Its four parts are the packages `auth`, `api`, `eventstream` and `computerhub` below. |
 | `services/entry/auth` | API-key and federated bearer authentication; current workspace authority; the admission of every public request; token exchange and `/v1/api_keys`. |
 | `services/entry/api` | Public REST control plane (sessions and their computers, drives, agents, vaults). |

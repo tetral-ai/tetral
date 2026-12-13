@@ -17,8 +17,9 @@ programs:
 
 `tetral-script-host` serves, on `TETRAL_SCRIPT_HOST_GRPC_ADDR`, the service
 `codex.code_mode.v1.CodeModeHost` and `grpc.health.v1.Health`, and on
-`TETRAL_SCRIPT_HOST_HTTP_ADDR` the paths `/ready` (200 `ready`, 503
-`draining`) and `/metrics`. Frames up to 64 MiB pass both ways, the host's own
+`TETRAL_SCRIPT_HOST_HTTP_ADDR` the paths `/health` (200 while the process
+answers, draining or not), `/ready` (200 `ready`, 503 `draining`) and
+`/metrics`. Frames up to 64 MiB pass both ways, the host's own
 limit (`MAX_FRAME_BYTES`). `codex-code-mode-host` must lie beside it.
 
 ### Settings
@@ -26,7 +27,7 @@ limit (`MAX_FRAME_BYTES`). `codex-code-mode-host` must lie beside it.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `TETRAL_SCRIPT_HOST_GRPC_ADDR` | `127.0.0.1:9090` | gRPC address |
-| `TETRAL_SCRIPT_HOST_HTTP_ADDR` | `127.0.0.1:9464` | `/ready` and `/metrics` |
+| `TETRAL_SCRIPT_HOST_HTTP_ADDR` | `127.0.0.1:9464` | `/health`, `/ready` and `/metrics` |
 | `TETRAL_ROLE_PUBLIC_KEY` | required | the role key that verifies callers |
 | `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS` | 7,200,000 | a session with no request, running script or unread result for this long is closed |
 | `TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS` | 120,000 | an Engine Session that sends no request for this long loses its process |

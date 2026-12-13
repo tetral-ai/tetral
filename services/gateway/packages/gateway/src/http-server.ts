@@ -17,10 +17,10 @@ export function createGatewayHttpServer(address: string, state: GatewayHealthSta
     development: false,
     fetch: (request) => {
       const path = new URL(request.url).pathname;
-      if (path === "/healthz") {
+      if (path === "/health" || path === "/healthz") {
         return Response.json(state.health(), { status: 200 });
       }
-      if (path === "/readyz") {
+      if (path === "/ready" || path === "/readyz") {
         const ready = state.ready().ready;
         return Response.json({ ready }, { status: ready ? 200 : 503 });
       }

@@ -57,6 +57,7 @@ fn answer(supervisor: &Supervisor, metrics: &Metrics, path: &str) -> Response<Fu
             "draining\n".to_owned(),
         ),
         "/ready" => (StatusCode::OK, "text/plain", "ready\n".to_owned()),
+        "/health" => (StatusCode::OK, "text/plain", "ok\n".to_owned()),
         "/metrics" => (StatusCode::OK, METRICS_TYPE, metrics.text()),
         _ => (
             StatusCode::NOT_FOUND,

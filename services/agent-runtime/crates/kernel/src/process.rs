@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::io::Write;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -82,6 +83,18 @@ enum ProcessEnd {
     Completed,
     Failed(CommandFailure),
     Defect(Defect),
+}
+
+pub fn version_answer(stamped: Option<&str>) -> Option<ExitCode> {
+    let mut arguments = std::env::args().skip(1);
+    if arguments.next().as_deref() != Some("--version") || arguments.next().is_some() {
+        return None;
+    }
+    let version = stamped.filter(|stamp| !stamp.is_empty()).unwrap_or("dev");
+    Some(match writeln!(std::io::stdout(), "{version}") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    })
 }
 
 pub fn run_process<F, Fut>(identity: ProcessIdentity, main: F) -> ExitCode

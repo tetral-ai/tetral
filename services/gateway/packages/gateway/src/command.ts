@@ -184,6 +184,12 @@ async function openDatabase(config: GatewayConfig, logger: GatewayLogger): Promi
   }
 }
 
+declare const TETRAL_BUILD_VERSION: string | undefined;
+
 if (import.meta.main) {
-  await runProcessEntry((processBoundary) => runGatewayCommand({ processBoundary }));
+  if (process.argv.length === 3 && process.argv[2] === "--version") {
+    process.stdout.write(`${typeof TETRAL_BUILD_VERSION === "string" && TETRAL_BUILD_VERSION !== "" ? TETRAL_BUILD_VERSION : "dev"}\n`);
+  } else {
+    await runProcessEntry((processBoundary) => runGatewayCommand({ processBoundary }));
+  }
 }

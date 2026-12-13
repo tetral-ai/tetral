@@ -3,7 +3,14 @@
 `tetral-server` (`cmd/tetral-server`) and everything it does: the home folder,
 the schema, the keys, the accounts it makes, and starting and stopping the
 processes. It does not supervise: a process that dies stays dead until the
-next `start`.
+next `start`. On a server, systemd supervises instead and runs each process
+through `exec` (`deploy/systemd`, `docs/bootstrap.md`).
+
+`init`, `migrate`, `start` and `stop` each hold the lock file `run/lock`
+(`flock`) while they work; a second one of them on the same home is refused
+at once and changes nothing. `tetral-server --version` prints the version the
+build was stamped with (`dev` when it was not), and so does every other
+program of the release.
 
 ## Home
 
@@ -72,7 +79,9 @@ secrets stay valid.
   host only `TETRAL_LOG_LEVEL`, `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS`,
   `TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS`, `TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS`
   and `TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV`; the entry also
-  `TETRAL_OPERATOR_API_KEY`; Agent Controller
+  `TETRAL_OPERATOR_API_KEY` and the two CLI versions it holds machines to,
+  `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` and
+  `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION`; Agent Controller
   also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL`,
   `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS`,
   `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS`,
@@ -117,19 +126,65 @@ secrets stay valid.
   script host's gRPC and HTTP); a Runtime listens where its file says and
   gets the script host's address as `TETRAL_RUNTIME_SCRIPT_HOST_ADDR` and
   the MCP Connector's as `TETRAL_MCP_CONNECTOR_GRPC_ADDR`.
-- `stop` sends SIGTERM together to each process named by a PID file whose
-  program name still matches, and nothing else, sends SIGKILL to each one
-  still running when its own grace, written in its PID file at start, has
-  passed, and returns as soon as every process has ended. The grace is 60 s,
-  the Gateway's shutdown allocation and the longest of the other programs
-  (Agent Controller's is 45 s, and so is a Runtime's drain time unless
-  `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` sets another), except the script host's:
-  its drain limit (`TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS` as `start` passed it,
-  600 s when unset) and 30 s, so that a script still running when the stop
-  begins can finish and a slow service is not waited for longer. A PID file
-  without a grace, written by an earlier `start`, gets 60 s. A start that
-  fails stops the ones it started the same way. The database is left as it
-  is.
+- `stop` ends the processes named by a PID file whose program name still
+  matches, and nothing else, in four stages: the entry, then every Runtime,
+  then the script host and the Gateway together, then Agent Controller. A
+  stage is sent SIGTERM only when every process of the stage before it has
+  ended, so nothing loses a process it still needs while it finishes its
+  work. Each process still running when its own grace, written in its PID
+  file at start and counted from its stage's SIGTERM, has passed is sent
+  SIGKILL, and `stop` returns as soon as every process has ended. The grace
+  is 60 s, the Gateway's shutdown allocation and the longest of the other
+  programs (Agent Controller's is 45 s), except for two: a Runtime gets its
+  drain time (`TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` as `start` passed it, 45 s
+  when unset) and 15 s, and the script host its drain limit
+  (`TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS` as `start` passed it, 600 s when
+  unset) and 30 s, so that a script still running when the stop begins can
+  finish and no process is killed inside the time it was told it has. A PID
+  file without a grace, written by an earlier `start`, gets 60 s. A start
+  that fails stops the ones it started the same way. The database is left as
+  it is.
+- `migrate` brings the schema to the one this version writes, as `init` does,
+  for a home that already exists. The processes may be running: a version
+  serves the schema of the version after it (`database/README.md`), so the
+  new release's `migrate` runs before the old release's processes are
+  replaced.
+- `status [--wait SECONDS] [--pid PID] [NAME]` prints the version, whether
+  the schema is one this version serves, and for each process, or the one
+  named, whether its readiness address answers 200 (`ready`,
+  `not ready (CODE)` or `down`). It fails unless all of them are ready, and
+  with `--wait` asks again until they are, the time has passed, or the
+  process `--pid` names has ended.
+- `exec NAME` replaces itself with one process of the home, under the same
+  PID, with exactly the environment `start` would give it, in the same
+  folder, and its output where `exec`'s own went. It writes no PID file and
+  no log file: whoever ran it owns the process.
+
+Each process, started by `start` or become by `exec`, holds the lock file
+`run/<name>.lock` (`flock`) for as long as it or a process it started lives,
+so a second start of the same process of the same home, by either command,
+is refused before it runs: a home served under systemd cannot also be
+started by hand.
+- `workspace list` prints the workspaces' IDs.
+- `api-key create WORKSPACE NAME` makes an API key of the workspace and
+  prints it once; `api-key list WORKSPACE` prints each live key's ID, prefix,
+  name and times, never a key; `api-key revoke WORKSPACE KEY_ID` revokes
+  one, and the next request with it is refused.
+- `export SESSION_ID` prints one JSON document of what the home records of
+  a Session, for a support case: its row, its threads, each event's type,
+  IDs, times and payload size, and the lines of `logs/` that name the
+  Session (the last 2000). No message text, tool input or output,
+  attachment, credential or key is in it.
+- `verify-install` checks the release the program belongs to
+  (`internal/release`): every file against `MANIFEST.json` and
+  `checksums.txt`, each program's `--version` against the release's, and
+  Bun on `PATH` against the version the release names.
+- `verify-restore` checks that a home put back from a backup can serve: the
+  schema is one this version serves; `role.key` and `role.pub` are a pair;
+  `vault.key` opens every stored provider key and credential; and every
+  object the database names (each drive content and each live attachment
+  object) is in the object store `start` would use. It prints each problem,
+  names the first ten missing objects, and fails on any.
 - `workspace create NAME` makes the workspace and its first API key in one
   transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An
   existing name is refused and no key is made.

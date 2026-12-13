@@ -11,7 +11,33 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-var ErrWorkspaceExists = errors.New("the workspace already exists")
+var (
+	ErrWorkspaceExists  = errors.New("the workspace already exists")
+	ErrWorkspaceMissing = errors.New("the workspace does not exist")
+)
+
+func CreateWorkspaceKey(ctx context.Context, db *sql.DB, workspaceName, name string) (*CreateAPIKeyResult, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || runeCount(trimmed) > keyMetadataNameMaxRunes {
+		return nil, &ValidationError{Message: "the key's name is empty or too long"}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := setAuthWorkspace(ctx, tx, workspace.ID(workspaceName)); err != nil {
+		return nil, err
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspaces WHERE id=$1)`, workspaceName).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrWorkspaceMissing
+	}
+	return issueIndependentKey(ctx, tx, workspace.ID(workspaceName), trimmed)
+}
 
 func ValidWorkspaceName(name string) error {
 	switch {

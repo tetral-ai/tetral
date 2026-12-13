@@ -26,7 +26,7 @@ the process owns once, and each part no longer owns
 | role | `gateway`: one role token, with which both parts call Agent Controller |
 | logger and telemetry | `service.name` is `gateway`; a record's `component` names the part. One table declares every record, operation and metric: `services/gateway/observability.json` |
 | database pool | opened and schema-verified once, used by both parts, closed last |
-| operations listener | `TETRAL_GATEWAY_HTTP_ADDR`: `/healthz`, `/readyz`, `/metrics` (`packages/gateway/src/http-server.ts`). Ready means both parts' gRPC listeners are bound |
+| operations listener | `TETRAL_GATEWAY_HTTP_ADDR`: `/health`, `/ready` (also under their older names `/healthz`, `/readyz`), `/metrics` (`packages/gateway/src/http-server.ts`). Ready means both parts' gRPC listeners are bound |
 | metrics text | one text; the operation histograms of both parts are one family, told apart by the label `service`, which holds the part's name |
 | shutdown | one deadline for both parts (below) |
 
@@ -315,8 +315,12 @@ enters the platform pool. The gateway does not own Runtime turn retries.
 
 ### Process lifecycle
 
-Ops plane is bare `Bun.serve` on a separate port (`/healthz`, `/readyz`,
-`/metrics`; `packages/gateway/src/http-server.ts`). SIGTERM withdraws
+`bun gateway.js --version` writes the version the build was stamped with
+(`dev` when it was not) to standard output and starts nothing; it is the one
+thing the process writes there outside its records.
+
+Ops plane is bare `Bun.serve` on a separate port (`/health`, `/ready`,
+their older names `/healthz` and `/readyz`, `/metrics`; `packages/gateway/src/http-server.ts`). SIGTERM withdraws
 readiness and admission immediately. Provider and MCP allow a configured 30-second business drain
 (`TETRAL_DRAIN_TIMEOUT_MS`), followed by a configured five-second
 cancellation and join phase (`TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`).

@@ -1,4 +1,4 @@
-.PHONY: build engine-programs code-mode-host test test-go test-runtime test-gateway test-db test-gateway-db lint lint-go lint-runtime lint-gateway vulncheck integration-test api-breaking run-agent-controller
+.PHONY: build release engine-programs code-mode-host test test-go test-runtime test-gateway test-db test-gateway-db lint lint-go lint-runtime lint-gateway vulncheck integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -7,6 +7,13 @@ GO_PROGRAMS := \
 	tetral-agent-controller:./services/agent-controller/cmd/tetral-agent-controller
 
 BIN ?= bin
+DIST ?= dist
+GIT_VERSION ?=
+CLI_MINIMUM ?=
+CLI_RECOMMENDED ?=
+VERSION_LDFLAGS = $(if $(GIT_VERSION),-ldflags "-X github.com/tetral-ai/tetral/internal/buildinfo.Version=$(GIT_VERSION)")
+VERSION_DEFINE = $(if $(GIT_VERSION),--define TETRAL_BUILD_VERSION='"$(GIT_VERSION)"')
+export TETRAL_BUILD_VERSION := $(GIT_VERSION)
 
 build: engine-programs
 	cd services/agent-runtime && cargo build --locked --release --bin tetral-agent-runtime
@@ -15,14 +22,25 @@ build: engine-programs
 	cd services/script-host && cargo build --locked --release --bin tetral-script-host
 	cp services/script-host/target/release/tetral-script-host $(BIN)/
 
+release:
+	@test -n "$(GIT_VERSION)" || { echo "make release needs GIT_VERSION, the name of the release"; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "make release needs a clean tree: the archive is built from what is committed"; exit 1; }
+	rm -rf $(DIST)/stage
+	mkdir -p $(DIST)/stage/bin
+	$(MAKE) build BIN=$(DIST)/stage/bin GIT_VERSION=$(GIT_VERSION)
+	cp -R deploy $(DIST)/stage/deploy
+	cp docs/bootstrap.md $(DIST)/stage/bootstrap.md
+	go run ./cmd/tetral-release --stage $(DIST)/stage --version "$(GIT_VERSION)" --cli-minimum "$(CLI_MINIMUM)" --cli-recommended "$(CLI_RECOMMENDED)"
+	$(DIST)/stage/bin/tetral-server verify-install
+
 code-mode-host:
 	python3 services/script-host/scripts/build_codex_host.py
 
 engine-programs:
 	@mkdir -p $(BIN)
-	@for program in $(GO_PROGRAMS); do go build -o $(BIN)/$${program%%:*} $${program#*:} || exit 1; done
+	@for program in $(GO_PROGRAMS); do go build $(VERSION_LDFLAGS) -o $(BIN)/$${program%%:*} $${program#*:} || exit 1; done
 	cd services/gateway && bun install --frozen-lockfile && \
-		bun build packages/gateway/src/command.ts --target bun --outfile $(abspath $(BIN))/gateway.js
+		bun build packages/gateway/src/command.ts --target bun $(VERSION_DEFINE) --outfile $(abspath $(BIN))/gateway.js
 	cd integration/fakeprovider && bun install --frozen-lockfile
 
 GO_UNIT_PACKAGES = go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... | \

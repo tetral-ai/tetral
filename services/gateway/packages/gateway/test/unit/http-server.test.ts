@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createGatewayHttpServer } from "../../src/http-server.js";
 
 describe("Gateway HTTP ops plane", () => {
-  test("serves healthz, readyz, and metrics through bare Bun and stops gracefully", async () => {
+  test("serves health and readiness under both their names, and metrics, through bare Bun and stops gracefully", async () => {
     let ready = true;
     const server = createGatewayHttpServer("127.0.0.1:0", {
       health: () => ({ ok: true }),
@@ -10,10 +10,17 @@ describe("Gateway HTTP ops plane", () => {
       metricsText: () => "# HELP providergateway_ready Provider Gateway readiness state.\n# TYPE providergateway_ready gauge\nprovidergateway_ready 1\n",
     });
     try {
-      expect(await jsonProbe(server.url, "/healthz")).toEqual({ status: 200, body: { ok: true } });
-      expect(await jsonProbe(server.url, "/readyz")).toEqual({ status: 200, body: { ready: true } });
+      for (const path of ["/health", "/healthz"]) {
+        expect(await jsonProbe(server.url, path)).toEqual({ status: 200, body: { ok: true } });
+      }
+      for (const path of ["/ready", "/readyz"]) {
+        expect(await jsonProbe(server.url, path)).toEqual({ status: 200, body: { ready: true } });
+      }
       ready = false;
-      expect(await jsonProbe(server.url, "/readyz")).toEqual({ status: 503, body: { ready: false } });
+      for (const path of ["/ready", "/readyz"]) {
+        expect(await jsonProbe(server.url, path)).toEqual({ status: 503, body: { ready: false } });
+      }
+      expect(await jsonProbe(server.url, "/health")).toEqual({ status: 200, body: { ok: true } });
       const metrics = await fetch(new URL("/metrics", server.url));
       expect(metrics.status).toBe(200);
       expect(metrics.headers.get("content-type")).toContain("text/plain");

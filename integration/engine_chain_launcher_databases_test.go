@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -179,8 +180,23 @@ func TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher(t *
 		if len(served) != 0 || len(refused) == 0 {
 			t.Fatalf("under a CA that did not sign the server %v began to serve and %v logged a failed start; want none to serve and the failed start logged", served, refused)
 		}
-		if running, err := os.ReadDir(filepath.Join(c.home, "run")); err != nil || len(running) != 0 {
-			t.Fatalf("the failed start left %v, %v", running, err)
+		left, err := os.ReadDir(filepath.Join(c.home, "run"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range left {
+			if !strings.HasSuffix(entry.Name(), ".lock") && entry.Name() != "lock" {
+				t.Fatalf("the failed start left %s; want no record of a process", entry.Name())
+			}
+			lock, err := os.Open(filepath.Join(c.home, "run", entry.Name())) //nolint:gosec
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) //nolint:gosec
+			_ = lock.Close()
+			if held != nil {
+				t.Fatalf("after the failed start a process still holds %s: %v", entry.Name(), held)
+			}
 		}
 	})
 }

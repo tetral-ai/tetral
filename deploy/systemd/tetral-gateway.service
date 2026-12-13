@@ -1,0 +1,33 @@
+[Unit]
+Description=Tetral Engine Gateway
+PartOf=tetral.target
+After=network-online.target tetral-agent-controller.service
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=tetral
+Group=tetral
+EnvironmentFile=/etc/tetral/tetral.env
+EnvironmentFile=-/etc/tetral/gateway.env
+ExecStart=/opt/tetral/current/bin/tetral-server --home /var/lib/tetral exec gateway
+ExecStartPost=/opt/tetral/current/bin/tetral-server --home /var/lib/tetral status --wait 120 --pid $MAINPID gateway
+Restart=on-failure
+RestartSec=2
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStartSec=150
+TimeoutStopSec=60
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tetral-gateway
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=tetral.target

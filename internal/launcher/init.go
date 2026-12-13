@@ -44,6 +44,11 @@ func Init(ctx context.Context, home Home, options InitOptions) error {
 	if err := home.writeFirstRuntime(settings); err != nil {
 		return err
 	}
+	unlock, err := home.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return migrate(ctx, home, settings)
 }
 

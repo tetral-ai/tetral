@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/buildinfo"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage"
 )
 
 func main() {
+	if buildinfo.Answers(os.Args[1:], os.Stdout) {
+		return
+	}
 	if err := run(context.Background(), os.Getenv, os.Stdin, os.Stdout); err != nil {
 		_, _ = io.WriteString(os.Stderr, "Auth policy import failed; check the policy document, the database address, and that tetral-server init has prepared the schema.\n")
 		os.Exit(1)

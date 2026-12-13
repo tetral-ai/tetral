@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -48,6 +49,11 @@ func Start(ctx context.Context, home Home, binDir string, out io.Writer) error {
 	for _, warning := range unread {
 		_, _ = fmt.Fprintln(out, warning)
 	}
+	unlock, err := home.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if running := home.running(); len(running) > 0 {
 		return fmt.Errorf("%s is already running (%s); run stop first", home.Dir, strings.Join(running, ", "))
 	}
@@ -108,7 +114,14 @@ func (p plan) spawn(prog program) (*child, error) {
 	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	held, err := p.home.processLock(prog.name)
+	if err != nil {
+		return nil, err
+	}
+	cmd.ExtraFiles = []*os.File{held}
+	err = cmd.Start()
+	_ = held.Close()
+	if err != nil {
 		return nil, err
 	}
 	grace := prog.stopGrace
@@ -178,12 +191,18 @@ func Stop(home Home, out io.Writer) error {
 		}
 		return err
 	}
+	unlock, err := home.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var names []string
 	for _, entry := range entries {
 		if name, ok := strings.CutSuffix(entry.Name(), ".pid"); ok {
 			names = append(names, name)
 		}
 	}
+	slices.SortStableFunc(names, func(a, b string) int { return stopStage(a) - stopStage(b) })
 	failures := home.stopAll(names)
 	var failed []string
 	for _, name := range names {
@@ -277,8 +296,33 @@ type stopping struct {
 	killed   time.Time
 }
 
+func stopStage(name string) int {
+	switch name {
+	case "entry":
+		return 0
+	case "script-host", "gateway":
+		return 2
+	case "agent-controller":
+		return 3
+	}
+	return 1
+}
+
 func (h Home) stopAll(names []string) map[string]error {
 	failures := map[string]error{}
+	for stage := range 4 {
+		var staged []string
+		for _, name := range names {
+			if stopStage(name) == stage {
+				staged = append(staged, name)
+			}
+		}
+		h.stopTogether(staged, failures)
+	}
+	return failures
+}
+
+func (h Home) stopTogether(names []string, failures map[string]error) {
 	pids := map[string]*stopping{}
 	started := time.Now()
 	for _, name := range names {
@@ -310,5 +354,4 @@ func (h Home) stopAll(names []string) map[string]error {
 		}
 		time.Sleep(readyPoll)
 	}
-	return failures
 }

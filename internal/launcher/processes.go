@@ -35,6 +35,9 @@ const (
 	scriptHostDrainLimitSetting = "TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS"
 	defaultScriptHostDrainLimit = 600 * time.Second
 	scriptHostStopMargin        = 30 * time.Second
+	runtimeDrainSetting         = "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS"
+	defaultRuntimeDrain         = 45 * time.Second
+	runtimeStopMargin           = 15 * time.Second
 )
 
 var sharedSettings = []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL", "OTEL_EXPORTER_OTLP_ENDPOINT", "TETRAL_TRACE_SAMPLE_RATIO", deploymentEnvironmentSetting}
@@ -103,7 +106,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_AGENT_CONTROLLER_HTTP_ADDR":     p.addr(portAgentControllerHTTP),
 			"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": s.BindingTokenKey,
 		}},
-		{name: "gateway", role: roletoken.RoleGateway, command: p.script("gateway"), ready: p.url(portGatewayHTTP) + "/readyz", inherit: []string{
+		{name: "gateway", role: roletoken.RoleGateway, command: p.script("gateway"), ready: p.url(portGatewayHTTP) + "/ready", inherit: []string{
 			"TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS",
 			"TETRAL_MCP_CALL_TIMEOUT_MS",
 			"TETRAL_MCP_EXECUTION_TIMEOUT_MS",
@@ -128,10 +131,10 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 		}},
 	}
 	for _, runtime := range runtimes {
-		programs = append(programs, program{name: runtime.ID, role: roletoken.RoleRuntime, command: p.binary("tetral-agent-runtime"), ready: "http://" + runtime.HTTPAddress + "/ready", inherit: []string{
+		programs = append(programs, program{name: runtime.ID, role: roletoken.RoleRuntime, command: p.binary("tetral-agent-runtime"), ready: "http://" + runtime.HTTPAddress + "/ready", stopGrace: runtimeStopGrace(), inherit: []string{
 			"TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS",
 			"TETRAL_RUNTIME_THREAD_IDLE_MS",
-			"TETRAL_RUNTIME_DRAIN_TIMEOUT_MS",
+			runtimeDrainSetting,
 			"TETRAL_RUNTIME_APPROVAL_REVIEWER_MODEL",
 			"TETRAL_RUNTIME_APPROVAL_REVIEWER_EFFORT",
 			"TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS",
@@ -167,7 +170,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_MCP_CONNECTOR_GRPC_ADDR":    p.addr(portMCPConnectorGRPC),
 		}})
 	}
-	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", inherit: []string{"TETRAL_OPERATOR_API_KEY"}, env: map[string]string{
+	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", inherit: []string{"TETRAL_OPERATOR_API_KEY", "TETRAL_COMPUTER_HUB_MIN_CLI_VERSION", "TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION"}, env: map[string]string{
 		"TETRAL_ENTRY_HTTP_ADDR":         p.addr(portEntry),
 		"TETRAL_ENTRY_METRICS_ADDR":      p.addr(portEntryMetrics),
 		"TETRAL_ENTRY_PAGE_TOKEN_KEY":    s.PageTokenKey,
@@ -247,18 +250,25 @@ func assemble(values map[string]string, inherit []string, fixed map[string]strin
 }
 
 func scriptHostStopGrace() time.Duration {
-	limit := defaultScriptHostDrainLimit
-	if raw := strings.TrimSpace(os.Getenv(scriptHostDrainLimitSetting)); raw != "" {
+	return drainGrace(os.Getenv(scriptHostDrainLimitSetting), defaultScriptHostDrainLimit, scriptHostStopMargin)
+}
+
+func runtimeStopGrace() time.Duration {
+	return drainGrace(os.Getenv(runtimeDrainSetting), defaultRuntimeDrain, runtimeStopMargin)
+}
+
+func drainGrace(configured string, limit, margin time.Duration) time.Duration {
+	if raw := strings.TrimSpace(configured); raw != "" {
 		milliseconds, err := strconv.ParseUint(strings.TrimPrefix(raw, "+"), 10, 64)
 		if err != nil || milliseconds == 0 {
 			return stopDeadline
 		}
-		if milliseconds > uint64((math.MaxInt64-int64(scriptHostStopMargin))/int64(time.Millisecond)) {
+		if milliseconds > uint64((math.MaxInt64-int64(margin))/int64(time.Millisecond)) {
 			return math.MaxInt64
 		}
 		limit = time.Duration(milliseconds) * time.Millisecond
 	}
-	return limit + scriptHostStopMargin
+	return limit + margin
 }
 
 func locateBun() (string, error) {
