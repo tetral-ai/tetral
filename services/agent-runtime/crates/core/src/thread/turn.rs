@@ -41,6 +41,7 @@ use crate::thread::inputs::InputContent;
 use crate::thread::notices::{Owed, Telling, owed};
 use crate::thread::prompt_build::{build_prompt, current_state, drives_added, drives_changed};
 use crate::thread::reply::{ReplyEnd, extend_reply, reasoning_part, stream_reply};
+use crate::thread::run_meter::{RunAtLoad, RunFailure, RunOutcome};
 use crate::thread::snapshot::{
     CompletedRequest, EndedRequest, IdleStop, OpenRequest, OpenRun, RequestOutcomeKind,
     RunStanding, ThreadRole, ThreadStatus,
@@ -134,10 +135,41 @@ where
     M: ModelPort,
     R: ReviewerPort,
 {
-    match take_turn(desk, thread, commands).await {
-        Ok(()) => RunEnd::Settled,
-        Err(halt) => halted(desk, thread, commands, halt).await,
+    if thread.interrupt.is_some() && thread.stored.facts.run.is_none() {
+        return match take_turn(desk, thread, commands).await {
+            Ok(()) => RunEnd::Settled,
+            Err(halt) => halted(desk, thread, commands, halt).await,
+        };
     }
+    let answered = thread
+        .stored
+        .inputs
+        .first_about_a_call(true)
+        .and_then(|input| match &input.content {
+            InputContent::Confirmation { call, .. } | InputContent::CustomResult { call, .. } => {
+                Some(call.clone())
+            }
+            InputContent::Messages(_)
+            | InputContent::Rejection
+            | InputContent::TaskNotification
+            | InputContent::AgentMail(_)
+            | InputContent::Stored { .. } => None,
+        });
+    let span = thread.meter.begin(&desk.scope, answered);
+    let end = span
+        .enters(async {
+            match take_turn(desk, thread, commands).await {
+                Ok(()) => RunEnd::Settled,
+                Err(halt) => halted(desk, thread, commands, halt).await,
+            }
+        })
+        .await;
+    let open = match thread.stored.facts.run {
+        Some(_) => RunAtLoad::Open,
+        None => RunAtLoad::Absent,
+    };
+    thread.meter.ended(end, open);
+    end
 }
 
 pub(super) async fn halted<B, M, R>(
@@ -1092,6 +1124,10 @@ where
             ))
         }
     };
+    let waits_on = match &stop {
+        TurnStop::RequiresAction { event_ids } => event_ids.first().cloned(),
+        TurnStop::EndTurn | TurnStop::RetriesExhausted => None,
+    };
     let idle = through(
         thread,
         commands,
@@ -1101,6 +1137,14 @@ where
     )
     .await;
     applied(idle, Refusal::OfATurnWrite)?;
+    let failed = stopped == IdleStop::RetriesExhausted
+        || (stopped == IdleStop::EndTurn && thread.stored.facts.owed_error.is_some());
+    thread.meter.waits_on(waits_on.as_ref());
+    thread.meter.closed(match (interrupted, failed) {
+        (true, _) => RunOutcome::Interrupted,
+        (false, true) => RunOutcome::Failed(RunFailure::ModelRequestFailed),
+        (false, false) => RunOutcome::Idle,
+    });
     if !thread.stored.inputs.claimed_by(run).is_empty() {
         return Err(Halt::Leaves(ThreadExit::Reload));
     }
@@ -1289,6 +1333,7 @@ where
         (None, Some(run)) => run.id.0.clone(),
         (None, None) => desk.scope.thread.0.clone(),
     };
+    let failure = RunFailure::of_a_termination(&cause);
     let termination = Termination {
         write: WriteId(format!("terminate:{subject}")),
         cause,
@@ -1302,6 +1347,7 @@ where
     .await;
     match terminated {
         Ok(WriteAnswer::Committed(_) | WriteAnswer::Duplicate(_)) => {
+            thread.meter.closed(RunOutcome::Failed(failure));
             thread.stored.facts.status = ThreadStatus::Ended;
             thread.stored.facts.run = None;
             thread.stored.requests.open = None;

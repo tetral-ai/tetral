@@ -1850,6 +1850,7 @@ where
     M: ModelPort,
     R: ReviewerPort,
 {
+    thread.meter.review_ended(verdict.token());
     let scripts = &mut thread.scripts;
     let position = scripts
         .parked

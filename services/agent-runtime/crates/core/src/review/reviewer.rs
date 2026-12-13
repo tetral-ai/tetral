@@ -43,6 +43,7 @@ use crate::review::summary::{
     Compacting, Compaction, Pending, Summarizer, asked_estimate, review_estimate,
 };
 use crate::scope::ThreadScope;
+use crate::thread::run_meter::Chat;
 use crate::thread::snapshot::ThreadRole;
 use crate::thread::summary::{Window, window_for};
 use crate::tools::catalog::{Tool, ToolDefinition, Toolbox};
@@ -793,9 +794,16 @@ where
                 timeout: None,
             },
         };
-        let mut stream = match watch.waited(self.model.request(request)).await? {
+        let chat = Chat::of(&request);
+        let mut stream = match watch
+            .waited(chat.enters(self.model.request(request)))
+            .await?
+        {
             Ok(stream) => Some(stream),
-            Err(failure) => return Err(held.fails(failure.kind)),
+            Err(failure) => {
+                chat.failed();
+                return Err(held.fails(failure.kind));
+            }
         };
         let mut reasoning: Vec<ReasoningBlock> = Vec::new();
         let mut parts: Vec<ContextPart> = Vec::new();
@@ -808,8 +816,14 @@ where
             };
             let event = match watch.waited(reply.next()).await? {
                 Some(Ok(event)) => event,
-                Some(Err(failure)) => return Err(held.fails(failure.kind)),
-                None => return Err(held.fails(RequestErrorKind::GatewayStream)),
+                Some(Err(failure)) => {
+                    chat.failed();
+                    return Err(held.fails(failure.kind));
+                }
+                None => {
+                    chat.failed();
+                    return Err(held.fails(RequestErrorKind::GatewayStream));
+                }
             };
             let block = match event {
                 ModelEvent::Finished { reason, usage, .. } => break (reason, usage),
@@ -887,6 +901,7 @@ where
             sequence = sequence.or(written.sequence);
         };
         drop(stream);
+        chat.completed(&usage);
         let answered = Answered {
             usage: usage.clone(),
             request: id.clone(),

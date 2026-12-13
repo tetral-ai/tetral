@@ -112,6 +112,11 @@ func TestAThreadWhoseRuntimeIsKilledWithAModelRequestOpenIsAskedAgainOnceUnderTh
 	}
 
 	v.killRuntime()
+	for _, session := range []string{stored, sent} {
+		if runs := c.runsOf("runtime-1-40", session); len(runs) != 0 {
+			t.Fatalf("the killed Runtime recorded the runs %+v of %s; want none", runs, session)
+		}
+	}
 	startStored.lose()
 	v.provider.answers("stored, asked", "the message whose request was stored and not sent", "the reply to the first")
 	v.provider.answers("sent, asked again", "the message whose request was sent", "the reply to the second")
@@ -120,6 +125,11 @@ func TestAThreadWhoseRuntimeIsKilledWithAModelRequestOpenIsAskedAgainOnceUnderTh
 	v.provider.reached("sent, asked again", "finished", 60*time.Second)
 	c.awaitTranscript(v.key, stored, 30*time.Second, askedAgain("the message whose request was stored and not sent", "the reply to the first")...)
 	c.awaitTranscript(v.key, sent, 30*time.Second, askedAgain("the message whose request was sent", "the reply to the second")...)
+	for _, session := range []string{stored, sent} {
+		if runs := c.awaitRuns("runtime-1-40", session, 1); runs[0].outcome != "idle" || runs[0].modelRequests != 1 || !runs[0].takenOver {
+			t.Fatalf("the next Runtime recorded the run of %s as %+v; want one idle run taken over with the one request it sent", session, runs[0])
+		}
+	}
 
 	runtime, ctx := c.deliveryTo(v.runtime.grpc)
 	for _, session := range []string{stored, sent} {
@@ -333,6 +343,9 @@ func TestARuntimeToldToStopHandsAThreadThatWaitsToAskAgainToTheNextRuntimeUnderI
 	if failed := v.runtime.awaitExit(30 * time.Second); failed {
 		t.Fatal("the Runtime told to stop ended with a failure; want it to end clean after handing its Session over")
 	}
+	if runs := c.runsOf("runtime-1-40", session); len(runs) != 1 || runs[0].outcome != "yielded" || runs[0].modelRequests != 1 || runs[0].takenOver {
+		t.Fatalf("the Runtime told to stop recorded the runs %+v; want one yielded run with the request it sent", runs)
+	}
 	releases := v.controller.callsOf("ReleaseRuntimeBinding")
 	if len(releases) != 1 || len(releases[0].answers) != 1 {
 		t.Fatalf("the Runtime released its Session by %d calls; want one answered call", len(releases))
@@ -350,6 +363,9 @@ func TestARuntimeToldToStopHandsAThreadThatWaitsToAskAgainToTheNextRuntimeUnderI
 	}
 	if arrivals := v.provider.arrivals(); len(arrivals) != 2 {
 		t.Fatalf("the model was asked %d times; want the refused request and the one after the handoff", len(arrivals))
+	}
+	if runs := c.awaitRuns("runtime-1-40", session, 2); runs[1].outcome != "idle" || runs[1].modelRequests != 1 || !runs[1].takenOver {
+		t.Fatalf("the next Runtime recorded the run as %+v; want an idle run taken over with the one request it sent", runs[1])
 	}
 }
 

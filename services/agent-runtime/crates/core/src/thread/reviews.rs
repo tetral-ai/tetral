@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use tetral_observability::in_current_span;
 use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Mark, QueueReceiver, QueueSender, Spawner, StopSignal, Stopped,
     bounded_queue, race,
@@ -26,6 +27,12 @@ pub(super) struct Verdict {
     token: ReviewToken,
     pub(super) staged: Staged,
     pub(super) recorded: QueueSender<Recorded>,
+}
+
+impl Verdict {
+    pub(super) fn token(&self) -> ReviewToken {
+        self.token
+    }
 }
 
 #[derive(Default)]
@@ -148,7 +155,7 @@ impl Reviews {
         let reviewer = reviewer.clone();
         let owner = self.owner.clone();
         let reporter = self.reporter.clone();
-        drop(self.owner.spawn(async move {
+        drop(self.owner.spawn(in_current_span(async move {
             let signal = owner.signal();
             let (staged, held) = reviewing.await;
             let (recorded, mut said) = bounded_queue(WORDS_OF_A_REVIEW);
@@ -167,7 +174,7 @@ impl Reviews {
                 drop(handing.send(conversation, &owner.signal(), None).await);
             }
             cleaned.set();
-        }));
+        })));
         self.awaited = Some((token, cancel));
     }
 
@@ -192,6 +199,7 @@ impl Reviews {
             .cloned()
             .collect();
         let review_token = thread.next_review_token();
+        thread.meter.review_began(review_token);
         let Some(run) = thread.stored.facts.run.as_ref() else {
             panic!("a call is reviewed in a run");
         };
@@ -219,10 +227,10 @@ impl Reviews {
         taken.place
     }
 
-    pub(super) fn cancel(&mut self) {
-        if let Some((_, cancel)) = self.awaited.take() {
-            cancel.set();
-        }
+    pub(super) fn cancel(&mut self) -> Option<ReviewToken> {
+        let (token, cancel) = self.awaited.take()?;
+        cancel.set();
+        Some(token)
     }
 
     pub(super) async fn next(&mut self, signal: &StopSignal) -> Option<Verdict> {
@@ -238,6 +246,8 @@ impl Reviews {
 
 impl Drop for Reviews {
     fn drop(&mut self) {
-        self.cancel();
+        if let Some((_, cancel)) = self.awaited.take() {
+            cancel.set();
+        }
     }
 }

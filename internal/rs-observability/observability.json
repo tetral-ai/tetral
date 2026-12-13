@@ -8,6 +8,8 @@
         "cold_start.start_kind": "string",
         "config_ms": "integer",
         "dependencies_ms": "integer",
+        "first_request_ms": "integer",
+        "load_ms": "integer",
         "outcome": "string",
         "ready_ms": "integer"
       },
@@ -21,6 +23,8 @@
         "cold_start.phase": "string",
         "config_ms": "integer",
         "dependencies_ms": "integer",
+        "first_request_ms": "integer",
+        "load_ms": "integer",
         "ready_ms": "integer"
       },
       "level": "INFO",
@@ -150,11 +154,14 @@
       "buckets": "long",
       "labels": {
         "kind": [
-          "service"
+          "service",
+          "thread"
         ],
         "phase": [
           "config",
           "dependencies",
+          "first_request",
+          "load",
           "ready"
         ],
         "service": "service names"
@@ -166,7 +173,8 @@
       "buckets": "long",
       "labels": {
         "kind": [
-          "service"
+          "service",
+          "thread"
         ],
         "scope": [
           "engine",

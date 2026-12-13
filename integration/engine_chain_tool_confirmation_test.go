@@ -149,6 +149,10 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
 		t.Fatalf("the model was asked %d times while the edit waited; want once", len(arrivals))
 	}
+	waited := c.awaitRuns("runtime-1", session, 1)
+	if want := (runRecord{outcome: "idle", modelRequests: 1, answeredCall: uses[0], trace: traceOf(first.traceparent)}); waited[0] != want || want.trace == "" {
+		t.Fatalf("before the answer the Runtime recorded the run %+v; want %+v, in the trace of the command it sent", waited[0], want)
+	}
 
 	c.allow(v.key, session, uses[0])
 	second := laptop.nextTool(30 * time.Second)
@@ -175,6 +179,13 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 		t.Fatalf("the model was asked again with the history %q; want %q", got, want)
 	}
 	laptop.wasSentNoOtherTool()
+	runs := c.awaitRuns("runtime-1", session, 2)
+	if want := (runRecord{outcome: "idle", modelRequests: 1, answeredCall: uses[0], trace: traceOf(second.traceparent)}); runs[1] != want || want.trace == runs[0].trace {
+		t.Fatalf("after the answer the Runtime recorded the run %+v; want %+v, in the trace of the edit it sent and not the first run's", runs[1], want)
+	}
+	if requests, arrivals := runs[0].modelRequests+runs[1].modelRequests, len(v.provider.arrivals()); requests != arrivals {
+		t.Fatalf("the two runs recorded %d model requests; want the %d the provider received", requests, arrivals)
+	}
 }
 
 func TestCallsAllowedWhileTheirReplyStillRunsStartInTheOrderTheirAnswersAreCommitted(t *testing.T) {

@@ -19,10 +19,11 @@ import (
 )
 
 type toolInstruction struct {
-	event   enginetest.Event
-	kind    string
-	message string
-	payload map[string]any
+	event       enginetest.Event
+	kind        string
+	message     string
+	traceparent string
+	payload     map[string]any
 }
 
 func (m *connectedMachine) nextTool(limit time.Duration) toolInstruction {
@@ -30,14 +31,15 @@ func (m *connectedMachine) nextTool(limit time.Duration) toolInstruction {
 	select {
 	case event := <-m.tools:
 		var envelope struct {
-			Type      string         `json:"type"`
-			MessageID string         `json:"message_id"`
-			Payload   map[string]any `json:"payload"`
+			Type        string         `json:"type"`
+			MessageID   string         `json:"message_id"`
+			Traceparent string         `json:"traceparent"`
+			Payload     map[string]any `json:"payload"`
 		}
 		if err := json.Unmarshal(event.Data, &envelope); err != nil {
 			m.c.t.Fatalf("the machine's instruction %s is no JSON: %v", event.Data, err)
 		}
-		return toolInstruction{event: event, kind: envelope.Type, message: envelope.MessageID, payload: envelope.Payload}
+		return toolInstruction{event: event, kind: envelope.Type, message: envelope.MessageID, traceparent: envelope.Traceparent, payload: envelope.Payload}
 	case <-time.After(limit):
 		m.c.t.Fatalf("the machine was sent no tool instruction within %s", limit)
 		return toolInstruction{}

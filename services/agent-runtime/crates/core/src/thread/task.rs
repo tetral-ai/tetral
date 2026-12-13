@@ -7,6 +7,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tetral_observability::{Traceparent, current_traceparent};
 use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Either, Instant, QueueReceiver, QueueSender, SendEnd, Slot, Slots,
     Spawner, StopSignal, bounded_queue, either, now, slots,
@@ -35,6 +36,7 @@ use crate::thread::inputs::{
 };
 use crate::thread::notices::CatchUp;
 use crate::thread::reviews::Cleanups;
+use crate::thread::run_meter::{RunAtLoad, RunMeter, RunMetrics, ThreadColdStart};
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::summary::{self, Report, ThreadSummary};
 use crate::thread::turn::{Desk, RunEnd, run_turn};
@@ -127,6 +129,7 @@ pub(super) enum ThreadCommand {
     Accept {
         input: AcceptedInput,
         stored: Option<ByteCount>,
+        trace: Option<Traceparent>,
         reply: QueueSender<Acceptance>,
         slot: Slot,
     },
@@ -168,10 +171,12 @@ impl ThreadHandle {
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<Acceptance, ThreadGone> {
+        let trace = current_traceparent();
         self.ask_in_slot(
             |reply, slot| ThreadCommand::Accept {
                 input,
                 stored: None,
+                trace,
                 reply,
                 slot,
             },
@@ -188,10 +193,12 @@ impl ThreadHandle {
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<Acceptance, ThreadGone> {
+        let trace = current_traceparent();
         self.ask_in_slot(
             |reply, slot| ThreadCommand::Accept {
                 input,
                 stored: Some(stored),
+                trace,
                 reply,
                 slot,
             },
@@ -349,6 +356,8 @@ pub struct ThreadSetup<B, M, R> {
     pub child_statuses: ChildStatuses,
     pub developer_messages: DeveloperMessages,
     pub owner: Spawner,
+    pub runs: RunMetrics,
+    pub cold_start: Option<ThreadColdStart>,
 }
 
 pub fn start_thread<B, M, R>(
@@ -401,6 +410,10 @@ where
         .map(|call| (call.event.clone(), now()))
         .collect();
     let loaded = summary::loaded(&stored);
+    let run_at_load = match stored.facts.run {
+        Some(_) => RunAtLoad::Open,
+        None => RunAtLoad::Absent,
+    };
     let thread = Resident {
         summary: Some(loaded),
         reports: None,
@@ -425,6 +438,7 @@ where
         review_list: Arc::new(ReviewList::default()),
         developer_messages: setup.developer_messages,
         child_statuses: setup.child_statuses,
+        meter: RunMeter::new(setup.runs, setup.cold_start, run_at_load),
     };
     (
         ThreadHandle {
@@ -472,6 +486,7 @@ pub(super) struct Resident {
     pub(super) review_list: Arc<ReviewList>,
     developer_messages: DeveloperMessages,
     child_statuses: ChildStatuses,
+    pub(super) meter: RunMeter,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -540,6 +555,9 @@ where
                 RunEnd::Settled => continue,
                 RunEnd::Leaves(exit) => break exit,
             }
+        }
+        if thread.first_turn != FirstTurn::AfterItsDelivery {
+            thread.meter.settled();
         }
         let mut news = thread.scripts.take_news();
         let woken = either(commands.receive(&desk.signal), news.receive(&desk.signal)).await;
@@ -767,9 +785,11 @@ impl Resident {
             ThreadCommand::Accept {
                 input,
                 stored,
+                trace,
                 reply,
                 slot,
             } => {
+                let awaited = self.first_turn;
                 self.first_turn = FirstTurn::Unheld;
                 let delivered = match (&input.content, stored, self.stored.facts.role) {
                     (InputContent::Messages(messages), Some(stored), ThreadRole::Main) => Some(
@@ -780,6 +800,12 @@ impl Resident {
                 let mail = matches!(input.content, InputContent::AgentMail(_));
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
+                if acceptance == Acceptance::Accepted
+                    || (acceptance == Acceptance::Duplicate
+                        && awaited == FirstTurn::AfterItsDelivery)
+                {
+                    self.meter.delivered(trace);
+                }
                 if mail && acceptance == Acceptance::Accepted {
                     self.child_statuses.changed(signal).await;
                 }

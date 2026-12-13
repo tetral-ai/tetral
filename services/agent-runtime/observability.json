@@ -452,6 +452,44 @@
       "level": "ERROR",
       "log_type": "app"
     },
+    "run.completed": {
+      "audience": "operators",
+      "errors": {
+        "run_model_request_failed": {
+          "class": "run_failed",
+          "message_safe": "the run ended with its model request's failure",
+          "cause": true
+        },
+        "run_terminated": {
+          "class": "run_failed",
+          "message_safe": "the run's thread was terminated",
+          "cause": true
+        }
+      },
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "model_ms": "integer",
+        "model_requests": "integer",
+        "outcome": "string",
+        "run.taken_over": "boolean",
+        "session.id": "string",
+        "thread.id": "string",
+        "tokens.input_cache_read": "integer",
+        "tokens.input_cache_write": "integer",
+        "tokens.input_uncached": "integer",
+        "tokens.output": "integer",
+        "tool.use.event.id": "string",
+        "tool_calls": "integer",
+        "tool_ms": "integer",
+        "wait_ms": "integer",
+        "workspace.id": "string"
+      },
+      "level": "INFO",
+      "log_type": "app"
+    },
     "runtime_accepted_input_commit": {
       "audience": "operators",
       "fields": {
@@ -1650,6 +1688,17 @@
       "audience": "operators",
       "labels": {},
       "type": "gauge"
+    },
+    "runtimepod_run_duration_seconds": {
+      "audience": "operators",
+      "buckets": "long",
+      "labels": {
+        "scope": [
+          "engine",
+          "total"
+        ]
+      },
+      "type": "histogram"
     }
   },
   "operations": {
@@ -1843,6 +1892,25 @@
   },
   "service": "agent-runtime",
   "spans": {
+    "chat {model.id}": {
+      "attributes": [
+        "model.id",
+        "model_request.id",
+        "outcome",
+        "provider.id",
+        "tokens.input_cache_read",
+        "tokens.input_cache_write",
+        "tokens.input_uncached",
+        "tokens.output"
+      ]
+    },
+    "run": {
+      "attributes": [
+        "session.id",
+        "thread.id",
+        "workspace.id"
+      ]
+    },
     "{grpc.method}": {
       "attributes": [
         "rpc.grpc.status_name"

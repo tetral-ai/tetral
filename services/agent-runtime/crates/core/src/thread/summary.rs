@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tetral_observability::{FieldValue, write_event};
+use tetral_observability::{FieldValue, in_current_span, write_event};
 use tetral_runtime_kernel::{
     Instant, QueueSender, Scope, Spawner, Stopped, bounded_queue, now, race, unique_number,
     wall_now, within,
@@ -46,6 +46,7 @@ use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::inputs::{AcceptedInput, InputContent, MessagePart};
 use crate::thread::prompt_build::{build_prompt, current_state, script_offer};
+use crate::thread::run_meter::Chat;
 use crate::thread::scripts;
 use crate::thread::snapshot::{
     IdleStop, OpenRequest, RequestOutcomeKind, StoredSummary, ThreadRole, ThreadSnapshot,
@@ -559,6 +560,7 @@ pub(super) async fn waited<B, M, R>(
         reports.receive(&desk.signal),
     )
     .await;
+    thread.meter.ran_the_model(started, now());
     thread.reports = Some(reports);
     match heard {
         Ok(Ok(Some(report))) => {
@@ -1026,17 +1028,27 @@ pub(crate) async fn heard<M: ModelPort>(
     request: ModelRequest<'_>,
     deadline: Instant,
 ) -> Heard {
-    let mut stream = match within(deadline, model.request(request)).await {
+    let chat = Chat::of(&request);
+    let mut stream = match within(deadline, chat.enters(model.request(request))).await {
         Ok(Ok(stream)) => stream,
-        Ok(Err(failure)) => return Heard::Failed(failure),
+        Ok(Err(failure)) => {
+            chat.failed();
+            return Heard::Failed(failure);
+        }
         Err(_) => return Heard::Late,
     };
     let mut text = String::new();
     loop {
         let event = match within(deadline, stream.next()).await {
             Ok(Some(Ok(event))) => event,
-            Ok(Some(Err(failure))) => return Heard::Failed(failure),
-            Ok(None) => return Heard::Failed(ModelFailure::of_a_stream_cut_short()),
+            Ok(Some(Err(failure))) => {
+                chat.failed();
+                return Heard::Failed(failure);
+            }
+            Ok(None) => {
+                chat.failed();
+                return Heard::Failed(ModelFailure::of_a_stream_cut_short());
+            }
             Err(_) => return Heard::Late,
         };
         match event {
@@ -1045,6 +1057,7 @@ pub(crate) async fn heard<M: ModelPort>(
                 usage,
                 limits,
             } => {
+                chat.completed(&usage);
                 return Heard::Finished {
                     reason,
                     usage,
@@ -1429,14 +1442,20 @@ where
             },
         };
         let deadline = now() + desk.stream_limit;
-        let reply = match until_cut(
+        thread.meter.asked();
+        let began = now();
+        let reply = until_cut(
             thread,
             commands,
             &desk.signal,
             heard(&desk.model, request, deadline),
         )
-        .await
-        {
+        .await;
+        thread.meter.ran_the_model(began, now());
+        if let Ok(Heard::Finished { usage, .. }) = &reply {
+            thread.meter.used(usage);
+        }
+        let reply = match reply {
             Ok(reply) => reply,
             Err(Cut::Interrupted) => return Ok(Synced::Ended(Afterwards::Interrupted)),
             Err(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
@@ -1724,7 +1743,7 @@ where
         stream_limit: desk.stream_limit,
         reporter,
     };
-    drop(task.spawn(work.summarized()));
+    drop(task.spawn(in_current_span(work.summarized())));
     thread.reports = Some(reports);
     happened(thread, Happened::BackgroundStarted(Running { _task: task }))
 }

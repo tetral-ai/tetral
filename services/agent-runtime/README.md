@@ -962,6 +962,53 @@ asynchronous stderr failures appear through the existing HTTP metrics endpoint.
 Startup and shutdown cleanup release logger timers/listeners without waiting
 for stderr, after the business resource owner completes its cleanup.
 
+### Runs and thread loads
+
+A run is the unit of the Runtime's trace, summary record and duration metric;
+nothing is recorded per turn. When a thread starts a run, or continues one
+that it found open, it starts a new trace whose root span `run` carries
+`session.id`, `thread.id` and `workspace.id` and links to the span of the call
+whose delivery started it, sampled at the trace ratio. Each model request of
+the thread, of its summaries and of a review of its calls is a span
+`chat <model>` under the run's span, with `model_request.id`, `provider.id`,
+`model.id`, `outcome` (`completed`, `failed` or `stopped`) and the request's
+four token counts, and no content. A call the run dispatches carries the run's
+trace, so an instruction to a computer carries it too.
+
+When the run ends the thread records one `INFO` `run.completed`, in the run's
+trace, and observes `runtimepod_run_duration_seconds{scope}` with the
+long-operation buckets: `total`, and `engine`, the time no other field counts.
+Its `model_ms` is the time a model request of the thread ran, a synchronous
+summary's request and a wait for a pending background summary included;
+`tool_ms` the time at least one call was outstanding, from its gate letting it
+run to its result, and no model request ran; `wait_ms` the time at least one
+call was under review and neither of those applied. It carries
+`model_requests` (a synchronous summary's included, a review's and a
+background summary's not), `tool_calls`, the sums of the thread's own
+requests' `tokens.input_uncached`, `tokens.input_cache_read`,
+`tokens.input_cache_write` and `tokens.output`, and `outcome`: `idle`
+(`requires_action` included), `yielded`, `interrupted`, `custody_lost` or
+`failed`, which carries `error.class` `run_failed` and `error.code`
+`run_model_request_failed` or `run_terminated`. A run that ends waiting for
+the client's answer to a call, and the run that the answer starts, carry that
+call's `tool.use.event.id`. A run that the thread's load found open carries
+`run.taken_over: true` and counts from the start of the load. A run that its
+process leaves by a kill, a stop or a reload records nothing.
+
+Each load of a thread into memory is a cold start of the kind `thread`. Its
+`cold_start.start_kind` is `taken_over` for a load that a `RecoverThread`
+asks for, `new` for a load that finds no stored prompt, and `reloaded`
+otherwise. Its phase `load` runs from the start of the thread's durable reads,
+or of its Session's when the Session is loaded with it, to the thread's start,
+and `first_request` from there to the thread's first model request. It ends
+at that request, at the end of the first run when the run sends none, or when
+the loaded thread waits with no turn to take, the last two with `load_ms`
+alone. It records each phase's start and end and one `cold_start.completed`
+with `outcome` `ok`, and observes `cold_start_phase_seconds` and both scopes of
+`cold_start_seconds`, `engine` equal to `total`. A load that fails records
+`cold_start.completed` with the failure's code as `outcome` and observes
+nothing.
+
 Completed content records expose Agent Controller acknowledgement and local application
 as separate stages. Their `output.size_bytes` is the UTF-8 size of the owning
 frozen canonical JSON (Assistant append, Thinking event, repair, settlement or

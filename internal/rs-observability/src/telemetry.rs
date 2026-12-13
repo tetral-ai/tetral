@@ -103,6 +103,10 @@ impl Metrics {
         &self.shared.registry
     }
 
+    pub fn service(&self) -> &str {
+        &self.shared.service
+    }
+
     pub fn samples(&self) -> Vec<MetricSample> {
         let stats = self.shared.recorder.stats();
         let mut samples = self.shared.registry.samples();

@@ -299,6 +299,17 @@ impl Harness {
         })
     }
 
+    pub fn accept_input_under(
+        &self,
+        message: agent_runtime::AcceptInputRequest,
+        caller: &tetral_observability::HeldSpan,
+    ) -> Call<agent_runtime::AcceptInputResponse> {
+        let caller = caller.clone();
+        self.served(message, move |commands, request| {
+            caller.enters(async move { commands.accept_input(request).await })
+        })
+    }
+
     pub fn interrupt(
         &self,
         message: agent_runtime::InterruptRequest,

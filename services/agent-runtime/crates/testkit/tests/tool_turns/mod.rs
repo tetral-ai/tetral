@@ -564,6 +564,19 @@ impl<'r> ToolTurns<'r> {
         self.harness.accept_input(request)
     }
 
+    pub fn message_under(
+        &mut self,
+        input: &str,
+        caller: &tetral_observability::HeldSpan,
+    ) -> Call<agent_runtime::AcceptInputResponse> {
+        let order = self.next_order();
+        self.stored.place_in_mailbox(input, order);
+        self.stored.deliver(input);
+        let mut request = input_request(SESSION, THREAD, input, &messages_command(&[input]));
+        request.input_order = order;
+        self.harness.accept_input_under(request, caller)
+    }
+
     pub fn neighbour_message(&mut self, input: &str) -> Call<agent_runtime::AcceptInputResponse> {
         let order = self.next_order();
         let (_, stored) = self

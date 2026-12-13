@@ -34,6 +34,7 @@ use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
+use crate::thread::run_meter::{RunMetrics, StoredPromptAtLoad, ThreadLoadStart};
 use crate::thread::scripts::CodeMode;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::task::{
@@ -690,6 +691,7 @@ struct Shared {
     pressure: ToolPressure,
     script_pressure: ToolPressure,
     active_threads: Gauge,
+    runs: RunMetrics,
 }
 
 struct InMemory(Gauge);
@@ -750,6 +752,7 @@ where
                 pressure: ToolPressure::of(metrics),
                 script_pressure: ToolPressure::of_scripts(metrics),
                 active_threads: active_threads(metrics),
+                runs: RunMetrics::of(metrics),
             },
             root: root.clone(),
             messages,
@@ -1599,16 +1602,21 @@ where
     R: ReviewerPort,
 {
     let signal = session.signal();
+    let cold_start = ThreadLoadStart::begin(&load.cause);
     match race(&signal, ports.0.load_session(load.clone())).await {
         Ok(Ok(loaded)) => {
             let residence = Residence {
                 session: &session,
                 key: &key,
                 settings,
+                cold_start,
             };
             install(ports, shared, residence, load, loaded).map_err(ReadinessFailure::Failed)
         }
-        Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
+        Ok(Err(failure)) => {
+            cold_start.failed(&failure);
+            Err(ReadinessFailure::Failed(failure))
+        }
         Err(Stopped) => Err(ReadinessFailure::Aborted),
     }
 }
@@ -1617,6 +1625,7 @@ struct Residence<'a> {
     session: &'a Spawner,
     key: &'a SessionKey,
     settings: RegistrySettings,
+    cold_start: ThreadLoadStart,
 }
 
 fn install<B, M, R>(
@@ -1635,6 +1644,7 @@ where
         session,
         key,
         settings,
+        cold_start,
     } = residence;
     let SessionLoad { facts, first } = loaded;
     let SessionFacts {
@@ -1643,12 +1653,20 @@ where
         provider_reschedule,
         compaction_reschedule,
     } = facts;
-    let config = parse_session_config(&config_json).map_err(|failure| {
-        record_parse_failed(key, &failure);
-        RuntimeFailure::ConfigInvalid(failure)
-    })?;
-    let machine_table = parse_machine_table(&machine_table_json)
-        .map_err(|_| RuntimeFailure::MalformedAgentControllerAnswer)?;
+    let config = match parse_session_config(&config_json) {
+        Ok(config) => config,
+        Err(failure) => {
+            record_parse_failed(key, &failure);
+            let failure = RuntimeFailure::ConfigInvalid(failure);
+            cold_start.failed(&failure);
+            return Err(failure);
+        }
+    };
+    let Ok(machine_table) = parse_machine_table(&machine_table_json) else {
+        let failure = RuntimeFailure::MalformedAgentControllerAnswer;
+        cold_start.failed(&failure);
+        return Err(failure);
+    };
     let retry_budgets = RetryBudgets {
         provider_reschedule,
         compaction_reschedule,
@@ -1677,7 +1695,7 @@ where
         machine_messages: BTreeMap::new(),
         developer_messages: DeveloperMessages::kept_in(session, settings.developer_message_budget),
     };
-    drop(state.load_of_a_thread(load, Some(first), FirstTurn::AfterItsDelivery));
+    drop(state.load_of_a_thread(load, Some(first), FirstTurn::AfterItsDelivery, cold_start));
     let task = session.spawn(state.run(receiver));
     Ok(LoadedSession {
         handle: SessionHandle { commands, deleted },
@@ -1702,6 +1720,7 @@ enum ThreadSlotState {
     Loading {
         load: SharedWork<Result<ThreadHandle, RuntimeFailure>>,
         reached: Vec<QueuedNotice>,
+        cold_start: Option<ThreadLoadStart>,
     },
     Resident(ThreadHandle),
 }
@@ -1784,6 +1803,18 @@ where
                         .get(&thread)
                         .is_some_and(|slot| slot.attempt == attempt)
                     {
+                        let cold_start =
+                            self.threads
+                                .get_mut(&thread)
+                                .and_then(|slot| match &mut slot.state {
+                                    ThreadSlotState::Loading { cold_start, .. } => {
+                                        cold_start.take()
+                                    }
+                                    ThreadSlotState::Resident(_) => None,
+                                });
+                        if let (Some(cold_start), Some(failure)) = (cold_start, failure.as_ref()) {
+                            cold_start.failed(failure);
+                        }
                         self.drop_thread(&thread);
                         self.after_a_failed_read(thread, failure.as_ref());
                     }
@@ -1925,7 +1956,8 @@ where
             ),
             None => (load, first_turn),
         };
-        ThreadSlotAnswer::Loading(self.load_of_a_thread(load, None, first_turn))
+        let cold_start = ThreadLoadStart::begin(&load.cause);
+        ThreadSlotAnswer::Loading(self.load_of_a_thread(load, None, first_turn, cold_start))
     }
 
     fn load_of_a_thread(
@@ -1933,6 +1965,7 @@ where
         load: ThreadLoad,
         first: Option<B::First>,
         first_turn: FirstTurn,
+        cold_start: ThreadLoadStart,
     ) -> SharedWork<Result<ThreadHandle, RuntimeFailure>> {
         let thread = load.scope.thread.clone();
         self.next_attempt += 1;
@@ -1968,6 +2001,7 @@ where
                 state: ThreadSlotState::Loading {
                     load: load.clone(),
                     reached: Vec::new(),
+                    cold_start: Some(cold_start),
                 },
                 _in_memory: InMemory::of(&self.shared.active_threads),
             },
@@ -1986,11 +2020,26 @@ where
             .threads
             .get_mut(&scope.thread)
             .filter(|slot| slot.attempt == attempt)?;
-        let ThreadSlotState::Loading { reached, .. } = &mut slot.state else {
+        let ThreadSlotState::Loading {
+            reached,
+            cold_start,
+            ..
+        } = &mut slot.state
+        else {
             return None;
         };
+        let prompt = match stored.prompt {
+            Some(_) => StoredPromptAtLoad::Present,
+            None => StoredPromptAtLoad::Absent,
+        };
+        let cold_start = cold_start
+            .take()
+            .map(|cold_start| cold_start.loaded(prompt));
         self.owed_reloads.remove(&scope.thread);
         if stored.facts.status == ThreadStatus::Closed {
+            if let Some(cold_start) = cold_start {
+                cold_start.ended_after_its_load(&self.shared.runs);
+            }
             self.drop_thread(&scope.thread);
             return None;
         }
@@ -2024,6 +2073,8 @@ where
             child_statuses: self.child_statuses.clone(),
             developer_messages: self.developer_messages.clone(),
             owner: owner.clone(),
+            runs: self.shared.runs.clone(),
+            cold_start,
         });
         slot.state = ThreadSlotState::Resident(handle.clone());
         let task = owner.spawn(run);

@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use serde_json::Value;
-use tetral_observability::{Cause, FieldValue, observe, write_failure};
+use tetral_observability::{Cause, FieldValue, in_current_span, observe, write_failure};
 use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Either, QueueReceiver, QueueSender, Scope, Spawner, bounded_queue, either,
 };
@@ -148,7 +148,7 @@ impl Work {
         };
         let reporter = self.reporter.clone();
         let signal = self.tasks.signal();
-        drop(self.tasks.spawn(async move {
+        drop(self.tasks.spawn(in_current_span(async move {
             let end = match launch {
                 Launch::SubAgent(launch) => child_call_end(&desk, &call, launch).await,
                 Launch::Execute(_) | Launch::Control(_) | Launch::Await(_) => {
@@ -156,7 +156,7 @@ impl Work {
                 }
             };
             drop(reporter.send(Report { call, end }, &signal, None).await);
-        }));
+        })));
     }
 }
 
@@ -440,6 +440,7 @@ pub(super) fn give_result(
 ) -> Result<(), Halt> {
     let is_error = matches!(part, ContextPart::ToolResult { is_error: true, .. });
     place_result(thread, part)?;
+    thread.meter.call_ended(call);
     let since = thread.held_since.remove(call);
     let tool = thread
         .stored
@@ -682,6 +683,7 @@ where
         let Some(started) = work.start_next() else {
             break;
         };
+        thread.meter.call_began(&started);
         let script_tool = thread
             .stored
             .calls

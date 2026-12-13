@@ -6,6 +6,7 @@ mod prompt_build;
 mod reply;
 mod reply_reader;
 mod reviews;
+pub mod run_meter;
 pub mod scripts;
 pub mod snapshot;
 mod sub_agent_calls;

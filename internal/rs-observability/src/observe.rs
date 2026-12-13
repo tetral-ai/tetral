@@ -123,7 +123,7 @@ fn site(location: &Location<'_>) -> String {
     format!("{}:{}", location.file(), location.line())
 }
 
-fn raw_fields(fields: &[(&str, FieldValue)]) -> RawFields {
+pub(crate) fn raw_fields(fields: &[(&str, FieldValue)]) -> RawFields {
     fields
         .iter()
         .map(|(key, value)| ((*key).to_owned(), RawValue::Value(value.clone())))

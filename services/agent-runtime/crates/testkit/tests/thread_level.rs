@@ -508,6 +508,8 @@ fn thread_alone(
             tetral_runtime_testkit::DEVELOPER_MESSAGE_BUDGET,
         ),
         owner: root.spawner(),
+        runs: tetral_runtime_core::thread::run_meter::RunMetrics::of(metrics),
+        cold_start: None,
     });
     (handle, commands, agent_controller, gateway)
 }

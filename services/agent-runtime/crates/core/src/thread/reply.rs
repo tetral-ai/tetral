@@ -3,7 +3,7 @@ use std::pin::pin;
 use std::sync::Arc;
 
 use serde_json::Value;
-use tetral_runtime_kernel::{Either, Mark, either, now, within};
+use tetral_runtime_kernel::{Either, Instant, Mark, either, now, within};
 
 use crate::context::{ContextEntry, ContextPart, EntryKind};
 use crate::ids::{ContextSequence, ModelRequestId, WriteId};
@@ -23,6 +23,7 @@ use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::reply_reader::{Heard, Listening, Said, Spoken, StreamEnd};
 use crate::thread::reviews::{Reviews, Subject, developer_messages};
+use crate::thread::run_meter::Chat;
 use crate::thread::task::{Cut, Resident, ThreadExit, Yielding, through, until_cut};
 use crate::thread::tool_calls::{Woke, Work, attend, tend};
 use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
@@ -74,9 +75,55 @@ where
     M: ModelPort,
     R: ReviewerPort,
 {
+    let chat = Chat::of(&request);
+    thread.meter.asked();
+    let began = now();
+    let mut ended = None;
+    let reply = streamed(
+        desk,
+        thread,
+        commands,
+        work,
+        judged_under,
+        request,
+        &chat,
+        &mut ended,
+    )
+    .await;
+    thread.meter.ran_the_model(began, ended.unwrap_or_else(now));
+    match &reply {
+        Ok(ReplyEnd::Finished { usage, .. }) => {
+            thread.meter.used(usage);
+            chat.completed(usage);
+        }
+        Ok(ReplyEnd::Failed(_)) => chat.failed(),
+        Ok(ReplyEnd::Cut) | Err(_) => drop(chat),
+    }
+    reply
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a reply's stream is read with the request's span and the time its stream ends"
+)]
+async fn streamed<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    work: &mut Work,
+    judged_under: &SessionConfig,
+    request: ModelRequest<'_>,
+    chat: &Chat,
+    ended: &mut Option<Instant>,
+) -> Result<ReplyEnd, Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort + ScriptPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
     let id = request.request.clone();
     let deadline = now() + desk.stream_limit;
-    let asked = within(deadline, desk.model.request(request));
+    let asked = within(deadline, chat.enters(desk.model.request(request)));
     let stream = match until_cut(thread, commands, &desk.signal, asked).await {
         Ok(Ok(Ok(stream))) => stream,
         Ok(Ok(Err(failure))) => return Ok(ReplyEnd::Failed(failure)),
@@ -113,7 +160,10 @@ where
         };
         let spoken = match heard {
             None => return Err(Halt::Leaves(ThreadExit::Stopped)),
-            Some(Heard::Ended(end)) => return Ok(reply_end(end)),
+            Some(Heard::Ended(end, at)) => {
+                *ended = Some(at);
+                return Ok(reply_end(end));
+            }
             Some(Heard::Block(_)) if hearing.end_of_the_thread.is_set() => {
                 return unheard(&mut listening, desk).await;
             }
@@ -311,6 +361,7 @@ where
                 }
                 Woke::Output(Either::Second(Some(verdict))) => {
                     if hearing.reviews.awaits(&verdict) {
+                        thread.meter.review_ended(verdict.token());
                         break Some(verdict);
                     }
                 }
@@ -325,7 +376,9 @@ where
             }
         };
         let Some(verdict) = decided else {
-            hearing.reviews.cancel();
+            if let Some(review) = hearing.reviews.cancel() {
+                thread.meter.review_ended(review);
+            }
             continue;
         };
         let staged = match verdict.staged {

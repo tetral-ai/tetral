@@ -1,13 +1,15 @@
 mod runtime_commands;
 mod tool_turns;
 
-use serde_json::Value;
+use std::time::Duration;
+
+use serde_json::{Value, json};
 use tetral_runtime_core::compaction::BackgroundSummaries;
 use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event::Payload;
 use tetral_runtime_testkit::fake_gateway::HeldRequest;
-use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
+use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry};
 use tetral_runtime_testkit::stored_thread::SummaryState;
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
@@ -97,11 +99,36 @@ fn a_thread_whose_background_summaries_are_turned_off_sends_its_request_near_its
             .expect("the input is accepted");
         let summary = turns.until_asked().await;
         let summary_asked = summary.request();
+        turns
+            .serving(tokio::time::sleep(Duration::from_secs(2)))
+            .await;
         summarized(summary, SUMMARY);
-        let after = turns.until_asked().await.request();
+        let after = turns.until_asked().await;
+        let after_asked = after.request();
+        let mut stream = after.open();
+        turns
+            .serving(tokio::time::sleep(Duration::from_secs(1)))
+            .await;
+        stream.send(said("evt_rin_3", "noted"));
+        stream.send(finished());
+        turns.through("FinishIdle").await;
         turns.quiet().await;
+        recorded.telemetry.flush_records(FLUSH_BUDGET);
+        let last_run = recorded
+            .lines
+            .records()
+            .into_iter()
+            .rfind(|record| record["msg"] == "run.completed")
+            .map(|record| {
+                json!({
+                    "model_ms": record["model_ms"],
+                    "model_requests": record["model_requests"],
+                    "tokens.input_uncached": record["tokens.input_uncached"],
+                    "outcome": record["outcome"],
+                })
+            });
 
-        let checkpoint = texts_of(&after).first().cloned().unwrap_or_default();
+        let checkpoint = texts_of(&after_asked).first().cloned().unwrap_or_default();
         assert_eq!(
             (
                 near_kind,
@@ -121,6 +148,15 @@ fn a_thread_whose_background_summaries_are_turned_off_sends_its_request_near_its
                 true,
                 false,
             )
+        );
+        assert_eq!(
+            last_run,
+            Some(json!({
+                "model_ms": 3000,
+                "model_requests": 2,
+                "tokens.input_uncached": 22,
+                "outcome": "idle",
+            }))
         );
     });
 }

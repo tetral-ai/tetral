@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use tetral_runtime_kernel::{
-    Instant, Mark, QueueReceiver, QueueSender, Scope, Spawner, StopSignal, bounded_queue, race,
-    within,
+    Instant, Mark, QueueReceiver, QueueSender, Scope, Spawner, StopSignal, bounded_queue, now,
+    race, within,
 };
 
 use crate::ids::{EventId, ModelToolCallId};
@@ -44,7 +44,7 @@ pub(super) enum StreamEnd {
 
 pub(super) enum Heard {
     Block(Spoken),
-    Ended(StreamEnd),
+    Ended(StreamEnd, Instant),
 }
 
 pub(super) struct Listening {
@@ -87,7 +87,7 @@ impl Listening {
         loop {
             match self.next(signal).await? {
                 Heard::Block(_) => {}
-                Heard::Ended(end) => return Some(end),
+                Heard::Ended(end, _) => return Some(end),
             }
         }
     }
@@ -156,6 +156,7 @@ async fn read<S: ModelStream>(
             return;
         }
     };
+    let ended = now();
     drop(stream);
     if matches!(
         &end,
@@ -166,5 +167,5 @@ async fn read<S: ModelStream>(
     ) {
         ends_the_thread.set();
     }
-    drop(speaker.send(Heard::Ended(end), &signal, None).await);
+    drop(speaker.send(Heard::Ended(end, ended), &signal, None).await);
 }

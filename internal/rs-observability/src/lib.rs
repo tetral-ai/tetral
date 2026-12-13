@@ -38,7 +38,9 @@ pub use process::{
     write_command_failure,
 };
 pub use record::DiagnosticStats;
-pub use server_span::{ServerSpan, start_server_span};
+pub use server_span::{
+    HeldSpan, ServerSpan, in_current_span, start_child_span, start_root_span, start_server_span,
+};
 pub use sink::{RecordSink, RecordedLines};
 pub use spans::{SpanExport, Traceparent};
 pub use telemetry::{InstallError, Metrics, Telemetry, TelemetryOptions, hold_process_status};
