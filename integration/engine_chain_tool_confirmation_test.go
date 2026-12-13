@@ -505,7 +505,7 @@ func TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNo
 	besideOtherTests(t)
 	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
-	c.expectsErrors("runtime_declaration_rejected")
+	c.expectsErrors("runtime_declaration_rejected", "runtime_context_load_rejected")
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
