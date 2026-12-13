@@ -43,8 +43,11 @@ process that the test kills for real.
 | `make test` | The tests that need no infrastructure, below: `make test-go`, `make test-runtime` (after `code-mode-host` puts `bin/codex-code-mode-host` in place from its cache) and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3, and for `integration/static` Bun, npm, Buf v1.70.0 and `protoc-gen-prost` and `protoc-gen-tonic` (`./scripts/install-rust-proto-plugins.sh`) |
 | `make test-db` | `go test -race` over `./internal/... ./services/... ./cmd/...`, every Go test that needs a database and the object store tests. | `TETRAL_TEST_DATABASE_URL`, `TETRAL_TEST_MINIO_ENDPOINT`, Docker, Bun |
 | `make test-gateway-db` | The Gateway's three `*-postgresql.test.ts` files. | `TETRAL_TEST_DATABASE_URL` |
+| `make test-fakeprovider` | The fake provider's typecheck and tests. | Bun |
 | `make vulncheck` | `govulncheck` over the root module. | network access |
+| `make audit` | `make vulncheck`, `bun audit` of the Gateway's and the fake provider's lockfiles (`scripts/run-bun-audit.sh`), and `cargo deny --locked check` in the Runtime's workspace and in the script host, each against its own `deny.toml`. | network access, cargo-deny (`./scripts/install-cargo-deny.sh`) |
 | `make integration-test` | The Gateway's and the fake provider's packages, then `go test -race ./integration`, the whole-system tests and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
+| `make test-full` | `make build`, then `make test`, `make test-fakeprovider`, `make test-db`, `make test-gateway-db` and `make integration-test` on the programs it built. | everything the five need |
 
 The Go version is the one `go.mod` names, the Bun version the one each Bun
 workspace's `packageManager` names, and each Rust toolchain the one its
@@ -287,9 +290,10 @@ container running; `docker rm --force` of its name ends it.
 The two test graphs above meet only through `protocol/`: Engine's tests use
 a simulated CLI and the CLI's tests use the reference control server. One
 more proof stands outside both: `scripts/smoke-engine-cli.py` starts the real
-Engine and runs the real Linux `tetral` against it. It is run by hand before
-a release. It is part of no make target, no CI job and no profile of
-`scripts/verify-cli.py`.
+Engine and runs the real Linux `tetral` against it. `engine-pr` runs it on
+the programs the pull request built, and `release` on the programs of the
+archive it publishes ([CI](#ci)). It is part of no make target and no profile
+of `scripts/verify-cli.py`.
 
 It checks, in this order, and stops at the first check that fails:
 
@@ -421,29 +425,67 @@ that ran, with its counts and its time, or `none` and the reason.
 
 ## CI
 
-Three workflows of `.github/workflows/` run the commands above on GitHub.
-None calls a paid model, and none runs a failed step again.
+Six workflows of `.github/workflows/` run the commands above on GitHub.
+None calls a paid model, and none runs a failed step again; the one place
+that does call paid models is
+[the paid probe](../services/gateway/README.md#the-paid-probe), which no
+workflow runs.
 
 - `engine-pr` runs on each pull request that changes anything outside
-  `cli/`, and on `main`. Three jobs check the three stacks side by side
-  without infrastructure: `make lint-go` and `make test-go`, with Bun, Buf
-  and the Rust generators the static rules run, `make lint-runtime` and `make test-runtime`, `make lint-gateway` and `make
-  test-gateway`. One job runs `make build` and hands `bin/` to three more,
-  each on a PostgreSQL 18 of its own: `make test-db` with a MinIO and Docker,
-  `make test-gateway-db`, and `make integration-test`, the whole-system tests
-  on the storms' own seeds with the gate of the API file over a record that
-  starts empty.
+  `cli/`, and on each push to `main`. A newer push to a pull request cancels
+  the run before it; a push to `main` cancels nothing. The first job refuses
+  a change of the API file that may break a client against the pull
+  request's base, or the commit before the push, fetched when the checkout
+  lacks it (`make api-breaking`), then runs `make lint-go` and `make
+  test-go`, with Bun, Buf and the Rust generators the static rules run.
+  Beside it run `make lint-runtime` and `make test-runtime`, `make
+  lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
+  audit`. One job runs `make build` and hands `bin/` to four more: `make
+  test-db` with a MinIO and Docker, `make test-gateway-db`, `make
+  integration-test`, the whole-system tests on the storms' own seeds with
+  the gate of the API file over a record that starts empty, each on a
+  PostgreSQL 18 of its own, and the [release smoke](#the-release-smoke-of-engine-and-the-cli)
+  with the release `tetral` built with `--locked` in `cli/` by its own
+  toolchain. The Runtime's and the script host's cargo builds and the
+  code-mode host's checkout are cached. A failed whole-system run keeps its
+  log; the smoke always keeps its evidence. The job `conclusion` passes only
+  when every other job passed: a job that failed, was skipped or was
+  cancelled fails it, and so does a job of the workflow that it does not
+  name. It is the one check a branch rule requires.
 - `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
   CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps.
 - `nightly-chaos` runs each night, and by hand with one seed of one's choice:
-  the storms of `integration/` and the five state machines of the Runtime's
+  the storms of `integration/`, whose log, seed and the SHA-256 of each
+  program they ran the run keeps, and the five state machines of the Runtime's
   testkit on a seed drawn for the night, which the run's summary names with
   the cells each state machine reached, and whose reports the run keeps. The
   night's seed is held to every rule; what a run must reach is judged on the
   own seeds that each pull request runs; the
   transport probe, the protected connections, `integration/transporttest`
   and the MinIO tests of `internal/blob`; and `make vulncheck`.
+- `run-selected-test` runs by hand the tests that a `-run` pattern selects in
+  one package, a chosen number of times, with a chosen seed, on programs it
+  builds. Its summary names each test with how many of its runs passed,
+  failed and were skipped, and the run keeps the log and the SHA-256 of each
+  program.
+- `release` runs on a pushed tag `v…`. One job runs `make test-full` and
+  `make audit`. Another builds the archive once with `make release`, the tag
+  as `GIT_VERSION` and the repository variables `TETRAL_CLI_MINIMUM` and
+  `TETRAL_CLI_RECOMMENDED` as the CLI versions; unpacks it with
+  `scripts/check-release.sh`, which checks `checksums.txt` with `sha256sum`,
+  `tetral-server --version` against the tag and the release with
+  `verify-install`; writes the archive's SHA-256 beside it; and runs the
+  test of the next version's database on the unpacked programs. A third job
+  checks that SHA-256 and runs the release smoke on the archive's programs.
+  When the three pass, the archive and its SHA-256 are published as the
+  tag's release.
+- `promote` runs by hand on the environment `dev` or `prod`, each with the
+  secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`.
+  To promote, it fetches the release that a tag names, refuses it unless it
+  has the SHA-256 given, and runs that release's `deploy/promote.sh` on the
+  server ([bootstrap](bootstrap.md#upgrade-and-rollback)); to roll back, it
+  runs `deploy/rollback.sh` of the release the server runs.
 
 `TestEngineCargoCommandsRunWithTheLockedLockfile` reads the workflows but
 `cli-pr` for a `cargo` command without `--locked`.

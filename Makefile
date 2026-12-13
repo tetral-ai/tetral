@@ -1,4 +1,4 @@
-.PHONY: build release engine-programs code-mode-host test test-go test-runtime test-gateway test-db test-gateway-db lint lint-go lint-runtime lint-gateway vulncheck integration-test api-breaking run-agent-controller
+.PHONY: build release engine-programs code-mode-host test test-go test-runtime test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -60,6 +60,10 @@ test-runtime: code-mode-host
 test-gateway:
 	cd services/gateway && bun install --frozen-lockfile && bun run test --path-ignore-patterns='**/*-postgresql.test.ts'
 
+test-fakeprovider:
+	cd services/gateway && bun install --frozen-lockfile
+	cd integration/fakeprovider && bun install --frozen-lockfile && bun run typecheck && bun run test
+
 test-db:
 	cd services/gateway && bun install --frozen-lockfile
 	go test -race -count=1 ./internal/... ./services/... ./cmd/...
@@ -84,6 +88,11 @@ lint-gateway:
 vulncheck:
 	"$$(go tool -n govulncheck)" ./...
 
+audit: vulncheck
+	./scripts/run-bun-audit.sh services/gateway integration/fakeprovider
+	cd services/agent-runtime && cargo deny --locked check
+	cd services/script-host && cargo deny --locked check
+
 run-agent-controller:
 	go run ./services/agent-controller/cmd/tetral-agent-controller
 
@@ -96,3 +105,6 @@ integration-test:
 
 api-breaking:
 	go run ./api/breaking -base-commit "$(BASE)"
+
+test-full: build
+	TETRAL_TEST_ENGINE_BIN="$(abspath $(BIN))" $(MAKE) test test-fakeprovider test-db test-gateway-db integration-test

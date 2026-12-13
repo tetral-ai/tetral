@@ -1,0 +1,84 @@
+name: promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: The environment whose server is changed
+        type: choice
+        options: [dev, prod]
+        required: true
+      action:
+        description: Promote a published release, or swap back to the release before it
+        type: choice
+        options: [promote, rollback]
+        required: true
+      version:
+        description: The release tag to promote
+        type: string
+        required: false
+      sha256:
+        description: The archive's SHA-256 as staging recorded it
+        type: string
+        required: false
+
+concurrency:
+  group: promote-${{ inputs.target }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: ${{ inputs.action }} on ${{ inputs.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ inputs.target }}
+    env:
+      ACTION: ${{ inputs.action }}
+      VERSION: ${{ inputs.version }}
+      SHA256: ${{ inputs.sha256 }}
+      HOST: ${{ secrets.TETRAL_HOST }}
+    steps:
+      - name: Refuse a promotion that names no release or no SHA-256
+        if: inputs.action == 'promote'
+        run: |
+          [[ "$VERSION" =~ ^v[0-9] ]] || { echo "a promotion names the release tag" >&2; exit 1; }
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "a promotion names the archive's SHA-256" >&2; exit 1; }
+      - if: inputs.action == 'promote'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+          sparse-checkout: deploy/promote.sh
+          sparse-checkout-cone-mode: false
+      - name: Fetch the archive and refuse it unless it has the SHA-256
+        if: inputs.action == 'promote'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="tetral-engine-$VERSION-linux-amd64.tar.gz"
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/release"
+          (cd "$RUNNER_TEMP/release" && printf '%s  %s\n' "$SHA256" "$name" | sha256sum --strict -c -)
+      - name: Trust the server
+        env:
+          KNOWN_HOSTS: ${{ secrets.TETRAL_HOST_KNOWN_HOSTS }}
+          SSH_KEY: ${{ secrets.TETRAL_HOST_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          install -m 600 /dev/null ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+      - name: Promote the archive with the release's own promote.sh
+        if: inputs.action == 'promote'
+        run: |
+          name="tetral-engine-$VERSION-linux-amd64.tar.gz"
+          place=$(ssh -o BatchMode=yes "$HOST" mktemp -d)
+          scp -o BatchMode=yes "$RUNNER_TEMP/release/$name" deploy/promote.sh "$HOST:$place/"
+          ssh -o BatchMode=yes "$HOST" sudo bash "$place/promote.sh" "$place/$name" "$SHA256"
+          ssh -o BatchMode=yes "$HOST" rm -rf "$place"
+      - name: Swap back to the release before the current one
+        if: inputs.action == 'rollback'
+        run: ssh -o BatchMode=yes "$HOST" sudo /opt/tetral/current/deploy/rollback.sh
+      - if: always()
+        run: rm -f ~/.ssh/id_ed25519

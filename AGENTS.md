@@ -48,9 +48,8 @@ test layers and what each command runs and needs. A change under `cli/` runs
 the CLI's command only; a change under `protocol/` runs both; any other change
 runs Engine's. Before a push, run the check of
 [Before a push](docs/testing.md#before-a-push), which coding agents reach as
-the `verify` skill; on GitHub, `.github/workflows/engine-pr.yml`,
-`cli-pr.yml` and `nightly-chaos.yml` run the commands again
-([CI](docs/testing.md#ci)).
+the `verify` skill; on GitHub, the workflows of `.github/workflows/` run
+the commands again ([CI](docs/testing.md#ci)).
 
 - Engine: `make build`, `make lint`, `make test`, and the whole-system tests
   as [integration/README.md](integration/README.md) gives them.

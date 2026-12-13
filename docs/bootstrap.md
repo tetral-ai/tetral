@@ -230,7 +230,8 @@ swaps `current` and `previous` the same way. Neither script changes the
 schema back: a release serves the schema of the release after it
 ([`database/README.md`](../database/README.md)), so the old programs run on
 the new schema. That holds for one release back; a rollback over two
-releases restores a backup instead.
+releases restores a backup instead. The workflow `promote` runs either script
+on a server over SSH when started by hand ([CI](testing.md#ci)).
 
 ## Backup and restore
 

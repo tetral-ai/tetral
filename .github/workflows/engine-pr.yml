@@ -17,7 +17,7 @@ on:
 
 concurrency:
   group: engine-pr-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -55,14 +55,20 @@ jobs:
       - run: make test-go
 
   runtime-fast:
-    name: Runtime lint and tests
+    name: Runtime and Script Host lint and tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: services/agent-runtime
+          workspaces: |
+            services/agent-runtime
+            services/script-host
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/tetral-script-host
+          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
       - run: ./scripts/install-cargo-nextest.sh
       - run: make lint-runtime
       - run: make test-runtime
@@ -79,10 +85,36 @@ jobs:
       - run: make lint-gateway
       - run: make test-gateway
 
+  fakeprovider:
+    name: The fake provider's typecheck and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: integration/fakeprovider/package.json
+      - run: make test-fakeprovider
+
+  audit:
+    name: Known vulnerabilities, licenses and sources of the dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: services/gateway/package.json
+      - run: ./scripts/install-cargo-deny.sh
+      - run: make audit
+
   build:
     name: Build the Engine programs
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -93,7 +125,13 @@ jobs:
           bun-version-file: services/gateway/package.json
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: services/agent-runtime
+          workspaces: |
+            services/agent-runtime
+            services/script-host
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/tetral-script-host
+          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
       - run: make build
       - run: tar -cf engine-bin.tar bin
       - uses: actions/upload-artifact@v4
@@ -201,6 +239,95 @@ jobs:
         with:
           name: engine-bin
       - run: tar -xf engine-bin.tar
-      - run: make integration-test
+      - shell: bash
+        run: make integration-test 2>&1 | tee "$RUNNER_TEMP/integration.log"
         env:
           TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-log
+          path: ${{ runner.temp }}/integration.log
+          retention-days: 14
+
+  cli-smoke:
+    name: The real Linux tetral against the real Engine
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TETRAL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+    services:
+      postgres:
+        image: ghcr.io/tetral-ai/mirror/postgres:18-alpine@sha256:a9179d97e3070f520dcf323675c7d34598066ff242ebd0105d9dfbee1b797d17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: integration/fakeprovider/package.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-bin
+      - run: tar -xf engine-bin.tar
+      - name: Install bubblewrap and allow unprivileged user namespaces
+        run: |
+          ./scripts/install-bubblewrap.sh
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: docker pull ubuntu:24.04
+      - name: Build the release tetral and the CLI's test MCP server
+        working-directory: cli
+        run: |
+          cargo build --locked --release -p tetral
+          cargo build --locked -p tetral-tests --bin mcp-test-server
+      - run: cd integration/fakeprovider && bun install --frozen-lockfile
+      - run: >-
+          python3 scripts/smoke-engine-cli.py --engine-bin "$PWD/bin"
+          --tetral "$PWD/cli/target/release/tetral"
+          --mcp-server "$PWD/cli/target/debug/mcp-test-server"
+          --evidence-dir "$RUNNER_TEMP/cli-smoke"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-smoke-evidence
+          path: ${{ runner.temp }}/cli-smoke
+          retention-days: 14
+
+  conclusion:
+    name: Every required job passed
+    if: always()
+    needs: [go-fast, runtime-fast, gateway-fast, fakeprovider, audit, build, go-db, gateway-db, integration, cli-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/workflows/engine-pr.yml
+          sparse-checkout-cone-mode: false
+      - name: Refuse a job that failed, was skipped or cancelled, or is missing here
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, re
+          needs = json.loads(os.environ["NEEDS"])
+          jobs = open(".github/workflows/engine-pr.yml").read().split("\njobs:\n", 1)[1]
+          declared = sorted(set(re.findall(r"^  ([a-z0-9-]+):$", jobs, re.M)) - {"conclusion"})
+          problems = []
+          if sorted(needs) != declared:
+              problems.append(f"the conclusion needs {sorted(needs)} and the workflow runs {declared}")
+          for job, outcome in sorted(needs.items()):
+              if outcome["result"] != "success":
+                  problems.append(f"{job} ended as {outcome['result']}")
+          print("\n".join(problems) or f"all {len(needs)} jobs passed")
+          raise SystemExit(1 if problems else 0)
+          EOF

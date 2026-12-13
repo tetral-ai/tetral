@@ -68,11 +68,29 @@ jobs:
           bun-version-file: services/gateway/package.json
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: services/agent-runtime
+          workspaces: |
+            services/agent-runtime
+            services/script-host
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/tetral-script-host
+          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
       - run: make build
-      - run: go test -race -count=1 -timeout 50m -v -run 'Storm' ./integration
+      - name: Record the seed and the digest of every program the storms run
+        run: |
+          mkdir -p "$RUNNER_TEMP/storms"
+          echo "TETRAL_CHAOS_SEED=$TETRAL_CHAOS_SEED" > "$RUNNER_TEMP/storms/seed.txt"
+          (cd bin && sha256sum *) | tee "$RUNNER_TEMP/storms/programs.sha256"
+      - shell: bash
+        run: go test -race -count=1 -timeout 50m -v -run 'Storm' ./integration 2>&1 | tee "$RUNNER_TEMP/storms/storms.log"
         env:
           TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storms-${{ needs.seed.outputs.value }}
+          path: ${{ runner.temp }}/storms
+          retention-days: 30
 
   state-machines:
     name: The Runtime's state machines on the new seed
@@ -140,7 +158,13 @@ jobs:
           bun-version-file: services/gateway/package.json
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: services/agent-runtime
+          workspaces: |
+            services/agent-runtime
+            services/script-host
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/tetral-script-host
+          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
       - run: make build
       - working-directory: services/agent-runtime
         run: cargo build --locked -p tetral-runtime-testkit --bin transport-probe
