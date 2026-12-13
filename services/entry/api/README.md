@@ -698,7 +698,9 @@ its `200` and headers are sent gets no second answer; its record keeps the
 status sent and adds `request.outcome`: `transfer_failed` when the content's
 source failed or ended early, which is also counted as a `5xx` and written as
 `http.request.failed`, or `client_closed` when the client stopped reading,
-which is counted as status `499` and is no failure.
+which is counted as status `499` and is no failure. A request whose client
+left before its handler answered with a `5xx` keeps that status in its record
+and is `client_closed` the same way.
 
 A configuration validation error is a `workload.ConfigError`, so the startup
 failure record states `config_error` and the problem; database, schema and blob

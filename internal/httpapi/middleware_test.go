@@ -458,6 +458,55 @@ func decodeHTTPLogLine(t *testing.T, line string) map[string]any {
 	return fields
 }
 
+func TestARequestWhoseClientLeftBeforeItsFailedAnswerIsCountedAsLeftByItsClientAndIsNoFailure(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name     string
+		leaves   bool
+		outcome  string
+		counted  int
+		failures int
+	}{
+		{name: "a client that stays", counted: http.StatusInternalServerError, failures: 1},
+		{name: "a client that leaves", leaves: true, outcome: "client_closed", counted: 499},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			var buffer bytes.Buffer
+			metrics := &recordingRequestMetrics{}
+			router := chi.NewRouter()
+			router.Use(RequestIDMiddleware)
+			router.Use(RequestLogMiddleware(workload.NewLogger(&buffer, "entry", "test", "unit"), WithRequestLogMetrics(metrics)))
+			router.Post("/v1/client/session-status", func(w http.ResponseWriter, r *http.Request) {
+				if row.leaves {
+					<-r.Context().Done()
+				}
+				http.Error(w, "internal error", http.StatusInternalServerError)
+			})
+			ctx, leave := context.WithCancel(context.Background())
+			if row.leaves {
+				leave()
+			}
+			defer leave()
+			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/client/session-status", nil))
+
+			records := decodeHTTPLogLines(t, buffer.String())
+			if len(records) == 0 || records[0]["msg"] != "http.request.completed" || records[0]["http.response.status_code"] != float64(http.StatusInternalServerError) {
+				t.Fatalf("the records of the request = %v; want first its completed record with the status 500 its handler answered", records)
+			}
+			if got, _ := records[0]["request.outcome"].(string); got != row.outcome {
+				t.Fatalf("the completed record has the outcome %q; want %q", got, row.outcome)
+			}
+			if failures := len(records) - 1; failures != row.failures {
+				t.Fatalf("the request wrote %d failure records, %v; want %d", failures, records[1:], row.failures)
+			}
+			if metrics.calls != 1 || metrics.statusCode != row.counted {
+				t.Fatalf("the request was counted as %+v; want once, as %d", metrics, row.counted)
+			}
+		})
+	}
+}
+
 type recordingRequestMetrics struct {
 	calls      int
 	route      string

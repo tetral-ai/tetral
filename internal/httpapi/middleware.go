@@ -107,6 +107,9 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			duration := time.Since(start)
 			route := matchedRoute(r)
 			outcome, counted := failure.transferOutcome(), tracker.status
+			if outcome == "" && tracker.status >= http.StatusInternalServerError && errors.Is(r.Context().Err(), context.Canceled) {
+				outcome = transferClientClosed
+			}
 			switch outcome {
 			case transferFailed:
 				counted = http.StatusInternalServerError
