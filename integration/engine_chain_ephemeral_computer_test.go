@@ -50,6 +50,7 @@ type claimedMachine struct {
 	connectionKey string
 	directory     string
 	networking    string
+	serverURL     string
 }
 
 func (c *engineChain) claim(key, request, worker string) claimedMachine {
@@ -62,6 +63,7 @@ func (c *engineChain) claim(key, request, worker string) claimedMachine {
 	bootstrap := body["bootstrap"].(map[string]any)
 	machine := claimedMachine{instance: bootstrap["instance_id"].(string), credential: bootstrap["credential_id"].(string)}
 	machine.connectionKey, _ = bootstrap["connection_key"].(string)
+	machine.serverURL, _ = bootstrap["server_url"].(string)
 	machine.directory, _ = body["working_directory"].(string)
 	networking, _ := body["networking"].(map[string]any)
 	machine.networking, _ = networking["type"].(string)
@@ -92,7 +94,8 @@ func (m *connectedMachine) isSentTheOpenPolicy(instruction toolInstruction, tool
 
 func TestAnEphemeralComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOutWakesIt(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t, upkeepRunsEverySecond)
+	const public = "https://engine.example.test"
+	v := newConversation(t, upkeepRunsEverySecond, "TETRAL_COMPUTER_HUB_SERVER_URL="+public+"/")
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{})
@@ -116,9 +119,12 @@ func TestAnEphemeralComputersFirstCommandAsksForAMachineAndACommandAfterItsLease
 	first := c.claim(v.key, asked.id, "worker-1")
 	again := c.claim(v.key, asked.id, "worker-1")
 	if first.connectionKey == "" || first.directory != "/workspace" || first.networking != "unrestricted" ||
-		again != (claimedMachine{instance: first.instance, credential: first.credential, directory: first.directory, networking: first.networking}) {
+		again != (claimedMachine{instance: first.instance, credential: first.credential, directory: first.directory, networking: first.networking, serverURL: first.serverURL}) {
 		t.Fatalf("the claim gave an instance %s with a connection key: %v, in %q with %s networking, and the same worker's second claim the instance %s with a key: %v, in %q with %s networking; want one instance, its key once, in /workspace with unrestricted networking both times",
 			first.instance, first.connectionKey != "", first.directory, first.networking, again.instance, again.connectionKey != "", again.directory, again.networking)
+	}
+	if first.serverURL != public {
+		t.Fatalf("the claim sends its machine to %q; want the public address %q the launcher was given, not the address the entry listens on", first.serverURL, public)
 	}
 	sandbox := c.connectMachineAs("sandbox", first.instance, first.credential, first.connectionKey)
 	sent := sandbox.nextTool(30 * time.Second)

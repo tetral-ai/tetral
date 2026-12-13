@@ -41,9 +41,12 @@ func Start(ctx context.Context, home Home, binDir string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	runtimes, err := home.ReadRuntimes()
+	runtimes, unread, err := home.ReadRuntimes()
 	if err != nil {
 		return err
+	}
+	for _, warning := range unread {
+		_, _ = fmt.Fprintln(out, warning)
 	}
 	if running := home.running(); len(running) > 0 {
 		return fmt.Errorf("%s is already running (%s); run stop first", home.Dir, strings.Join(running, ", "))

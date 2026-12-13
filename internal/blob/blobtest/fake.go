@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/tetral-ai/tetral/internal/blob"
@@ -145,6 +146,19 @@ func (f *FakeBlobStore) Bytes(key string) ([]byte, bool) {
 	clone := make([]byte, len(stored))
 	copy(clone, stored)
 	return clone, true
+}
+
+func (f *FakeBlobStore) BytesUnder(prefix string) ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, stored := range f.objects {
+		if strings.HasPrefix(key, prefix) {
+			clone := make([]byte, len(stored))
+			copy(clone, stored)
+			return clone, true
+		}
+	}
+	return nil, false
 }
 
 func metadataForBytes(body []byte) blob.ObjectMetadata {

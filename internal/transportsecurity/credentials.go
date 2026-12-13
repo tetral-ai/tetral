@@ -44,7 +44,11 @@ type Owner struct {
 	reloadFailures  atomic.Uint64
 	reloadFailed    atomic.Bool
 	reloadSummaryAt time.Time
+	refreshMutex    sync.Mutex
+	seen            string
 }
+
+const recentWrite = 2 * time.Second
 
 func Open(ctx context.Context, cfg Config) (*Owner, error) {
 	if err := ctx.Err(); err != nil {
@@ -65,6 +69,9 @@ func Open(ctx context.Context, cfg Config) (*Owner, error) {
 	lifetime, cancel := context.WithCancel(context.Background())
 	o := &Owner{config: cfg, cancel: cancel, done: make(chan struct{})}
 	o.current.Store(g)
+	if seen, _, err := filesIdentity(cfg); err == nil {
+		o.seen = seen
+	}
 	go func() {
 		defer close(o.done)
 		ticker := time.NewTicker(250 * time.Millisecond)
@@ -74,11 +81,48 @@ func Open(ctx context.Context, cfg Config) (*Owner, error) {
 			case <-lifetime.Done():
 				return
 			case <-ticker.C:
-				_ = o.Reload()
+				o.refresh()
 			}
 		}
 	}()
 	return o, nil
+}
+
+func (o *Owner) refresh() bool {
+	o.refreshMutex.Lock()
+	defer o.refreshMutex.Unlock()
+	identity, written, err := filesIdentity(o.config)
+	current := o.current.Load()
+	if err == nil && o.seen == identity && !o.reloadFailed.Load() && time.Since(written) > recentWrite && current != nil && time.Now().Before(current.expires) {
+		return false
+	}
+	if o.Reload() == nil && err == nil {
+		o.seen = identity
+	}
+	return true
+}
+
+func filesIdentity(cfg Config) (identity string, written time.Time, err error) {
+	paths := []string{cfg.CAPath}
+	if cfg.CertPath != "" {
+		paths = append(paths, cfg.CertPath, cfg.KeyPath)
+	}
+	var all strings.Builder
+	for _, path := range paths {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		if info.ModTime().After(written) {
+			written = info.ModTime()
+		}
+		fmt.Fprintf(&all, "%s %d %d\n", resolved, info.Size(), info.ModTime().UnixNano())
+	}
+	return all.String(), written, nil
 }
 
 func (o *Owner) Reload() error {

@@ -73,6 +73,8 @@ yourself.
 | `TestEngineChainInitWorkspacesStartStopAndRepeat` | `engine_chain_launcher_test.go` | `init`, two workspaces, `start`, `stop`, and each of them repeated |
 | `TestEngineChainInterruptedInitFinishesOnItsRetry` | `engine_chain_launcher_test.go` | an `init` stopped half way is finished by the next |
 | `TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess` | `engine_chain_launcher_test.go` | a process that cannot start fails `start`, and nothing is left running |
+| `TestTheBuiltProgramsServeTheirDatabaseAgainAfterTheNextVersionUpgradedItAndWroteAndTheUpgradeRunsAgainAfterThem` | `engine_chain_later_schema_test.go` | the built programs start again on the database a simulated next version upgraded and wrote to, with a Runtime file that version added a field to: they read the old Session, write a new one, run upkeep and change nothing of the schema, and the upgrade then runs again |
+| `TestTheBuiltProgramsKeepTheirObjectsInTheStoreTheLaunchersEnvironmentNamesUnderItsPrivateAuthority` | `engine_chain_object_store_test.go` | with an S3 store named in `start`'s environment a drive file's bytes are in that store, verified under its private authority, and none in the home; the records name the environment given |
 | `TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher` | `engine_chain_launcher_databases_test.go` | a database of the person's own that demands TLS |
 | `TestEngineChainOnTheComposeFilesDatabaseWithItsOwnAccount` | `engine_chain_launcher_databases_test.go` | the compose file's database and its ordinary account |
 | `TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry` | `engine_chain_credentials_test.go` | an API key, an exchanged token and a connection key each open their own routes and no other |

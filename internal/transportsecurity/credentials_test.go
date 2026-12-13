@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -384,5 +385,78 @@ func TestCredentialReloadFailureRecordCarriesTheLoadError(t *testing.T) {
 	}
 	if got, want := failures[0]["error.message"], "TLS mounted generation is unavailable: lstat: no such file or directory"; got != want || failures[0]["error.code"] != "operation_failed" || failures[0]["level"] != "WARN" {
 		t.Fatalf("reload failure record = %v; want code operation_failed at WARN with cause %q", failures[0], want)
+	}
+}
+
+func TestAnOwnerReadsItsFilesAgainOnlyWhenTheirPathSizeOrTimeChangedWhileTheLastReadFailedOrJustAfterAWrite(t *testing.T) {
+	t.Parallel()
+	root := transporttest.Must(transporttest.NewAuthority("unchanged"))
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	written := func(content []byte, age time.Duration) {
+		t.Helper()
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info := func() os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	written(root.PEM, time.Hour)
+	first := info().ModTime()
+	owner, err := transportsecurity.Open(t.Context(), transportsecurity.Config{CAPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close() })
+	serves := func(when string) {
+		t.Helper()
+		if _, err := owner.ClientTLSConfig("store.transport.test"); err != nil {
+			t.Fatalf("%s the owner holds no trust: %v", when, err)
+		}
+	}
+	if transportsecurity.Refresh(owner) {
+		t.Fatal("files that did not change were read again")
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), len(root.PEM)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, first, first); err != nil {
+		t.Fatal(err)
+	}
+	if transportsecurity.Refresh(owner) || transportsecurity.ReloadFailureCount(owner) != 0 {
+		t.Fatalf("a file of the same path, size and time was read again: %d failed reads", transportsecurity.ReloadFailureCount(owner))
+	}
+	later := first.Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if !transportsecurity.Refresh(owner) || transportsecurity.ReloadFailureCount(owner) == 0 {
+		t.Fatalf("a file whose time changed was not read again: %d failed reads", transportsecurity.ReloadFailureCount(owner))
+	}
+	failed := transportsecurity.ReloadFailureCount(owner)
+	if !transportsecurity.Refresh(owner) || transportsecurity.ReloadFailureCount(owner) <= failed {
+		t.Fatal("after a failed read the unchanged file was not read again")
+	}
+	serves("after the failed reads")
+	written(root.PEM, 30*time.Minute)
+	transportsecurity.Refresh(owner)
+	failed = transportsecurity.ReloadFailureCount(owner)
+	if transportsecurity.Refresh(owner) || transportsecurity.ReloadFailureCount(owner) != failed {
+		t.Fatal("after the valid file was read the unchanged file was read again")
+	}
+	serves("after the valid file returned")
+	written(root.PEM, 0)
+	transportsecurity.Refresh(owner)
+	if !transportsecurity.Refresh(owner) {
+		t.Fatal("a file written within the last two seconds was not read again, so a second write within the clock's step could be missed")
 	}
 }

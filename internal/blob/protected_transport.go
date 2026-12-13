@@ -17,6 +17,7 @@ type protectedTransport struct {
 	mu               sync.Mutex
 	owner            *transportsecurity.Owner
 	serverName       string
+	stall            time.Duration
 	active, retired  *httpGeneration
 	pending, stopped bool
 	done             chan struct{}
@@ -49,14 +50,15 @@ func (c *trackedTLSConnection) Close() error {
 	})
 	return err
 }
-func newHTTPGeneration(config *tls.Config, expires time.Time) *httpGeneration {
+func newHTTPGeneration(config *tls.Config, expires time.Time, stall time.Duration) *httpGeneration {
 	g := &httpGeneration{config: config, expires: expires, connections: map[*trackedTLSConnection]struct{}{}, done: make(chan struct{})}
 	g.transport = http.DefaultTransport.(*http.Transport).Clone()
 
 	g.transport.Proxy = nil
 	g.transport.ForceAttemptHTTP2 = false
+	boundTransport(g.transport, stall)
 	g.transport.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		conn, err := (&tls.Dialer{Config: g.config}).DialContext(ctx, network, address)
+		conn, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: connectTimeout}, Config: g.config}).DialContext(ctx, network, address)
 		if err != nil {
 			return nil, err
 		}
@@ -91,12 +93,12 @@ func (g *httpGeneration) close() {
 		_ = conn.Close()
 	}
 }
-func newProtectedTransport(owner *transportsecurity.Owner, serverName string) (*protectedTransport, error) {
+func newProtectedTransport(owner *transportsecurity.Owner, serverName string, stall time.Duration) (*protectedTransport, error) {
 	config, expires, err := owner.ClientTLSConfigSnapshot(serverName)
 	if err != nil {
 		return nil, err
 	}
-	p := &protectedTransport{owner: owner, serverName: serverName, active: newHTTPGeneration(config, expires), done: make(chan struct{})}
+	p := &protectedTransport{owner: owner, serverName: serverName, stall: stall, active: newHTTPGeneration(config, expires, stall), done: make(chan struct{})}
 	if err := owner.SetActivationObserver(p.activate); err != nil {
 		p.active.close()
 		return nil, err
@@ -120,7 +122,7 @@ func (p *protectedTransport) activateLocked() {
 		return
 	}
 	old := p.active
-	p.active = newHTTPGeneration(config, expires)
+	p.active = newHTTPGeneration(config, expires, p.stall)
 	p.retired = old
 	old.transport.CloseIdleConnections()
 	if old.users == 0 {

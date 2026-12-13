@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/tetral-ai/tetral/internal/buildinfo"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workload"
@@ -140,7 +141,7 @@ func migrate(ctx context.Context, home Home, settings Settings) error {
 		return err
 	}
 	defer func() { _ = logFile.Close() }()
-	logger := workload.NewProcessLogger(logFile, "tetral-server", "local", "", workload.DefaultDiagnosticConfig())
+	logger := workload.NewProcessLogger(logFile, "tetral-server", deploymentEnvironment(), buildinfo.Version, workload.DefaultDiagnosticConfig())
 	defer logger.CloseWithBudget()
 	if err := storage.MigrateSchema(storage.WithMigrationLogger(ctx, logger.Logger), opened.RawDatabaseForExcludedStores); err != nil {
 		return fmt.Errorf("the database schema cannot be applied (%s has the cause): %w", logPath, err)

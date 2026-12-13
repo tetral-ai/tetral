@@ -812,6 +812,16 @@ const (
 		CONSTRAINT session_attachment_uploads_content_shape CHECK (content_sha256 ~ '^[0-9a-f]{64}$')
 	)`
 
+	createPostgreSQLSessionAttachmentObjectsTable = `CREATE TABLE IF NOT EXISTS session_attachment_objects (
+		workspace_id TEXT NOT NULL,
+		object_id TEXT NOT NULL,
+		content_sha256 TEXT NOT NULL,
+		released_at TIMESTAMPTZ,
+		CONSTRAINT session_attachment_objects_pkey PRIMARY KEY (workspace_id, object_id),
+		CONSTRAINT session_attachment_objects_id_shape CHECK (object_id ~ '^ato_[0-9a-zA-Z]{1,64}$'),
+		CONSTRAINT session_attachment_objects_content_shape CHECK (content_sha256 ~ '^[0-9a-f]{64}$')
+	)`
+
 	createPostgreSQLSessionProviderAuthTable = `CREATE TABLE IF NOT EXISTS session_provider_auth (
 		workspace_id TEXT NOT NULL,
 		session_id TEXT NOT NULL,
@@ -1115,6 +1125,9 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_attachment_uploads", createPostgreSQLSessionAttachmentUploadsTable},
 		{"index_session_attachment_uploads_content", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_content ON session_attachment_uploads(workspace_id, content_sha256)"},
 		{"index_session_attachment_uploads_check_after", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_check_after ON session_attachment_uploads(check_after)"},
+		{"create_session_attachment_objects", createPostgreSQLSessionAttachmentObjectsTable},
+		{"index_session_attachment_objects_live", "CREATE UNIQUE INDEX IF NOT EXISTS idx_session_attachment_objects_live ON session_attachment_objects(workspace_id, content_sha256) WHERE released_at IS NULL"},
+		{"index_session_attachment_objects_released", "CREATE INDEX IF NOT EXISTS idx_session_attachment_objects_released ON session_attachment_objects(released_at) WHERE released_at IS NOT NULL"},
 		{"create_session_provider_auth", createPostgreSQLSessionProviderAuthTable},
 		{"create_platform_provider_keys", createPostgreSQLPlatformProviderKeysTable},
 	}...)
@@ -1254,6 +1267,12 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		postgresqlSchemaStep{
 			name: "rls_policy_attachment_upload_gc_select",
 			ddl: `CREATE POLICY attachment_gc_select ON session_attachment_uploads
+			FOR SELECT
+			USING (current_setting('tetral.attachment_gc', true) = 'true')`,
+		},
+		postgresqlSchemaStep{
+			name: "rls_policy_attachment_object_gc_select",
+			ddl: `CREATE POLICY attachment_gc_select ON session_attachment_objects
 			FOR SELECT
 			USING (current_setting('tetral.attachment_gc', true) = 'true')`,
 		},

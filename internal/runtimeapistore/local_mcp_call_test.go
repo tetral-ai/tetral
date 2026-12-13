@@ -429,7 +429,7 @@ func TestTheImagesOfALocalMCPResultAreStoredAsReferencesAndItsOtherBinaryContent
 		t.Fatalf("the Session's attachments are %v; want %v", stored, wantStored)
 	}
 	for _, image := range [][]byte{pngBytes, jpegBytes} {
-		if held, ok := b.blobs.Bytes("attachments/default/" + contentHashOf(image)); !ok || !bytes.Equal(held, image) || b.blobs.Len() != 2 {
+		if held, ok := b.blobs.BytesUnder("attachments/default/" + contentHashOf(image) + "/"); !ok || !bytes.Equal(held, image) || b.blobs.Len() != 2 {
 			t.Fatalf("the blob store holds %d objects and %q at the key of %q; want the two images", b.blobs.Len(), held, image)
 		}
 	}

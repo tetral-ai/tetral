@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/buildinfo"
 	"github.com/tetral-ai/tetral/internal/roletoken"
 )
 
@@ -36,7 +37,27 @@ const (
 	scriptHostStopMargin        = 30 * time.Second
 )
 
-var sharedSettings = []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL", "OTEL_EXPORTER_OTLP_ENDPOINT", "TETRAL_TRACE_SAMPLE_RATIO"}
+var sharedSettings = []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL", "OTEL_EXPORTER_OTLP_ENDPOINT", "TETRAL_TRACE_SAMPLE_RATIO", deploymentEnvironmentSetting}
+
+const (
+	deploymentEnvironmentSetting = "TETRAL_DEPLOYMENT_ENVIRONMENT"
+	objectStoreBucketSetting     = "TETRAL_BLOB_BUCKET"
+	publicURLSetting             = "TETRAL_COMPUTER_HUB_SERVER_URL"
+)
+
+var objectStoreSettings = []string{
+	"TETRAL_BLOB_REGION",
+	objectStoreBucketSetting,
+	"TETRAL_BLOB_ACCESS_KEY",
+	"TETRAL_BLOB_SECRET_KEY",
+	"TETRAL_BLOB_ENDPOINT",
+	"TETRAL_BLOB_ALLOW_INSECURE",
+	"TETRAL_BLOB_LOCAL_TEST_MODE",
+	"TETRAL_BLOB_TLS_CA_PATH",
+	"TETRAL_BLOB_TLS_SERVER_NAME",
+	"TETRAL_BLOB_DELETE_TIMEOUT_MS",
+	"TETRAL_BLOB_STALL_TIMEOUT_MS",
+}
 
 type program struct {
 	name          string
@@ -151,7 +172,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 		"TETRAL_ENTRY_METRICS_ADDR":      p.addr(portEntryMetrics),
 		"TETRAL_ENTRY_PAGE_TOKEN_KEY":    s.PageTokenKey,
 		"TETRAL_COMPUTER_HUB_REPLICA":    "entry-1",
-		"TETRAL_COMPUTER_HUB_SERVER_URL": p.url(portEntry),
+		"TETRAL_COMPUTER_HUB_SERVER_URL": p.publicURL(),
 		"ENGINE_VAULT_KEY":               s.VaultKey,
 		"ENGINE_DATA_DIR":                p.home.path("data"),
 	}})
@@ -161,23 +182,28 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 func (p plan) environment(prog program) ([]string, error) {
 	if prog.noCredentials {
 		values := map[string]string{
-			"TETRAL_DEPLOYMENT_ENVIRONMENT": "local",
-			"TETRAL_SERVICE_VERSION":        "dev",
-			"TETRAL_ROLE_PUBLIC_KEY":        p.secrets.RolePublicKey,
+			deploymentEnvironmentSetting: "local",
+			"TETRAL_SERVICE_VERSION":     buildinfo.Version,
+			"TETRAL_ROLE_PUBLIC_KEY":     p.secrets.RolePublicKey,
 		}
-		return assemble(values, append([]string{"TETRAL_LOG_LEVEL"}, prog.inherit...), prog.env), nil
+		return assemble(values, append([]string{"TETRAL_LOG_LEVEL", deploymentEnvironmentSetting}, prog.inherit...), prog.env), nil
 	}
 	token, err := roletoken.Sign(p.secrets.RolePrivateKey, prog.role)
 	if err != nil {
 		return nil, err
 	}
 	values := map[string]string{
-		"TETRAL_DEPLOYMENT_ENVIRONMENT": "local",
-		"TETRAL_SERVICE_VERSION":        "dev",
-		"TETRAL_DATABASE_URL":           p.settings.DatabaseURL,
-		"TETRAL_ROLE_PUBLIC_KEY":        p.secrets.RolePublicKey,
-		"TETRAL_ROLE_TOKEN":             token,
-		"TETRAL_BLOB_DIRECTORY":         p.home.objectsDir(),
+		deploymentEnvironmentSetting: "local",
+		"TETRAL_SERVICE_VERSION":     buildinfo.Version,
+		"TETRAL_DATABASE_URL":        p.settings.DatabaseURL,
+		"TETRAL_ROLE_PUBLIC_KEY":     p.secrets.RolePublicKey,
+		"TETRAL_ROLE_TOKEN":          token,
+	}
+	inherit := append([]string{}, sharedSettings...)
+	if os.Getenv(objectStoreBucketSetting) != "" {
+		inherit = append(inherit, objectStoreSettings...)
+	} else {
+		values["TETRAL_BLOB_DIRECTORY"] = p.home.objectsDir()
 	}
 	if p.settings.DatabaseCAPath != "" {
 		serverName, err := p.settings.databaseServerName()
@@ -187,7 +213,21 @@ func (p plan) environment(prog program) ([]string, error) {
 		values["TETRAL_DATABASE_TLS_CA_PATH"] = p.settings.DatabaseCAPath
 		values["TETRAL_DATABASE_TLS_SERVER_NAME"] = serverName
 	}
-	return assemble(values, append(append([]string{}, sharedSettings...), prog.inherit...), prog.env), nil
+	return assemble(values, append(inherit, prog.inherit...), prog.env), nil
+}
+
+func deploymentEnvironment() string {
+	if named := strings.TrimSpace(os.Getenv(deploymentEnvironmentSetting)); named != "" {
+		return named
+	}
+	return "local"
+}
+
+func (p plan) publicURL() string {
+	if public := strings.TrimRight(strings.TrimSpace(os.Getenv(publicURLSetting)), "/"); public != "" {
+		return public
+	}
+	return p.url(portEntry)
 }
 
 func assemble(values map[string]string, inherit []string, fixed map[string]string) []string {

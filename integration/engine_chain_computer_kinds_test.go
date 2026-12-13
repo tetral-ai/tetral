@@ -97,7 +97,7 @@ func TestEachEphemeralComputerOfASessionGetsItsOwnMachineInItsDirectoryUnderItsN
 		first := c.claim(v.key, asked.id, "worker-1")
 		again := c.claim(v.key, asked.id, "worker-1")
 		if first.connectionKey == "" || first.directory != directories[i] || first.networking != networkings[i] ||
-			again != (claimedMachine{instance: first.instance, credential: first.credential, directory: directories[i], networking: networkings[i]}) {
+			again != (claimedMachine{instance: first.instance, credential: first.credential, directory: directories[i], networking: networkings[i], serverURL: first.serverURL}) {
 			t.Fatalf("the claim for the computer %d gave the directory %q and %s networking with a key: %v, and the same worker's second claim %q and %s with a key: %v; want %q and %s both times and the key once",
 				i+1, first.directory, first.networking, first.connectionKey != "", again.directory, again.networking, again.connectionKey != "", directories[i], networkings[i])
 		}

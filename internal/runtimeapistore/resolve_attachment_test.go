@@ -2,12 +2,14 @@ package runtimeapistore_test
 
 import (
 	"context"
+	"io"
 	"testing"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/imagestore"
@@ -88,5 +90,69 @@ func TestResolveAttachmentAnswersAPDFWithItsStoredPagesAndRefusesAPDFRowWhosePag
 		if got, err := resolve(attachment); got != nil || status.Code(err) != codes.Internal {
 			t.Fatalf("the answer for a PDF row whose pages were written as %v = %v, %v; want no answer and Internal", written, got, err)
 		}
+	}
+}
+
+type heldReadStore struct {
+	blob.BlobStore
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (s *heldReadStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	s.entered <- struct{}{}
+	<-s.resume
+	return s.BlobStore.Get(ctx, key)
+}
+
+func TestResolveAttachmentHoldsNoTransactionOpenWhileItsStoreDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	const session, thread = "sesn_resolve_held", "sthr_resolve_held"
+	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
+	client := dbconnect.NewClientForTesting(runtime)
+	ctx, _ := runtimefixture.RegisterController(context.Background(), t, client)
+	runtimefixture.AcceptingProcess(ctx, t, client, runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: "process-1"}, 3)
+	sessionfixture.SeedRuntimeAPISession(t, admin, "default", session, thread)
+	binding := runtimefixture.Bind(ctx, t, client, "default", session)
+	held := &heldReadStore{BlobStore: blobtest.NewFakeBlobStore(), entered: make(chan struct{}, 1), resume: make(chan struct{})}
+	store := runtimeapistore.NewPostgreSQLStore(client)
+	store.AttachmentBlobStore = held
+	upload, err := imagestore.Upload(ctx, client, held, workspace.DefaultID, "image/png", []byte("an image read slowly"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference imagestore.Reference
+	if err := client.WithWorkspaceTx(ctx, "default", "test.store_attachment", func(tx *dbconnect.Tx) error {
+		reference, err = imagestore.Store(ctx, tx, workspace.DefaultID, upload, session, thread)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		response *agentcontrollerv1.ResolveAttachmentResponse
+		err      error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		response, err := store.ResolveAttachment(ctx, &agentcontrollerv1.ResolveAttachmentRequest{
+			Scope: &agentcontrollerv1.RuntimeScope{WorkspaceId: "default", SessionId: session, SessionThreadId: thread, Binding: &agentcontrollerv1.RuntimeBindingRef{
+				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetRuntimeId: binding.RuntimeID, RuntimeProcessId: binding.RuntimeProcessID,
+			}},
+			AttachmentId: reference.AttachmentID,
+		})
+		answered <- answer{response, err}
+	}()
+	<-held.entered
+	var open int
+	if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL`).Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	close(held.resume)
+	got := <-answered
+	if open != 0 {
+		t.Fatalf("while the store did not answer the read, %d transactions were open on the database; want none", open)
+	}
+	if got.err != nil || string(got.response.GetResolved().GetData()) != "an image read slowly" {
+		t.Fatalf("the attachment read slowly = %v, %v; want its bytes", got.response, got.err)
 	}
 }

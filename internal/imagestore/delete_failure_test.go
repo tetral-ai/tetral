@@ -100,17 +100,22 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
+					released := func() (rows, objects int) {
+						t.Helper()
+						if err := admin.QueryRow("SELECT (SELECT count(*) FROM "+table+"), (SELECT count(*) FROM session_attachment_objects WHERE released_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM session_attachment_objects WHERE released_at IS NULL))").Scan(&rows, &objects); err != nil {
+							t.Fatal(err)
+						}
+						return rows, objects
+					}
 					result, err := CollectExpired(ctx, collector, store, incharge.Controller{}.Limit(time.Minute), 100)
-					if err != nil || result.Failed != 1 || result.Deleted != 0 {
+					if want := map[bool]int{true: 1, false: 0}[stored]; err != nil || result.Failed != 1 || result.Deleted != want {
 						t.Fatalf("first collection: %+v %v", result, err)
 					}
 					if mode == "deadline" && calls.Load() != 1 {
 						t.Fatalf("stalled DELETE attempts %d", calls.Load())
 					}
-					var count int
-
-					if err := admin.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 1 {
-						t.Fatalf("custody count %d %v", count, err)
+					if rows, objects := released(); rows != 0 || objects != 1 {
+						t.Fatalf("after the failed delete %d rows name the bytes and %d released objects wait; want no row and the one object", rows, objects)
 					}
 					tx, err := admin.BeginTx(ctx, nil)
 					if err != nil {
@@ -130,8 +135,8 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 					if err != nil || result.Failed != 0 {
 						t.Fatalf("retry: %+v %v", result, err)
 					}
-					if err := admin.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
-						t.Fatalf("retry custody count %d %v", count, err)
+					if rows, objects := released(); rows != 0 || objects != 0 {
+						t.Fatalf("after the retry %d rows name the bytes and %d released objects wait; want neither", rows, objects)
 					}
 				})
 			}

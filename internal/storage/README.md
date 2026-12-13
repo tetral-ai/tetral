@@ -98,25 +98,51 @@ owns the database.
 
 ## Schema readiness (`postgresql_migrator.go`)
 
-There is one version, the version-one baseline, and no upgrade path.
-`MigrateSchema` initializes an empty namespace, committing the whole baseline
-with its history entry in one transaction, or verifies the exact current
-identity and applies no DDL; it rejects every other state. Only
-`tetral-server init` (`internal/launcher`) calls it. Serving processes call `VerifySchema` and
-repair nothing. Every migrator holds `PostgreSQLSchemaAdvisoryLockID` while it
-inspects and applies history, so one connection migrates at a time.
+The registry holds one version, the version-one baseline. `MigrateSchema`
+initializes an empty namespace, committing the baseline with its history entry
+in one transaction; on a database whose history is a proper prefix of the
+registry it applies each later version in order, one transaction a version;
+on a current database it verifies and applies no DDL. Only `tetral-server init`
+(`internal/launcher`) calls it. Serving processes call `VerifySchema` and repair
+nothing. Every migrator holds `PostgreSQLSchemaAdvisoryLockID` while it inspects
+and applies history, so one connection migrates at a time, and a version that
+fails, is canceled or loses its connection leaves nothing of itself.
+
+A version, once released, is never edited: its checksum is pinned in
+`internal/schemaidentity`, and a change to its DDL is a new version appended to
+the registry. A version only adds. Dropping a table or a column, or tightening
+a rule, waits until no supported earlier version reads the database.
+
+The database of the next version is served. Both operations accept a history
+that is the registry followed by one more version, and then require only what
+this version needs: each of its tables with its row security, exactly its
+policies on those tables, and each of its constraints, validated and unchanged
+(`constraints` in [database/postgresql.json](../../database/postgresql.json),
+which a test holds to a fresh schema and rewrites with
+`TETRAL_UPDATE_CONTRACT=1`). Tables, policies on them and constraints that the
+next version added are not judged, except that a table with a `workspace_id`
+must force row security. This is what lets a release be rolled back to the one
+before it after the newer one has migrated and written. Two versions on is
+refused. The Gateway judges the same way
+(`services/gateway/packages/schema/src/verify.ts`); one table of cases is run
+through both.
+
+`MigrateSchemaWith` runs the same migrator over the registry followed by the
+migrations it is given. No program calls it; tests use it with
+`storagetest.SimulatedNextVersion` to stand in for the next version.
 
 | State | Meaning | `MigrateSchema` | `VerifySchema` |
 | --- | --- | --- | --- |
 | absent | no history table and no namespace objects | initializes to current | `SchemaErrorMissing` |
-| current | history equals the version-one baseline | verifies only | accepts |
+| current | history equals the registry | verifies only | accepts |
 | occupied, no history | namespace objects without a history table | `SchemaErrorUnexpectedState` | `SchemaErrorMissing` |
-| behind | history is a proper prefix of the registry | `SchemaErrorBehind` | `SchemaErrorBehind` |
-| ahead, gap or duplicate | history newer, not contiguous or repeated | rejected | rejected |
-| checksum drift | an applied checksum differs from its pinned identity | `SchemaErrorChecksumDrift` | `SchemaErrorChecksumDrift` |
-| RLS drift | isolation policies differ from the contract | `SchemaErrorRLSDrift` | `SchemaErrorRLSDrift` |
-
-The pinned identity is in `internal/schemaidentity`; a DDL change changes it.
+| behind | history is a proper prefix of the registry | applies the later versions; an empty history table is `SchemaErrorBehind` | `SchemaErrorBehind` |
+| next version | history is the registry and one more version | verifies what this version needs | accepts on the same check |
+| ahead | history is two or more versions past the registry | `SchemaErrorAhead` | `SchemaErrorAhead` |
+| gap or duplicate | history not contiguous or repeated | rejected | rejected |
+| checksum drift | an applied checksum of a version in the registry differs from its pinned identity | `SchemaErrorChecksumDrift` | `SchemaErrorChecksumDrift` |
+| RLS drift | tables, row security or policies differ from the contract | `SchemaErrorRLSDrift` | `SchemaErrorRLSDrift` |
+| constraint drift | a constraint of this version is missing, changed or not validated, or a current database holds one more | `SchemaErrorConstraintDrift` | `SchemaErrorConstraintDrift` |
 
 ## Workspace isolation
 
@@ -192,6 +218,7 @@ row; that is a rule of the code, listed here.
 | `session_transient_attachments` | Agent Controller stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Agent Controller LoadContext |
 | `session_attachments` | `internal/imagestore` `Store` in its callers' transactions; Agent Controller collection past the lifetime (`CollectExpired`); Agent Controller Session deletion (`DeleteSession`) | Agent Controller `ResolveAttachment` through `imagestore.Resolve` |
 | `session_attachment_uploads` | `internal/imagestore` `Upload` and `Store`; Agent Controller collection past `check_after` | Agent Controller collection, Agent Controller Session deletion |
+| `session_attachment_objects` | `internal/imagestore`: `Upload` makes a content's live object, every release marks it, the delete after a release removes it | every read of an attachment's bytes, Agent Controller collection |
 | `session_provider_auth` | api inserts each binding once at the Session's creation; it goes with its Session's delete | Gateway provider credential resolution |
 | `agent_controller_incarnation` | each start of Agent Controller raises the number (`incharge.Register`) | every writing transaction of `delivery` and `upkeep`, and every transaction that decides by a controller's time limit (`internal/incharge`) |
 | `platform_provider_keys` | the operator ops CLI | Gateway platform key pool (read-only, cached) |
@@ -473,6 +500,17 @@ Agent Controller's replay tells a refusal from spent deliveries.
   whose caller has not committed its `session_attachments` row. `check_after` is
   one hour after the upload's database clock; collection releases the bytes of
   an entry still present then.
+- `session_attachment_objects`: the stored objects of attachment contents, at
+  most one live per Workspace and content (`internal/imagestore` gives the
+  states).
+
+Nothing is removed by age alone except where a contract gives the age: event
+idempotency receipts and stream changes past the retention cutoff (`upkeep`),
+attachments past their lifetime, drive versions past theirs and staged files
+(`internal/stagedfile`). `computer_idempotency_records` live as long as their
+resource, and ended `instance_connections` and `runtime_processes` rows are
+referenced by other rows; none of the three has an expiry a retry or a
+reference could not cross, so no pass prunes them.
 
 ### workspaces and api_keys
 

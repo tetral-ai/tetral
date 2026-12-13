@@ -380,13 +380,14 @@ func TestBlobPackageImportsAreConfined(t *testing.T) {
 		t.Fatalf("import internal/blob: %v", err)
 	}
 	allowed := map[string]bool{
-		"github.com/aws/aws-sdk-go-v2":                  true,
-		"github.com/aws/aws-sdk-go-v2/aws":              true,
-		"github.com/aws/aws-sdk-go-v2/config":           true,
-		"github.com/aws/aws-sdk-go-v2/credentials":      true,
-		"github.com/aws/aws-sdk-go-v2/service/s3":       true,
-		"github.com/aws/aws-sdk-go-v2/service/s3/types": true,
-		"github.com/aws/smithy-go":                      true,
+		"github.com/aws/aws-sdk-go-v2":                    true,
+		"github.com/aws/aws-sdk-go-v2/aws":                true,
+		"github.com/aws/aws-sdk-go-v2/aws/transport/http": true,
+		"github.com/aws/aws-sdk-go-v2/config":             true,
+		"github.com/aws/aws-sdk-go-v2/credentials":        true,
+		"github.com/aws/aws-sdk-go-v2/service/s3":         true,
+		"github.com/aws/aws-sdk-go-v2/service/s3/types":   true,
+		"github.com/aws/smithy-go":                        true,
 	}
 	for _, dep := range pkg.Imports {
 		if isStdlibImport(dep) {

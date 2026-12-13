@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path"
@@ -121,22 +122,41 @@ func (s *PostgreSQLStore) ResolveAttachment(ctx context.Context, request *agentc
 		return nil, status.Error(codes.Unavailable, "attachment blob store is unavailable")
 	}
 	scope := request.GetScope()
-	var attachment imagestore.Attachment
-	var found bool
-	err := s.withScopeReadOnlyTx(ctx, scope, "runtimeapi.resolve_attachment", func(tx *dbconnect.Tx) error {
-		if err := verifyAttachmentResolverScopeReadOnlyTx(ctx, tx, scope); err != nil {
+	unavailable := &agentcontrollerv1.ResolveAttachmentResponse{Outcome: &agentcontrollerv1.ResolveAttachmentResponse_Unavailable{Unavailable: &agentcontrollerv1.AttachmentUnavailable{}}}
+	locate := func() (located imagestore.Located, found bool, err error) {
+		err = s.withScopeReadOnlyTx(ctx, scope, "runtimeapi.resolve_attachment", func(tx *dbconnect.Tx) error {
+			if err := verifyAttachmentResolverScopeReadOnlyTx(ctx, tx, scope); err != nil {
+				return err
+			}
+			var err error
+			located, found, err = imagestore.Locate(ctx, tx, workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId(), request.GetAttachmentId(), s.attachmentLifetime())
 			return err
-		}
-		var err error
-		attachment, found, err = imagestore.Resolve(ctx, tx, s.AttachmentBlobStore, workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId(), request.GetAttachmentId(), s.attachmentLifetime())
-		return err
-	})
+		})
+		return located, found, err
+	}
+	located, found, err := locate()
 	if err != nil {
 		return nil, err
 	}
 	if !found {
-		return &agentcontrollerv1.ResolveAttachmentResponse{Outcome: &agentcontrollerv1.ResolveAttachmentResponse_Unavailable{Unavailable: &agentcontrollerv1.AttachmentUnavailable{}}}, nil
+		return unavailable, nil
 	}
+	data, err := located.Read(ctx, s.AttachmentBlobStore)
+	var absent *blob.NotFoundError
+	if errors.As(err, &absent) {
+		again, live, liveErr := locate()
+		if liveErr != nil {
+			return nil, liveErr
+		}
+		if live && again.SameObject(located) {
+			return nil, fmt.Errorf("the content of live attachment %s is missing: %w", request.GetAttachmentId(), err)
+		}
+		return unavailable, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	attachment := imagestore.Attachment{MediaType: located.MediaType, PDFPageCount: located.PDFPageCount, Data: data}
 	resolved := &agentcontrollerv1.ResolvedAttachment{MediaType: attachment.MediaType, Data: attachment.Data}
 	if attachment.MediaType == imagestore.MediaTypePDF {
 		if attachment.PDFPageCount == nil || *attachment.PDFPageCount < 0 {

@@ -195,7 +195,7 @@ func TestSchemaHistoryValidationRejectsInvalidStateBeforeMutation(t *testing.T) 
 			name: "ahead",
 			setup: func(t *testing.T, db *sql.DB) {
 				migrateForHistoryTest(t, db)
-				if _, err := db.Exec(`INSERT INTO tetral_schema_migrations (version, checksum) VALUES (2, $1)`, strings.Repeat("a", 64)); err != nil {
+				if _, err := db.Exec(`INSERT INTO tetral_schema_migrations (version, checksum) VALUES (2, $1), (3, $1)`, strings.Repeat("a", 64)); err != nil {
 					t.Fatalf("insert ahead row: %v", err)
 				}
 			},

@@ -16,11 +16,15 @@ next `start`.
 | `runtimes/<id>.json` | `init` writes `runtime-1.json` when it makes the folder; a person adds more | `id`, `grpc_address`, `http_address`, `capacity` |
 | `logs/<name>.log` | `start`; `init` writes `init.log` | each process's records, appended |
 | `run/<name>.pid` | `start` | PID, program name and stop grace in milliseconds of each started process |
-| `objects/` | the services | the folder object store |
+| `objects/` | the services | the folder object store, unused when `start`'s environment names an S3 store |
 | `data/` | the API | its data directory |
 
 A Runtime file's `id` may not be a service's name or hold a slash or a space,
-and two files may not name the same Runtime. A home with no Runtime file starts
+and two files may not name the same Runtime. A field this version does not
+read, in a Runtime file or in `settings.json`, does not stop a start, so a home
+that a later version wrote still starts under this one; `start` prints one
+warning line for each such field of a Runtime file, and the fields this version
+needs are still required. A home with no Runtime file starts
 every service and no Runtime.
 
 ## Keys
@@ -57,7 +61,14 @@ secrets stay valid.
 - `start` refuses while a recorded process still runs. A process gets its
   addresses and keys from the home and, of `start`'s own environment, only
   `PATH`, `HOME`, `TMPDIR`, `LANG`, `TETRAL_LOG_LEVEL`,
-  `OTEL_EXPORTER_OTLP_ENDPOINT` and `TETRAL_TRACE_SAMPLE_RATIO`; the script
+  `OTEL_EXPORTER_OTLP_ENDPOINT`, `TETRAL_TRACE_SAMPLE_RATIO` and
+  `TETRAL_DEPLOYMENT_ENVIRONMENT` (`local` when unset), with the version its
+  build was stamped with as `TETRAL_SERVICE_VERSION`. When
+  `TETRAL_BLOB_BUCKET` is set, each process with a database also gets every
+  `TETRAL_BLOB_*` setting of an S3 store (`internal/blob`) in place of the
+  home's `objects/` folder. The entry sends remote machines to
+  `TETRAL_COMPUTER_HUB_SERVER_URL` when it is set, the public address, and to
+  its own listening address otherwise. The script
   host only `TETRAL_LOG_LEVEL`, `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS`,
   `TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS`, `TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS`
   and `TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV`; the entry also

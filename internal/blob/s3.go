@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -27,9 +29,29 @@ type S3API interface {
 
 type S3BlobStore struct {
 	deleteTimeout  time.Duration
+	stallTimeout   time.Duration
 	client         S3API
 	bucket         string
 	closeResources func() error
+}
+
+const (
+	connectTimeout        = 10 * time.Second
+	connectionsPerHost    = 64
+	idleConnectionsToKeep = 16
+)
+
+func boundTransport(transport *http.Transport, stall time.Duration) {
+	transport.TLSHandshakeTimeout = connectTimeout
+	transport.ResponseHeaderTimeout = stall
+	transport.MaxConnsPerHost = connectionsPerHost
+	transport.MaxIdleConnsPerHost = idleConnectionsToKeep
+}
+
+func systemTrustClient(stall time.Duration) *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().
+		WithDialerOptions(func(dialer *net.Dialer) { dialer.Timeout = connectTimeout }).
+		WithTransportOptions(func(transport *http.Transport) { boundTransport(transport, stall) })
 }
 
 func NewS3BlobStore(ctx context.Context, cfg *Config) (*S3BlobStore, error) {
@@ -56,6 +78,9 @@ func newS3BlobStore(ctx context.Context, cfg *Config, protected bool) (*S3BlobSt
 		if cfg.LocalTestMode || cfg.AllowInsecure {
 			return nil, &ConfigError{Message: "blob: protected transport cannot use local plaintext configuration"}
 		}
+		if cfg.TLSCAPath == "" {
+			return nil, &ConfigError{Message: "blob: " + EnvTLSServerName + " is read only with " + EnvTLSCAPath + "; without a trust bundle the store is verified against the system's roots under its endpoint's name"}
+		}
 		owner, err := transportsecurity.Open(ctx, transportsecurity.Config{CAPath: cfg.TLSCAPath, Purpose: "blob"})
 		if err != nil {
 			return nil, err
@@ -64,7 +89,7 @@ func newS3BlobStore(ctx context.Context, cfg *Config, protected bool) (*S3BlobSt
 			_ = owner.Close()
 			return nil, err
 		}
-		transport, err := newProtectedTransport(owner, cfg.TLSServerName)
+		transport, err := newProtectedTransport(owner, cfg.TLSServerName, cfg.stallTimeout())
 		if err != nil {
 			_ = owner.Close()
 			return nil, err
@@ -72,6 +97,8 @@ func newS3BlobStore(ctx context.Context, cfg *Config, protected bool) (*S3BlobSt
 		closeResources = transport.Close
 
 		options = append(options, awsconfig.WithHTTPClient(&http.Client{Transport: transport}))
+	} else {
+		options = append(options, awsconfig.WithHTTPClient(systemTrustClient(cfg.stallTimeout())))
 	}
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, options...)
 	if err != nil {
@@ -89,7 +116,7 @@ func newS3BlobStore(ctx context.Context, cfg *Config, protected bool) (*S3BlobSt
 			o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		}
 	})
-	return &S3BlobStore{client: client, bucket: cfg.Bucket, closeResources: closeResources, deleteTimeout: cfg.deleteTimeout()}, nil
+	return &S3BlobStore{client: client, bucket: cfg.Bucket, closeResources: closeResources, deleteTimeout: cfg.deleteTimeout(), stallTimeout: cfg.stallTimeout()}, nil
 }
 
 func (s *S3BlobStore) Close() error {
@@ -100,7 +127,7 @@ func (s *S3BlobStore) Close() error {
 }
 
 func NewS3BlobStoreFromAPI(api S3API, bucket string) *S3BlobStore {
-	return &S3BlobStore{client: api, bucket: bucket, deleteTimeout: DefaultDeleteTimeout}
+	return &S3BlobStore{client: api, bucket: bucket, deleteTimeout: DefaultDeleteTimeout, stallTimeout: DefaultStallTimeout}
 }
 
 func (s *S3BlobStore) Put(ctx context.Context, key string, content io.Reader, size int64) error {
@@ -117,33 +144,59 @@ func (s *S3BlobStore) Put(ctx context.Context, key string, content io.Reader, si
 	return nil
 }
 
+type stallGuardedBody struct {
+	io.ReadCloser
+	stall  time.Duration
+	timer  *time.Timer
+	cancel context.CancelFunc
+}
+
+func (b *stallGuardedBody) Read(into []byte) (int, error) {
+	b.timer.Reset(b.stall)
+	n, err := b.ReadCloser.Read(into)
+	b.timer.Stop()
+	return n, err
+}
+
+func (b *stallGuardedBody) Close() error {
+	b.timer.Stop()
+	b.cancel()
+	return b.ReadCloser.Close()
+}
+
+func (s *S3BlobStore) read(ctx context.Context, key string, in *s3.GetObjectInput) (io.ReadCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(s.stallTimeout, cancel)
+	out, err := s.client.GetObject(ctx, in)
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return nil, mapGetErr(err, key)
+	}
+	return &stallGuardedBody{ReadCloser: out.Body, stall: s.stallTimeout, timer: timer, cancel: cancel}, nil
+}
+
 func (s *S3BlobStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+	return s.read(ctx, key, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 	})
-	if err != nil {
-		return nil, mapGetErr(err, key)
-	}
-	return out.Body, nil
 }
 
 func (s *S3BlobStore) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
 	if offset < 0 || length <= 0 {
 		return nil, &ConfigError{Message: "blob: range must be positive"}
 	}
-	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+	return s.read(ctx, key, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 		Range:  aws.String(fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)),
 	})
-	if err != nil {
-		return nil, mapGetErr(err, key)
-	}
-	return out.Body, nil
 }
 
 func (s *S3BlobStore) HeadObject(ctx context.Context, key string) (ObjectMetadata, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.stallTimeout)
+	defer cancel()
 	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),

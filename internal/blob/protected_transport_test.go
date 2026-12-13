@@ -65,8 +65,6 @@ func (a storeAuthority) leaf(t *testing.T) tls.Certificate {
 }
 
 func TestProtectedHTTPGenerationsPinBodiesAndPendingTrust(t *testing.T) {
-	// Every anchor of the first two generations expires within seconds; a
-	// generation stays valid until its latest retained anchor expires.
 	r1 := makeStoreAuthority(t, "R1", time.Now().Add(3*time.Second))
 	short := makeStoreAuthority(t, "short", time.Now().Add(3*time.Second))
 	r3 := makeStoreAuthority(t, "R3", time.Now().Add(time.Hour))
@@ -85,7 +83,7 @@ func TestProtectedHTTPGenerationsPinBodiesAndPendingTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := newProtectedTransport(owner, "store.transport.test")
+	manager, err := newProtectedTransport(owner, "store.transport.test", DefaultStallTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +123,6 @@ func TestProtectedHTTPGenerationsPinBodiesAndPendingTrust(t *testing.T) {
 	if !pendingLatest {
 		t.Fatal("third update allocated another transport or lost pending latest")
 	}
-	// The owner already has valid latest trust, but every anchor of the active
-	// generation expires while the older admitted body keeps both transport
-	// generations occupied.
 	activeExpiry := short.cert.NotAfter
 	if r1.cert.NotAfter.After(activeExpiry) {
 		activeExpiry = r1.cert.NotAfter

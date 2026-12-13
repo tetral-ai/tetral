@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tetral-ai/tetral/internal/roletoken"
@@ -77,12 +78,12 @@ func (h Home) ReadSettings() (Settings, error) {
 	return settings, nil
 }
 
-func (h Home) ReadRuntimes() ([]RuntimeFile, error) {
+func (h Home) ReadRuntimes() (runtimes []RuntimeFile, unread []string, err error) {
 	entries, err := os.ReadDir(h.RuntimesDir())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var runtimes []RuntimeFile
+	known := map[string]bool{"id": true, "grpc_address": true, "http_address": true, "capacity": true}
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
@@ -90,27 +91,36 @@ func (h Home) ReadRuntimes() ([]RuntimeFile, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(h.RuntimesDir(), entry.Name()))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var runtime RuntimeFile
-		decoder := json.NewDecoder(strings.NewReader(string(data)))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&runtime); err != nil {
-			return nil, fmt.Errorf("the Runtime file %s does not parse", entry.Name())
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(data, &runtime) != nil || json.Unmarshal(data, &fields) != nil {
+			return nil, nil, fmt.Errorf("the Runtime file %s does not parse", entry.Name())
 		}
 		if runtime.ID == "" || runtime.GRPCAddress == "" || runtime.HTTPAddress == "" || runtime.Capacity <= 0 {
-			return nil, fmt.Errorf("the Runtime file %s needs id, grpc_address, http_address and a positive capacity", entry.Name())
+			return nil, nil, fmt.Errorf("the Runtime file %s needs id, grpc_address, http_address and a positive capacity", entry.Name())
 		}
 		if reservedNames[runtime.ID] || strings.ContainsAny(runtime.ID, "/\\ ") {
-			return nil, fmt.Errorf("the Runtime file %s names a Runtime %q, which is a service's name or holds a slash or a space", entry.Name(), runtime.ID)
+			return nil, nil, fmt.Errorf("the Runtime file %s names a Runtime %q, which is a service's name or holds a slash or a space", entry.Name(), runtime.ID)
 		}
 		if seen[runtime.ID] {
-			return nil, fmt.Errorf("two Runtime files name the Runtime %s", runtime.ID)
+			return nil, nil, fmt.Errorf("two Runtime files name the Runtime %s", runtime.ID)
 		}
 		seen[runtime.ID] = true
 		runtimes = append(runtimes, runtime)
+		names := make([]string, 0, len(fields))
+		for name := range fields {
+			if !known[name] {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			unread = append(unread, fmt.Sprintf("warning: the Runtime file %s holds the field %q, which this version does not read", entry.Name(), name))
+		}
 	}
-	return runtimes, nil
+	return runtimes, unread, nil
 }
 
 func (h Home) ReadSecrets() (Secrets, error) {

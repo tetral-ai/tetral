@@ -745,9 +745,13 @@ it preserves the stated invariants and passes the named suites.
 ### Startup schema verification
 
 - **Contract.** `verifyPostgreSQLReadiness` in `packages/schema/src/verify.ts`
-  checks the migration stamp, exact live Workspace-RLS catalog, and effective
-  serving role after SQL-client construction and before any SQL-backed store or
-  resolver is built.
+  checks the migration stamp, exact live Workspace-RLS catalog, the constraints
+  of this version and the effective serving role after SQL-client construction
+  and before any SQL-backed store or resolver is built. It serves the database
+  of the next version on the rule the Go services use
+  ([internal/storage/README.md](../../internal/storage/README.md), "Schema
+  readiness"): one more version stamped, and everything this version needs
+  whole. `internal/storage` runs one table of cases through both.
 - **Invariants.** `tetral-server init` constructs schema. The one database
   account must be NOSUPERUSER and NOBYPASSRLS; both services fail closed through a
   stable error that retains no role name, DSN, credential, or driver text when

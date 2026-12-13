@@ -422,7 +422,7 @@ func sortedByHash(images []storedImage) []storedImage {
 
 func (c *remoteMCPCall) holdsBlobsOf(images ...resultImage) bool {
 	for _, image := range images {
-		stored, ok := c.blobs.Bytes("attachments/default/" + image.hash())
+		stored, ok := c.blobs.BytesUnder("attachments/default/" + image.hash() + "/")
 		if !ok || string(stored) != string(image.data) {
 			return false
 		}
@@ -626,7 +626,7 @@ func TestARemoteMCPResultCommittedBeforeTheSettlementIsTheResultOfTheCall(t *tes
 		if late, err := call.commit("claim-2", resultWith(t, "cats found again", pngImage("a later picture"))); err != nil || !proto.Equal(late, staleCommit()) {
 			t.Fatalf("%s: a commit of another claim after the settlement answered %v, %v; want %v", settlement.name, late, err, staleCommit())
 		}
-		if got := call.results(); len(got) != 1 || len(call.images()) != len(images) || call.uploads() != 0 || !call.holdsBlobsOf(images...) || call.blobs.Has("attachments/default/"+pngImage("a later picture").hash()) {
+		if got := call.results(); len(got) != 1 || len(call.images()) != len(images) || call.uploads() != 0 || !call.holdsBlobsOf(images...) || call.holdsBlobsOf(pngImage("a later picture")) {
 			t.Fatalf("%s: after the late commits the events are %q, the attachment rows %+v and %d upload entries; want one event and only the committed images", settlement.name, got, call.images(), call.uploads())
 		}
 	}

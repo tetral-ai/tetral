@@ -56,7 +56,8 @@
     "session_tool_dispatches",
     "session_tool_reports",
     "session_attachments",
-    "session_attachment_uploads"
+    "session_attachment_uploads",
+    "session_attachment_objects"
   ],
   "append_only_workspace_tables": [
     "session_message_parts",
@@ -85,6 +86,13 @@
     },
     {
       "table": "session_attachment_uploads",
+      "name": "attachment_gc_select",
+      "command": "SELECT",
+      "using": "(current_setting('tetral.attachment_gc'::text, true) = 'true'::text)",
+      "check": ""
+    },
+    {
+      "table": "session_attachment_objects",
       "name": "attachment_gc_select",
       "command": "SELECT",
       "using": "(current_setting('tetral.attachment_gc'::text, true) = 'true'::text)",
@@ -313,6 +321,2658 @@
       "command": "SELECT",
       "using": "(current_setting('tetral.delivery_discovery'::text, true) = 'true'::text)",
       "check": ""
+    }
+  ],
+  "constraints": [
+    {
+      "table": "agent_controller_incarnation",
+      "name": "agent_controller_incarnation_incarnation_check",
+      "definition": "CHECK ((incarnation >= 0))"
+    },
+    {
+      "table": "agent_controller_incarnation",
+      "name": "agent_controller_incarnation_pkey",
+      "definition": "PRIMARY KEY (singleton)"
+    },
+    {
+      "table": "agent_controller_incarnation",
+      "name": "agent_controller_incarnation_singleton_check",
+      "definition": "CHECK (singleton)"
+    },
+    {
+      "table": "agent_versions",
+      "name": "agent_versions_agent_id_version_key",
+      "definition": "UNIQUE (agent_id, version)"
+    },
+    {
+      "table": "agent_versions",
+      "name": "agent_versions_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "agent_versions",
+      "name": "agent_versions_workspace_agent_version_id_key",
+      "definition": "UNIQUE (workspace_id, agent_id, version, id)"
+    },
+    {
+      "table": "agent_versions",
+      "name": "agent_versions_workspace_id_agent_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, agent_id) REFERENCES agents(workspace_id, id)"
+    },
+    {
+      "table": "agent_versions",
+      "name": "agent_versions_workspace_id_agent_id_version_key",
+      "definition": "UNIQUE (workspace_id, agent_id, version)"
+    },
+    {
+      "table": "agents",
+      "name": "agents_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "agents",
+      "name": "agents_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "agents",
+      "name": "agents_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_authority_kind_check",
+      "definition": "CHECK ((authority_kind = ANY (ARRAY['independent_key'::text, 'identity_grant'::text])))"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_check",
+      "definition": "CHECK (((((authority_kind = 'independent_key'::text) AND (federation_rule_id IS NULL) AND (identity_id IS NULL) AND (grant_id IS NULL) AND (rule_revision IS NULL) AND (identity_revision IS NULL) AND (grant_revision IS NULL) AND (role_version IS NULL) AND (issuance_operations IS NULL) AND (parent_credential_id IS NULL)) OR ((authority_kind = 'identity_grant'::text) AND (federation_rule_id IS NOT NULL) AND (identity_id IS NOT NULL) AND (grant_id IS NOT NULL) AND (rule_revision > 0) AND (identity_revision > 0) AND (grant_revision > 0) AND (role_version > 0) AND (jsonb_typeof(issuance_operations) = 'array'::text) AND (jsonb_array_length(issuance_operations) > 0) AND (parent_credential_id IS NOT NULL))) IS TRUE))"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_federation_rule_id_fkey",
+      "definition": "FOREIGN KEY (federation_rule_id) REFERENCES auth_federation_rules(id)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_identity_id_fkey",
+      "definition": "FOREIGN KEY (identity_id) REFERENCES auth_identities(id)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_key_digest_key",
+      "definition": "UNIQUE (key_digest)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_key_kind_check",
+      "definition": "CHECK ((key_kind = 'standard'::text))"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_usage_generation_check",
+      "definition": "CHECK ((usage_generation > 0))"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_workspace_id_grant_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, grant_id) REFERENCES auth_workspace_grants(workspace_id, id)"
+    },
+    {
+      "table": "api_keys",
+      "name": "api_keys_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_check",
+      "definition": "CHECK ((expires_at > created_at))"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_federation_rule_id_fkey",
+      "definition": "FOREIGN KEY (federation_rule_id) REFERENCES auth_federation_rules(id)"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_grant_revision_check",
+      "definition": "CHECK ((grant_revision > 0))"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_identity_id_fkey",
+      "definition": "FOREIGN KEY (identity_id) REFERENCES auth_identities(id)"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_identity_revision_check",
+      "definition": "CHECK ((identity_revision > 0))"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_role_version_check",
+      "definition": "CHECK ((role_version > 0))"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_rule_revision_check",
+      "definition": "CHECK ((rule_revision > 0))"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_token_digest_check",
+      "definition": "CHECK ((octet_length(token_digest) = 32))"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_token_digest_key",
+      "definition": "UNIQUE (token_digest)"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_workspace_id_grant_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, grant_id) REFERENCES auth_workspace_grants(workspace_id, id)"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "auth_access_tokens_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "auth_federation_rules_check",
+      "definition": "CHECK (((NOT removed) OR (NOT enabled)))"
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "auth_federation_rules_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "auth_federation_rules_revision_check",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "auth_federation_rules_security_config_check",
+      "definition": "CHECK ((jsonb_typeof(security_config) = 'object'::text))"
+    },
+    {
+      "table": "auth_identities",
+      "name": "auth_identities_check",
+      "definition": "CHECK ((((identity_kind = 'human'::text) AND (service_account_id IS NULL)) OR ((identity_kind = 'service'::text) AND (service_account_id IS NOT NULL) AND (service_account_id <> ''::text))))"
+    },
+    {
+      "table": "auth_identities",
+      "name": "auth_identities_check1",
+      "definition": "CHECK (((NOT removed) OR (NOT enabled)))"
+    },
+    {
+      "table": "auth_identities",
+      "name": "auth_identities_identity_kind_check",
+      "definition": "CHECK ((identity_kind = ANY (ARRAY['human'::text, 'service'::text])))"
+    },
+    {
+      "table": "auth_identities",
+      "name": "auth_identities_organization_id_issuer_subject_key",
+      "definition": "UNIQUE (organization_id, issuer, subject)"
+    },
+    {
+      "table": "auth_identities",
+      "name": "auth_identities_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "auth_identities",
+      "name": "auth_identities_revision_check",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_check",
+      "definition": "CHECK (((revoked_at IS NULL) OR (NOT enabled)))"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_identity_id_fkey",
+      "definition": "FOREIGN KEY (identity_id) REFERENCES auth_identities(id)"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_revision_check",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_role_check",
+      "definition": "CHECK ((role = 'workspace_full_access'::text))"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_role_version_check",
+      "definition": "CHECK ((role_version > 0))"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "auth_workspace_grants_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_binding_id_check",
+      "definition": "CHECK ((binding_id ~ '^bind_[0-9a-f]{16}$'::text))"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_check",
+      "definition": "CHECK (((kind <> 'prepare'::text) OR (prepare_message_id IS NOT NULL)))"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_check1",
+      "definition": "CHECK (((error_code IS NULL) = (error_message IS NULL)))"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_check2",
+      "definition": "CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL)))"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_check3",
+      "definition": "CHECK (((state <> 'prepared'::text) OR (cwd IS NOT NULL)))"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_kind_check",
+      "definition": "CHECK ((kind = ANY (ARRAY['prepare'::text, 'late_close'::text])))"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_pkey",
+      "definition": "PRIMARY KEY (workspace_id, binding_id)"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_state_check",
+      "definition": "CHECK ((state = ANY (ARRAY['preparing'::text, 'prepared'::text, 'failed'::text, 'invalid'::text, 'closing'::text, 'closed'::text])))"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_workspace_id_connection_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, connection_id) REFERENCES instance_connections(workspace_id, id)"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_workspace_id_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_bindings_workspace_id_session_id_computer_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_idempotency_records_fingerprint_check",
+      "definition": "CHECK ((octet_length(fingerprint) = 32))"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_idempotency_records_idempotency_key_check",
+      "definition": "CHECK (((octet_length(idempotency_key) >= 1) AND (octet_length(idempotency_key) <= 255)))"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_idempotency_records_pkey",
+      "definition": "PRIMARY KEY (workspace_id, principal_credential_id, route, idempotency_key)"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_idempotency_records_principal_credential_id_check",
+      "definition": "CHECK (((char_length(principal_credential_id) >= 1) AND (char_length(principal_credential_id) <= 256)))"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_idempotency_records_route_check",
+      "definition": "CHECK (((char_length(route) >= 1) AND (char_length(route) <= 512)))"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_idempotency_records_workspace_id_session_id_compu_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_idempotency_records_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "computer_lost_changes_pkey",
+      "definition": "PRIMARY KEY (workspace_id, request_message_id, drive_id)"
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "computer_lost_changes_workspace_id_session_id_computer_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_check",
+      "definition": "CHECK (((kind = 'new'::text) OR (instance_id IS NOT NULL)))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_check1",
+      "definition": "CHECK (((worker_id IS NULL) = (claimed_at IS NULL)))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_check2",
+      "definition": "CHECK (((first_claimed_at IS NULL) = (claimed_at IS NULL)))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_check3",
+      "definition": "CHECK (((worker_id IS NULL) = (claim_credential_id IS NULL)))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_check4",
+      "definition": "CHECK (((state <> 'claimed'::text) OR ((worker_id IS NOT NULL) AND (instance_id IS NOT NULL))))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_kind_check",
+      "definition": "CHECK ((kind = ANY (ARRAY['new'::text, 'wake'::text])))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_pkey",
+      "definition": "PRIMARY KEY (workspace_id, id)"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_state_check",
+      "definition": "CHECK ((state = ANY (ARRAY['pending'::text, 'claimed'::text, 'fulfilled'::text, 'failed'::text, 'expired'::text])))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_worker_id_check",
+      "definition": "CHECK ((char_length(worker_id) >= 1))"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_workspace_id_claim_credential_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, claim_credential_id) REFERENCES instance_credentials(workspace_id, id)"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_workspace_id_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_requests_workspace_id_session_id_computer_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "computers",
+      "name": "computers_association_state_check",
+      "definition": "CHECK ((association_state = ANY (ARRAY['attached'::text, 'detached'::text])))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_check",
+      "definition": "CHECK (((kind = 'persistent'::text) = (instance_id IS NOT NULL)))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_check1",
+      "definition": "CHECK (((kind = 'persistent'::text) OR (isolation = 'permissive'::text)))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_check2",
+      "definition": "CHECK (((networking IS NULL) = ((kind = 'persistent'::text) AND (isolation = 'permissive'::text))))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_check3",
+      "definition": "CHECK (((kind = 'ephemeral'::text) OR (current_instance_id = instance_id)))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_check4",
+      "definition": "CHECK (((association_state = 'detached'::text) = (detached_at IS NOT NULL)))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_check5",
+      "definition": "CHECK (((error_code IS NULL) = (error_message IS NULL)))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_drive_exclude_check",
+      "definition": "CHECK ((jsonb_typeof(drive_exclude) = 'array'::text))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_execution_state_check",
+      "definition": "CHECK ((execution_state = ANY (ARRAY['waiting'::text, 'preparing'::text, 'ready'::text, 'failed'::text, 'closing'::text, 'closed'::text, 'unknown'::text])))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_isolation_check",
+      "definition": "CHECK ((isolation = ANY (ARRAY['sandboxed'::text, 'permissive'::text])))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_kind_check",
+      "definition": "CHECK ((kind = ANY (ARRAY['ephemeral'::text, 'persistent'::text])))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_networking_check",
+      "definition": "CHECK ((jsonb_typeof(networking) = 'object'::text))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_pkey",
+      "definition": "PRIMARY KEY (workspace_id, id)"
+    },
+    {
+      "table": "computers",
+      "name": "computers_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "computers",
+      "name": "computers_working_directory_check",
+      "definition": "CHECK ((working_directory ~~ '/%'::text))"
+    },
+    {
+      "table": "computers",
+      "name": "computers_workspace_id_current_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, current_instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "computers",
+      "name": "computers_workspace_id_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "computers",
+      "name": "computers_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "computers",
+      "name": "computers_workspace_id_session_id_id_key",
+      "definition": "UNIQUE (workspace_id, session_id, id)"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_issue_seq_check",
+      "definition": "CHECK ((issue_seq > 0))"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_message_id_check",
+      "definition": "CHECK ((char_length(message_id) >= 1))"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_pkey",
+      "definition": "PRIMARY KEY (message_id)"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_trace_context_check",
+      "definition": "CHECK ((trace_context ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'::text))"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_type_check",
+      "definition": "CHECK ((type = ANY (ARRAY['session.prepare'::text, 'session.close'::text, 'session.drives'::text, 'tool.execute'::text, 'tool.stdin'::text, 'tool.cancel'::text, 'mcp.call'::text])))"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_workspace_id_connection_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, connection_id) REFERENCES instance_connections(workspace_id, id)"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_instructions_workspace_id_connection_id_issue_se_key",
+      "definition": "UNIQUE (workspace_id, connection_id, issue_seq)"
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "connection_protocol_errors_code_check",
+      "definition": "CHECK ((code = ANY (ARRAY['message_conflict'::text, 'invalid_message'::text])))"
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "connection_protocol_errors_message_id_check",
+      "definition": "CHECK ((char_length(message_id) >= 1))"
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "connection_protocol_errors_pkey",
+      "definition": "PRIMARY KEY (storage_sequence)"
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "connection_protocol_errors_request_message_id_check",
+      "definition": "CHECK ((char_length(request_message_id) >= 1))"
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "connection_protocol_errors_workspace_id_connection_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, connection_id) REFERENCES instance_connections(workspace_id, id)"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_fingerprint_check",
+      "definition": "CHECK ((octet_length(fingerprint) = 32))"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_message_digest_check",
+      "definition": "CHECK ((octet_length(message_digest) = 32))"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_message_id_check",
+      "definition": "CHECK ((char_length(message_id) >= 1))"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_pkey",
+      "definition": "PRIMARY KEY (workspace_id, connection_id, message_digest)"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_route_check",
+      "definition": "CHECK (((char_length(route) >= 1) AND (char_length(route) <= 128)))"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_status_check",
+      "definition": "CHECK (((status >= 200) AND (status <= 599)))"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_upstream_messages_workspace_id_connection_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, connection_id) REFERENCES instance_connections(workspace_id, id)"
+    },
+    {
+      "table": "credentials",
+      "name": "credentials_auth_type_shape",
+      "definition": "CHECK ((auth_type = ANY (ARRAY['mcp_oauth'::text, 'static_bearer'::text, 'provider_api_key'::text, 'provider_oauth'::text])))"
+    },
+    {
+      "table": "credentials",
+      "name": "credentials_pkey",
+      "definition": "PRIMARY KEY (workspace_id, vault_id, id)"
+    },
+    {
+      "table": "credentials",
+      "name": "credentials_provider_shape",
+      "definition": "CHECK ((((auth_type = ANY (ARRAY['provider_api_key'::text, 'provider_oauth'::text])) AND (provider_id IS NOT NULL) AND (access_mode IS NOT NULL)) OR (auth_type = ANY (ARRAY['mcp_oauth'::text, 'static_bearer'::text]))))"
+    },
+    {
+      "table": "credentials",
+      "name": "credentials_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "credentials",
+      "name": "credentials_workspace_id_vault_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, vault_id) REFERENCES vaults(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "drive_binding_sets_access_check",
+      "definition": "CHECK ((access = ANY (ARRAY['read_only'::text, 'read_write'::text])))"
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "drive_binding_sets_pkey",
+      "definition": "PRIMARY KEY (workspace_id, binding_id, send_seq, drive_id)"
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "drive_binding_sets_send_seq_check",
+      "definition": "CHECK ((send_seq > 0))"
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "drive_binding_sets_workspace_id_binding_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, binding_id) REFERENCES computer_bindings(workspace_id, binding_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "drive_blob_cleanup",
+      "name": "drive_blob_cleanup_pkey",
+      "definition": "PRIMARY KEY (workspace_id, blob_key)"
+    },
+    {
+      "table": "drive_blob_cleanup",
+      "name": "drive_blob_cleanup_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_change_index_check",
+      "definition": "CHECK ((change_index >= 0))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_check",
+      "definition": "CHECK (((operation = 'deleted'::text) = (content_sha256 IS NULL)))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_check1",
+      "definition": "CHECK (((writer_kind = 'session_actor'::text) = (writer_computer_id IS NOT NULL)))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_content_sha256_check",
+      "definition": "CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_operation_check",
+      "definition": "CHECK ((operation = ANY (ARRAY['created'::text, 'modified'::text, 'deleted'::text])))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_pkey",
+      "definition": "PRIMARY KEY (workspace_id, drive_id, seq, change_index)"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_seq_check",
+      "definition": "CHECK ((seq >= 1))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_size_bytes_check",
+      "definition": "CHECK ((size_bytes >= 0))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_workspace_id_drive_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, drive_id) REFERENCES drives(workspace_id, drive_id)"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_writer_id_check",
+      "definition": "CHECK ((char_length(writer_id) >= 1))"
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_changes_writer_kind_check",
+      "definition": "CHECK ((writer_kind = ANY (ARRAY['api_actor'::text, 'user_actor'::text, 'service_account_actor'::text, 'session_actor'::text])))"
+    },
+    {
+      "table": "drive_contents",
+      "name": "drive_contents_blob_key_key",
+      "definition": "UNIQUE (blob_key)"
+    },
+    {
+      "table": "drive_contents",
+      "name": "drive_contents_content_sha256_check",
+      "definition": "CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "drive_contents",
+      "name": "drive_contents_pkey",
+      "definition": "PRIMARY KEY (workspace_id, drive_id, content_sha256)"
+    },
+    {
+      "table": "drive_contents",
+      "name": "drive_contents_size_bytes_check",
+      "definition": "CHECK ((size_bytes >= 0))"
+    },
+    {
+      "table": "drive_contents",
+      "name": "drive_contents_workspace_id_drive_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, drive_id) REFERENCES drives(workspace_id, drive_id)"
+    },
+    {
+      "table": "drive_files",
+      "name": "drive_files_content_sha256_check",
+      "definition": "CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "drive_files",
+      "name": "drive_files_pkey",
+      "definition": "PRIMARY KEY (workspace_id, drive_id, path)"
+    },
+    {
+      "table": "drive_files",
+      "name": "drive_files_size_bytes_check",
+      "definition": "CHECK ((size_bytes >= 0))"
+    },
+    {
+      "table": "drive_files",
+      "name": "drive_files_workspace_id_drive_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, drive_id) REFERENCES drives(workspace_id, drive_id)"
+    },
+    {
+      "table": "drive_upload_budgets",
+      "name": "drive_upload_budgets_pkey",
+      "definition": "PRIMARY KEY (workspace_id)"
+    },
+    {
+      "table": "drive_upload_budgets",
+      "name": "drive_upload_budgets_tokens_check",
+      "definition": "CHECK ((tokens >= (0)::numeric))"
+    },
+    {
+      "table": "drive_upload_budgets",
+      "name": "drive_upload_budgets_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_check",
+      "definition": "CHECK (((operation = 'deleted'::text) = (content_sha256 IS NULL)))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_check1",
+      "definition": "CHECK (((operation <> 'deleted'::text) OR ((size_bytes = 0) AND (NOT executable))))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_check2",
+      "definition": "CHECK (((writer_kind = 'session_actor'::text) = (writer_computer_id IS NOT NULL)))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_check3",
+      "definition": "CHECK ((((redacted_at IS NULL) = (redacted_by_kind IS NULL)) AND ((redacted_at IS NULL) = (redacted_by_id IS NULL))))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_check4",
+      "definition": "CHECK (((NOT (redacted_by_kind IS DISTINCT FROM 'session_actor'::text)) = (redacted_by_computer_id IS NOT NULL)))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_content_sha256_check",
+      "definition": "CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_operation_check",
+      "definition": "CHECK ((operation = ANY (ARRAY['created'::text, 'modified'::text, 'deleted'::text])))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_pkey",
+      "definition": "PRIMARY KEY (workspace_id, drive_id, version_id)"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_redacted_by_kind_check",
+      "definition": "CHECK ((redacted_by_kind = ANY (ARRAY['api_actor'::text, 'user_actor'::text, 'service_account_actor'::text, 'session_actor'::text])))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_seq_check",
+      "definition": "CHECK ((seq >= 1))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_size_bytes_check",
+      "definition": "CHECK ((size_bytes >= 0))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_workspace_id_drive_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, drive_id) REFERENCES drives(workspace_id, drive_id)"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_writer_id_check",
+      "definition": "CHECK ((char_length(writer_id) >= 1))"
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_versions_writer_kind_check",
+      "definition": "CHECK ((writer_kind = ANY (ARRAY['api_actor'::text, 'user_actor'::text, 'service_account_actor'::text, 'session_actor'::text])))"
+    },
+    {
+      "table": "drive_workspace_usage",
+      "name": "drive_workspace_usage_bytes_check",
+      "definition": "CHECK ((bytes >= 0))"
+    },
+    {
+      "table": "drive_workspace_usage",
+      "name": "drive_workspace_usage_files_check",
+      "definition": "CHECK ((files >= 0))"
+    },
+    {
+      "table": "drive_workspace_usage",
+      "name": "drive_workspace_usage_pkey",
+      "definition": "PRIMARY KEY (workspace_id)"
+    },
+    {
+      "table": "drive_workspace_usage",
+      "name": "drive_workspace_usage_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "drives",
+      "name": "drives_check",
+      "definition": "CHECK (((last_seq = 0) = (last_commit_at IS NULL)))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_check1",
+      "definition": "CHECK (((removed_change_seq IS NULL) = (removed_change_index IS NULL)))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_last_seq_check",
+      "definition": "CHECK ((last_seq >= 0))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_max_bytes_check",
+      "definition": "CHECK (((max_bytes >= 1) AND (max_bytes <= '500000000000'::bigint)))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_max_files_check",
+      "definition": "CHECK (((max_files >= 1) AND (max_files <= 100000)))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_memory_instructions_check",
+      "definition": "CHECK ((char_length(memory_instructions) <= 4096))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_metadata_check",
+      "definition": "CHECK ((jsonb_typeof(metadata) = 'object'::text))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_pkey",
+      "definition": "PRIMARY KEY (workspace_id, drive_id)"
+    },
+    {
+      "table": "drives",
+      "name": "drives_stored_bytes_check",
+      "definition": "CHECK ((stored_bytes >= 0))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_usage_bytes_check",
+      "definition": "CHECK ((usage_bytes >= 0))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_usage_files_check",
+      "definition": "CHECK ((usage_files >= 0))"
+    },
+    {
+      "table": "drives",
+      "name": "drives_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_arch_check",
+      "definition": "CHECK ((arch = ANY (ARRAY['x86_64'::text, 'aarch64'::text])))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_capabilities_check",
+      "definition": "CHECK ((jsonb_typeof(capabilities) = 'object'::text))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check",
+      "definition": "CHECK (((ready_message_id IS NULL) = (ready_fingerprint IS NULL)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check1",
+      "definition": "CHECK (((ready_accepted_at IS NULL) = (ready_valid_for_ms IS NULL)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check2",
+      "definition": "CHECK ((((ready_accepted_at IS NULL) = (os IS NULL)) AND ((os IS NULL) = (arch IS NULL)) AND ((arch IS NULL) = (cli_version IS NULL)) AND ((cli_version IS NULL) = (capabilities IS NULL))))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check3",
+      "definition": "CHECK (((ready_refused_code IS NULL) = (ready_refused_message IS NULL)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check4",
+      "definition": "CHECK (((ready_accepted_at IS NULL) OR (ready_refused_code IS NULL)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check5",
+      "definition": "CHECK (((ready_message_id IS NULL) = ((ready_accepted_at IS NULL) AND (ready_refused_code IS NULL))))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check6",
+      "definition": "CHECK ((((last_heartbeat_message_id IS NULL) = (last_heartbeat_fingerprint IS NULL)) AND ((last_heartbeat_fingerprint IS NULL) = (last_heartbeat_seq IS NULL)) AND ((last_heartbeat_seq IS NULL) = (last_heartbeat_at IS NULL)) AND ((last_heartbeat_at IS NULL) = (last_heartbeat_valid_for_ms IS NULL))))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check7",
+      "definition": "CHECK (((last_heartbeat_seq IS NULL) OR (ready_accepted_at IS NOT NULL)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_check8",
+      "definition": "CHECK (((ended_at IS NULL) = (end_cause IS NULL)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_cli_version_check",
+      "definition": "CHECK ((char_length(cli_version) >= 1))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_end_cause_check",
+      "definition": "CHECK ((end_cause = ANY (ARRAY['lease_expired'::text, 'revoked'::text, 'deregistered'::text, 'disconnected'::text])))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_hub_replica_check",
+      "definition": "CHECK (((char_length(hub_replica) >= 1) AND (char_length(hub_replica) <= 253)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_id_check",
+      "definition": "CHECK ((id ~ '^conn_[0-9a-f]{32}$'::text))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_last_heartbeat_fingerprint_check",
+      "definition": "CHECK ((octet_length(last_heartbeat_fingerprint) = 32))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_last_heartbeat_seq_check",
+      "definition": "CHECK ((last_heartbeat_seq > 0))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_last_heartbeat_valid_for_ms_check",
+      "definition": "CHECK (((last_heartbeat_valid_for_ms >= 1) AND (last_heartbeat_valid_for_ms <= 45000)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_last_issue_seq_check",
+      "definition": "CHECK ((last_issue_seq >= 0))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_os_check",
+      "definition": "CHECK ((os = ANY (ARRAY['linux'::text, 'macos'::text])))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_ready_fingerprint_check",
+      "definition": "CHECK ((octet_length(ready_fingerprint) = 32))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_ready_refused_code_check",
+      "definition": "CHECK ((ready_refused_code = 'cli_upgrade_required'::text))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_ready_valid_for_ms_check",
+      "definition": "CHECK (((ready_valid_for_ms >= 1) AND (ready_valid_for_ms <= 45000)))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_stream_count_check",
+      "definition": "CHECK ((stream_count >= 1))"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_workspace_id_credential_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, credential_id) REFERENCES instance_credentials(workspace_id, id)"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_connections_workspace_id_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_check",
+      "definition": "CHECK ((expires_at > issued_at))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_check1",
+      "definition": "CHECK (((state = 'revoked'::text) = (revoked_at IS NOT NULL)))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_check2",
+      "definition": "CHECK (((revoked_at IS NULL) = (revocation_cause IS NULL)))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_check3",
+      "definition": "CHECK (((delivery = 'stream'::text) = (renewal_connection_id IS NOT NULL)))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_check4",
+      "definition": "CHECK (((delivery = 'stream'::text) = (replaces_credential_id IS NOT NULL)))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_check5",
+      "definition": "CHECK (((delivery = 'stream'::text) OR (fetched_at IS NULL)))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_check6",
+      "definition": "CHECK (((key_digest IS NULL) = ((delivery = 'stream'::text) AND (fetched_at IS NULL))))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_delivery_check",
+      "definition": "CHECK ((delivery = ANY (ARRAY['response'::text, 'stream'::text, 'claim'::text])))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_key_digest_check",
+      "definition": "CHECK ((octet_length(key_digest) = 32))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_key_digest_key",
+      "definition": "UNIQUE (key_digest)"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_revocation_cause_check",
+      "definition": "CHECK ((revocation_cause = ANY (ARRAY['delete'::text, 'deregistration'::text, 'pending_activation'::text, 'new_claim_returned'::text, 'request_ended'::text])))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_state_check",
+      "definition": "CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'revoked'::text])))"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_workspace_id_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_workspace_id_renewal_connection_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, renewal_connection_id) REFERENCES instance_connections(workspace_id, id)"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_credentials_workspace_id_replaces_credential_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, replaces_credential_id) REFERENCES instance_credentials(workspace_id, id)"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_fingerprint_check",
+      "definition": "CHECK ((octet_length(fingerprint) = 32))"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_idempotency_key_check",
+      "definition": "CHECK (((octet_length(idempotency_key) >= 1) AND (octet_length(idempotency_key) <= 255)))"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_pkey",
+      "definition": "PRIMARY KEY (workspace_id, principal_credential_id, route, idempotency_key)"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_principal_credential_id_check",
+      "definition": "CHECK (((char_length(principal_credential_id) >= 1) AND (char_length(principal_credential_id) <= 256)))"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_route_check",
+      "definition": "CHECK (((char_length(route) >= 1) AND (char_length(route) <= 512)))"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_status_check",
+      "definition": "CHECK ((status = ANY (ARRAY[201, 202])))"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_workspace_id_credential_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, credential_id) REFERENCES instance_credentials(workspace_id, id)"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_idempotency_records_workspace_id_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "instance_mcp_tool_lists_pkey",
+      "definition": "PRIMARY KEY (workspace_id, instance_id, server)"
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "instance_mcp_tool_lists_seq_check",
+      "definition": "CHECK ((seq > 0))"
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "instance_mcp_tool_lists_server_check",
+      "definition": "CHECK ((char_length(server) >= 1))"
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "instance_mcp_tool_lists_workspace_id_instance_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, instance_id) REFERENCES instances(workspace_id, id)"
+    },
+    {
+      "table": "instances",
+      "name": "instances_check",
+      "definition": "CHECK (((kind = 'persistent'::text) = (name IS NOT NULL)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_check1",
+      "definition": "CHECK (((kind = 'ephemeral'::text) = (computer_id IS NOT NULL)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_check2",
+      "definition": "CHECK (((kind = 'persistent'::text) OR (isolation = 'permissive'::text)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_check3",
+      "definition": "CHECK (((computer_id IS NULL) = (session_id IS NULL)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_check4",
+      "definition": "CHECK (((kind = 'ephemeral'::text) OR (NOT unused)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_check5",
+      "definition": "CHECK (((registration_state = 'deregistered'::text) = (deregistered_at IS NOT NULL)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_check6",
+      "definition": "CHECK (((last_credential_reuse_credential_id IS NULL) = (last_credential_reuse_at IS NULL)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_cli_version_check",
+      "definition": "CHECK ((char_length(cli_version) >= 1))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_isolation_check",
+      "definition": "CHECK ((isolation = ANY (ARRAY['sandboxed'::text, 'permissive'::text])))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_kind_check",
+      "definition": "CHECK ((kind = ANY (ARRAY['persistent'::text, 'ephemeral'::text])))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_name_check",
+      "definition": "CHECK (((char_length(name) >= 1) AND (char_length(name) <= 256)))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "instances",
+      "name": "instances_registration_state_check",
+      "definition": "CHECK ((registration_state = ANY (ARRAY['active'::text, 'deregistered'::text])))"
+    },
+    {
+      "table": "instances",
+      "name": "instances_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "instances",
+      "name": "instances_workspace_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "instances",
+      "name": "instances_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_cache_scope_shape",
+      "definition": "CHECK ((cache_scope <> ''::text))"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_encrypted_key_shape",
+      "definition": "CHECK ((octet_length(encrypted_key) > 0))"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_id_shape",
+      "definition": "CHECK ((key_id ~~ like_escape('pfk\\_%'::text, '\\'::text)))"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_pkey",
+      "definition": "PRIMARY KEY (key_id)"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_priority_shape",
+      "definition": "CHECK ((priority >= 0))"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_provider_shape",
+      "definition": "CHECK ((provider_id = ANY (ARRAY['anthropic'::text, 'openai'::text, 'deepseek'::text])))"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text])))"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "platform_provider_keys_weight_shape",
+      "definition": "CHECK ((weight >= 0))"
+    },
+    {
+      "table": "runtime_identities",
+      "name": "runtime_identities_check",
+      "definition": "CHECK (((last_promoted_order >= 0) AND (last_promoted_order <= next_registration_order)))"
+    },
+    {
+      "table": "runtime_identities",
+      "name": "runtime_identities_next_registration_order_check",
+      "definition": "CHECK ((next_registration_order >= 0))"
+    },
+    {
+      "table": "runtime_identities",
+      "name": "runtime_identities_pkey",
+      "definition": "PRIMARY KEY (runtime_id)"
+    },
+    {
+      "table": "runtime_identities",
+      "name": "runtime_identities_runtime_id_check",
+      "definition": "CHECK ((runtime_id <> ''::text))"
+    },
+    {
+      "table": "runtime_process_liveness",
+      "name": "runtime_process_liveness_pkey",
+      "definition": "PRIMARY KEY (runtime_id, runtime_process_id)"
+    },
+    {
+      "table": "runtime_process_liveness",
+      "name": "runtime_process_liveness_runtime_id_runtime_process_id_fkey",
+      "definition": "FOREIGN KEY (runtime_id, runtime_process_id) REFERENCES runtime_processes(runtime_id, runtime_process_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_address_check",
+      "definition": "CHECK ((address <> ''::text))"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_capacity_check",
+      "definition": "CHECK ((capacity > 0))"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_check",
+      "definition": "CHECK (((NOT is_current) OR ((phase = ANY (ARRAY['accepting'::text, 'draining'::text])) AND (retired_at IS NULL))))"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_phase_check",
+      "definition": "CHECK ((phase = ANY (ARRAY['starting'::text, 'accepting'::text, 'draining'::text])))"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_pkey",
+      "definition": "PRIMARY KEY (runtime_id, runtime_process_id)"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_registration_order_check",
+      "definition": "CHECK ((registration_order > 0))"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_registration_receipt_check",
+      "definition": "CHECK ((registration_receipt <> ''::text))"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_runtime_id_fkey",
+      "definition": "FOREIGN KEY (runtime_id) REFERENCES runtime_identities(runtime_id)"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_runtime_id_registration_order_key",
+      "definition": "UNIQUE (runtime_id, registration_order)"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_processes_runtime_process_id_check",
+      "definition": "CHECK ((runtime_process_id <> ''::text))"
+    },
+    {
+      "table": "session_attachment_objects",
+      "name": "session_attachment_objects_content_shape",
+      "definition": "CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "session_attachment_objects",
+      "name": "session_attachment_objects_id_shape",
+      "definition": "CHECK ((object_id ~ '^ato_[0-9a-zA-Z]{1,64}$'::text))"
+    },
+    {
+      "table": "session_attachment_objects",
+      "name": "session_attachment_objects_pkey",
+      "definition": "PRIMARY KEY (workspace_id, object_id)"
+    },
+    {
+      "table": "session_attachment_uploads",
+      "name": "session_attachment_uploads_content_shape",
+      "definition": "CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "session_attachment_uploads",
+      "name": "session_attachment_uploads_pkey",
+      "definition": "PRIMARY KEY (workspace_id, upload_id)"
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_attachments_content_shape",
+      "definition": "CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_attachments_media_type_shape",
+      "definition": "CHECK ((media_type = ANY (ARRAY['image/jpeg'::text, 'image/png'::text, 'image/gif'::text, 'image/webp'::text, 'application/pdf'::text, 'text/plain'::text])))"
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_attachments_pdf_page_count_shape",
+      "definition": "CHECK ((((media_type = 'application/pdf'::text) AND (pdf_page_count IS NOT NULL) AND (pdf_page_count >= 0)) OR ((media_type <> 'application/pdf'::text) AND (pdf_page_count IS NULL))))"
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_attachments_pkey",
+      "definition": "PRIMARY KEY (workspace_id, attachment_id)"
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_attachments_size_shape",
+      "definition": "CHECK ((size_bytes >= 0))"
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_attachments_workspace_id_session_id_session_thread_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_background_tasks_model_session_key",
+      "definition": "UNIQUE (workspace_id, session_id, session_thread_id, model_session_id)"
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_background_tasks_model_session_shape",
+      "definition": "CHECK (((model_session_id IS NULL) OR (model_session_id >= 1000)))"
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_background_tasks_owner_shape",
+      "definition": "CHECK (((computer_id IS NOT NULL) AND (connection_id IS NOT NULL) AND (dispatch_message_id IS NOT NULL)))"
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_background_tasks_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, task_id)"
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_background_tasks_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'expired'::text, 'unknown_outcome'::text])))"
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_background_tasks_workspace_id_session_id_session_t_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_background_tasks_workspace_id_session_id_source_too_key",
+      "definition": "UNIQUE (workspace_id, session_id, source_tool_use_event_id)"
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "session_drive_bindings_access_check",
+      "definition": "CHECK ((access = ANY (ARRAY['read_only'::text, 'read_write'::text])))"
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "session_drive_bindings_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, drive_id)"
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "session_drive_bindings_workspace_id_drive_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, drive_id) REFERENCES drives(workspace_id, drive_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "session_drive_bindings_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "session_drive_sync_reports_message_id_check",
+      "definition": "CHECK ((char_length(message_id) >= 1))"
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "session_drive_sync_reports_pkey",
+      "definition": "PRIMARY KEY (workspace_id, connection_id, message_id)"
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "session_drive_sync_reports_workspace_id_connection_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, connection_id) REFERENCES instance_connections(workspace_id, id)"
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "session_drive_sync_reports_workspace_id_runtime_input_id_key",
+      "definition": "UNIQUE (workspace_id, runtime_input_id)"
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "session_drive_sync_reports_workspace_id_session_id_compute_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "session_event_feed_retention_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, feed_key)"
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "session_event_feed_retention_pruned_through_check",
+      "definition": "CHECK ((pruned_through > 0))"
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "session_event_feed_retention_scope_shape",
+      "definition": "CHECK ((((session_thread_id IS NULL) AND (feed_key = 'session'::text)) OR ((session_thread_id IS NOT NULL) AND (session_thread_id <> ''::text) AND (feed_key = ('thread:'::text || session_thread_id)))))"
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "session_event_feed_retention_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "session_event_feed_retention_workspace_id_session_id_sessi_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "session_event_idempotency_keys_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, idempotency_key_digest)"
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "session_event_idempotency_keys_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_event_stream_changes_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, stream_position)"
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_event_stream_changes_revision_shape",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_event_stream_changes_visibility_shape",
+      "definition": "CHECK ((visibility = ANY (ARRAY['public'::text, 'internal'::text])))"
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_event_stream_changes_workspace_id_event_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, event_id) REFERENCES session_events(workspace_id, event_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_event_stream_changes_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_attachment_scope_key",
+      "definition": "UNIQUE (workspace_id, session_id, session_thread_id, event_id)"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_delivery_status_shape",
+      "definition": "CHECK (((delivery_status IS NULL) OR ((delivery_status = 'undelivered'::text) AND (type = 'user.message'::text) AND (processed_at IS NOT NULL))))"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_insert_stream_position_shape",
+      "definition": "CHECK ((insert_stream_position >= 0))"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_latest_stream_position_shape",
+      "definition": "CHECK ((latest_stream_position >= 0))"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_pkey",
+      "definition": "PRIMARY KEY (event_id)"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_revision_shape",
+      "definition": "CHECK ((revision > 0))"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_thread_sequence_key",
+      "definition": "UNIQUE NULLS NOT DISTINCT (workspace_id, session_id, session_thread_id, sequence)"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_tool_relation_shape",
+      "definition": "CHECK (COALESCE((((type = ANY (ARRAY['agent.tool_use'::text, 'agent.mcp_tool_use'::text])) AND (model_tool_call_id IS NOT NULL) AND (model_tool_call_id <> ''::text) AND (tool_use_event_id IS NULL) AND (session_thread_id IS NOT NULL) AND (model_request_id IS NOT NULL) AND (model_request_id <> ''::text)) OR ((type = ANY (ARRAY['agent.tool_use'::text, 'agent.mcp_tool_use'::text, 'agent.custom_tool_use'::text])) AND (model_tool_call_id IS NULL) AND (tool_use_event_id IS NULL) AND (session_thread_id IS NOT NULL) AND (model_request_id IS NULL)) OR ((type = ANY (ARRAY['agent.tool_result'::text, 'agent.mcp_tool_result'::text])) AND (model_tool_call_id IS NULL) AND (tool_use_event_id IS NOT NULL) AND (tool_use_event_id <> ''::text) AND (session_thread_id IS NOT NULL) AND ((model_request_id IS NULL) OR (model_request_id <> ''::text))) OR ((type <> ALL (ARRAY['agent.tool_use'::text, 'agent.mcp_tool_use'::text, 'agent.custom_tool_use'::text, 'agent.tool_result'::text, 'agent.mcp_tool_result'::text])) AND (model_tool_call_id IS NULL) AND (tool_use_event_id IS NULL))), false))"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_tool_use_event_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id, tool_use_event_id) REFERENCES session_events(workspace_id, session_id, session_thread_id, event_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_tool_use_jsonb_storable",
+      "definition": "CHECK (\nCASE\n    WHEN (type = ANY (ARRAY['agent.tool_use'::text, 'agent.mcp_tool_use'::text, 'agent.custom_tool_use'::text])) THEN ((payload_json)::jsonb IS NOT NULL)\n    ELSE true\nEND)"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_visibility_shape",
+      "definition": "CHECK ((visibility = ANY (ARRAY['public'::text, 'internal'::text])))"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_workspace_id_event_id_key",
+      "definition": "UNIQUE (workspace_id, event_id)"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_events",
+      "name": "session_events_workspace_id_session_id_session_thread_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "session_machine_messages_change_check",
+      "definition": "CHECK ((change = ANY (ARRAY['added'::text, 'removed'::text, 'replaced'::text])))"
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "session_machine_messages_pkey",
+      "definition": "PRIMARY KEY (workspace_id, runtime_input_id)"
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "session_machine_messages_workspace_id_session_id_computer__fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_message_parts",
+      "name": "session_message_parts_identity_shape",
+      "definition": "CHECK ((((part_kind = ANY (ARRAY['tool_call'::text, 'tool_result'::text])) AND (model_tool_call_id IS NOT NULL) AND (model_tool_call_id <> ''::text)) OR ((part_kind = ANY (ARRAY['text'::text, 'reasoning'::text, 'media'::text])) AND (model_tool_call_id IS NULL))))"
+    },
+    {
+      "table": "session_message_parts",
+      "name": "session_message_parts_part_index_check",
+      "definition": "CHECK ((part_index >= 0))"
+    },
+    {
+      "table": "session_message_parts",
+      "name": "session_message_parts_part_kind_check",
+      "definition": "CHECK ((part_kind = ANY (ARRAY['text'::text, 'reasoning'::text, 'tool_call'::text, 'tool_result'::text, 'media'::text])))"
+    },
+    {
+      "table": "session_message_parts",
+      "name": "session_message_parts_pkey",
+      "definition": "PRIMARY KEY (workspace_id, message_id, part_index)"
+    },
+    {
+      "table": "session_message_parts",
+      "name": "session_message_parts_workspace_id_session_id_session_thre_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id, message_id) REFERENCES session_messages(workspace_id, session_id, session_thread_id, message_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_input_key_shape",
+      "definition": "CHECK (((input_key IS NULL) OR (input_key <> ''::text)))"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_kind_shape",
+      "definition": "CHECK ((kind = ANY (ARRAY['user'::text, 'assistant'::text, 'runtime_notification'::text, 'compaction'::text])))"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_model_request_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, model_request_id) REFERENCES session_model_requests(workspace_id, session_id, model_request_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_model_request_id_shape",
+      "definition": "CHECK (((model_request_id IS NULL) OR ((kind = ANY (ARRAY['assistant'::text, 'compaction'::text])) AND (model_request_id <> ''::text))))"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_notice_key_shape",
+      "definition": "CHECK (((notice_key IS NULL) OR ((notice_key <> ''::text) AND (kind = 'runtime_notification'::text))))"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_parts_shape",
+      "definition": "CHECK (((next_part_index >= 0) AND ((reasoning_part_count >= 0) AND (reasoning_part_count <= 16)) AND ((reasoning_bytes >= 0) AND (reasoning_bytes <= 2097152)) AND (reasoning_part_count <= next_part_index)))"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_pkey",
+      "definition": "PRIMARY KEY (workspace_id, message_id)"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_scope_key",
+      "definition": "UNIQUE (workspace_id, session_id, session_thread_id, message_id)"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_sequence_shape",
+      "definition": "CHECK ((sequence > 0))"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_source_shape",
+      "definition": "CHECK ((((kind = 'user'::text) AND (source = ANY (ARRAY['user'::text, 'agent_message'::text, 'tool_confirmation'::text, 'approval_review'::text]))) OR ((kind <> 'user'::text) AND (source IS NULL))))"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_workspace_id_session_id_session_thread_id__key",
+      "definition": "UNIQUE (workspace_id, session_id, session_thread_id, sequence)"
+    },
+    {
+      "table": "session_messages",
+      "name": "session_messages_workspace_id_session_id_session_thread_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_model_requests_identity_shape",
+      "definition": "CHECK (((model_request_id <> ''::text) AND (start_event_id <> ''::text) AND ((run_id IS NULL) OR (run_id <> ''::text))))"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_model_requests_kind_shape",
+      "definition": "CHECK ((request_kind = ANY (ARRAY['agent_provider_request'::text, 'compaction_summary'::text, 'approval_reviewer'::text])))"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_model_requests_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, model_request_id)"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_model_requests_state_shape",
+      "definition": "CHECK ((((state = 'open'::text) AND (ended_at IS NULL) AND (error_kind IS NULL)) OR ((state = 'completed'::text) AND (ended_at IS NOT NULL) AND (error_kind IS NULL)) OR ((state = 'failed'::text) AND (ended_at IS NOT NULL) AND (error_kind IS NOT NULL) AND (error_kind <> ''::text)) OR ((state = 'interrupted'::text) AND (ended_at IS NOT NULL))))"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_model_requests_tokens_shape",
+      "definition": "CHECK (((input_total_tokens >= 0) AND (input_uncached_tokens >= 0) AND (output_total_tokens >= 0) AND ((input_cache_read_tokens IS NULL) OR (input_cache_read_tokens >= 0)) AND ((input_cache_write_tokens IS NULL) OR (input_cache_write_tokens >= 0)) AND ((output_reasoning_tokens IS NULL) OR (output_reasoning_tokens >= 0)) AND ((total_tokens IS NULL) OR (total_tokens >= 0))))"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_model_requests_workspace_id_session_id_session_thr_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "session_provider_auth_access_mode_shape",
+      "definition": "CHECK ((access_mode <> ''::text))"
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "session_provider_auth_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, provider_id)"
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "session_provider_auth_provider_shape",
+      "definition": "CHECK ((provider_id <> ''::text))"
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "session_provider_auth_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "session_provider_auth_workspace_vault_credential_fkey",
+      "definition": "FOREIGN KEY (workspace_id, vault_id, credential_id) REFERENCES credentials(workspace_id, vault_id, id) ON DELETE RESTRICT"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_binding_id_shape",
+      "definition": "CHECK ((binding_id <> ''::text))"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_config_generation_check",
+      "definition": "CHECK ((config_generation > 0))"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_generation_shape",
+      "definition": "CHECK (((binding_generation > 0) AND (binding_generation <= '4294967295'::bigint)))"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_identity_shape",
+      "definition": "CHECK ((runtime_id <> ''::text))"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id)"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_runtime_id_runtime_process_id_fkey",
+      "definition": "FOREIGN KEY (runtime_id, runtime_process_id) REFERENCES runtime_processes(runtime_id, runtime_process_id)"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_runtime_process_id_check",
+      "definition": "CHECK ((runtime_process_id <> ''::text))"
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_runtime_bindings_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "session_runtime_handoff_threa_workspace_id_session_id_hand_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, handoff_id) REFERENCES session_runtime_handoffs(workspace_id, session_id, handoff_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "session_runtime_handoff_threa_workspace_id_session_id_sess_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "session_runtime_handoff_threads_check",
+      "definition": "CHECK ((((disposition = 'idle'::text) AND (recovery_id IS NULL)) OR ((disposition = 'recover'::text) AND (recovery_id IS NOT NULL) AND (recovery_id <> ''::text))))"
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "session_runtime_handoff_threads_disposition_check",
+      "definition": "CHECK ((disposition = ANY (ARRAY['idle'::text, 'recover'::text])))"
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "session_runtime_handoff_threads_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, handoff_id, session_thread_id)"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_binding_generation_check",
+      "definition": "CHECK ((binding_generation > 0))"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_binding_id_check",
+      "definition": "CHECK ((binding_id <> ''::text))"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_handoff_id_check",
+      "definition": "CHECK ((handoff_id <> ''::text))"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_operation_digest_check",
+      "definition": "CHECK ((length(operation_digest) = 64))"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_operation_id_check",
+      "definition": "CHECK ((operation_id <> ''::text))"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, handoff_id)"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_runtime_id_runtime_process_id_fkey",
+      "definition": "FOREIGN KEY (runtime_id, runtime_process_id) REFERENCES runtime_processes(runtime_id, runtime_process_id)"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_workspace_id_session_id_binding_id_key",
+      "definition": "UNIQUE (workspace_id, session_id, binding_id, binding_generation)"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_runtime_handoffs_workspace_id_session_id_operation__key",
+      "definition": "UNIQUE (workspace_id, session_id, operation_id)"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_accept_order_key",
+      "definition": "UNIQUE (workspace_id, session_id, accept_order)"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_binding_shape",
+      "definition": "CHECK ((((status = 'queued'::text) AND (binding_id IS NULL) AND (binding_generation IS NULL) AND (target_runtime_id IS NULL)) OR ((status = 'accepted'::text) AND (input_kind = 'machine_message'::text) AND (binding_id IS NULL) AND (binding_generation IS NULL) AND (target_runtime_id IS NULL)) OR ((status = 'parked'::text) AND (input_kind = 'task_notification'::text) AND (binding_id IS NULL) AND (binding_generation IS NULL) AND (target_runtime_id IS NULL)) OR ((status = ANY (ARRAY['delivering'::text, 'accepted'::text, 'parked'::text])) AND (binding_id IS NOT NULL) AND (binding_id <> ''::text) AND (binding_generation IS NOT NULL) AND (binding_generation > 0) AND (target_runtime_id IS NOT NULL) AND (target_runtime_id <> ''::text)) OR ((status = ANY (ARRAY['committed'::text, 'cancelled'::text, 'dead_lettered'::text])) AND (((binding_id IS NULL) AND (binding_generation IS NULL) AND (target_runtime_id IS NULL)) OR ((binding_id IS NOT NULL) AND (binding_id <> ''::text) AND (binding_generation IS NOT NULL) AND (binding_generation > 0) AND (target_runtime_id IS NOT NULL) AND (target_runtime_id <> ''::text))))))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_control_shape",
+      "definition": "CHECK ((((control_operation_id IS NULL) AND (control_action IS NULL) AND (control_disposition IS NULL) AND (control_source_tool_use_event_id IS NULL)) OR ((input_kind = 'interrupt_control'::text) AND (control_operation_id <> ''::text) AND (control_action = ANY (ARRAY['interrupt'::text, 'close'::text])) AND (control_disposition = ANY (ARRAY['pending_control'::text, 'already_closed'::text, 'preserved_failed'::text, 'preserved_terminated'::text])) AND (control_source_tool_use_event_id <> ''::text)) OR ((input_kind = 'resume_control'::text) AND (status = 'committed'::text) AND (control_operation_id <> ''::text) AND (control_action = 'resume'::text) AND (control_disposition = ANY (ARRAY['resumed'::text, 'already_active'::text, 'preserved_failed'::text, 'preserved_terminated'::text])) AND (control_source_tool_use_event_id <> ''::text))))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_delivery_shape",
+      "definition": "CHECK (((delivery_tries >= 0) AND ((delivery_call_id IS NULL) OR (delivery_call_id <> ''::text)) AND ((status <> 'queued'::text) OR ((NOT delivery_refused) AND (delivery_call_id IS NULL)))))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_kind_shape",
+      "definition": "CHECK ((input_kind = ANY (ARRAY['messages'::text, 'interrupt_control'::text, 'resume_control'::text, 'tool_confirmation'::text, 'task_notification'::text, 'agent_mail'::text, 'approval_review'::text, 'rejection'::text, 'machine_message'::text, 'drive_sync'::text, 'custom_tool_result'::text])))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_mail_delivery_key",
+      "definition": "UNIQUE (workspace_id, session_id, mail_delivery_id)"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_mail_shape",
+      "definition": "CHECK ((((input_kind = 'agent_mail'::text) AND (COALESCE(mail_delivery_id, ''::text) <> ''::text) AND (COALESCE(mail_source_thread_id, ''::text) <> ''::text) AND (COALESCE(mail_cause, ''::text) = ANY (ARRAY['spawn_agent'::text, 'send_message'::text, 'child_completion'::text]))) OR ((input_kind <> 'agent_mail'::text) AND (mail_delivery_id IS NULL) AND (mail_source_thread_id IS NULL) AND (mail_cause IS NULL))))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_pkey",
+      "definition": "PRIMARY KEY (workspace_id, runtime_input_id)"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_run_shape",
+      "definition": "CHECK ((((run_id IS NULL) OR (run_id <> ''::text)) AND ((status <> ALL (ARRAY['parked'::text, 'dead_lettered'::text])) OR (run_id IS NULL))))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_sequence_shape",
+      "definition": "CHECK ((((sequence_from IS NULL) AND (sequence_to IS NULL)) OR ((sequence_from IS NOT NULL) AND (sequence_to IS NOT NULL) AND (sequence_from <= sequence_to))))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['queued'::text, 'delivering'::text, 'accepted'::text, 'parked'::text, 'committed'::text, 'cancelled'::text, 'dead_lettered'::text])))"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_runtime_inbox_workspace_id_session_id_session_thre_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_runtime_operations_ack_shape",
+      "definition": "CHECK ((ack_status = ANY (ARRAY['committed'::text, 'rejected'::text])))"
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_runtime_operations_key_shape",
+      "definition": "CHECK (((idempotency_key <> ''::text) AND (request_hash <> ''::text)))"
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_runtime_operations_operation_shape",
+      "definition": "CHECK ((operation = ANY (ARRAY['commit_inputs'::text, 'commit_task_notification_result'::text, 'write_event'::text, 'settle_tool_result'::text, 'write_request_end'::text, 'finish_idle'::text, 'create_child_thread'::text, 'deliver_inter_agent_mail'::text, 'resolve_child_thread'::text, 'list_child_threads'::text, 'close_approval_reviewer'::text, 'read_command_result'::text, 'send_command_input'::text, 'cancel_command'::text, 'create_transient_attachment'::text, 'commit_mcp_tool_result'::text, 'relinquish_mcp_tool_result'::text, 'commit_runtime_termination'::text])))"
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_runtime_operations_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, session_thread_id, operation, source_kind, idempotency_key)"
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_runtime_operations_stdin_write_seq_shape",
+      "definition": "CHECK (((stdin_write_seq IS NULL) OR (stdin_write_seq > 0)))"
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_runtime_operations_workspace_id_session_id_session_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "session_runtime_status_active_seconds_shape",
+      "definition": "CHECK ((active_seconds_total >= (0)::double precision))"
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "session_runtime_status_binding_generation_shape",
+      "definition": "CHECK (((binding_generation IS NULL) OR (binding_generation > 0)))"
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "session_runtime_status_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id)"
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "session_runtime_status_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['running'::text, 'idle'::text])))"
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "session_runtime_status_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_ack_shape",
+      "definition": "CHECK ((ack_status = ANY (ARRAY['committed'::text, 'rejected'::text])))"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_execution_shape",
+      "definition": "CHECK ((((tool_kind = ANY (ARRAY['machine_tool'::text, 'machine_control'::text, 'machine_mcp'::text])) AND ((model_tool_call_id IS NULL) OR (model_tool_call_id <> ''::text)) AND (execution_state = ANY (ARRAY['pending'::text, 'terminal_unconsumed'::text, 'consumed'::text])) AND (task_id IS NOT NULL) AND (task_id <> ''::text) AND ((execution_state = 'terminal_unconsumed'::text) = (result_json IS NOT NULL)) AND ((execution_state = 'consumed'::text) = (consumed_by_terminal_event_id IS NOT NULL)) AND ((execution_state = 'consumed'::text) = (consumption_reason IS NOT NULL))) OR ((tool_kind = 'mcp'::text) AND (result_json IS NOT NULL) AND (model_tool_call_id IS NULL) AND (execution_state IS NULL) AND (consumed_by_terminal_event_id IS NULL) AND (consumption_reason IS NULL) AND (task_id IS NULL))))"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_execution_state_shape",
+      "definition": "CHECK (((execution_state IS NULL) OR (execution_state = ANY (ARRAY['pending'::text, 'terminal_unconsumed'::text, 'consumed'::text]))))"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_input_shape",
+      "definition": "CHECK (((normalized_input_hash <> ''::text) AND (tool_name <> ''::text) AND (input_json <> ''::text)))"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_kind_shape",
+      "definition": "CHECK ((tool_kind = ANY (ARRAY['mcp'::text, 'machine_tool'::text, 'machine_control'::text, 'machine_mcp'::text])))"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_mcp_claim_shape",
+      "definition": "CHECK ((((tool_kind <> 'mcp'::text) AND (mcp_claim_status IS NULL) AND (mcp_claim_id IS NULL) AND (mcp_claim_lease_expires_at IS NULL)) OR ((tool_kind = 'mcp'::text) AND (mcp_claim_status IS NOT NULL) AND (((mcp_claim_status = 'stored'::text) AND (mcp_claim_id IS NULL) AND (mcp_claim_lease_expires_at IS NULL)) OR ((mcp_claim_status = 'consumed'::text) AND (mcp_claim_id IS NULL) AND (mcp_claim_lease_expires_at IS NULL)) OR ((mcp_claim_status = 'in_flight'::text) AND (mcp_claim_id IS NOT NULL) AND (mcp_claim_lease_expires_at IS NOT NULL))))))"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_mcp_claim_status_shape",
+      "definition": "CHECK (((mcp_claim_status IS NULL) OR (mcp_claim_status = ANY (ARRAY['stored'::text, 'in_flight'::text, 'consumed'::text]))))"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id)"
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_runtime_tool_results_workspace_id_session_id_sessi_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_scripts_execute_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id, execute_tool_use_event_id) REFERENCES session_tool_calls(workspace_id, session_id, session_thread_id, tool_use_event_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_scripts_execute_key",
+      "definition": "UNIQUE (workspace_id, session_id, session_thread_id, execute_tool_use_event_id)"
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_scripts_identity_shape",
+      "definition": "CHECK (((execution_id <> ''::text) AND (execute_tool_use_event_id <> ''::text) AND ((cell_id IS NULL) OR (cell_id <> ''::text))))"
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_scripts_notice_shape",
+      "definition": "CHECK (((notice IS NULL) OR ((notice <> ''::text) AND (status <> 'running'::text))))"
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_scripts_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, execution_id)"
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_scripts_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['running'::text, 'ended'::text, 'lost'::text])))"
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_scripts_workspace_id_session_id_session_thread_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "session_thread_context_prefix_workspace_id_consumed_by_che_fkey",
+      "definition": "FOREIGN KEY (workspace_id, consumed_by_checkpoint_message_id) REFERENCES session_messages(workspace_id, message_id) ON DELETE RESTRICT"
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "session_thread_context_prefix_workspace_id_session_id_chil_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, child_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "session_thread_context_prefix_workspace_id_session_id_pare_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, parent_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "session_thread_context_prefixes_identity_shape",
+      "definition": "CHECK (((child_thread_id <> ''::text) AND (parent_thread_id <> ''::text) AND (parent_boundary_event_id <> ''::text)))"
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "session_thread_context_prefixes_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, child_thread_id)"
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "session_thread_prompts_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, session_thread_id)"
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "session_thread_prompts_version_shape",
+      "definition": "CHECK ((prompt_version > 0))"
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "session_thread_prompts_workspace_id_session_id_session_thr_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_checkpoint_shape",
+      "definition": "CHECK ((((state = 'swapped'::text) AND (checkpoint_message_sequence IS NOT NULL) AND (checkpoint_message_sequence > 0)) OR ((state <> 'swapped'::text) AND (checkpoint_message_sequence IS NULL))))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_covers_shape",
+      "definition": "CHECK (((covers_through_sequence >= 0) AND (covered_parts >= 0)))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_identity_shape",
+      "definition": "CHECK (((model_request_id <> ''::text) AND (start_event_id <> ''::text)))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_kind_shape",
+      "definition": "CHECK ((request_kind = 'compaction_summary'::text))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_path_shape",
+      "definition": "CHECK ((path = ANY (ARRAY['background'::text, 'sync'::text])))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, model_request_id)"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_previous_failures_shape",
+      "definition": "CHECK ((((state = 'swapped'::text) AND (previous_background_summary_failures IS NOT NULL) AND (previous_background_summary_failures >= 0)) OR ((state <> 'swapped'::text) AND (previous_background_summary_failures IS NULL))))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_state_shape",
+      "definition": "CHECK ((state = ANY (ARRAY['stored'::text, 'swapped'::text, 'voided'::text])))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_swapped_run_shape",
+      "definition": "CHECK (((swapped_run_id IS NULL) OR ((state = 'swapped'::text) AND (swapped_run_id <> ''::text))))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_text_shape",
+      "definition": "CHECK ((summary_text <> ''::text))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_void_shape",
+      "definition": "CHECK ((((state = 'voided'::text) AND (void_reason IS NOT NULL) AND (void_reason = ANY (ARRAY['entry_changed'::text, 'swap_failed'::text, 'kept_part_too_large'::text]))) OR ((state <> 'voided'::text) AND (void_reason IS NULL))))"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_summaries_workspace_id_session_id_session_t_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_agent_shape",
+      "definition": "CHECK ((((role = 'subagent'::text) AND (agent_json IS NOT NULL) AND (agent_json <> ''::text)) OR ((role <> 'subagent'::text) AND (agent_json IS NULL))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_attempts_shape",
+      "definition": "CHECK (((provider_attempts >= 0) AND (compaction_attempts >= 0) AND (background_summary_failures >= 0)))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_main_parent_shape",
+      "definition": "CHECK ((((role = 'main'::text) AND (parent_thread_id IS NULL)) OR ((role = ANY (ARRAY['subagent'::text, 'approval_reviewer'::text])) AND (parent_thread_id IS NOT NULL))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, id)"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_recovery_shape",
+      "definition": "CHECK ((((recovery_id IS NULL) AND (recovery_source_event_id IS NULL) AND (recovery_handoff_id IS NULL) AND (recovery_tries = 0) AND (recovery_call_id IS NULL)) OR ((recovery_id <> ''::text) AND (recovery_tries >= 0) AND (((recovery_source_event_id <> ''::text) AND (recovery_handoff_id IS NULL)) OR ((recovery_source_event_id IS NULL) AND (recovery_handoff_id <> ''::text))))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_retry_shape",
+      "definition": "CHECK (((retry_at IS NULL) OR (status = 'rescheduling'::text)))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_role_shape",
+      "definition": "CHECK ((role = ANY (ARRAY['main'::text, 'subagent'::text, 'approval_reviewer'::text])))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_run_interrupted_by_shape",
+      "definition": "CHECK (((run_interrupted_by IS NULL) OR (run_interrupted AND (run_interrupted_by <> ''::text))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_run_shape",
+      "definition": "CHECK (((((run_id IS NULL) AND (NOT run_interrupted)) OR ((run_id IS NOT NULL) AND (run_id <> ''::text))) AND ((status <> ALL (ARRAY['terminated'::text, 'failed'::text])) OR (run_id IS NULL))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['running'::text, 'idle'::text, 'closed_for_runtime'::text, 'rescheduling'::text, 'terminated'::text, 'failed'::text])))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_stop_reason_shape",
+      "definition": "CHECK ((((stop_reason IS NULL) AND (cardinality(stop_reason_event_ids) = 0)) OR ((stop_reason = ANY (ARRAY['end_turn'::text, 'retries_exhausted'::text])) AND (cardinality(stop_reason_event_ids) = 0)) OR ((stop_reason = 'requires_action'::text) AND (cardinality(stop_reason_event_ids) > 0))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_subagent_task_name_shape",
+      "definition": "CHECK (((role <> 'subagent'::text) OR ((task_name IS NOT NULL) AND (task_name <> ''::text))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_turn_error_shape",
+      "definition": "CHECK ((((turn_error IS NULL) AND (turn_error_stop_reason IS NULL)) OR ((turn_error IS NOT NULL) AND (turn_error_stop_reason = ANY (ARRAY['retries_exhausted'::text, 'end_turn'::text])))))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_visibility_shape",
+      "definition": "CHECK ((visibility = ANY (ARRAY['public'::text, 'internal'::text])))"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_workspace_id_session_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_threads",
+      "name": "session_threads_workspace_id_session_id_parent_thread_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, parent_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_decision_shape",
+      "definition": "CHECK (((decision IS NULL) OR (decision = ANY (ARRAY['allow'::text, 'deny'::text]))))"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_identity_shape",
+      "definition": "CHECK (((tool_use_event_id <> ''::text) AND (tool_name <> ''::text) AND (route_capability <> ''::text) AND ((model_tool_call_id IS NULL) OR (model_tool_call_id <> ''::text)) AND ((model_tool_call_id IS NOT NULL) OR (model_request_id IS NULL)) AND ((result_event_id IS NULL) OR (result_event_id <> ''::text))))"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_model_call_key",
+      "definition": "UNIQUE (workspace_id, session_id, session_thread_id, model_tool_call_id)"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_model_request_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, model_request_id) REFERENCES session_model_requests(workspace_id, session_id, model_request_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_permission_shape",
+      "definition": "CHECK ((evaluated_permission = ANY (ARRAY['allow'::text, 'ask'::text, 'deny'::text])))"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_pkey",
+      "definition": "PRIMARY KEY (workspace_id, session_id, session_thread_id, tool_use_event_id)"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_result_json_shape",
+      "definition": "CHECK (((result_json IS NULL) OR (model_request_id IS NULL)))"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_result_key",
+      "definition": "UNIQUE (workspace_id, session_id, session_thread_id, result_event_id)"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_status_shape",
+      "definition": "CHECK ((((status = 'pending'::text) AND (decision IS NULL) AND (result_event_id IS NULL)) OR ((status = 'resolving'::text) AND (result_event_id IS NULL) AND ((decision IS NOT NULL) <> (route_capability = 'custom_tool'::text))) OR ((status = 'resolved'::text) AND (result_event_id IS NOT NULL)) OR (status = 'cancelled'::text)))"
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_tool_calls_workspace_id_session_id_session_thread__fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_check",
+      "definition": "CHECK (((type = 'tool.execute'::text) = (last_write_seq IS NOT NULL)))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_check1",
+      "definition": "CHECK (((state <> 'waiting_instance'::text) OR ((type = ANY (ARRAY['tool.execute'::text, 'mcp.call'::text])) AND (request_id IS NOT NULL))))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_check2",
+      "definition": "CHECK (((state <> 'waiting_preparation'::text) OR ((type = ANY (ARRAY['tool.execute'::text, 'mcp.call'::text])) AND (instance_id IS NOT NULL) AND (connection_id IS NOT NULL))))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_check3",
+      "definition": "CHECK (((state <> ALL (ARRAY['ready'::text, 'reported'::text])) OR ((instance_id IS NOT NULL) AND (connection_id IS NOT NULL) AND (binding_id IS NOT NULL))))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_last_write_seq_check",
+      "definition": "CHECK ((last_write_seq >= 0))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_message_id_check",
+      "definition": "CHECK ((message_id ~ '^msg_[0-9a-f]{16}$'::text))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_pkey",
+      "definition": "PRIMARY KEY (message_id)"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_state_check",
+      "definition": "CHECK ((state = ANY (ARRAY['waiting_instance'::text, 'waiting_preparation'::text, 'ready'::text, 'reported'::text, 'ended'::text])))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_task_id_check",
+      "definition": "CHECK ((task_id ~ '^task_[0-9a-f]{16}$'::text))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_tool_use_event_id_check",
+      "definition": "CHECK ((char_length(tool_use_event_id) >= 1))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_trace_context_check",
+      "definition": "CHECK ((trace_context ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'::text))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_type_check",
+      "definition": "CHECK ((type = ANY (ARRAY['tool.execute'::text, 'tool.stdin'::text, 'tool.cancel'::text, 'mcp.call'::text])))"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_workspace_id_session_id_computer_i_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, computer_id) REFERENCES computers(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_tool_dispatches_workspace_id_session_id_session_th_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_check",
+      "definition": "CHECK (((kind = 'execution'::text) = (phase IS NOT NULL)))"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_check1",
+      "definition": "CHECK ((COALESCE((phase = ANY (ARRAY['running'::text, 'terminal'::text])), false) = (report_seq IS NOT NULL)))"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_kind_check",
+      "definition": "CHECK ((kind = ANY (ARRAY['execution'::text, 'control'::text])))"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_message_id_check",
+      "definition": "CHECK ((char_length(message_id) >= 1))"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_phase_check",
+      "definition": "CHECK ((phase = ANY (ARRAY['running'::text, 'terminal'::text, 'rejected'::text])))"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_pkey",
+      "definition": "PRIMARY KEY (workspace_id, connection_id, message_id)"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_report_seq_check",
+      "definition": "CHECK ((report_seq > 0))"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_request_message_id_fkey",
+      "definition": "FOREIGN KEY (request_message_id) REFERENCES session_tool_dispatches(message_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_tool_reports_workspace_id_connection_id_fkey",
+      "definition": "FOREIGN KEY (workspace_id, connection_id) REFERENCES instance_connections(workspace_id, id)"
+    },
+    {
+      "table": "session_transient_attachments",
+      "name": "session_transient_attachments_mime_shape",
+      "definition": "CHECK ((mime = ANY (ARRAY['application/pdf'::text, 'image/png'::text, 'image/jpeg'::text, 'image/gif'::text, 'image/webp'::text])))"
+    },
+    {
+      "table": "session_transient_attachments",
+      "name": "session_transient_attachments_pkey",
+      "definition": "PRIMARY KEY (workspace_id, attachment_ref)"
+    },
+    {
+      "table": "session_transient_attachments",
+      "name": "session_transient_attachments_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['uploading'::text, 'staged'::text, 'active'::text, 'consumed'::text, 'expired'::text, 'deleting'::text, 'deleted'::text, 'failed'::text])))"
+    },
+    {
+      "table": "session_transient_attachments",
+      "name": "session_transient_attachments_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "session_transient_attachments",
+      "name": "session_transient_attachments_workspace_id_session_id_sess_fkey",
+      "definition": "FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_config_after_accept_order_shape",
+      "definition": "CHECK ((config_after_accept_order >= 0))"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_config_generation_shape",
+      "definition": "CHECK ((config_generation > 0))"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_id_key",
+      "definition": "UNIQUE (id)"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_lifecycle_state_shape",
+      "definition": "CHECK ((lifecycle_state = ANY (ARRAY['admitted'::text, 'active'::text, 'archiving'::text, 'archived'::text, 'deleted'::text])))"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_pkey",
+      "definition": "PRIMARY KEY (workspace_id, id)"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_reviewer_instructions_shape",
+      "definition": "CHECK (((octet_length(reviewer_instructions) >= 1) AND (octet_length(reviewer_instructions) <= 65536)))"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_status_shape",
+      "definition": "CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text, 'rescheduling'::text, 'terminated'::text])))"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_workspace_agent_fk",
+      "definition": "FOREIGN KEY (workspace_id, agent_id) REFERENCES agents(workspace_id, id) ON DELETE RESTRICT"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_workspace_agent_version_fk",
+      "definition": "FOREIGN KEY (workspace_id, agent_id, agent_version) REFERENCES agent_versions(workspace_id, agent_id, version) ON DELETE RESTRICT"
+    },
+    {
+      "table": "sessions",
+      "name": "sessions_workspace_agent_version_id_fk",
+      "definition": "FOREIGN KEY (workspace_id, agent_id, agent_version, agent_version_id) REFERENCES agent_versions(workspace_id, agent_id, version, id) ON DELETE RESTRICT"
+    },
+    {
+      "table": "tetral_schema_migrations",
+      "name": "tetral_schema_migrations_checksum_shape",
+      "definition": "CHECK ((length(checksum) = 64))"
+    },
+    {
+      "table": "tetral_schema_migrations",
+      "name": "tetral_schema_migrations_pkey",
+      "definition": "PRIMARY KEY (version)"
+    },
+    {
+      "table": "vaults",
+      "name": "vaults_pkey",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table": "vaults",
+      "name": "vaults_storage_sequence_key",
+      "definition": "UNIQUE (storage_sequence)"
+    },
+    {
+      "table": "vaults",
+      "name": "vaults_workspace_id_id_key",
+      "definition": "UNIQUE (workspace_id, id)"
+    },
+    {
+      "table": "workspaces",
+      "name": "workspaces_pkey",
+      "definition": "PRIMARY KEY (id)"
     }
   ]
 }

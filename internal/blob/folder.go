@@ -10,9 +10,19 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/stagedfile"
 )
 
-const EnvDirectory = "TETRAL_BLOB_DIRECTORY"
+const (
+	EnvDirectory = "TETRAL_BLOB_DIRECTORY"
+	stagedPrefix = ".put-"
+)
+
+func (s *FolderBlobStore) RemoveAbandonedStaging(now time.Time) (int, error) {
+	return s.staged.RemoveAbandoned(now)
+}
 
 type OwnedBlobStore interface {
 	BlobStore
@@ -20,7 +30,8 @@ type OwnedBlobStore interface {
 }
 
 type FolderBlobStore struct {
-	root string
+	root   string
+	staged *stagedfile.Folder
 }
 
 func NewFolderBlobStore(root string) (*FolderBlobStore, error) {
@@ -30,14 +41,15 @@ func NewFolderBlobStore(root string) (*FolderBlobStore, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, &ConfigError{Message: "blob: " + EnvDirectory + " cannot be created"}
 	}
-	return &FolderBlobStore{root: filepath.Clean(root)}, nil
+	root = filepath.Clean(root)
+	return &FolderBlobStore{root: root, staged: &stagedfile.Folder{Root: root, Prefixes: []string{stagedPrefix}}}, nil
 }
 
 func Open(ctx context.Context, cfg *Config) (OwnedBlobStore, error) {
 	if cfg != nil && cfg.Directory != "" {
 		return NewFolderBlobStore(cfg.Directory)
 	}
-	return NewProtectedS3BlobStore(ctx, cfg)
+	return NewS3BlobStore(ctx, cfg)
 }
 
 func (s *FolderBlobStore) Close() error { return nil }
@@ -60,20 +72,22 @@ func (s *FolderBlobStore) Put(ctx context.Context, key string, content io.Reader
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return newProviderError("put")
 	}
-	staged, err := os.CreateTemp(filepath.Dir(name), ".put-*")
+	staged, err := s.staged.Create(filepath.Dir(name), stagedPrefix+"*")
 	if err != nil {
 		return newProviderError("put")
 	}
-	defer func() { _ = os.Remove(staged.Name()) }()
+	defer func() {
+		_ = os.Remove(staged.Name())
+		_ = staged.Close()
+	}()
 	written, copyErr := io.Copy(staged, io.LimitReader(content, size+1))
 	syncErr := staged.Sync()
-	closeErr := staged.Close()
 	switch {
 	case copyErr != nil:
 		return fmt.Errorf("blob: put failed: %w", copyErr)
 	case written != size:
 		return errors.New("blob: put content length differs from its declared size")
-	case syncErr != nil || closeErr != nil:
+	case syncErr != nil:
 		return newProviderError("put")
 	}
 	if err := os.Link(staged.Name(), name); err != nil {

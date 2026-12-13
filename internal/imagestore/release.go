@@ -9,13 +9,16 @@ import (
 )
 
 func Release(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, upload Uploaded) error {
-	return client.WithWorkspaceTx(ctx, string(ws), "imagestore.release", func(tx *dbconnect.Tx) error {
+	if err := client.WithWorkspaceTx(ctx, string(ws), "imagestore.release", func(tx *dbconnect.Tx) error {
 		if err := lockContent(ctx, tx, string(ws), upload.ContentSHA256); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM session_attachment_uploads WHERE workspace_id=$1 AND upload_id=$2`, string(ws), upload.UploadID); err != nil {
 			return err
 		}
-		return releaseBlob(ctx, tx, blobs, string(ws), upload.ContentSHA256)
-	})
+		return releaseObject(ctx, tx, string(ws), upload.ContentSHA256)
+	}); err != nil {
+		return err
+	}
+	return deleteReleasedOf(ctx, client, blobs, string(ws))
 }

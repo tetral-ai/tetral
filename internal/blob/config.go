@@ -14,6 +14,8 @@ import (
 const (
 	EnvDeleteTimeoutMS   = "TETRAL_BLOB_DELETE_TIMEOUT_MS"
 	DefaultDeleteTimeout = 30 * time.Second
+	EnvStallTimeoutMS    = "TETRAL_BLOB_STALL_TIMEOUT_MS"
+	DefaultStallTimeout  = 30 * time.Second
 	EnvEndpoint          = "TETRAL_BLOB_ENDPOINT"
 	EnvRegion            = "TETRAL_BLOB_REGION"
 	EnvBucket            = "TETRAL_BLOB_BUCKET"
@@ -29,6 +31,7 @@ const (
 type Config struct {
 	Directory     string
 	DeleteTimeout time.Duration
+	StallTimeout  time.Duration
 	Endpoint      string
 	Region        string
 	Bucket        string
@@ -46,9 +49,14 @@ func LoadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	stallTimeout, err := parseTimeoutMS(EnvStallTimeoutMS, os.Getenv(EnvStallTimeoutMS), DefaultStallTimeout)
+	if err != nil {
+		return nil, err
+	}
 	cfg := &Config{
 		Directory:     os.Getenv(EnvDirectory),
 		DeleteTimeout: deleteTimeout,
+		StallTimeout:  stallTimeout,
 		Endpoint:      os.Getenv(EnvEndpoint),
 		Region:        os.Getenv(EnvRegion),
 		Bucket:        os.Getenv(EnvBucket),
@@ -71,6 +79,9 @@ func (c *Config) Validate() error {
 	}
 	if c.DeleteTimeout < 0 {
 		return &ConfigError{Message: "blob: " + EnvDeleteTimeoutMS + " must be a positive integer"}
+	}
+	if c.StallTimeout < 0 {
+		return &ConfigError{Message: "blob: " + EnvStallTimeoutMS + " must be a positive integer"}
 	}
 	if c.Directory != "" {
 		if c.Endpoint != "" || c.Bucket != "" || c.AccessKey != "" || c.SecretKey != "" {
@@ -148,14 +159,25 @@ func (c *Config) AssertProductionReady() error {
 }
 
 func ParseDeleteTimeoutMS(raw string) (time.Duration, error) {
+	return parseTimeoutMS(EnvDeleteTimeoutMS, raw, DefaultDeleteTimeout)
+}
+
+func parseTimeoutMS(name, raw string, unset time.Duration) (time.Duration, error) {
 	if raw == "" {
-		return DefaultDeleteTimeout, nil
+		return unset, nil
 	}
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value <= 0 || value > math.MaxInt64/int64(time.Millisecond) {
-		return 0, &ConfigError{Message: "blob: " + EnvDeleteTimeoutMS + " must be a positive integer"}
+		return 0, &ConfigError{Message: "blob: " + name + " must be a positive integer"}
 	}
 	return time.Duration(value) * time.Millisecond, nil
+}
+
+func (c *Config) stallTimeout() time.Duration {
+	if c.StallTimeout == 0 {
+		return DefaultStallTimeout
+	}
+	return c.StallTimeout
 }
 
 func (c *Config) deleteTimeout() time.Duration {

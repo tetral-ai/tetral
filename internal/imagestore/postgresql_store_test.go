@@ -371,7 +371,29 @@ func (f *uploadFixture) exec(query string, args ...any) {
 
 func (f *uploadFixture) blobExists(data []byte) bool {
 	f.t.Helper()
-	_, err := f.blobs.HeadObject(f.ctx, blobKey("default", contentHash(data)))
+	rows, err := f.admin.QueryContext(f.ctx, `SELECT object_id FROM session_attachment_objects WHERE workspace_id='default' AND content_sha256=$1`, contentHash(data))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var objectID string
+		if err := rows.Scan(&objectID); err != nil {
+			f.t.Fatal(err)
+		}
+		if f.keyExists(blobKey("default", contentHash(data), objectID)) {
+			return true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		f.t.Fatal(err)
+	}
+	return false
+}
+
+func (f *uploadFixture) keyExists(key string) bool {
+	f.t.Helper()
+	_, err := f.blobs.HeadObject(f.ctx, key)
 	var notFound *blob.NotFoundError
 	if errors.As(err, &notFound) {
 		return false
@@ -380,6 +402,105 @@ func (f *uploadFixture) blobExists(data []byte) bool {
 		f.t.Fatal(err)
 	}
 	return true
+}
+
+func (f *uploadFixture) liveKey(data []byte) string {
+	f.t.Helper()
+	var objectID string
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT object_id FROM session_attachment_objects WHERE workspace_id='default' AND content_sha256=$1 AND released_at IS NULL`, contentHash(data)).Scan(&objectID); err != nil {
+		f.t.Fatalf("the live object of the bytes: %v", err)
+	}
+	return blobKey("default", contentHash(data), objectID)
+}
+
+func (f *uploadFixture) objects() string {
+	f.t.Helper()
+	var live, released int
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT count(*) FILTER (WHERE released_at IS NULL), count(*) FILTER (WHERE released_at IS NOT NULL) FROM session_attachment_objects`).Scan(&live, &released); err != nil {
+		f.t.Fatal(err)
+	}
+	return fmt.Sprintf("%d live, %d released", live, released)
+}
+
+type heldDeleteStore struct {
+	blob.BlobStore
+	fails   bool
+	entered chan string
+	resume  chan struct{}
+}
+
+func (s *heldDeleteStore) Delete(ctx context.Context, key string) error {
+	if s.fails {
+		s.entered <- key
+		return errors.New("the store did not answer the delete")
+	}
+	s.entered <- key
+	<-s.resume
+	return s.BlobStore.Delete(ctx, key)
+}
+
+func TestADeleteOfAnObjectThatIsHeldOrFailsNeverTakesTheSameBytesUploadedAgainAndALaterCollectionCompletesIt(t *testing.T) {
+	t.Parallel()
+	for _, last := range []string{"its attachment expired", "its upload was abandoned", "its Session was deleted"} {
+		for _, fails := range []bool{false, true} {
+			name := last + map[bool]string{false: " and the delete is held", true: " and the delete fails"}[fails]
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f := newUploadFixture(t)
+				data := []byte("the bytes of " + name)
+				first := f.upload(data)
+				if last != "its upload was abandoned" {
+					f.store(first)
+				}
+				old := f.liveKey(data)
+				held := &heldDeleteStore{BlobStore: f.blobs, fails: fails, entered: make(chan string, 4), resume: make(chan struct{})}
+				ended := make(chan error, 1)
+				go func() {
+					switch last {
+					case "its attachment expired":
+						f.exec(`UPDATE session_attachments SET created_at = now() - interval '2 minutes'`)
+						_, err := CollectExpired(f.ctx, f.collector, held, incharge.Controller{}.Limit(time.Minute), 100)
+						ended <- err
+					case "its upload was abandoned":
+						_ = Release(f.ctx, f.writer, held, workspace.DefaultID, first)
+						ended <- nil
+					default:
+						_ = DeleteSession(f.ctx, f.writer, held, workspace.DefaultID, "sesn_race")
+						ended <- nil
+					}
+				}()
+				select {
+				case key := <-held.entered:
+					if key != old {
+						t.Fatalf("the delete names %q; want the object %q", key, old)
+					}
+				case <-time.After(30 * time.Second):
+					t.Fatalf("no delete of the object %q began within 30s of its last owner going", old)
+				}
+				again := f.store(f.upload(data))
+				renewed := f.liveKey(data)
+				if renewed == old || !f.keyExists(renewed) {
+					t.Fatalf("the bytes uploaded again are held by %q, stored %v; want another object than %q", renewed, f.keyExists(renewed), old)
+				}
+				close(held.resume)
+				if err := <-ended; err != nil {
+					t.Fatal(err)
+				}
+				if fails && (!f.keyExists(old) || f.objects() != "1 live, 1 released") {
+					t.Fatalf("after the failed delete the old object is stored %v and the objects are %s; want it kept and one released", f.keyExists(old), f.objects())
+				}
+				if result := f.collect(); result.Failed != 0 {
+					t.Fatalf("the later collection: %+v", result)
+				}
+				if f.keyExists(old) || !f.keyExists(renewed) || f.objects() != "1 live, 0 released" {
+					t.Fatalf("after the later collection the old object is stored %v, the new %v and the objects are %s; want only the new one", f.keyExists(old), f.keyExists(renewed), f.objects())
+				}
+				if attachment, found := resolve(t, f.writer, f.blobs, "sesn_race", again.AttachmentID); !found || string(attachment.Data) != string(data) {
+					t.Fatalf("the attachment of the bytes uploaded again: found %v, %q; want %q", found, attachment.Data, data)
+				}
+			})
+		}
+	}
 }
 
 func waitForLockWaiters(t *testing.T, admin *sql.DB, n int) {

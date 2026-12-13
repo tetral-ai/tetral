@@ -10,22 +10,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Content is stored content of a drive.
 type Content struct {
 	SHA256    string
 	SizeBytes int64
 }
 
-// PutContent stores a body as content of the drive. size is the declared
-// length, or negative when unknown; expectedSHA256 is the hash the caller
-// declared, or "". Content the drive already holds is kept once: the new blob
-// is left for the cleanup to delete.
 func (s *Service) PutContent(ctx context.Context, ws workspace.ID, driveID string, body io.Reader, size int64, expectedSHA256 string) (Content, error) {
 	if size > MaxFileBytes {
 		return Content{}, ErrContentTooLarge
@@ -44,8 +40,6 @@ func (s *Service) PutContent(ctx context.Context, ws workspace.ID, driveID strin
 		body, size = file, staged.size
 	}
 	key := fmt.Sprintf("drives/%s/%s/%s", ws, driveID, id.New(""))
-	// The cleanup entry exists before the blob does, so a crash at any later
-	// step leaves only an entry the daily cleanup deletes.
 	if err := s.db.WithWorkspaceTx(ctx, string(ws), "drive.content_reserve", func(tx *dbconnect.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO drive_blob_cleanup(workspace_id,blob_key,delete_after) VALUES ($1,$2,clock_timestamp()+`+uploadGraceInterval+`)`, string(ws), key)
 		return err
@@ -96,8 +90,6 @@ func (s *Service) PutContent(ctx context.Context, ws workspace.ID, driveID strin
 	return content, nil
 }
 
-// discardBlob deletes a blob no content row will name, and its cleanup entry;
-// when the delete fails, the entry stays for the daily cleanup.
 func (s *Service) discardBlob(ctx context.Context, ws workspace.ID, key string, cause error) error {
 	if err := s.blobs.Delete(ctx, key); err != nil {
 		return cause
@@ -109,7 +101,6 @@ func (s *Service) discardBlob(ctx context.Context, ws workspace.ID, key string, 
 	return cause
 }
 
-// countingReader hashes and counts what it passes on, and stops past limit.
 type countingReader struct {
 	reader io.Reader
 	limit  int64
@@ -129,15 +120,24 @@ func (r *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// stagedBody is a body of unknown size, copied to a server-named file in the
-// service's data directory.
 type stagedBody struct {
 	path string
 	size int64
+	held *os.File
 }
 
-// errNoStaging refuses a body to stage when the service has no data
-// directory.
+const (
+	uploadPrefix = "upload-"
+	skillPrefix  = "skill-"
+)
+
+func (s *Service) RemoveAbandonedStaging(now time.Time) (int, error) {
+	if s.stageDir == "" {
+		return 0, nil
+	}
+	return s.staged.RemoveAbandoned(now)
+}
+
 var errNoStaging = errors.New("drive: staging needs the service's data directory")
 
 func newStageDir(dataDir string) (string, error) {
@@ -155,20 +155,16 @@ func (s *Service) stage(body io.Reader) (*stagedBody, error) {
 	if s.stageDir == "" {
 		return nil, errNoStaging
 	}
-	file, err := os.CreateTemp(s.stageDir, "upload-*")
+	file, err := s.staged.Create(s.stageDir, uploadPrefix+"*")
 	if err != nil {
 		return nil, fmt.Errorf("drive: stage upload: %w", err)
 	}
-	staged := &stagedBody{path: file.Name()}
+	staged := &stagedBody{path: file.Name(), held: file}
 	written, copyErr := io.Copy(file, io.LimitReader(body, MaxFileBytes+1))
-	closeErr := file.Close()
 	switch {
 	case copyErr != nil:
 		staged.remove()
 		return nil, fmt.Errorf("drive: read upload: %w", copyErr)
-	case closeErr != nil:
-		staged.remove()
-		return nil, closeErr
 	case written > MaxFileBytes:
 		staged.remove()
 		return nil, ErrContentTooLarge
@@ -178,7 +174,10 @@ func (s *Service) stage(body io.Reader) (*stagedBody, error) {
 }
 
 func (b *stagedBody) open() (*os.File, error) {
-	return os.Open(b.path) //nolint:gosec // G304: the path is server-named in the stage directory.
+	return os.Open(b.path) //nolint:gosec
 }
 
-func (b *stagedBody) remove() { _ = os.Remove(b.path) }
+func (b *stagedBody) remove() {
+	_ = os.Remove(b.path)
+	_ = b.held.Close()
+}
