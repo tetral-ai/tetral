@@ -11,14 +11,22 @@ use tetral_runtime_testkit::runtime_harness::{
 };
 use tetral_runtime_testkit::{TestClock, run};
 
-fn folder(case: &str) -> PathBuf {
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+fn folder(case: &str) -> Folder {
     let folder = std::env::temp_dir().join(format!(
         "tetral-review-policy-{case}-{}",
         std::process::id()
     ));
     drop(std::fs::remove_dir_all(&folder));
     std::fs::create_dir_all(&folder).expect("the test creates its folder");
-    folder
+    Folder(folder)
 }
 
 fn fallbacks(recorded: &Recorded) -> Vec<Value> {
@@ -62,7 +70,7 @@ fn a_policy_file_of_65536_bytes_is_the_review_policy_and_one_of_a_byte_more_give
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         let folder = folder("bound");
-        let path = folder.join("policy.md");
+        let path = folder.0.join("policy.md");
         let scope = Scope::root();
         let policy = PolicyFile::kept_in(&scope.spawner(), Some(path.clone()));
         let largest = "p".repeat(65_536);
@@ -98,7 +106,7 @@ fn each_review_reads_the_policy_file_as_it_stands_then_and_keeps_its_text_unchan
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         let folder = folder("swap");
-        let path = folder.join("policy.md");
+        let path = folder.0.join("policy.md");
         let scope = Scope::root();
         let policy = PolicyFile::kept_in(&scope.spawner(), Some(path.clone()));
         std::fs::write(&path, "  Allow nothing.\n\n").expect("the test writes the policy file");
@@ -124,7 +132,7 @@ fn every_unusable_policy_file_gives_the_built_in_text_and_at_most_one_warning_is
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         let folder = folder("unusable");
-        let path = folder.join("policy.md");
+        let path = folder.0.join("policy.md");
         let scope = Scope::root();
         let policy = PolicyFile::kept_in(&scope.spawner(), Some(path.clone()));
         let missing = read(&policy, &scope).await;

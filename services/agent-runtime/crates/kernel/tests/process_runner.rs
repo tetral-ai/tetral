@@ -275,7 +275,9 @@ fn an_https_exporter_without_trust_roots_ends_the_process_in_the_dependency_phas
         "tetral-process-runner-no-roots-{}",
         std::process::id()
     ));
-    std::fs::create_dir_all(&roots).expect("the test creates an empty folder of roots");
+    if std::env::var(CASE).is_err() {
+        std::fs::create_dir_all(&roots).expect("the test creates an empty folder of roots");
+    }
     let roots_path = roots.to_string_lossy().into_owned();
     let case = "an_https_exporter_without_trust_roots_ends_the_process_in_the_dependency_phase_without_the_endpoint_and_with_the_hosts_roots_the_main_task_runs";
     let without_roots = in_its_own_process_with(
