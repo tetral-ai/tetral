@@ -13,11 +13,12 @@ import (
 )
 
 const (
-	remoteMcpGitHub      = "github"
-	remoteMcpSlack       = "slack"
-	remoteMcpGitHubURL   = "https://api.githubcopilot.com/mcp/"
-	remoteMcpSlackURL    = "https://mcp.slack.com/mcp"
-	remoteMcpAddressFile = "mcp-addresses"
+	remoteMcpGitHub       = "github"
+	remoteMcpSlack        = "slack"
+	remoteMcpGitHubURL    = "https://api.githubcopilot.com/mcp/"
+	remoteMcpSlackURL     = "https://mcp.slack.com/mcp"
+	remoteMcpGitHubIssuer = "https://github.com/login/oauth/access_token"
+	remoteMcpAddressFile  = "mcp-addresses"
 )
 
 type fakeMcp struct {
@@ -87,8 +88,8 @@ func (p *fakeProvider) withRemoteMcp() *fakeMcp {
 	if status != http.StatusOK {
 		p.c.t.Fatalf("the fake MCP servers' addresses: %d %s", status, body)
 	}
-	if len(addresses) != 2 || addresses[remoteMcpGitHubURL] == "" || addresses[remoteMcpSlackURL] == "" {
-		p.c.t.Fatalf("the fake MCP servers' addresses = %v; want one for each catalogue endpoint", addresses)
+	if len(addresses) != 4 || addresses[remoteMcpGitHubURL] == "" || addresses[remoteMcpSlackURL] == "" || addresses[remoteMcpGitHubIssuer] != addresses[remoteMcpGitHubURL] {
+		p.c.t.Fatalf("the fake MCP servers' addresses = %v; want one for each catalogue endpoint and its issuer", addresses)
 	}
 	if err := os.WriteFile(filepath.Join(p.c.bin, remoteMcpAddressFile), []byte(body), 0o600); err != nil {
 		p.c.t.Fatal(err)
@@ -245,6 +246,32 @@ func (m *fakeMcp) record(server string) []mcpRecord {
 	}
 	m.ok("the record of the fake MCP server "+server, http.MethodGet, "/"+server+"/record", nil, &answer)
 	return answer.Requests
+}
+
+func (m *fakeMcp) renewals(server string) []mcpRecord {
+	m.p.c.t.Helper()
+	var renewals []mcpRecord
+	for _, record := range m.record(server) {
+		if record.Method == "oauth/token" {
+			renewals = append(renewals, record)
+		}
+	}
+	return renewals
+}
+
+func remoteMcpSignIn(serverURL, access, refresh string, expires time.Time) map[string]any {
+	return map[string]any{"type": "mcp_oauth", "mcp_server_url": serverURL, "access_token": access, "expires_at": expires.UTC().Format(time.RFC3339),
+		"refresh": map[string]any{"refresh_token": refresh, "client_id": "tetral-test", "token_endpoint": remoteMcpGitHubIssuer, "token_endpoint_auth": map[string]any{"type": "none"}}}
+}
+
+func (c *engineChain) remoteMcpSignInVault(key, serverURL, access, refresh string) (vault, credential string) {
+	c.t.Helper()
+	vault = c.remoteMcpID(objectOf(c.t, "create the vault of the remote MCP sign-in", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "remote MCP"}), http.StatusOK))
+	answer := c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{"auth": remoteMcpSignIn(serverURL, access, refresh, time.Now().Add(24*time.Hour))})
+	if strings.Contains(string(answer.body), access) || strings.Contains(string(answer.body), refresh) {
+		c.t.Fatalf("storing the remote MCP sign-in answered with its tokens: %s", answer.body)
+	}
+	return vault, c.remoteMcpID(objectOf(c.t, "store the remote MCP sign-in", answer, http.StatusOK))
 }
 
 func (m *fakeMcp) calls(server string) []mcpRecord {

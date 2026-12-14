@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -51,8 +50,7 @@ type engineChain struct {
 	env         []string
 	developer   *enginetest.Developer
 	runtime     string
-	expected    []string
-	lost        *atomic.Bool
+	faults      *faultLedger
 }
 
 func engineBin(t *testing.T) string {
@@ -86,7 +84,7 @@ func newEngineChainOnAnEmptyDatabase(t *testing.T) *engineChain {
 
 func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, initArgs ...string) *engineChain {
 	t.Helper()
-	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs, developer: enginetest.NewDeveloper(t), lost: &atomic.Bool{}}
+	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs, developer: enginetest.NewDeveloper(t), faults: newFaultLedger()}
 	c.entry = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase))
 	t.Cleanup(c.stopAll)
 	return c
@@ -162,7 +160,9 @@ func (c *engineChain) command(ctx context.Context, stdin io.Reader, env []string
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
+	c.notesTheGenerations()
 	err := cmd.Run()
+	c.notesTheGenerations()
 	c.outputs = append(c.outputs, output.String())
 	return output.String(), err
 }
@@ -242,48 +242,6 @@ func (c *engineChain) stopAll() {
 	}
 }
 
-func (c *engineChain) expectsErrors(events ...string) {
-	c.expected = append(c.expected, events...)
-}
-
-func (c *engineChain) unexpectedErrors() string {
-	const width = 700
-	var found strings.Builder
-	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
-	for _, path := range logs {
-		data, err := os.ReadFile(path) //nolint:gosec
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			if !strings.Contains(line, `"level":"ERROR"`) {
-				continue
-			}
-			var record struct {
-				Event    string `json:"event"`
-				Original string `json:"event.original"`
-			}
-			if json.Unmarshal([]byte(line), &record) == nil {
-				event := record.Event
-				if record.Original != "" {
-					event = record.Original
-				}
-				if slices.Contains(c.expected, event) || slices.Contains(failuresOutside, event) || (c.lost.Load() && slices.Contains(failuresOfALoss, event)) {
-					continue
-				}
-			}
-			found.WriteString("\n" + filepath.Base(path) + ": " + shownRecord(line, width))
-			var named struct {
-				Input string `json:"runtime.input.id"`
-			}
-			if json.Unmarshal([]byte(line), &named) == nil && named.Input != "" {
-				found.WriteString(c.recordsNaming(named.Input, width))
-			}
-		}
-	}
-	return found.String()
-}
-
 func (c *engineChain) recordsNaming(id string, width int) string {
 	const kept = 40
 	var lines []string
@@ -301,12 +259,6 @@ func (c *engineChain) recordsNaming(id string, width int) string {
 	}
 	return "\n\twhat the processes recorded of " + id + ":" + strings.Join(lines[max(0, len(lines)-kept):], "")
 }
-
-var (
-	failuresOutside = []string{"provider_request_streamed_failed"}
-	failuresOfALoss = []string{"workload.command_failed", "runtime_binding_handoff_incomplete", "runtime.binding.release_rejected", "runtime_declaration_rejected",
-		"runtime_process_report_failed", "shutdown_drain_timeout", "script.session_ended"}
-)
 
 func shownRecord(line string, width int) string {
 	var record map[string]any
@@ -391,7 +343,7 @@ func (c *engineChain) pid(name string) int {
 func (c *engineChain) kill(name string) {
 	c.t.Helper()
 	pid := c.pid(name)
-	c.lost.Store(true)
+	c.loses(name)
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		c.t.Fatalf("kill %s: %v", name, err)
 	}
@@ -407,7 +359,7 @@ func (c *engineChain) replaces(name string, signal syscall.Signal) int {
 	pid := c.pid(name)
 	logged := filepath.Join(c.home, "logs", name+".log")
 	gone := append([]int{pid}, childrenOf(pid)...)
-	c.lost.Store(true)
+	c.loses(name)
 	if err := syscall.Kill(pid, signal); err != nil {
 		c.t.Fatalf("signal %s: %v", name, err)
 	}
@@ -453,6 +405,7 @@ func (c *engineChain) replaces(name string, signal syscall.Signal) int {
 	if err := cmd.Start(); err != nil {
 		c.t.Fatal(err)
 	}
+	c.faults.started(name, cmd.Process.Pid)
 	ended := make(chan struct{})
 	go func() {
 		_ = cmd.Wait()

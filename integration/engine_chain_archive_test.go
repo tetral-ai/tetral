@@ -116,7 +116,7 @@ func TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRun
 	besideOtherTests(t)
 	v := newRelayedConversation(t, upkeepRunsEverySecond)
 	c := v.c
-	c.expectsErrors("runtime_declaration_rejected")
+	c.expectsErrors("agent-controller", "runtime_declaration_rejected")
 	session := c.createSession(v.key, v.agent)
 	runStart := v.controller.hold("WriteEvent", beforeTheCall, nil)
 	c.sendMessage(v.key, session, "a message the Runtime holds")

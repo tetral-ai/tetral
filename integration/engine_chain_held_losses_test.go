@@ -132,7 +132,7 @@ func TestALossOfTheRuntimeHeldAtEachWriteOfItsLifeStopsOnItsSideOfTheWriteAndThe
 			held := l.only(target.method, target.point, target.signal)
 			v.losesItsRuntimeAt(l, held, func() { v.runtime.signal(syscall.SIGTERM) }, target.signal == syscall.SIGTERM)
 		} else {
-			c.expectsErrors("startup_failed")
+			c.expectsErrors(v.runtime.name, "startup_failed")
 			v.runtime.signal(syscall.SIGKILL)
 			v.runtime.awaitExit(30 * time.Second)
 			held := l.only(target.method, target.point, target.signal)
@@ -353,7 +353,10 @@ func TestALossOfTheRuntimeHeldAtEachWriteOfTheScriptsOfAThreadStopsOnItsSideOfTh
 				v.controller.hold("SettleLostScript", beforeTheCall, of(session)).lose()
 			}
 		}
-		provoke := func() { link.cut() }
+		provoke := func() {
+			c.expectsErrors(v.runtime.name, "script.session_ended").naming(`"session.id":"` + session + `"`)
+			link.cut()
+		}
 		s.losesAt(book, target, provoke)
 		s.goesOnAfterTheLoss()
 	})

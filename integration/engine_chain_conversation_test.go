@@ -38,15 +38,20 @@ func newRelayedConversation(t *testing.T, settings ...string) *conversation {
 
 func newConversationWithTheRuntime(t *testing.T, program string, settings ...string) *conversation {
 	t.Helper()
-	return newConversationWith(t, program, 4, settings...)
+	return newConversationWith(t, program, 4, nil, settings...)
 }
 
 func newRelayedConversationWithPlacesFor(t *testing.T, sessions int, settings ...string) *conversation {
 	t.Helper()
-	return newConversationWith(t, "", sessions, settings...)
+	return newConversationWith(t, "", sessions, nil, settings...)
 }
 
-func newConversationWith(t *testing.T, program string, places int, settings ...string) *conversation {
+func newRelayedConversationPreparedBy(t *testing.T, prepare func(*engineChain), sessions int, settings ...string) *conversation {
+	t.Helper()
+	return newConversationWith(t, "", sessions, prepare, settings...)
+}
+
+func newConversationWith(t *testing.T, program string, places int, prepare func(*engineChain), settings ...string) *conversation {
 	t.Helper()
 	c := newEngineChain(t)
 	c.runtime = program
@@ -55,6 +60,9 @@ func newConversationWith(t *testing.T, program string, places int, settings ...s
 	c.removeRuntime("runtime-1")
 	c.env = append(c.env, settings...)
 	key := c.createWorkspace("first")
+	if prepare != nil {
+		prepare(c)
+	}
 	c.start()
 	v := &conversation{c: c, provider: provider, key: key, agent: c.createAgent(key, "agent"), settings: settings, places: places}
 	v.controller = newRelay(t, c.address(10))

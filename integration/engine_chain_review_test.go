@@ -499,7 +499,7 @@ func TestAReplyThatTheGatewayEndsForGoodBehindManyBlocksWhileItsFirstCommandRuns
 func TestAReviewThatIsAwaitedIsEndedAtOnceWhenTheGatewayEndsTheReplyForGoodBehindMoreBlocksThanARequestMayHoldAndNoCommandIsDeclared(t *testing.T) {
 	besideOtherTests(t)
 	r := commandsUnderReview(t)
-	r.v.c.expectsErrors("runtime_declaration_rejected")
+	r.v.c.expectsErrors("agent-controller", "runtime_declaration_rejected")
 	command := r.reviewed("sudo make")
 	review := r.willBeJudged(command, allowing())
 	const blocks = 4096

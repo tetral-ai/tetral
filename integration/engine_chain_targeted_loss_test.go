@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -22,7 +23,8 @@ type targetedLoss struct {
 }
 
 type targetedSight struct {
-	rows    string
+	rows    map[string]bool
+	running []string
 	binding sessionBinding
 	failed  error
 	session string
@@ -196,26 +198,182 @@ func (l *targetedLosses) takes(method string, request []byte) bool {
 	return true
 }
 
-func (l *targetedLosses) rowsOf(session string) (string, error) {
-	var parts []string
+func (l *targetedLosses) tablesOf(session string) []string {
 	if session == "" {
-		for _, table := range []string{"runtime_identities", "runtime_processes", "runtime_process_liveness"} {
-			var digest string
-			if err := l.c.admin.QueryRow(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) FROM ` + table + ` t`).Scan(&digest); err != nil {
-				return "", err
-			}
-			parts = append(parts, table+"="+digest)
-		}
-		return strings.Join(parts, " "), nil
+		return []string{"runtime_identities", "runtime_processes", "runtime_process_liveness"}
 	}
-	for _, table := range l.tables {
+	return l.tables
+}
+
+func (l *targetedLosses) digestsOf(session, table string, marks []string) ([]string, error) {
+	var where []string
+	var args []any
+	if session != "" {
+		args = append(args, session)
+		where = append(where, "session_id = $1")
+	}
+	if len(marks) > 0 {
+		var holds []string
+		for _, mark := range marks {
+			args = append(args, mark)
+			holds = append(holds, fmt.Sprintf("strpos(t::text, $%d) > 0", len(args)))
+		}
+		where = append(where, "("+strings.Join(holds, " OR ")+")")
+	}
+	query := `SELECT md5(t::text) FROM ` + table + ` t`
+	if len(where) > 0 {
+		query += ` WHERE ` + strings.Join(where, " AND ")
+	}
+	rows, err := l.c.admin.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var digests []string
+	for rows.Next() {
 		var digest string
-		if err := l.c.admin.QueryRow(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) FROM `+table+` t WHERE session_id = $1`, session).Scan(&digest); err != nil {
-			return "", err
+		if err := rows.Scan(&digest); err != nil {
+			return nil, err
 		}
-		parts = append(parts, table+"="+digest)
+		digests = append(digests, table+" "+digest)
 	}
-	return strings.Join(parts, " "), nil
+	return digests, rows.Err()
+}
+
+func (l *targetedLosses) rowsOf(session string) (map[string]bool, error) {
+	rows := map[string]bool{}
+	for _, table := range l.tablesOf(session) {
+		digests, err := l.digestsOf(session, table, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, digest := range digests {
+			rows[digest] = true
+		}
+	}
+	return rows, nil
+}
+
+func (l *targetedLosses) changedRowsHolding(session string, before map[string]bool, marks []string) (int, error) {
+	changed := 0
+	for _, table := range l.tablesOf(session) {
+		digests, err := l.digestsOf(session, table, marks)
+		if err != nil {
+			return 0, err
+		}
+		for _, digest := range digests {
+			if !before[digest] {
+				changed++
+			}
+		}
+	}
+	return changed, nil
+}
+
+func (l *targetedLosses) runningScriptsOf(session string, message protoreflect.Message) ([]string, error) {
+	scope, _ := fieldOf(message, "scope")
+	thread, _ := fieldOf(scope.Message(), "session_thread_id")
+	rows, err := l.c.admin.Query(`SELECT execution_id FROM session_scripts WHERE session_id = $1 AND session_thread_id = $2 AND status = 'running' ORDER BY execution_id`, session, thread.String())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var running []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		running = append(running, id)
+	}
+	return running, rows.Err()
+}
+
+var answersThatWrite = []string{"committed", "stored", "settled", "admitted", "cancelled", "closed_out", "voided", "recorded", "acquired", "relinquished"}
+
+var sharedIdentities = []string{"workspace_id", "session_id", "session_thread_id", "binding_id", "runtime_id"}
+
+func writtenBy(answer protoreflect.Message) (protoreflect.Message, bool) {
+	oneofs := answer.Descriptor().Oneofs()
+	real := false
+	for at := range oneofs.Len() {
+		if oneofs.Get(at).IsSynthetic() {
+			continue
+		}
+		real = true
+		if set := answer.WhichOneof(oneofs.Get(at)); set != nil {
+			return answer.Get(set).Message(), slices.Contains(answersThatWrite, string(set.Name()))
+		}
+	}
+	return answer, !real
+}
+
+func TestAHeldWriteEarnsCreditOnlyFromTheAnswerThatSaysItsMethodWrote(t *testing.T) {
+	t.Parallel()
+	wrote := map[string]string{
+		"CommitInputs": "committed", "CommitTaskNotificationResult": "committed", "WriteEvent": "committed", "SettleToolResult": "committed",
+		"WriteRequestEnd": "committed", "FinishIdle": "committed", "CreateSubagentThread": "committed", "EnsureApprovalReviewerTrunk": "committed",
+		"EnsureApprovalReviewerSidecar": "committed", "AdmitApprovalReviewInput": "committed", "DeliverInterAgentMail": "committed",
+		"AdmitChildInterrupt": "committed", "CloseApprovalReviewer": "committed", "MarkChildThreadActive": "committed", "AdmitToolCall": "admitted",
+		"AdmitToolControl": "admitted", "CancelToolCall": "cancelled", "AwaitToolCall": "settled", "SettleMachineCallResult": "settled",
+		"CloseOutApprovalReviewerCall": "closed_out", "SettleSubAgentCall": "settled", "ClaimMcpToolResult": "acquired", "CommitMcpToolResult": "committed",
+		"RelinquishMcpToolResult": "relinquished", "CommitRuntimeTermination": "committed", "StoreThreadPrompt": "stored",
+		"AppendRuntimeNotification": "committed", "StoreSummary": "stored", "CommitCompaction": "committed", "VoidSummary": "voided",
+		"RecordModelRequestSpans": "recorded", "SettleLostScript": "settled",
+	}
+	methods := agentControllerMethods()
+	for _, entry := range agentControllerCensus {
+		if entry.writes == "" {
+			continue
+		}
+		output := methods.ByName(protoreflect.Name(entry.method)).Output()
+		cases := 0
+		for at := range output.Oneofs().Len() {
+			oneof := output.Oneofs().Get(at)
+			if oneof.IsSynthetic() {
+				continue
+			}
+			for field := range oneof.Fields().Len() {
+				answer := dynamicpb.NewMessage(output)
+				set := oneof.Fields().Get(field)
+				answer.Set(set, answer.NewField(set))
+				cases++
+				if _, earned := writtenBy(answer); earned != (string(set.Name()) == wrote[entry.method]) {
+					t.Errorf("the answer %s of %s earns a held write its credit: %t; want it only for the answer %q", set.Name(), entry.method, earned, wrote[entry.method])
+				}
+			}
+		}
+		if (cases == 0) != (wrote[entry.method] == "") {
+			t.Errorf("%s answers in %d cases and its write is named %q; want a named write exactly for a method whose answer says whether it wrote", entry.method, cases, wrote[entry.method])
+		}
+	}
+}
+
+func identitiesIn(message protoreflect.Message, session string) []string {
+	var marks []string
+	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		name := string(field.Name())
+		shared := slices.Contains(sharedIdentities, name) || (name == "runtime_process_id" && session != "")
+		switch {
+		case name == "scope" || shared || field.IsMap():
+		case field.Kind() == protoreflect.MessageKind && field.IsList():
+			for at := range value.List().Len() {
+				marks = append(marks, identitiesIn(value.List().Get(at).Message(), session)...)
+			}
+		case field.Kind() == protoreflect.MessageKind:
+			marks = append(marks, identitiesIn(value.Message(), session)...)
+		case field.Kind() == protoreflect.StringKind && (strings.HasSuffix(name, "_id") || strings.HasSuffix(name, "_ids")):
+			if field.IsList() {
+				for at := range value.List().Len() {
+					marks = append(marks, value.List().Get(at).String())
+				}
+			} else {
+				marks = append(marks, value.String())
+			}
+		}
+		return true
+	})
+	return slices.DeleteFunc(marks, func(mark string) bool { return mark == "" })
 }
 
 func (l *targetedLosses) bindingOf(session string) sessionBinding {
@@ -265,6 +423,9 @@ func (l *targetedLosses) armsOnly(target *targetedLoss) {
 		seen.binding = l.bindingOf(seen.session)
 		if target.point == beforeItsAnswer {
 			seen.rows, seen.failed = l.rowsOf(seen.session)
+			if seen.failed == nil && target.method == "LoadContext" {
+				seen.running, seen.failed = l.runningScriptsOf(seen.session, message)
+			}
 		}
 	}
 	target.hold = l.relay.holdAround(target.method, target.point, func(request []byte) bool { return l.takes(target.method, request) }, ahead)
@@ -283,7 +444,11 @@ func (l *targetedLosses) only(method string, point holdPoint, signal syscall.Sig
 }
 
 func (v *conversation) losesItsRuntimeAt(l *targetedLosses, target *targetedLoss, provoke func(), told bool) {
-	c := v.c
+	v.c.t.Helper()
+	v.c.losesAt(l, target, provoke, func() *runtimeProcess { return v.runtime }, told)
+}
+
+func (c *engineChain) losesAt(l *targetedLosses, target *targetedLoss, provoke func(), lostOne func() *runtimeProcess, told bool) {
 	c.t.Helper()
 	provoke()
 	select {
@@ -298,11 +463,12 @@ func (v *conversation) losesItsRuntimeAt(l *targetedLosses, target *targetedLoss
 	if !strike {
 		c.t.Fatalf("the call held for the loss at %s had ended or wrote nothing; want a call that writes", target)
 	}
+	lost := lostOne()
 	if !told {
-		v.runtime.signal(target.signal)
+		lost.signal(target.signal)
 	}
 	target.hold.lose()
-	v.runtime.awaitExit(60 * time.Second)
+	lost.awaitExit(60 * time.Second)
 	l.struck(target)
 }
 
@@ -329,8 +495,6 @@ func (l *targetedLosses) arrived() *targetedLoss {
 	}
 	return nil
 }
-
-var answersThatWriteNothing = []string{"stale", "duplicate", "conflict", "barrier_stale", "exists", "summary_exists"}
 
 func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 	forwarded, ended, answers := l.relay.stateOf(target.hold)
@@ -365,22 +529,36 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 	if err := proto.Unmarshal(answers[0], answer); err != nil {
 		return false, fmt.Sprintf("the answer to the held %s does not decode: %v", target, err)
 	}
-	oneofs := answer.Descriptor().Oneofs()
-	for at := range oneofs.Len() {
-		if set := answer.WhichOneof(oneofs.Get(at)); set != nil && slices.Contains(answersThatWriteNothing, string(set.Name())) {
-			return decline()
-		}
-	}
-	after, err := l.rowsOf(target.seen.session)
-	if err != nil {
-		return false, fmt.Sprintf("the rows after the held %s could not be read: %v", target, err)
-	}
-	if after == target.seen.rows {
+	written, wrote := writtenBy(answer)
+	if !wrote {
 		return decline()
 	}
 	message, err := requestOf(target.method, target.hold.request())
 	if err != nil {
 		return false, err.Error()
+	}
+	if target.method == "LoadContext" {
+		closed, err := l.closedAsLost(target)
+		if err != nil {
+			return false, fmt.Sprintf("the scripts after the held %s could not be read: %v", target, err)
+		}
+		if !closed {
+			return decline()
+		}
+	} else {
+		marks := append(identitiesIn(message, target.seen.session), identitiesIn(written, target.seen.session)...)
+		if len(marks) == 0 {
+			scope, _ := fieldOf(message, "scope")
+			thread, _ := fieldOf(scope.Message(), "session_thread_id")
+			marks = []string{thread.String()}
+		}
+		changed, err := l.changedRowsHolding(target.seen.session, target.seen.rows, marks)
+		if err != nil {
+			return false, fmt.Sprintf("the rows after the held %s could not be read: %v", target, err)
+		}
+		if changed == 0 {
+			return decline()
+		}
 	}
 	if _, asked := scopeOf(message); asked.bindingID != "" && (asked.bindingID != target.seen.binding.bindingID || asked.generation != target.seen.binding.generation) {
 		return false, fmt.Sprintf("the held %s wrote under the binding %s/%d while the Session was bound as %s/%d", target, asked.bindingID, asked.generation, target.seen.binding.bindingID, target.seen.binding.generation)
@@ -389,6 +567,15 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 		return decline()
 	}
 	return true, ""
+}
+
+func (l *targetedLosses) closedAsLost(target *targetedLoss) (bool, error) {
+	if len(target.seen.running) == 0 || l.bindingOf(target.seen.session) != target.seen.binding {
+		return false, nil
+	}
+	var lost int
+	err := l.c.admin.QueryRow(`SELECT count(*) FROM session_scripts WHERE session_id = $1 AND execution_id = ANY($2) AND status = 'lost'`, target.seen.session, target.seen.running).Scan(&lost)
+	return lost == len(target.seen.running), err
 }
 
 func (l *targetedLosses) struck(target *targetedLoss) {

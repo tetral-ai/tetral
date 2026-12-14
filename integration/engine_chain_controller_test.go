@@ -34,7 +34,8 @@ func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...st
 		c.t.Fatal(err)
 	}
 	address := func(offset int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+offset)) }
-	log, err := os.OpenFile(filepath.Join(c.home, "logs", fmt.Sprintf("agent-controller-%d.log", grpcOffset)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	name := fmt.Sprintf("agent-controller-%d", grpcOffset)
+	log, err := os.OpenFile(filepath.Join(c.home, "logs", name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -50,6 +51,7 @@ func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...st
 	if err := cmd.Start(); err != nil {
 		c.t.Fatal(err)
 	}
+	c.faults.started(name, cmd.Process.Pid)
 	c.t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		done := make(chan struct{})

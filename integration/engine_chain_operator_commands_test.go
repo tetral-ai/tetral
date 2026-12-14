@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -195,26 +197,50 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 		t.Fatal(err)
 	}
 
-	otherKey := make([]byte, 32)
-	if _, err := rand.Read(otherKey); err != nil {
-		t.Fatal(err)
+	otherKey := func() string {
+		value := make([]byte, 32)
+		if _, err := rand.Read(value); err != nil {
+			t.Fatal(err)
+		}
+		return hex.EncodeToString(value)
 	}
-	otherPublic, _, err := roletoken.GenerateKey()
+	otherPublic, otherPrivate, err := roletoken.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, broken := range map[string]struct{ value, want string }{
-		"vault.key":      {hex.EncodeToString(otherKey), "vault.key opens 0 of the 2 stored secrets"},
-		"role.pub":       {roletoken.EncodePublicKey(otherPublic), "role.pub is not the public half of role.key"},
-		"binding.key":    {"", "the secret binding.key cannot be read"},
-		"page-token.key": {"short", "page-token.key is shorter than a key this version writes"},
+	for _, broken := range []struct {
+		files map[string]string
+		want  []string
+	}{
+		{map[string]string{"vault.key": otherKey()}, []string{"vault.key opens 0 of the 2 stored secrets", "the database was made with another key than vault.key"}},
+		{map[string]string{"role.pub": roletoken.EncodePublicKey(otherPublic)}, []string{"role.pub is not the public half of role.key"}},
+		{map[string]string{"role.key": roletoken.EncodePrivateKey(otherPrivate), "role.pub": roletoken.EncodePublicKey(otherPublic)}, []string{"the database was made with another key than role.key and role.pub"}},
+		{map[string]string{"binding.key": ""}, []string{"the secret binding.key cannot be read"}},
+		{map[string]string{"binding.key": otherKey()}, []string{"the database was made with another key than binding.key"}},
+		{map[string]string{"page-token.key": "short"}, []string{"page-token.key is shorter than a key this version writes"}},
+		{map[string]string{"page-token.key": otherKey()}, []string{"the database was made with another key than page-token.key"}},
 	} {
-		restore := c.replaceSecret(name, broken.value)
-		if refused := c.refused("verify-restore"); !strings.Contains(refused, broken.want) {
-			t.Fatalf("verify-restore with another %s was refused with %q; want %q", name, refused, broken.want)
+		var restores []func()
+		for name, value := range broken.files {
+			restores = append(restores, c.replaceSecret(name, value))
 		}
-		restore()
+		refused := c.refused("verify-restore")
+		for _, want := range broken.want {
+			if !strings.Contains(refused, want) {
+				t.Fatalf("verify-restore with other %v was refused with %q; want %q", slices.Sorted(maps.Keys(broken.files)), refused, want)
+			}
+		}
+		for _, restore := range restores {
+			restore()
+		}
 	}
+	if _, err := c.admin.Exec(`DELETE FROM installation_keys WHERE name = 'binding'`); err != nil {
+		t.Fatal(err)
+	}
+	if refused := c.refused("verify-restore"); !strings.Contains(refused, "the database records no fingerprint of binding.key") {
+		t.Fatalf("verify-restore of a database that records no fingerprint of binding.key was refused with %q", refused)
+	}
+	c.run("init")
 	if verified := c.run("verify-restore"); !strings.Contains(verified, whole) {
 		t.Fatalf("verify-restore of the home put back = %q", verified)
 	}

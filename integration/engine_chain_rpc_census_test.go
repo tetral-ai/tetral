@@ -2,7 +2,6 @@ package integration
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -23,11 +22,14 @@ const (
 	inTheInputToACommand  = "the input to a running command"
 	inTheWorkOfAChild     = "the work of a child"
 	inANoticeToTheModel   = "a notice to the model"
+	inTheCallOfAnMcpTool  = "the call of a remote MCP tool"
 	readsOnly             = "reads only"
 )
 
 var placesOfTheLosses = []string{inTheStormOfMessages, inTheScriptsOfAThread, inTheEndOfASession, inTheLifeOfARuntime, inTheSummaryOfAThread,
 	inTheReviewOfACommand, inTheInputToACommand, inTheWorkOfAChild, inANoticeToTheModel}
+
+var placesOfTheGatewaysLosses = []string{inTheCallOfAnMcpTool}
 
 type censusEntry struct {
 	method, writes, stopped string
@@ -65,10 +67,9 @@ var agentControllerCensus = []censusEntry{
 	{"CloseOutApprovalReviewerCall", "the result of a reviewer thread's call", inTheReviewOfACommand},
 	{"SettleSubAgentCall", "the result of a sub-agent call from the rows it left", inTheWorkOfAChild},
 	{"ResolveAttachment", "", readsOnly},
-	{"ClaimMcpToolResult", "the claim of an MCP call's result",
-		"its caller is the Gateway, whose calls reach the Agent Controller with no relay of the chain between them; the claim, commit and relinquish of an MCP result and their replays are read in internal/runtimeapistore and in the Gateway's MCP connector"},
-	{"CommitMcpToolResult", "an MCP call's result", "its caller is the Gateway, as for ClaimMcpToolResult"},
-	{"RelinquishMcpToolResult", "the release of an MCP call's claim", "its caller is the Gateway, as for ClaimMcpToolResult"},
+	{"ClaimMcpToolResult", "the claim of an MCP call's result", inTheCallOfAnMcpTool},
+	{"CommitMcpToolResult", "an MCP call's result", inTheCallOfAnMcpTool},
+	{"RelinquishMcpToolResult", "the release of an MCP call's claim", inTheCallOfAnMcpTool},
 	{"CommitRuntimeTermination", "the end of a Session that failed for good", inTheEndOfASession},
 	{"StoreThreadPrompt", "a thread's prompt", inTheStormOfMessages},
 	{"AppendRuntimeNotification", "a notice and the commit of its input", inANoticeToTheModel},
@@ -124,10 +125,10 @@ func TestEveryAgentControllerMethodIsCountedOnceWithWhatItWritesAndWhereTheLossO
 			t.Errorf("%s writes %s and is counted as reading only", entry.method, entry.writes)
 		case entry.writes != "" && slices.Contains(stops, entry.stopped) && !runtime:
 			t.Errorf("%s is stopped in %s, whose relay holds only the Runtime's calls; its caller is the Gateway", entry.method, entry.stopped)
-		case entry.writes != "" && !slices.Contains(stops, entry.stopped) && runtime:
-			t.Errorf("%s is a write of the Runtime and is not stopped anywhere: %q", entry.method, entry.stopped)
-		case entry.writes != "" && !slices.Contains(stops, entry.stopped) && !strings.Contains(entry.stopped, "Gateway"):
-			t.Errorf("%s is not stopped, and its reason %q does not name its caller", entry.method, entry.stopped)
+		case entry.writes != "" && slices.Contains(placesOfTheGatewaysLosses, entry.stopped) && !gateway:
+			t.Errorf("%s is stopped in %s, whose relay holds only the Gateway's calls; its caller is the Runtime", entry.method, entry.stopped)
+		case entry.writes != "" && !slices.Contains(stops, entry.stopped) && !slices.Contains(placesOfTheGatewaysLosses, entry.stopped):
+			t.Errorf("%s writes %s and is not stopped anywhere: %q", entry.method, entry.writes, entry.stopped)
 		}
 	}
 	slices.Sort(served)

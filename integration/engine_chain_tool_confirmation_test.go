@@ -154,7 +154,7 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 		owed := c.measured(controllerMetrics, "tetral_agent_controller_owed_sessions")
 		return owed == 0, fmt.Sprint(owed)
 	})
-	if want := (runRecord{outcome: "idle", modelRequests: 1, answeredCall: uses[0], trace: traceOf(first.traceparent)}); waited[0] != want || want.trace == "" {
+	if want := (runRecord{outcome: "idle", modelRequests: 1, waitingCall: uses[0], trace: traceOf(first.traceparent)}); waited[0] != want || want.trace == "" {
 		t.Fatalf("before the answer the Runtime recorded the run %+v; want %+v, in the trace of the command it sent", waited[0], want)
 	}
 
@@ -497,6 +497,13 @@ func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCall
 				t.Fatalf("the model was asked last with the history %q; want %q", got, want)
 			}
 			laptop.wasSentNoOtherTool()
+			var joins [][2]string
+			for _, run := range c.awaitRuns(v.runtime.name, session, 3) {
+				joins = append(joins, [2]string{run.answeredCall, run.waitingCall})
+			}
+			if want := [][2]string{{"", first}, {first, second}, {second, ""}}; !reflect.DeepEqual(joins, want) {
+				t.Fatalf("the runs answered and waited on the calls %q; want %q, the run between the two waits naming both", joins, want)
+			}
 		})
 	}
 }
@@ -505,7 +512,7 @@ func TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNo
 	besideOtherTests(t)
 	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
-	c.expectsErrors("runtime_declaration_rejected", "runtime_context_load_rejected")
+	c.expectsErrors("agent-controller", "runtime_declaration_rejected", "runtime_context_load_rejected")
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})

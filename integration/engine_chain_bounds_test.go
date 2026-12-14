@@ -202,7 +202,7 @@ func TestAnEntryWhoseDiskIsBelowItsFloorRefusesWhatGrowsWithoutStoringItAndStill
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
-	c.expectsErrors("disk.growth_stopped", "http.request.failed")
+	growth := c.expectsErrors(everyProcess, "disk.growth_stopped", "http.request.failed")
 	session, spare := c.createSession(v.key, v.agent), c.createSession(v.key, v.agent)
 	vault, _ := objectOf(t, "create a vault", c.call(http.MethodPost, "/v1/vaults", apiKey(v.key), map[string]any{"display_name": "kept"}), http.StatusOK)["id"].(string)
 	v.provider.expect(providerExpectation{ID: "running", Contains: "a message that is running", Answer: providerAnswer{Kind: "reply",
@@ -214,7 +214,9 @@ func TestAnEntryWhoseDiskIsBelowItsFloorRefusesWhatGrowsWithoutStoringItAndStill
 
 	const allOfIt = "4611686018427387904"
 	full := *c
-	full.entry = "http://" + c.startSeparateEntry("TETRAL_DISK_WARN_FREE_BYTES="+allOfIt, "TETRAL_DISK_STOP_FREE_BYTES="+allOfIt).address
+	separate := c.startSeparateEntry("TETRAL_DISK_WARN_FREE_BYTES="+allOfIt, "TETRAL_DISK_STOP_FREE_BYTES="+allOfIt)
+	growth.in(separate.name)
+	full.entry = "http://" + separate.address
 	stored := func() int {
 		return c.count(`SELECT (SELECT count(*) FROM agents) + (SELECT count(*) FROM sessions) + (SELECT count(*) FROM vaults) + (SELECT count(*) FROM api_keys) + (SELECT count(*) FROM session_events) + (SELECT count(*) FROM session_runtime_inbox)`)
 	}

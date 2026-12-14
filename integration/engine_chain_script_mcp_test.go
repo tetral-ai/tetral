@@ -277,7 +277,7 @@ func TestARemoteMCPServerThatCannotBeReachedHoldsNoInputAndFailsOnlyTheSearchesA
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
-	c.expectsErrors("mcp_manifest_discovery_failed")
+	c.expectsErrors("gateway", "mcp_manifest_discovery_failed").naming(`"mcp.server.name":"` + remoteMcpSlack + `"`)
 	mcp, session := v.remoteMcpSession("with an unreachable server", []any{
 		mcpToolset(remoteMcpSlack, "always_allow"), mcpToolset(remoteMcpGitHub, "always_allow"),
 	}, remoteMcpSlack, remoteMcpGitHub)
@@ -484,7 +484,7 @@ func TestAScriptsCallOfARemoteMCPToolThatAsksFirstReachesTheServerOnlyWhenTheDev
 	besideOtherTests(t)
 	v := newConversation(t, "TETRAL_MCP_EXECUTION_TIMEOUT_MS=2000")
 	c := v.c
-	c.expectsErrors("mcp_tools_list_changed_refresh_failed", "mcp_discovery_pagination_failed")
+	c.expectsErrors("gateway", "mcp_tools_list_changed_refresh_failed", "mcp_discovery_pagination_failed")
 	mcp, session := v.remoteMcpSession("with a server that asks", []any{
 		mcpToolset(remoteMcpGitHub, "always_ask",
 			map[string]any{"name": "get_issue", "permission_policy": map[string]any{"type": "always_allow"}},

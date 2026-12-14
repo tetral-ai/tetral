@@ -81,7 +81,7 @@ func scriptStormMustReach() []string {
 		"summaries asked with the history of the request before them", "summaries asked of a history without its kept part", "summaries asked of nothing but the prompt, all the history being kept",
 		"summaries asked beside a request that arrived before them", "summaries asked beside a request that arrived after them",
 		"commands of a child's script that ended with another exit code than 0 and whose report the script and the child's model read",
-		"tool lists a remote MCP server changed", "Runtimes stopped", "links to the script host cut", "approvals given in another order than asked",
+		"tool lists a remote MCP server changed", "remote MCP sign-ins that fell due", "remote MCP sign-ins renewed while a call of another Session stayed open at the server", "Runtimes stopped", "links to the script host cut", "approvals given in another order than asked",
 		"children archived while they waited", "calls of a tool a remote MCP server lists now and then",
 		"results stored but not read when their Runtime was killed", "results not stored when their Runtime was killed",
 		"lost scripts the first request after the fault told of", "calls of the now-and-then tool sent under a tool list that holds it",
@@ -143,6 +143,7 @@ func (c *engineChain) startScriptHost() *scriptHost {
 	if err := cmd.Start(); err != nil {
 		c.t.Fatal(err)
 	}
+	c.faults.started("script-host", cmd.Process.Pid)
 	host := &scriptHost{pid: cmd.Process.Pid, ended: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait()
@@ -202,6 +203,8 @@ type scriptStormSession struct {
 	allowed                    []string
 	lastAllowedArrived         int
 	overtaken                  map[string]bool
+	vault, signIn              string
+	due, renewedBeforeDue      int
 }
 
 type scriptStormWrite struct {
@@ -1121,6 +1124,7 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 			s.reached["Sessions a stopping Runtime handed over"] += handed
 		}
 	case "link to the script host":
+		s.c.expectsErrors(everyProcess, "script.session_ended")
 		if cut := s.link.cut(); cut == 0 {
 			s.breaks("the link to the script host held no connection when it was cut")
 		}
@@ -1135,7 +1139,7 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 		if fault == "script host stop" {
 			signal, done = syscall.SIGTERM, "script hosts stopped"
 		}
-		s.c.lost.Store(true)
+		s.c.loses("script-host")
 		if err := syscall.Kill(pid, signal); err != nil {
 			s.t.Fatalf("signal the script host: %v", err)
 		}
@@ -1260,9 +1264,14 @@ func (s *scriptStorm) interruptsTheThread(session *scriptStormSession, child str
 
 func (s *scriptStorm) sends(session *scriptStormSession) bool {
 	s.t.Helper()
+	return s.sendsWith(session, session.summarized && session.sent%2 == 1)
+}
+
+func (s *scriptStorm) sendsWith(session *scriptStormSession, long bool) bool {
+	s.t.Helper()
 	text := fmt.Sprintf("storm message %d of %s", session.sent+1, session.marker)
 	content := []any{map[string]any{"type": "text", "text": text}}
-	if session.summarized && session.sent%2 == 1 {
+	if long {
 		content = append(content, map[string]any{"type": "text", "text": strings.Repeat("and more of the same ", scriptStormLongText/21)})
 	}
 	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{map[string]any{"type": "user.message", "content": content}}})
@@ -1608,7 +1617,7 @@ func (s *scriptStorm) firesWhatItAwaited() {
 	stand["written"], stand["paired"] = written != nil, paired != nil
 	for at, action := range s.awaited {
 		needs := map[string]string{"interrupt and kill": "any", "kill under a wait": "waited", "host under a wait": "waited", "kill after a yield": "yielded", "host after a yield": "yielded",
-			"kill under a review": "reviewer", "kill with a call at the server": "server", "kill with a call at the client": "client", "kill with a call at the developer": "developer", "kill under a held write": "written", "kill before a report": "written", "kill under a summarized history": "summarized", "answers in another order": "paired"}[action]
+			"kill under a review": "reviewer", "kill with a call at the server": "server", "kill with a call at the client": "client", "kill with a call at the developer": "developer", "kill under a held write": "written", "kill before a report": "written", "kill under a summarized history": "summarized", "answers in another order": "paired", "sign-in due": "server"}[action]
 		if !stand[needs] {
 			continue
 		}
@@ -1619,6 +1628,12 @@ func (s *scriptStorm) firesWhatItAwaited() {
 		}
 		if action == "kill before a report" {
 			s.losesBeforeAReport(written)
+			return
+		}
+		if action == "sign-in due" {
+			if !s.letsASignInFallDue(action) {
+				s.awaited = append(s.awaited, action)
+			}
 			return
 		}
 		if action == "answers in another order" {
@@ -1709,6 +1724,7 @@ func (s *scriptStorm) wanted() []string {
 			"kill with a call at the developer": {"client", scriptStormHeldAt()["developer"]},
 			"kill under a summarized history":   {"summarized", "scripts lost in a Session whose history a summary replaces"},
 			"answers in another order":          {"client", "approvals given in another order than asked"},
+			"sign-in due":                       {"servers", "remote MCP sign-ins renewed while a call of another Session stayed open at the server"},
 		}[action]
 		kinds[brings[0]] = kinds[brings[0]] || s.reached[brings[1]] == 0
 	}
@@ -1783,15 +1799,17 @@ func (s *scriptStorm) acts(action string) {
 		s.note(action, "the next time the Runtime asks for the end of a call that lost no two such requests, its request is lost")
 	case "server away":
 		open := len(s.atTheServer())
-		s.v.c.expectsErrors("mcp_manifest_discovery_failed")
+		away := s.v.c.expectsErrors("gateway", "mcp_manifest_discovery_failed").naming(`"mcp.server.name":"` + remoteMcpGitHub + `"`)
 		s.mcp.refuse(remoteMcpGitHub)
 		s.pauses()
 		s.mcp.accept(remoteMcpGitHub)
+		s.v.c.gatewayHasTurnedOnce()
+		away.end()
 		s.reached["remote MCP servers that left"]++
 		s.note(action, "the remote MCP server refused every connection for a while, with %d calls open on it", open)
 	case "interrupt and kill", "kill under a wait", "host under a wait", "kill after a yield", "host after a yield",
 		"kill under a review", "kill with a call at the server", "kill with a call at the client", "kill with a call at the developer", "kill under a held write",
-		"kill before a report", "kill under a summarized history", "answers in another order":
+		"kill before a report", "kill under a summarized history", "answers in another order", "sign-in due":
 		s.awaited = append(s.awaited, action)
 		s.note(action+" awaited", "until a script stands as the fault needs it")
 	case "resume":
@@ -1859,6 +1877,54 @@ func (s *scriptStorm) changesTheServersTools(action string) {
 	s.relisted = relisted
 	s.reached["tool lists a remote MCP server changed"]++
 	s.note(action, "the remote MCP server now lists spare: %t, and told %d streams", s.spare, told.Streams)
+}
+
+func (s *scriptStorm) letsASignInFallDue(action string) bool {
+	s.t.Helper()
+	open := s.atTheServer()
+	var due *scriptStormSession
+	for _, at := range s.random.Perm(len(s.sessions)) {
+		session := s.sessions[at]
+		if session.remote && session.summarized && !slices.ContainsFunc(open, func(call mcpRecord) bool { return call.Credential == "token-of-"+session.marker }) && s.leftOf(session) == "" {
+			due = session
+			break
+		}
+	}
+	if due == nil || len(open) == 0 {
+		return false
+	}
+	renewed := len(s.mcp.renewals(remoteMcpGitHub))
+	due.renewedBeforeDue = s.renewalsOf(due.marker)
+	objectOf(s.t, "let the remote MCP sign-in of "+due.marker+" fall due", s.c.call(http.MethodPost, "/v1/vaults/"+due.vault+"/credentials/"+due.signIn, apiKey(s.v.key),
+		map[string]any{"auth": map[string]any{"type": "mcp_oauth", "mcp_server_url": remoteMcpGitHubURL, "access_token": "expired-token-of-" + due.marker, "expires_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}}), http.StatusOK)
+	due.due++
+	s.reached["remote MCP sign-ins that fell due"]++
+	s.sendsWith(due, true)
+	s.c.eventually("the issuer to renew the sign-in of "+due.marker+" as the summary its long message asks lists the tools of the remote MCP server", time.Minute, func() (bool, string) {
+		return len(s.mcp.renewals(remoteMcpGitHub)) > renewed, fmt.Sprintf("%d renewals", len(s.mcp.renewals(remoteMcpGitHub)))
+	})
+	still, across := s.atTheServer(), 0
+	for _, call := range open {
+		if slices.ContainsFunc(still, func(now mcpRecord) bool { return now.Sequence == call.Sequence }) {
+			across++
+		}
+	}
+	if across > 0 {
+		s.reached["remote MCP sign-ins renewed while a call of another Session stayed open at the server"]++
+	}
+	s.note(action, "the sign-in of %s fell due and was renewed while %d calls of other Sessions stayed open at the remote MCP server", due.marker, across)
+	return true
+}
+
+func (s *scriptStorm) renewalsOf(marker string) int {
+	s.t.Helper()
+	renewed := 0
+	for _, renewal := range s.mcp.renewals(remoteMcpGitHub) {
+		if renewal.Params["refresh_token"] == "refresh-of-"+marker {
+			renewed++
+		}
+	}
+	return renewed
 }
 
 func (s *scriptStorm) archivesAWaitingChild(action string) {
@@ -2050,8 +2116,8 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		}
 		vaults := []any{}
 		if session.remote {
-			vault, _ := c.remoteMcpVault(v.key, remoteMcpGitHubURL, "token-of-"+session.marker)
-			vaults = append(vaults, vault)
+			session.vault, session.signIn = c.remoteMcpSignInVault(v.key, remoteMcpGitHubURL, "token-of-"+session.marker, "refresh-of-"+session.marker)
+			vaults = append(vaults, session.vault)
 		}
 		var computers []string
 		session.id, computers = c.createSessionWith(v.key, map[string]any{"agent": c.createAgentAs(v.key, shape.agent), "vault_ids": vaults, "computers": []any{on}})
@@ -2065,7 +2131,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	}
 
 	var plan []string
-	for action, count := range map[string]int{"message": 16, "machine": 22, "client": 8, "server": 6, "server away": 1, "cut": 3, "interrupt": 3, "interrupt and kill": 1, "kill": 1, "host": 1, "host stop": 1, "resume": 2,
+	for action, count := range map[string]int{"message": 16, "machine": 22, "client": 8, "server": 6, "server away": 1, "sign-in due": 2, "cut": 3, "interrupt": 3, "interrupt and kill": 1, "kill": 1, "host": 1, "host stop": 1, "resume": 2,
 		"tools change": 3, "archive": 2, "drain": 1, "link cut": 1,
 		"kill under a wait": 1, "host under a wait": 1, "kill after a yield": 1, "host after a yield": 1,
 		"kill under a review": 1, "kill with a call at the server": 1, "kill with a call at the client": 1, "kill with a call at the developer": 1, "kill under a held write": 1, "kill before a report": 1, "answers in another order": 1, "kill under a summarized history": 1} {
@@ -2539,6 +2605,35 @@ func (s *scriptStorm) verifies() {
 			t.Errorf("the remote MCP server received the call %s, which no thread of its Session stores", asked)
 		}
 		s.reached["calls a remote MCP server got"]++
+	}
+	renewedOf := map[string]int{}
+	for _, renewal := range s.mcp.renewals(remoteMcpGitHub) {
+		refresh, _ := renewal.Params["refresh_token"].(string)
+		marker := strings.TrimPrefix(refresh, "refresh-of-")
+		if at := slices.IndexFunc(s.sessions, func(session *scriptStormSession) bool { return session.marker == marker }); renewal.HTTPStatus != http.StatusOK || at < 0 || s.sessions[at].due == 0 {
+			t.Errorf("the issuer of the remote MCP server got the renewal %d of %q and answered %d; want only renewals of a sign-in that fell due", renewal.Sequence, refresh, renewal.HTTPStatus)
+		}
+		renewedOf[marker]++
+	}
+	for _, session := range s.sessions {
+		if session.due == 0 {
+			continue
+		}
+		var stored string
+		if err := c.admin.QueryRow(`SELECT expires_at FROM credentials WHERE id = $1`, session.signIn).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		expires, _ := time.Parse(time.RFC3339Nano, stored)
+		renewed := renewedOf[session.marker]
+		afterTheLast := renewed - session.renewedBeforeDue
+		if renewed > session.due || afterTheLast > 0 && time.Until(expires) < 30*time.Minute || afterTheLast == 0 && time.Until(expires) > 0 {
+			t.Errorf("the remote MCP sign-in of %s fell due %d times, its issuer renewed it %d times, %d of them after it last fell due, and its credential is stored to expire at %q; want it renewed at most once each time, stored to expire in about an hour once renewed after it last fell due and in the past until then", session.marker, session.due, renewed, afterTheLast, stored)
+		}
+	}
+	for _, record := range s.mcp.record(remoteMcpGitHub) {
+		if strings.HasPrefix(record.Credential, "expired-") {
+			t.Errorf("the remote MCP server got its request %d, %s, under the sign-in %q that had fallen due; want the renewed one", record.Sequence, record.Method, record.Credential)
+		}
 	}
 	for _, problem := range s.broken {
 		t.Errorf("the storm broke a rule: %s", problem)

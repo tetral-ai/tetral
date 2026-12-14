@@ -184,7 +184,7 @@ func TestAScriptThatWaitsForTheChildItJustOpenedReadsTheChildsFirstAnswerAndNotA
 	besideOtherTests(t)
 	v := newRelayedConversationWithPlacesFor(t, 6)
 	c := v.c
-	c.expectsErrors("tool.dispatch_fault")
+	c.expectsErrors(v.runtime.name, "tool.dispatch_fault")
 	toTheRuntime := v.reachTheRuntimeThroughARelay()
 	toTheRuntime.rewrite("AcceptAgentMail", func(request []byte) []byte {
 		var mail agentruntimev1.AcceptAgentMailRequest

@@ -22,6 +22,7 @@ type runtimeProcess struct {
 	c      *engineChain
 	cmd    *exec.Cmd
 	id     string
+	name   string
 	grpc   string
 	http   string
 	ended  chan struct{}
@@ -30,9 +31,9 @@ type runtimeProcess struct {
 
 func (p *runtimeProcess) signal(signal syscall.Signal) {
 	p.c.t.Helper()
-	p.c.lost.Store(true)
+	p.c.loses(p.name)
 	if err := p.cmd.Process.Signal(signal); err != nil {
-		p.c.t.Fatalf("signal the Runtime at %s: %v", p.grpc, err)
+		p.c.t.Fatalf("signal %s: %v", p.name, err)
 	}
 }
 
@@ -41,7 +42,7 @@ func (p *runtimeProcess) awaitExit(limit time.Duration) (failed bool) {
 	select {
 	case <-p.ended:
 	case <-time.After(limit):
-		p.c.t.Fatalf("the Runtime at %s has not ended within %s", p.grpc, limit)
+		p.c.t.Fatalf("%s has not ended within %s", p.name, limit)
 	}
 	return p.failed
 }
@@ -68,7 +69,7 @@ func (p *runtimeProcess) awaitReady() {
 func (c *engineChain) launchRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
 	c.t.Helper()
 	if current, _, _ := c.currentProcess(id); current != "" {
-		c.lost.Store(true)
+		c.loses(c.faults.processesOf(id)...)
 	}
 	home := launcher.Home{Dir: c.home}
 	stored, err := home.ReadSettings()
@@ -84,7 +85,8 @@ func (c *engineChain) launchRuntime(id string, grpcOffset, httpOffset, capacity 
 		c.t.Fatal(err)
 	}
 	address := func(offset int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+offset)) }
-	log, err := os.OpenFile(filepath.Join(c.home, "logs", fmt.Sprintf("%s-%d.log", id, grpcOffset)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	name := fmt.Sprintf("%s-%d", id, grpcOffset)
+	log, err := os.OpenFile(filepath.Join(c.home, "logs", name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -101,7 +103,8 @@ func (c *engineChain) launchRuntime(id string, grpcOffset, httpOffset, capacity 
 	if err := cmd.Start(); err != nil {
 		c.t.Fatal(err)
 	}
-	p := &runtimeProcess{c: c, cmd: cmd, id: id, grpc: address(grpcOffset), http: address(httpOffset), ended: make(chan struct{})}
+	c.faults.started(name, cmd.Process.Pid)
+	p := &runtimeProcess{c: c, cmd: cmd, id: id, name: name, grpc: address(grpcOffset), http: address(httpOffset), ended: make(chan struct{})}
 	go func() {
 		p.failed = cmd.Wait() != nil
 		close(p.ended)

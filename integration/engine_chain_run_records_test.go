@@ -11,6 +11,7 @@ type runRecord struct {
 	modelRequests int
 	takenOver     bool
 	answeredCall  string
+	waitingCall   string
 	trace         string
 }
 
@@ -24,9 +25,10 @@ func (c *engineChain) runsOf(log, session string) []runRecord {
 		requests, _ := record["model_requests"].(float64)
 		outcome, _ := record["outcome"].(string)
 		takenOver, _ := record["run.taken_over"].(bool)
-		answered, _ := record["tool.use.event.id"].(string)
+		answered, _ := record["run.answered.tool.use.event.id"].(string)
+		waiting, _ := record["run.waiting.tool.use.event.id"].(string)
 		trace, _ := record["trace_id"].(string)
-		runs = append(runs, runRecord{outcome: outcome, modelRequests: int(requests), takenOver: takenOver, answeredCall: answered, trace: trace})
+		runs = append(runs, runRecord{outcome: outcome, modelRequests: int(requests), takenOver: takenOver, answeredCall: answered, waitingCall: waiting, trace: trace})
 	}
 	return runs
 }

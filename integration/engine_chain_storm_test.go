@@ -92,6 +92,7 @@ func stormMustReach() []string {
 	for _, lost := range []string{"the gateway", "the entry", "the Agent Controller", "the script host"} {
 		reach = append(reach, stormProcesses[lost].plural+" killed", stormProcesses[lost].plural+" stopped")
 	}
+	reach = append(reach, stormBesideMustReach()...)
 	return append(reach, "answers taken for a call of a sub-agent", "messages sent right after an interrupt", "pairs of interrupts",
 		"gateways lost with a model request on its way", "entries lost with a call open at a machine", "Agent Controllers lost with a call open at a machine")
 }
@@ -156,6 +157,7 @@ type storm struct {
 	lines    []string
 	hits     map[string]int
 	reached  map[string]int
+	beside   *besideTheStorm
 	broken   []string
 	reviews  *stormReviews
 	failing  int
@@ -265,10 +267,11 @@ func (s *storm) arrives(machine *connectedMachine, instruction toolInstruction) 
 			return
 		}
 		s.executed[use] = instruction.message
-		s.ranFor[use] = session.id
 		s.reviews.tasks[task] = use
 		tool, _ := instruction.payload["tool"].(string)
 		input, _ := instruction.payload["input"].(map[string]any)
+		ran, _ := json.Marshal(input)
+		s.ranFor[use] = ranCall(session.id, tool, ran)
 		call := &stormCall{instruction: instruction, session: session, machine: machine}
 		call.reviewers = s.takesAReviewedCall(session, use, tool, instruction)
 		if !call.reviewers {
@@ -975,6 +978,9 @@ func (s *storm) losesAProcess(action string) {
 		s.reached[lost.plural+" lost with a call open at a machine"]++
 	}
 	s.note(action, "process %d at %s, with %d model requests on their way and %d calls open on the machines; another is started", pid, lostAt.Format(time.RFC3339Nano), onItsWay, open)
+	if lost.process == "gateway" || lost.process == "agent-controller" {
+		s.beside.goesOnAfter(action)
+	}
 }
 
 func (s *storm) requestsOnTheirWay() int {
@@ -1080,6 +1086,12 @@ func (s *storm) acts(action string) {
 		s.loses(action, syscall.SIGTERM)
 	case "kill the gateway", "stop the gateway", "kill the entry", "stop the entry", "kill the Agent Controller", "stop the Agent Controller", "kill the script host", "stop the script host":
 		s.losesAProcess(action)
+	case "rotate beside the storm":
+		s.beside.rotates(action)
+	case "renew beside the storm":
+		s.beside.renews(action)
+	case "cool beside the storm":
+		s.beside.cools(action)
 	case "resume":
 		s.takesWhatTheMachinesWereSent()
 		machine := s.machines[s.random.IntN(len(s.machines))]
@@ -1124,10 +1136,14 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 		for at, seed := range seeds {
 			of := &stormOutcome{}
 			outcomes[at] = of
+			kept := book
+			if at >= own {
+				kept = newTargetedLossBook(inTheStormOfMessages)
+			}
 			t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 				t.Parallel()
 				defer func() { of.failed = t.Failed() }()
-				aStormOf(t, seed, book, of)
+				aStormOf(t, seed, kept, of)
 			})
 		}
 	})
@@ -1160,7 +1176,7 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 		t.Errorf("the storms of the own seeds %v had no %s; want each at least once", stormSeeds, what)
 	}
 	for _, left := range book.unstruck() {
-		t.Errorf("no storm of the seeds %v lost its Runtime at %s; want each loss held at a call once", seeds, left)
+		t.Errorf("no storm of the own seeds %v lost its Runtime at %s; want each loss held at a call once", stormSeeds, left)
 	}
 	if t.Failed() {
 		return
@@ -1211,7 +1227,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	if err := os.WriteFile(reviews.policy, []byte(fmt.Sprintf(stormPolicyWords, 1)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	v := newRelayedConversationWithPlacesFor(t, len(shapes), "TETRAL_RUNTIME_THREAD_IDLE_MS=600", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=150", "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=1000",
+	v := newRelayedConversationPreparedBy(t, withThePlatformPool, len(shapes)+besidePlaces, "TETRAL_RUNTIME_THREAD_IDLE_MS=600", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=150", "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=1000",
 		fmt.Sprintf("TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS=%d", stormReviewLimit.Milliseconds()), fmt.Sprintf("TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN=%d", stormDenials),
 		"TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE="+reviews.policy)
 	c := v.c
@@ -1261,6 +1277,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		reviews.streams[session.id] = []*followedEvents{c.followFeed(v.key, session.id)}
 		s.sessions = append(s.sessions, session)
 	}
+	s.beside = s.besideTheStorm()
 	told := map[string]any{"seed": strconv.FormatUint(seed, 10), "max_tool_rounds": stormRounds, "rate_limit_percent": 6, "cut_percent": 6, "usage": map[string]any{"input_tokens": 1200, "output_tokens": 34},
 		"reviewer": map[string]any{"credential": openaiPlatformKey, "held_percent": stormHeldPercent}}
 	var sessions []any
@@ -1281,7 +1298,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	for action, count := range map[string]int{"message": 30, "message to a lead": 14, "machine": 40, "end": 10, "answer": 26, "interrupt": 8, "interrupt and message": 5, "two interrupts": 4,
 		"kill": 2, "stop": 1, "resume": 2, "refused": 5, "ephemeral": 12,
 		"kill the gateway": 1, "stop the gateway": 1, "kill the entry": 1, "stop the entry": 1, "kill the Agent Controller": 1, "stop the Agent Controller": 1,
-		"kill the script host": 1, "stop the script host": 1,
+		"kill the script host": 1, "stop the script host": 1, "rotate beside the storm": 1, "renew beside the storm": 1, "cool beside the storm": 1,
 		"message to a reviewed": 26, "release": 30, "policy": 4, "answer beside a review": 10, "interrupt beside a review": 6, "withdraw beside a review": 5,
 		"message beside a review": 6, "resume beside a review": 3, "mail beside a review": 10, "kill beside a review": 1, "stop beside a review": 1} {
 		for range count {
@@ -1627,6 +1644,10 @@ func (s *storm) verifies() {
 	for _, arrival := range state.Arrivals {
 		if arrival.Role == "reviewer" {
 			decisions["reviews"]++
+			continue
+		}
+		if strings.HasPrefix(arrival.Expectation, "beside the storm ") {
+			decisions["beside the storm"]++
 			continue
 		}
 		for _, session := range s.sessions {

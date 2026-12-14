@@ -229,6 +229,7 @@ func (c *engineChain) initWorkspacesStartStopAndRepeat() {
 
 type separateProcess struct {
 	address string
+	name    string
 }
 
 func (p separateProcess) answers() bool {
@@ -260,12 +261,17 @@ func (c *engineChain) startSeparateEntry(settings ...string) separateProcess {
 		addresses[i] = listener.Addr().String()
 		_ = listener.Close()
 	}
+	name := "entry-at-" + strings.ReplaceAll(addresses[0], ":", "-")
+	objects := filepath.Join(c.home, name, "objects")
+	if err := os.MkdirAll(objects, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(filepath.Join(c.bin, "tetral-entry")) //nolint:gosec
 	cmd.Env = []string{
 		"TETRAL_ENTRY_HTTP_ADDR=" + addresses[0], "TETRAL_ENTRY_METRICS_ADDR=" + addresses[1],
 		"TETRAL_DATABASE_URL=" + c.databaseURL,
 		"TETRAL_ENTRY_PAGE_TOKEN_KEY=" + strings.Repeat("ab", 32), "ENGINE_VAULT_KEY=" + strings.Repeat("cd", 32),
-		"ENGINE_DATA_DIR=" + filepath.Join(t.TempDir(), "data"), "TETRAL_BLOB_DIRECTORY=" + t.TempDir(),
+		"ENGINE_DATA_DIR=" + filepath.Join(c.home, name, "data"), "TETRAL_BLOB_DIRECTORY=" + objects,
 		"TETRAL_COMPUTER_HUB_REPLICA=separate", "TETRAL_COMPUTER_HUB_SERVER_URL=http://" + addresses[0],
 		roletoken.EnvToken + "=" + token, roletoken.EnvPublicKey + "=" + roletoken.EncodePublicKey(public),
 		"TETRAL_DEPLOYMENT_ENVIRONMENT=test", "TETRAL_SERVICE_VERSION=test",
@@ -278,7 +284,7 @@ func (c *engineChain) startSeparateEntry(settings ...string) separateProcess {
 		}
 		cmd.Env = append(cmd.Env, "TETRAL_DATABASE_TLS_CA_PATH="+c.initArgs[at+1], "TETRAL_DATABASE_TLS_SERVER_NAME="+address.Hostname())
 	}
-	records := filepath.Join(c.home, "logs", "entry-at-"+strings.ReplaceAll(addresses[0], ":", "-")+".log")
+	records := filepath.Join(c.home, "logs", name+".log")
 	output, err := os.Create(records) //nolint:gosec
 	if err != nil {
 		t.Fatal(err)
@@ -287,12 +293,13 @@ func (c *engineChain) startSeparateEntry(settings ...string) separateProcess {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	c.faults.started(name, cmd.Process.Pid)
 	t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		_ = cmd.Wait()
 		_ = output.Close()
 	})
-	p := separateProcess{address: addresses[0]}
+	p := separateProcess{address: addresses[0], name: name}
 	for deadline := time.Now().Add(20 * time.Second); !p.answers(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Signal(syscall.SIGQUIT)
@@ -397,7 +404,7 @@ func TestEngineChainInterruptedInitFinishesOnItsRetry(t *testing.T) {
 func TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess(t *testing.T) {
 	besideOtherTests(t)
 	c := newEngineChain(t)
-	c.expectsErrors("workload.command_failed", "startup_failed")
+	c.expectsErrors("runtime-1", "workload.command_failed", "startup_failed")
 	c.init()
 	occupied, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40)))
 	if err != nil {

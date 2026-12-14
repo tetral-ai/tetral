@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -225,6 +226,34 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 	}
 	changedTo(4)
 	noticedTo(4)
+
+	const allOfIt, heldBack = "4611686018427387904", "words the laptop writes while the disk is full"
+	stopped := c.expectsErrors(everyProcess, "disk.growth_stopped")
+	full := c.startSeparateEntry("TETRAL_DISK_WARN_FREE_BYTES="+allOfIt, "TETRAL_DISK_STOP_FREE_BYTES="+allOfIt, "TETRAL_BLOB_DIRECTORY="+filepath.Join(c.home, "objects"))
+	stopped.in(full.name)
+	throughTheFullDisk := *laptop.machine.CLI
+	throughTheFullDisk.BaseURL = "http://" + full.address
+	contents := c.count(`SELECT count(*) FROM drive_contents`)
+	heldBackPath := transferPath + "/content/" + sha256Of(heldBack) + "?" + query.Encode()
+	refused, err := throughTheFullDisk.Request(laptop.ctx, http.MethodPut, heldBackPath, http.Header{"Content-Type": {"application/octet-stream"}}, []byte(heldBack))
+	if err != nil || refused.Status != http.StatusTooManyRequests || refused.Header.Get("Retry-After") != "60" || decoded(refused)["code"] != "rate_limited" {
+		t.Fatalf("the laptop's upload through the entry whose disk is full = %d %s with Retry-After %q: %v; want 429 rate_limited with Retry-After 60", refused.Status, refused.Body, refused.Header.Get("Retry-After"), err)
+	}
+	if after, holding := c.count(`SELECT count(*) FROM drive_contents`), c.homeFilesHolding(heldBack); after != contents || len(holding) != 0 {
+		t.Fatalf("the refused upload left %d stored contents where %d were and the files %v holding its words", after, contents, holding)
+	}
+	for what, target := range map[string]string{"list of files": transferPath + "/files?" + query.Encode(), "download": transferPath + "/content/" + sha256Of(machineWords) + "?" + query.Encode()} {
+		if read, err := throughTheFullDisk.Request(laptop.ctx, http.MethodGet, target, nil, nil); err != nil || read.Status != http.StatusOK {
+			t.Fatalf("the laptop's %s through the entry whose disk is full = %d %s: %v; want it served", what, read.Status, read.Body, err)
+		}
+	}
+	resumed := decoded(transfer("upload with room again", http.MethodPut, heldBackPath, http.Header{"Content-Type": {"application/octet-stream"}}, []byte(heldBack)))
+	if resumed["content_sha256"] != sha256Of(heldBack) || resumed["size_bytes"] != float64(len(heldBack)) {
+		t.Fatalf("the laptop's upload with room again answered %v; want its SHA-256 and %d bytes", resumed, len(heldBack))
+	}
+	if after := c.count(`SELECT count(*) FROM drive_contents`); after != contents+1 {
+		t.Fatalf("the upload with room again left %d stored contents where %d were; want the one it uploaded added", after, contents)
+	}
 
 	if read := done("read the laptop's file", c.call(http.MethodGet, drivePath+"/files/content?path=from-the-machine.txt", header, nil), http.StatusOK); string(read.body) != machineWords {
 		t.Fatalf("the laptop's file reads %q; want %q", read.body, machineWords)

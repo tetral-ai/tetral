@@ -173,9 +173,9 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	var stepped []string
 	c.awaitServed("runtime-1", served)
 
-	queue := func(controller int, operations []func(), wantQueued []string) []inboxRow {
+	queue := func(name string, controller int, operations []func(), wantQueued []string) []inboxRow {
 		t.Helper()
-		c.lost.Store(true)
+		c.loses(name)
 		if err := syscall.Kill(controller, syscall.SIGKILL); err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +236,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		}
 	}
 
-	inbox := queue(c.pid("agent-controller"), []func(){
+	inbox := queue("agent-controller", c.pid("agent-controller"), []func(){
 		notify, writeDrive, notify, func() { setTools("exec_command") },
 	}, []string{"machine_message queued", "machine_message queued"})
 	if got, want := c.configStanding(session), (configStanding{sessionGeneration: 5, bindingGeneration: 3, afterAcceptOrder: inbox[0].acceptOrder}); got != want {
@@ -248,7 +248,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		configStanding{sessionGeneration: 5, bindingGeneration: 5})
 	provider.holds("before", "a message before the change", "a reply to the message before the change")
 
-	inbox = queue(controller, []func(){
+	inbox = queue("agent-controller-10", controller, []func(){
 		func() { c.sendMessage(key, session, "a message before the change") }, notify,
 		func() { setTools("view_image") },
 		func() { c.sendMessage(key, session, "a message after the change") },
