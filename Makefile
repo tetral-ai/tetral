@@ -1,4 +1,4 @@
-.PHONY: build release engine-programs code-mode-host test test-go test-go-unraced test-runtime test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
+.PHONY: build release engine-programs runtime-programs code-mode-host gateway-deps test test-go test-go-unraced test-runtime test-rust test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -7,6 +7,7 @@ GO_PROGRAMS := \
 	tetral-agent-controller:./services/agent-controller/cmd/tetral-agent-controller
 
 BIN ?= bin
+TEST_JOBS ?= 2
 DIST ?= dist
 GIT_VERSION ?=
 CLI_MINIMUM ?=
@@ -19,7 +20,14 @@ REMAP_CFLAGS := -ffile-prefix-map=$(CURDIR)=/tetral -ffile-prefix-map=$(CARGO_HO
 REMAPPED = RUSTFLAGS="$(REMAP_RUSTFLAGS)" CFLAGS="$(REMAP_CFLAGS)" CXXFLAGS="$(REMAP_CFLAGS)"
 export TETRAL_BUILD_VERSION := $(GIT_VERSION)
 
-build: engine-programs
+# Make schedules suites. Cargo schedules compilation within a suite and
+# cannot use the jobserver descriptors that Make closes in non-make recipes.
+runtime-programs code-mode-host test-rust lint-runtime: export MAKEFLAGS :=
+
+build: engine-programs runtime-programs
+
+runtime-programs:
+	@mkdir -p $(BIN)
 	cd services/agent-runtime && $(REMAPPED) cargo build --locked --release --bin tetral-agent-runtime
 	cp services/agent-runtime/target/release/tetral-agent-runtime $(BIN)/
 	python3 services/script-host/scripts/build_codex_host.py --out $(abspath $(BIN))/codex-code-mode-host
@@ -52,36 +60,40 @@ GO_UNIT_PACKAGES = go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... |
 GO_UNRACED_UNIT_PACKAGES = $(GO_UNIT_PACKAGES) | awk '$$1 !~ /^github\.com\/tetral-ai\/tetral\/(internal|services|cmd)\//'
 GO_OBJECT_STORE_TESTS = ^(TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey|TestTheS3StoreBehavesAsTheFolderStore)$$
 
-test: test-go test-runtime test-gateway
+test:
+	$(MAKE) -j$(TEST_JOBS) test-runtime test-gateway test-go
 
-test-go:
+gateway-deps:
 	cd services/gateway && bun install --frozen-lockfile
+
+test-go: gateway-deps
 	go test -count=1 -skip '$(GO_OBJECT_STORE_TESTS)' $$($(GO_UNIT_PACKAGES))
 
-test-go-unraced:
-	cd services/gateway && bun install --frozen-lockfile
+test-go-unraced: gateway-deps
 	go test -count=1 $$($(GO_UNRACED_UNIT_PACKAGES))
 
 test-runtime: code-mode-host
+	$(MAKE) test-rust
+
+test-rust:
 	cd services/agent-runtime && cargo nextest run --locked
 	cd services/script-host && cargo nextest run --locked
 
-test-gateway:
-	cd services/gateway && bun install --frozen-lockfile && bun run test --path-ignore-patterns='**/*-postgresql.test.ts'
+test-gateway: gateway-deps
+	cd services/gateway && bun run test --path-ignore-patterns='**/*-postgresql.test.ts'
 
-test-fakeprovider:
-	cd services/gateway && bun install --frozen-lockfile
+test-fakeprovider: gateway-deps
 	cd integration/fakeprovider && bun install --frozen-lockfile && bun run typecheck && bun run test
 
-test-db:
-	cd services/gateway && bun install --frozen-lockfile
+test-db: gateway-deps
 	go test -race -count=1 ./internal/... ./services/... ./cmd/...
 
-test-gateway-db:
-	cd services/gateway && bun install --frozen-lockfile && \
+test-gateway-db: gateway-deps
+	cd services/gateway && \
 		bun test $$(find packages -name '*-postgresql.test.ts' -not -path '*/node_modules/*')
 
-lint: lint-go lint-runtime lint-gateway
+lint:
+	$(MAKE) -j$(TEST_JOBS) lint-go lint-runtime lint-gateway
 
 lint-go:
 	go vet ./...
@@ -105,8 +117,7 @@ audit: vulncheck
 run-agent-controller:
 	go run ./services/agent-controller/cmd/tetral-agent-controller
 
-integration-deps:
-	cd services/gateway && bun install --frozen-lockfile
+integration-deps: gateway-deps
 	cd integration/fakeprovider && bun install --frozen-lockfile
 
 integration-pr: integration-deps
@@ -122,5 +133,7 @@ integration-test: integration-deps
 api-breaking:
 	go run ./api/breaking -base-commit "$(BASE)"
 
-test-full: build
-	TETRAL_TEST_ENGINE_BIN="$(abspath $(BIN))" $(MAKE) test-go-unraced test-runtime test-gateway test-fakeprovider test-db test-gateway-db integration-test
+# Script Host tests always look in bin/, including when BIN points elsewhere.
+test-full: build $(if $(filter-out $(CURDIR)/bin,$(abspath $(BIN))),code-mode-host)
+	TETRAL_TEST_ENGINE_BIN="$(abspath $(BIN))" $(MAKE) -j$(TEST_JOBS) test-rust test-gateway test-go-unraced test-fakeprovider
+	TETRAL_TEST_ENGINE_BIN="$(abspath $(BIN))" $(MAKE) -j1 test-db test-gateway-db integration-test

@@ -1172,7 +1172,7 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 				kept = newTargetedLossBook(inTheStormOfMessages)
 			}
 			t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
-				t.Parallel()
+				besideOtherTests(t)
 				defer func() { of.failed = t.Failed() }()
 				aStormOf(t, seed, kept, of)
 			})

@@ -40,3 +40,6 @@ expect_used = "deny"
 print_stdout = "deny"
 dbg_macro = "deny"
 let_underscore_future = "deny"
+
+[profile.test]
+debug = "line-tables-only"

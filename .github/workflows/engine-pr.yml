@@ -120,7 +120,7 @@ jobs:
         with:
           path: ~/.cache/tetral-script-host
           key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
-      - run: make build
+      - run: make -j2 build
       - run: tar -cf engine-bin.tar bin
       - uses: actions/upload-artifact@v7
         with:
@@ -168,6 +168,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql:rw,size=4g
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
@@ -253,6 +254,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql:rw,size=4g
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7

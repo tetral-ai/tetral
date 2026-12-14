@@ -42,13 +42,13 @@ process that the test kills for real.
 | `make lint` | `make lint-go` (`go vet` and golangci-lint over the root module), `make lint-runtime` (`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` in the Runtime's workspace and in the script host) and `make lint-gateway` (`bun run typecheck` in the Gateway). | golangci-lint v2.11.4 |
 | `make test` | The tests that need no infrastructure, below: `make test-go`, `make test-runtime` (after `code-mode-host` puts `bin/codex-code-mode-host` in place from its cache) and `make test-gateway`. | cargo-nextest (`./scripts/install-cargo-nextest.sh`), Python 3, and for `integration/static` Bun, npm, Buf v1.70.0 and `protoc-gen-prost` and `protoc-gen-tonic` (`./scripts/install-rust-proto-plugins.sh`) |
 | `make test-db` | `go test -race` over `./internal/... ./services/... ./cmd/...`, every Go test that needs a database and the object store tests. | `TETRAL_TEST_DATABASE_URL`, `TETRAL_TEST_MINIO_ENDPOINT`, Docker, Bun |
-| `make test-gateway-db` | The Gateway's three `*-postgresql.test.ts` files. | `TETRAL_TEST_DATABASE_URL` |
+| `make test-gateway-db` | All Gateway files named `*-postgresql.test.ts`. | `TETRAL_TEST_DATABASE_URL` |
 | `make test-fakeprovider` | The fake provider's typecheck and tests. | Bun |
 | `make vulncheck` | `govulncheck` over the root module. | network access |
 | `make audit` | `make vulncheck`, `bun audit` of the Gateway's and the fake provider's lockfiles (`scripts/run-bun-audit.sh`), and `cargo deny --locked check` in the Runtime's workspace and in the script host, each against its own `deny.toml`. | network access, cargo-deny (`./scripts/install-cargo-deny.sh`) |
 | `make integration-pr` | The Gateway's and the fake provider's packages, then `go test -race -skip 'Storm' ./integration` (every deterministic whole-system test) with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
 | `make integration-test` | The Gateway's and the fake provider's packages, then `go test -race ./integration`, the whole-system tests (including the storms) and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
-| `make test-full` | `make build`, then `make test`, `make test-fakeprovider`, `make test-db`, `make test-gateway-db` and `make integration-test` on the programs it built. | everything the five need |
+| `make test-full` | `make build`, then the Rust, Go, Gateway and fake-provider suites, then `make test-gateway-db` and `make integration-test` on the programs it built. Each Go package runs once, with the race detector for `cmd`, `internal`, `services` and the whole-system tests. | all the dependencies above |
 
 The Go version is the one `go.mod` names, the Bun version the one each Bun
 workspace's `packageManager` names, and each Rust toolchain the one its
@@ -57,10 +57,17 @@ workspace's `rust-toolchain.toml` names, which `rustup` installs at the first
 
 ### `make test`
 
+`make test`, `make lint` and the first batch of suites in `make test-full`
+run up to two independent targets at a time. Use `TEST_JOBS=1` to run
+them serially on a smaller machine. The Gateway install finishes before
+any target reads its dependencies. The full run separates Rust compilation
+from PostgreSQL checkpoints. The Go database, Gateway database and
+whole-system suites then run in that order. `make -j2 build` can build Go
+and the Gateway alongside Rust.
+
 `make test` starts no Docker container and reads no database or object store.
-It first has the builder put `bin/codex-code-mode-host` there from its cache
-(a cold cache builds it from the pinned Codex commit), then runs four things,
-one after the other, and stops at the first that fails:
+The Rust tests depend on `bin/codex-code-mode-host`, built from the pinned
+Codex commit on a cache miss. The four parts are:
 
 - `go test`, after `bun install --frozen-lockfile` in `services/gateway`,
   over every package of the root module whose test program does
@@ -75,9 +82,8 @@ one after the other, and stops at the first that fails:
   supervisor processes, as [its README](../services/script-host/README.md#build-and-test)
   lists them.
 - `bun run test` in `services/gateway`, after `bun install --frozen-lockfile`,
-  without the three test files named `*-postgresql.test.ts`, which need
-  `TETRAL_TEST_DATABASE_URL`: with the variable unset one of them fails and
-  two skip.
+  excluding `*-postgresql.test.ts`. The database suite runs those files
+  with `TETRAL_TEST_DATABASE_URL` set.
 
 `integration/static` holds the rules of the repository that are checked
 without running it. When one fails, the failing test is the rule's text.
@@ -96,6 +102,28 @@ docker compose up -d --wait
 export TETRAL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:7799/postgres?sslmode=disable'
 go test -race -count=1 ./internal/... ./services/... ./cmd/...
 ```
+
+For disposable tests on Linux, the Go database job and the four CI
+integration shards put PostgreSQL data on a bounded tmpfs. Cloning and
+dropping databases then avoid contention with the compiler for disk I/O.
+PostgreSQL still uses its normal WAL, checkpoints and commit settings.
+To use the same storage locally, run a separate container on an unused
+port. Leave the persistent Compose database in place. Stopping this
+test container discards all its data.
+
+```sh
+docker run --rm -d --name tetral-test-pg -p 127.0.0.1:7800:5432 \
+  --tmpfs /var/lib/postgresql:rw,size=4g -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_INITDB_ARGS='-c max_connections=300' \
+  ghcr.io/tetral-ai/mirror/postgres:18-alpine
+export TETRAL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:7800/postgres?sslmode=disable'
+docker exec tetral-test-pg pg_isready -h 127.0.0.1 -U postgres
+```
+
+Run the suites once PostgreSQL accepts connections. This example allows up
+to six concurrent Engine stacks. Each CI shard runs up to two with a
+100-connection database. Stop the disposable
+database with `docker stop tetral-test-pg` when finished.
 
 Without the variable a test that asks for a database fails, and a few tests
 of `internal/httpapi` and `services/entry/eventstream` skip. The two MinIO
@@ -190,6 +218,9 @@ scripts for it, and any workflow or action added later. `make lint` runs
 `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`;
 `make test` runs `cargo nextest run --locked`, each test in a process of its
 own. cargo-nextest is the one `./scripts/install-cargo-nextest.sh` installs.
+The test profiles retain debug assertions and line numbers. The Runtime
+still uses optimization level 1, with level 2 for dependencies. Its testkit
+uses level 0 to avoid optimizing each test executable separately.
 
 The workspace's lints are the tables at `forbid` in each crate's
 `Cargo.toml` and the lists of `clippy.toml`. `crates/testkit/tests/lints.rs`
@@ -256,6 +287,10 @@ runs each test in a process of its own. A test still running at its limit in
 there, is terminated and reported by name. The `drive-bulk` group runs the
 two large commit cases and the thousand-file enrollment case one at a time.
 Other tests can run alongside them.
+
+Nextest starts the long ledger replay and late-ACK cases early so shorter
+tests can fill the remaining slots. The profile filters, the separate
+`drive-bulk` group and the time limits apply regardless of run order.
 
 `--evidence-dir` is required by every profile, `reference` included. The
 script creates the directory, with its parents, when it is missing, and
@@ -494,11 +529,20 @@ workflow runs. A release is rehearsed with no model costs on its server through
 - `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
   CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps. The Linux
-  profiles run in parallel. One `macos-26` ARM64 runner runs `functional`,
-  `full-ledger` and `release` in sequence to avoid waiting for three Macs.
-  The first two reuse build outputs. The release test still builds its own
-  binary. The job runs each profile once and fails if any fails.
-  The `cli-evidence-macos-26-all` artifact has a directory per profile.
+  profiles run in parallel. The Go reference job skips Rust setup. Each
+  Rust profile has its own dependency cache and omits dev debug symbols.
+  The Linux functional run builds both variants of the test CLI with the
+  same dependency objects and separate executable paths, as it does locally.
+  One `macos-26` ARM64 runner runs `functional`,
+  `full-ledger` and `release` in sequence. It uses four nextest slots, keeps
+  the `drive-bulk` limit and saves the Rust
+  dependency cache even when a test fails.
+  While the first two profiles run, a low-priority two-job Cargo build fills
+  the release test's separate `target/release-seams` directory. The runner
+  waits for that build before the release test runs its own locked build and
+  checks the resulting binary. A failed build or profile fails the job.
+  The `cli-evidence-macos-26-all` artifact has a directory per profile and
+  the background build log in `release/compile.log`.
 - `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
   differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
   licenses sources`, builds each of the four release targets natively with

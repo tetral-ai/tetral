@@ -55,6 +55,11 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 
 [profile.test]
 opt-level = 1
+debug = "line-tables-only"
+
+# Avoid optimizing every test binary while retaining the optimized Runtime under test.
+[profile.test.package.tetral-runtime-testkit]
+opt-level = 0
 
 [profile.test.package."*"]
 opt-level = 2

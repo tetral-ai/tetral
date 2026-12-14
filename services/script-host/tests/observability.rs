@@ -128,6 +128,11 @@ fn samples(body: &str, family: &str) -> Vec<String> {
 async fn records_and_metrics_show_the_supervisors_state_within_the_contract() {
     let supervisor = Supervisor::start().await;
 
+    // The stderr reader can still be draining startup records when /ready answers.
+    let completed = supervisor
+        .records
+        .wait_for_event("cold_start.completed", 1)
+        .await;
     for event in ["cold_start.phase_started", "cold_start.phase_completed"] {
         let phases: Vec<String> = supervisor
             .records
@@ -140,7 +145,6 @@ async fn records_and_metrics_show_the_supervisors_state_within_the_contract() {
             .collect();
         assert_eq!(phases, ["config", "dependencies", "ready"], "{event}");
     }
-    let completed = supervisor.records.events("cold_start.completed");
     assert_eq!(completed.len(), 1, "{completed:#?}");
     assert_eq!(completed[0]["cold_start.kind"], "service");
 
@@ -152,7 +156,10 @@ async fn records_and_metrics_show_the_supervisors_state_within_the_contract() {
     };
     let mut first = tenant.session().await;
     let _second = tenant.session().await;
-    let started = supervisor.records.events("scripthost.host_started");
+    let started = supervisor
+        .records
+        .wait_for_event("scripthost.host_started", 1)
+        .await;
     assert_eq!(started.len(), 1, "{started:#?}");
     assert_eq!(started[0]["trace_id"], TRACE_ID, "{}", started[0]);
     assert_eq!(started[0]["session.id"], "tenant-observed");

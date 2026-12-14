@@ -102,8 +102,9 @@ func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, init
 }
 
 const (
-	connectionsOfOneChain   = 25
-	connectionsLeftToOthers = 50
+	// A busy five-process stack can hold over 40 connections. Include
+	// headroom for its control connections and the next process starting.
+	connectionsOfOneChain   = 50
 	chainTestsAtOncePerCore = 2
 	secondsToAskForTheLimit = 15
 )
@@ -113,7 +114,7 @@ var chainTestsRunning = sync.OnceValue(func() chan struct{} {
 	defer cancel()
 	atOnce := chainTestsAtOncePerCore * runtime.NumCPU()
 	if limit, err := storagetest.ConnectionLimit(ctx); err == nil {
-		atOnce = min(atOnce, (limit-connectionsLeftToOthers)/connectionsOfOneChain)
+		atOnce = min(atOnce, limit/connectionsOfOneChain)
 	}
 	return make(chan struct{}, max(atOnce, 1))
 })
