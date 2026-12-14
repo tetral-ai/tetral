@@ -11,6 +11,14 @@ final-status-level = "slow"
 [profile.default.junit]
 path = "junit.xml"
 
+# Start the long replay cases while other binaries can still fill free slots.
+[[profile.default.overrides]]
+filter = '''
+test(=a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_keeps_its_stream)
+  | test(=an_instruction_whose_final_ack_comes_after_a_resume_keeps_its_ledger_entry_until_the_next_resume)
+'''
+priority = 10
+
 [[profile.default.overrides]]
 filter = '''
 binary(=tool_admission)

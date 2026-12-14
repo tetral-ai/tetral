@@ -49,6 +49,7 @@ pub fn tetral_with_bwrap_digest(digest: &str) -> &'static Path {
                     "--target-dir",
                     DIGEST_TARGET_DIR,
                 ])
+                .env("CARGO_BUILD_BUILD_DIR", workspace_dir().join("target"))
                 .env("CODEX_BWRAP_SHA256", digest)
                 .current_dir(workspace_dir()));
         });

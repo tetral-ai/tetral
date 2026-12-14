@@ -35,6 +35,8 @@ jobs:
     name: ${{ matrix.profile }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -49,10 +51,15 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: cli/reference/go.mod
+          cache-dependency-path: cli/reference/go.sum
       - uses: Swatinem/rust-cache@v2
+        if: matrix.profile != 'reference'
         with:
           workspaces: cli
+          key: ${{ matrix.profile }}
+          cache-on-failure: true
       - run: ./scripts/install-cargo-nextest.sh
+        if: matrix.profile != 'reference'
       - if: matrix.profile == 'reference'
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
       - if: runner.os == 'Linux' && matrix.profile != 'reference'
@@ -64,11 +71,27 @@ jobs:
         run: python3 scripts/verify-cli.py ${{ matrix.profile }} --evidence-dir "$RUNNER_TEMP/cli-evidence"
       - if: matrix.profile == 'all'
         name: Run functional, full-ledger and release on one Mac
+        env:
+          NEXTEST_TEST_THREADS: "4"
         run: |
+          evidence="$RUNNER_TEMP/cli-evidence"
+          mkdir -p "$evidence/release"
+          # Warm the release test's separate target while the other profiles run.
+          (cd cli && exec nice -n 10 cargo build --locked --release -p tetral \
+            --target-dir target/release-seams --jobs 2) >"$evidence/release/compile.log" 2>&1 &
+          build_pid=$!
           failed=0
           for profile in functional full-ledger release; do
             echo "::group::$profile"
-            if ! python3 scripts/verify-cli.py "$profile" --evidence-dir "$RUNNER_TEMP/cli-evidence/$profile"; then
+            if [[ "$profile" == release ]]; then
+              if ! wait "$build_pid"; then
+                cat "$evidence/release/compile.log"
+                echo "::error::The release build failed"
+                exit 1
+              fi
+              tail -n 1 "$evidence/release/compile.log"
+            fi
+            if ! python3 scripts/verify-cli.py "$profile" --evidence-dir "$evidence/$profile"; then
               echo "::error::The $profile profile failed"
               failed=1
             fi

@@ -509,15 +509,18 @@ def main():
             environment[MEMORY_VARIABLE] = str(own["directories"][1])
         if args.profile == "functional":
             run("build", ["cargo", "build", "--locked"])
+        # Reuse dependency objects across both builds. The two executables
+        # must stay in separate target directories for the digest tests.
+        seam_build = {"CARGO_BUILD_BUILD_DIR": str(workspace / "target")}
         if args.profile != "release":
             run(
                 "seams", SEAMS + ["target/test-seams"],
-                extra={"CARGO_BUILD_BUILD_DIR": str(workspace / "target")},
+                extra=seam_build,
             )
             run("reference-server", REFERENCE_SERVER, cwd=workspace / "reference")
         if args.profile == "functional" and "bwrap" in report:
             digest = hashlib.sha256(Path(report["bwrap"]["path"]).read_bytes()).hexdigest()
-            run("digest", SEAMS + ["target/test-seams-bwrap-digest"], extra={"CODEX_BWRAP_SHA256": digest})
+            run("digest", SEAMS + ["target/test-seams-bwrap-digest"], extra={**seam_build, "CODEX_BWRAP_SHA256": digest})
         listing, test = commands(args.profile)
         report["selected_tests"] = validate_selection(args.profile, run("list", listing, capture=True))
         save()
