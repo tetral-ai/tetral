@@ -43,7 +43,7 @@ const (
 	SchemaErrorRLSDrift        SchemaErrorKind = "schema_rls_drift"
 	SchemaErrorConstraintDrift SchemaErrorKind = "schema_constraint_drift"
 	SchemaErrorColumnDrift     SchemaErrorKind = "schema_column_drift"
-	SchemaErrorLock           SchemaErrorKind = "schema_lock_failed"
+	SchemaErrorLock            SchemaErrorKind = "schema_lock_failed"
 	SchemaErrorApply           SchemaErrorKind = "schema_apply_failed"
 	SchemaErrorCanceled        SchemaErrorKind = "schema_operation_canceled"
 	SchemaErrorUnreachable     SchemaErrorKind = "schema_database_unreachable"

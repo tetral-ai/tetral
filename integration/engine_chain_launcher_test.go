@@ -263,7 +263,7 @@ func (c *engineChain) startSeparateEntry(settings ...string) separateProcess {
 	}
 	name := "entry-at-" + strings.ReplaceAll(addresses[0], ":", "-")
 	objects := filepath.Join(c.home, name, "objects")
-	if err := os.MkdirAll(objects, 0o700); err != nil {
+	if err := os.MkdirAll(objects, 0o700); err != nil { //nolint:gosec
 		t.Fatal(err)
 	}
 	cmd := exec.Command(filepath.Join(c.bin, "tetral-entry")) //nolint:gosec

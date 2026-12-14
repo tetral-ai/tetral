@@ -220,7 +220,7 @@ func (l *targetedLosses) digestsOf(session, table string, marks []string) ([]str
 		}
 		where = append(where, "("+strings.Join(holds, " OR ")+")")
 	}
-	query := `SELECT md5(t::text) FROM ` + table + ` t`
+	query := `SELECT md5(t::text) FROM ` + table + ` t` //nolint:gosec
 	if len(where) > 0 {
 		query += ` WHERE ` + strings.Join(where, " AND ")
 	}
