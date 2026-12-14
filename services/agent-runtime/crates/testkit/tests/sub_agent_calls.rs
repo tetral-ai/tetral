@@ -3,6 +3,7 @@ mod tool_turns;
 
 use runtime_commands::MODEL;
 use serde_json::{Value, json};
+use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::loaded_thread::Agent as LoadedAgent;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
@@ -220,5 +221,55 @@ fn a_child_on_the_main_config_is_told_of_a_tool_it_lost_and_a_child_of_a_listed_
                 names(&["write_stdin", "view_image", "execute", "wait"]),
             ),
         ]
+    );
+}
+
+fn faults_of_a_call_whose_request_fails(tool: &str, input: Value, request: &str) -> Vec<Value> {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), with_sub_agents());
+        turns.stored.children = StoredChildren::default().with(CHILD, "digger", "running");
+        let mut stream = replying(&mut turns, "rin_1", &[("call", tool, input)]).await;
+        stream.send(finished());
+        let held = turns.until(request).await;
+        held.fail(GrpcCode::Internal);
+        turns.rest().await;
+        fault_records(&recorded)
+            .iter()
+            .map(|record| record["error.message"].clone())
+            .collect()
+    })
+}
+
+#[test]
+fn a_command_to_a_child_whose_admission_fails_records_one_fault_of_its_dispatch() {
+    let faults = faults_of_a_call_whose_request_fails(
+        "interrupt_agent",
+        named("digger"),
+        "AdmitChildInterrupt",
+    );
+
+    assert_eq!(
+        faults,
+        vec![json!(
+            "an Agent Controller call ended with the gRPC status Internal"
+        )]
+    );
+}
+
+#[test]
+fn a_child_whose_creation_fails_records_one_fault_of_its_dispatch() {
+    let faults = faults_of_a_call_whose_request_fails(
+        "spawn_agent",
+        json!({"task_name": "helper", "prompt": "Help."}),
+        "CreateSubagentThread",
+    );
+
+    assert_eq!(
+        faults,
+        vec![json!(
+            "an Agent Controller call ended with the gRPC status Internal"
+        )]
     );
 }
