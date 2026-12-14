@@ -109,14 +109,45 @@ all of them.
 
 ### Whole-system tests
 
-A path of the product is proven by one test of `integration/` that starts the
-four real processes through `tetral-server` on a real PostgreSQL, calls the
-public address as a developer does and reads the rows.
-[integration/README.md](../integration/README.md) gives the commands: the
-database above, `make build`, and `TETRAL_TEST_ENGINE_BIN` naming the `bin`
-directory that `make build` fills. A test runs the programs in that directory,
-not the source, so a change is built again before its test. With the variable
-unset these tests skip.
+The tests of `integration/` start the built Engine on real PostgreSQL, call
+the public address as a developer does and read the resulting rows.
+[The integration guide](../integration/README.md) covers setup and individual
+tests. Set `TETRAL_TEST_ENGINE_BIN` to the absolute path of the `bin/` directory
+of `make build`. A test runs the programs in that directory, so rebuild after
+changing them. Missing programs fail the check in CI.
+
+`make integration-pr` runs the deterministic suite and its API gate locally.
+CI compiles the same suite once with `-race` alongside the Engine build and
+runs four shards. Each runner has its own PostgreSQL 18 and starts with an
+empty API record. With the Engine and database ready, reproduce shard 2 with
+these commands.
+
+```sh
+make integration-deps
+python3 scripts/integration-shards.py build
+python3 scripts/integration-shards.py 2
+```
+
+The script lists top-level tests from the built suite, excluding `Storm`.
+It assigns the longest tests first to the shard with the lowest estimated
+total time. Ties use the test name and then the shard number. Subtests stay
+with their parent. [The timing estimates](../scripts/integration-weights.json)
+keep the median in seconds and the outliers above twice the median. Unlisted
+tests use the median. Only the compiled test list controls membership.
+Each shard's `tests.json` pairs each test name with a scheduling weight in
+seconds or `null` for a skip. At each level the weight is the larger of the
+test's elapsed time and its children's combined weights. This includes work
+that Go omits from a parent while parallel children run. If shards drift apart,
+refresh the estimates from the four files of a successful run. Ignore skips,
+round to tenths of a second and commit the updated table with the change.
+The scheduler reads the table from the checkout, so replays use the same inputs.
+
+After running all four shards, `python3 scripts/integration-shards.py check`
+compares actual results with the suite's test list, then checks the union of
+the four API records with `api/unreached`. Missing or duplicate results fail
+the check. Only the transport probe test may skip when its separate binary
+is absent. Each shard keeps its results in `.test-results/integration-shard-N/`
+locally and in the matching artifact on GitHub. A failed shard keeps its log.
 
 ### Connection tests and their Docker fixture
 
@@ -444,21 +475,19 @@ workflow runs. A release is rehearsed with no model costs on its server through
   test-go`, with Bun, Buf and the Rust generators the static rules run.
   Beside it run `make lint-runtime` and `make test-runtime`, `make
   lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
-  audit`. One job runs `make build` and hands `bin/` to four more: `make
-  test-db` with a MinIO and Docker, `make test-gateway-db`, `make
-  integration-pr`, every deterministic whole-system test with
-  the gate of the API file over a record that starts empty (the long-running
-  `Storm` suites run in `nightly-chaos` and `release`), each on a
-  PostgreSQL 18 of its own, and the [release smoke](#the-release-smoke-of-engine-and-the-cli),
-  which also takes the release `tetral` and the CLI's test MCP server that
-  the job `cli-build` builds beside `build` with `--locked` in `cli/` by
-  its own toolchain and cache, and installs the Gateway's and the fake
-  provider's packages itself. The Runtime's and the script host's cargo
-  builds, the code-mode host's checkout, Bun's downloads (by Bun's version and
+  audit`. The `build` job supplies `bin/` to `make test-db` (with MinIO and
+  Docker), the four [whole-system shards](#whole-system-tests) and the
+  [release smoke](#the-release-smoke-of-engine-and-the-cli). The Gateway
+  runs `make test-gateway-db` separately. Each database job gets its own
+  PostgreSQL 18. The long-running `Storm` suites run in `nightly-chaos` and
+  `release`. The smoke also takes the release `tetral` and the CLI's test MCP
+  server from `cli-build`, which uses `--locked` in `cli/` with its own toolchain
+  and cache. The Runtime's and the script host's cargo builds, the code-mode
+  host's checkout, Bun's downloads (by Bun's version and
   both lockfiles, `.github/actions/bun`) and golangci-lint, Buf and the Rust
   generators (by their versions, the architecture and the toolchains,
-  `.github/actions/static-tools`) are cached. A failed whole-system run keeps its
-  log; the smoke always keeps its evidence. The job `conclusion` passes only
+  `.github/actions/static-tools`) are cached. The smoke always keeps its
+  evidence. The job `conclusion` passes only
   when every other job passed: a job that failed, was skipped or was
   cancelled fails it, and so does a job of the workflow that it does not
   name. It is the one check a branch rule requires.
