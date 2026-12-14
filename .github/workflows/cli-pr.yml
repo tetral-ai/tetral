@@ -56,7 +56,9 @@ jobs:
         if: matrix.profile != 'reference'
         with:
           workspaces: cli
-          key: ${{ matrix.profile }}
+          # Functional already builds the task-capacity binary. Keep just one writer.
+          key: ${{ matrix.profile == 'task-capacity' && 'functional' || matrix.profile }}
+          save-if: ${{ matrix.profile != 'task-capacity' }}
           cache-on-failure: true
       - run: ./scripts/install-cargo-nextest.sh
         if: matrix.profile != 'reference'
@@ -74,24 +76,11 @@ jobs:
         env:
           NEXTEST_TEST_THREADS: "4"
         run: |
-          evidence="$RUNNER_TEMP/cli-evidence"
-          mkdir -p "$evidence/release"
-          # Warm the release test's separate target while the other profiles run.
-          (cd cli && exec nice -n 10 cargo build --locked --release -p tetral \
-            --target-dir target/release-seams --jobs 2) >"$evidence/release/compile.log" 2>&1 &
-          build_pid=$!
+          # Concurrent cold Cargo builds starve each other on the hosted Mac.
           failed=0
           for profile in functional full-ledger release; do
             echo "::group::$profile"
-            if [[ "$profile" == release ]]; then
-              if ! wait "$build_pid"; then
-                cat "$evidence/release/compile.log"
-                echo "::error::The release build failed"
-                exit 1
-              fi
-              tail -n 1 "$evidence/release/compile.log"
-            fi
-            if ! python3 scripts/verify-cli.py "$profile" --evidence-dir "$evidence/$profile"; then
+            if ! python3 scripts/verify-cli.py "$profile" --evidence-dir "$RUNNER_TEMP/cli-evidence/$profile"; then
               echo "::error::The $profile profile failed"
               failed=1
             fi

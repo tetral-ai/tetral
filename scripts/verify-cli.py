@@ -51,7 +51,9 @@ def commands(profile):
         select = ["-E", "not (" + " | ".join(f"test(={name})" for name in LEFT_OUT) + ")"]
     else:
         target, test = TARGETS[profile]
-        scope = ["--locked", "-p", "tetral-tests", "--test", target]
+        # Keep the workspace feature set used by functional. Selecting the
+        # package again can rebuild the same test and its dependencies.
+        scope = ["--locked", "--test", target]
         select = ["-E", f"test(={test})"]
     nextest = ["cargo", "nextest"]
     return (

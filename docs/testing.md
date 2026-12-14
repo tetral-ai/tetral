@@ -291,8 +291,11 @@ two large commit cases and the thousand-file enrollment case one at a time.
 Other tests can run alongside them.
 
 Nextest starts the long ledger replay and late-ACK cases early so shorter
-tests can fill the remaining slots. The profile filters, the separate
-`drive-bulk` group and the time limits apply regardless of run order.
+tests can fill the remaining slots. Each dedicated profile selects its
+test target within the same Cargo workspace as `functional`. This keeps
+the dependency features identical and lets Cargo reuse the test binary.
+The exact test-name filters, the separate `drive-bulk` group and the time
+limits apply regardless of run order.
 
 `--evidence-dir` is required by every profile, `reference` included. The
 script creates the directory, with its parents, when it is missing, and
@@ -535,20 +538,20 @@ workflow runs. A release is rehearsed with no model costs on its server through
 - `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
   CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps. The Linux
-  profiles run in parallel. The Go reference job skips Rust setup. Each
-  Rust profile has its own dependency cache and omits dev debug symbols.
-  The Linux functional run builds both variants of the test CLI with the
-  same dependency objects and separate executable paths, as it does locally.
-  One `macos-26` ARM64 runner runs `functional`,
-  `full-ledger` and `release` in sequence. It uses four nextest slots, keeps
-  the `drive-bulk` limit and saves the Rust
-  dependency cache even when a test fails.
-  While the first two profiles run, a low-priority two-job Cargo build fills
-  the release test's separate `target/release-seams` directory. The runner
-  waits for that build before the release test runs its own locked build and
-  checks the resulting binary. A failed build or profile fails the job.
-  The `cli-evidence-macos-26-all` artifact has a directory per profile and
-  the background build log in `release/compile.log`.
+  profiles run in parallel. The Go reference job skips Rust setup.
+  Linux `functional` populates the dependency cache that `task-capacity`
+  also reads. The two variants of the test CLI reuse dependency objects
+  and have separate executable paths, as they do locally. The Linux
+  `release` profile and the Engine smoke build share the `release-verify`
+  cache and use `target/release-seams` for the optimized CLI. Both still
+  run their own locked builds. Dev builds in these jobs omit debug symbols.
+  One `macos-26` ARM64 runner runs `functional`, `full-ledger` and
+  `release` in sequence. It uses four nextest slots, keeps the
+  `drive-bulk` limit and saves its own Rust dependency cache even when a
+  test fails. The release test builds the optimized CLI after the other
+  profiles finish to avoid contention between two cold builds. A failed
+  profile fails the job. The `cli-evidence-macos-26-all` artifact has a
+  directory per profile.
 - `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
   differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
   licenses sources`, builds each of the four release targets natively with
