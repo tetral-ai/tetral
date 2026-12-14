@@ -26,6 +26,31 @@ server() {
   fi
 }
 
+shape() {
+  (cd "$1" && find . -printf '%y %m %p -> %l\n' | LC_ALL=C sort)
+}
+
+same_release() {
+  [ "$(shape "$1")" = "$(shape "$2")" ] && diff -r --no-dereference "$1" "$2" >/dev/null
+}
+
+serves_schema() {
+  server "$1/bin/tetral-server" --home "$home" status schema >/dev/null 2>&1
+}
+
+keep_previous() {
+  local release=$1
+  if [ -n "$release" ] && serves_schema "$release"; then
+    ln -sfn "$release" "$prefix/.previous-next"
+    mv -T "$prefix/.previous-next" "$prefix/previous"
+    return
+  fi
+  rm -f "$prefix/previous"
+  if [ -n "$release" ]; then
+    echo "promote: $(basename "$release") does not serve the schema the database now has, so no release is kept to roll back to; a rollback restores a backup instead" >&2
+  fi
+}
+
 actual=$(sha256sum "$archive" | cut -d' ' -f1)
 if [ "$actual" != "$wanted" ]; then
   echo "promote: $archive has the checksum $actual, not the $wanted that ran on staging; nothing was changed" >&2
@@ -40,25 +65,31 @@ esac
 
 mkdir -p "$prefix/releases"
 target="$prefix/releases/$name"
-if [ ! -d "$target" ]; then
-  staging=$(mktemp -d "$prefix/releases/.unpack-XXXXXX")
-  trap 'rm -rf "$staging"' EXIT
-  tar -xzf "$archive" -C "$staging"
+staging=$(mktemp -d "$prefix/releases/.unpack-XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+tar -xzf "$archive" -C "$staging"
+if [ -e "$target" ] || [ -L "$target" ]; then
+  if ! same_release "$staging/$name" "$target"; then
+    echo "promote: $target holds files that differ from the archive with the checksum $wanted; nothing was changed" >&2
+    exit 1
+  fi
+else
   mv "$staging/$name" "$target"
 fi
-(cd "$target" && sha256sum --quiet -c checksums.txt)
 server "$target/bin/tetral-server" verify-install
 
-previous=""
+current=""
 if [ -L "$prefix/current" ]; then
-  previous=$(readlink "$prefix/current")
+  current=$(readlink "$prefix/current")
 fi
-if [ "$previous" = "$target" ]; then
+if [ "$current" = "$target" ]; then
   echo "promote: $name is already the current release"
   exit 0
 fi
-
-server "$target/bin/tetral-server" --home "$home" migrate
+previous=""
+if [ -L "$prefix/previous" ]; then
+  previous=$(readlink "$prefix/previous")
+fi
 
 switch() {
   ln -sfn "$1" "$prefix/.current-next"
@@ -78,28 +109,33 @@ came_up() {
   done
 }
 
+go_back() {
+  $systemctl stop tetral.target
+  if [ -z "$current" ]; then
+    echo "promote: there is no release to go back to; $name is left stopped for inspection" >&2
+    exit 1
+  fi
+  switch "$current"
+  if came_up "$current"; then
+    echo "promote: went back to $(basename "$current"), which serves again" >&2
+    keep_previous "$previous"
+  else
+    echo "promote: $(basename "$current") did not become ready either; the processes are left as they are for inspection" >&2
+  fi
+  exit 1
+}
+
 began=$(date +%s)
 $systemctl stop tetral.target
-switch "$target"
-if [ -n "$previous" ]; then
-  ln -sfn "$previous" "$prefix/previous"
+if ! server "$target/bin/tetral-server" --home "$home" migrate; then
+  echo "promote: the migration of $name failed" >&2
+  go_back
 fi
+switch "$target"
 if came_up "$target"; then
-  echo "promote: $name serves after $(( $(date +%s) - began )) seconds; the release before it is kept at $prefix/previous"
+  keep_previous "$current"
+  echo "promote: $name serves after $(( $(date +%s) - began )) seconds"
   exit 0
 fi
-
 echo "promote: $name did not become ready" >&2
-if [ -z "$previous" ]; then
-  echo "promote: there is no release to go back to; $name is left stopped for inspection" >&2
-  $systemctl stop tetral.target
-  exit 1
-fi
-$systemctl stop tetral.target
-switch "$previous"
-if came_up "$previous"; then
-  echo "promote: went back to $(basename "$previous"), which serves again; the schema stays as $name left it, which the release before it serves" >&2
-else
-  echo "promote: $(basename "$previous") did not become ready either; the processes are left as they are for inspection" >&2
-fi
-exit 1
+go_back

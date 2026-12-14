@@ -33,6 +33,10 @@ if [ "$previous" = "$current" ]; then
   exit 1
 fi
 server "$previous/bin/tetral-server" verify-install
+if ! server "$previous/bin/tetral-server" --home "$home" status schema >/dev/null 2>&1; then
+  echo "rollback: $(basename "$previous") does not serve the schema the database now has; nothing was changed, and a rollback restores a backup instead" >&2
+  exit 1
+fi
 
 came_up() {
   $systemctl reset-failed 'tetral-*' 2>/dev/null || true

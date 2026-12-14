@@ -9,7 +9,7 @@ are in [`deploy/`](../deploy); what each `tetral-server` command does is in
 
 ## A release
 
-`make release GIT_VERSION=v1.0.0 CLI_MINIMUM=0.1.0 CLI_RECOMMENDED=0.1.0`,
+`make release GIT_VERSION=v1.0.0 CLI_MINIMUM=0.1.0-alpha.1 CLI_RECOMMENDED=0.1.0-alpha.1`,
 on a clean tree, builds every program stamped with that version and writes
 `dist/tetral-engine-v1.0.0-linux-amd64.tar.gz`, printing its SHA-256. A
 version named `dev` or `local`, or holding `test` or `dirty`, is refused. The
@@ -88,8 +88,11 @@ process that reads it, the disk and Workspace limits in
 
 Edit `/etc/tetral/tetral.env` (mode 0640, group `tetral`): the public address
 clients and machines reach (`TETRAL_COMPUTER_HUB_SERVER_URL`), the object
-store (`TETRAL_BLOB_*`, [`internal/blob`](../internal/blob/README.md)), and
-the CLI versions. A setting for one process alone goes in
+store (`TETRAL_BLOB_*`, [`internal/blob`](../internal/blob/README.md)). The
+entry holds machines to the lowest and the recommended CLI versions of the
+release's `MANIFEST.json`; `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` and
+`TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION`, set together, replace them. A
+setting for one process alone goes in
 `/etc/tetral/<process>.env` (`entry`, `agent-controller`, `gateway`,
 `script-host`, `agent-runtime`); only the settings the launcher passes on
 reach a process. Then, with the database address in the environment only for
@@ -217,21 +220,30 @@ deploy/promote.sh tetral-engine-v1.1.0-linux-amd64.tar.gz <the SHA-256 staging r
 ```
 
 checks the archive against that SHA-256 and changes nothing when it differs;
-unpacks it to `/opt/tetral/releases/`; runs `verify-install`; runs the new
-release's `migrate` while the old release still serves; stops the target in
-its order; points `/opt/tetral/current` at the new release and
-`/opt/tetral/previous` at the old one; starts the target and waits, up to
-180 s, until every process is ready or systemd reports a unit failed. If they
-are not ready, it puts the old release back and starts it. The service is away from the stop to the readiness of the new
-processes. Run as root, it runs each `tetral-server` command as the user
-`tetral` (`TETRAL_USER` names another), so that the home stays that user's.
+unpacks it, and when `/opt/tetral/releases/` already holds a directory of
+the same name, uses it only when every file, link and mode in it is the
+archive's, and otherwise changes nothing; runs `verify-install`; when the
+release is already the current one, stops there. Otherwise it stops the
+target in its order, so that no process writes from then on; runs the new
+release's `migrate`; points `/opt/tetral/current` at the new release; starts
+the target and waits, up to 180 s, until every process is ready or systemd
+reports a unit failed. The service is away from the stop to the readiness of
+the new processes. When the migration fails or the new processes are not
+ready, it stops them, puts the release before back and starts it.
+`/opt/tetral/previous` names the release to roll back to only while that
+release's own `tetral-server status schema` accepts the database: after a
+promotion the release that served before it, after a failed one the
+`previous` it had, and no release when the schema has moved past it. Run as
+root, it runs each `tetral-server` command as the user `tetral`
+(`TETRAL_USER` names another), so that the home stays that user's.
 
 ```bash
 deploy/rollback.sh
 ```
 
-swaps `current` and `previous` the same way. Neither script changes the
-schema back: a release serves the schema of the release after it
+swaps `current` and `previous` the same way, and changes nothing when
+`previous` does not serve the schema the database has. Neither script
+changes the schema back: a release serves the schema of the release after it
 ([`database/README.md`](../database/README.md)), so the old programs run on
 the new schema. That holds for one release back; a rollback over two
 releases restores a backup instead. The workflow `promote` runs either script
@@ -269,17 +281,20 @@ A backup is one consistent point of four things, copied off the machine:
 2. **The objects the database names.** Rows name objects in the store (drive
    contents, attachments). The live system deletes objects, so a copy of
    "the bucket now" taken later than the dump can lack an object the dump
-   names. Keep deleted objects recoverable for at least the retention of the
-   backups: object versioning on the bucket with noncurrent versions kept 15
-   days or more, or a nightly copy to a second bucket that the Engine's
-   credentials cannot write. A restore reads objects as of the dump's time.
+   names, and an object deleted while the dump runs or just after it is one
+   the dump names. Keep every deleted object recoverable for longer than the
+   oldest kept backup can be: object versioning on the bucket with
+   noncurrent versions kept 64 days or more, the 8 weekly backups and a week
+   beside them. A restore reads objects as of the dump's time.
 3. **The settings.** `/etc/tetral/`, `/var/lib/tetral/settings.json` and
    `/var/lib/tetral/runtimes/`.
 4. **The keys.** `/var/lib/tetral/secrets/`: `role.key`, `role.pub`,
    `binding.key`, `vault.key`, `page-token.key`. Without `vault.key` no
    stored provider key or credential can be read, ever. Keep the copy
    encrypted and apart from the database's backup, and never regenerate a key
-   on a restored machine.
+   on a restored machine. `init` records in the database a fingerprint of
+   each key (an HMAC-SHA-256 keyed by the key, from which the key cannot be
+   read back), so the database's backup says which keys belong to it.
 
 To restore on an empty machine: install the same release as above without
 running `init`; create the role and an empty database and `pg_restore` the
@@ -288,13 +303,18 @@ restored to the dump's time; put back `/etc/tetral/` and the home's
 `settings.json`, `runtimes/` and `secrets/` (0600, owner `tetral`); then
 
 ```bash
-sudo -u tetral /opt/tetral/current/bin/tetral-server --home /var/lib/tetral verify-restore
+systemd-run --wait --pipe --uid=tetral -p EnvironmentFile=/etc/tetral/tetral.env \
+  /opt/tetral/current/bin/tetral-server --home /var/lib/tetral verify-restore
 ```
 
-It fails, naming each problem, when the schema is not one the release
-serves, a key is missing, `role.pub` is not `role.key`'s other half,
-`vault.key` does not open every stored secret, or an object the database
-names is not in the store. Start the target only when it passes. After the
+which reads `tetral.env` as the units do, so it checks the bucket the
+restored processes will use; its last line names the bucket or folder it
+checked. It fails, naming each problem, when the schema is not one the
+release serves, a key is missing, `role.pub` is not `role.key`'s other half,
+a key is not the one whose fingerprint the database recorded, `vault.key`
+does not open every stored secret, a stored secret or an object's name
+cannot be read, or an object the database names is not in the store. Start
+the target only when it passes. After the
 start: an old Session's events read, a stored credential still works against
 its provider, a drive file's bytes match, a machine reconnects with the CLI,
 and a new message is answered.
@@ -347,9 +367,14 @@ Within two minutes of `TetralSessionStalled`, as root:
    input or output, or key, and
    `journalctl -u 'tetral-*' --since -1h -o cat | grep SESSION` its records
    (on a server they are in the journal, not in the export).
-3. **Read it.** A Session that waits for its developer is not stalled: its
-   newest event is `session.status_idle` with `requires_action`, its inputs
-   are `committed`, and the alert never names it. A stalled one has an input
+3. **Read it.** The alert counts a Session that owed work at every scan, which
+   a busy Session given new work faster than it finishes does too. Export it
+   again a minute later: if it holds more `committed` inputs or more events,
+   it moves and is a backlog, not stalled; contain nothing and watch for
+   `delivery.session.resumed`. A Session that waits for its developer is not
+   stalled: its newest event is `session.status_idle` with `requires_action`,
+   its inputs are `committed`, and the alert never names it. A stalled one has
+   an input
    `queued` or `delivering`:
    - with no binding and `delivery.step` records that say `waiting`: no
      Runtime takes it; `tetral-server status` and the Runtimes' journal;

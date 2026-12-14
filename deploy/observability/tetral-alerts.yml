@@ -19,7 +19,7 @@ groups:
         expr: tetral_agent_controller_stalled_sessions{job="tetral"} > 0
         for: 2m
         annotations:
-          summary: "{{ $value }} Sessions have owed work without moving for longer than the stall limit"
+          summary: "{{ $value }} Sessions have owed work at every scan for longer than the stall limit; a backlog that may still be moving"
           handbook: "bootstrap.md, A Session that does not move"
 
       - alert: TetralInternalErrors
