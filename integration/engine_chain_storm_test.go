@@ -1477,6 +1477,19 @@ func turnsTheProviderEndedBeyondItsFailures(provided map[string]int, arrivals []
 	return problems
 }
 
+func notesInAStorm(r reconciliation) []string {
+	notes, requests := 0, 0
+	for _, request := range r.asked {
+		if request.notes > 0 {
+			notes, requests = notes+request.notes, requests+1
+		}
+	}
+	if notes == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("the stored facts call for %d media notes in %d model requests, and the storm's media stay within their lifetime, the models' media types and every limit of the Gateway", notes, requests)}
+}
+
 func lossesNoTurnAccountsFor(ranOut []outOfRetries, records []map[string]any) []string {
 	type thread struct{ session, thread string }
 	left, spanned := map[thread]int{}, map[thread]int{}
@@ -1722,7 +1735,7 @@ func (s *storm) verifies() {
 		feeds = append(feeds, watchedFeed{id: session.id, marker: session.marker, streams: s.reviews.streams[session.id]})
 	}
 	s.feeds = c.reconciles(v.key, feeds, v.gateway, state.Arrivals, s.ranFor)
-	for _, problem := range judgeTheFeeds(s.feeds) {
+	for _, problem := range slices.Concat(judgeTheFeeds(s.feeds), notesInAStorm(s.feeds)) {
 		t.Errorf("%s", problem)
 	}
 	for _, problem := range lossesNoTurnAccountsFor(ranOut, c.logRecords("agent-controller")) {

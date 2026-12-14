@@ -1,7 +1,7 @@
 package integration
 
 import (
-	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -23,6 +23,7 @@ import (
 
 	_ "golang.org/x/image/webp"
 
+	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/runtimeapistore"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
@@ -66,7 +67,6 @@ type feedFacts struct {
 type sentPart struct {
 	media                    bool
 	text, mime, digest, note string
-	edge                     int
 }
 
 type said struct {
@@ -78,7 +78,7 @@ type said struct {
 type askedRequest struct {
 	id, session, marker, route, model, group string
 	inputs                                   []said
-	least, most                              int
+	least, most, notes                       int
 	finished                                 bool
 }
 
@@ -158,15 +158,26 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 		r.feeds = append(r.feeds, facts)
 	}
 	reader := gatewayMediaReader(c.t)
-	c.eachRow(`SELECT session_id, attachment_id, content_sha256, size_bytes, coalesce(pdf_page_count, 0) FROM session_attachments
-		WHERE session_id = ANY($1) AND created_at + make_interval(secs => $2::float8) > clock_timestamp()`,
+	objects, err := blob.NewFolderBlobStore(filepath.Join(c.home, "objects"))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	edges := map[string]int{}
+	c.eachRow(`SELECT a.session_id, a.attachment_id, a.content_sha256, a.size_bytes, coalesce(a.pdf_page_count, 0), a.media_type, a.workspace_id, coalesce(o.object_id, '')
+		FROM session_attachments a LEFT JOIN session_attachment_objects o ON o.workspace_id = a.workspace_id AND o.content_sha256 = a.content_sha256 AND o.released_at IS NULL
+		WHERE a.session_id = ANY($1) AND a.created_at + make_interval(secs => $2::float8) > clock_timestamp()`,
 		[]any{ids, runtimeapistore.DefaultAttachmentLifetime.Seconds()}, func(columns []string) {
 			size, sizeErr := strconv.Atoi(columns[3])
 			pages, pagesErr := strconv.Atoi(columns[4])
 			if sizeErr != nil || pagesErr != nil {
 				c.t.Fatalf("the attachment %s states a size %q and %q pages", columns[1], columns[3], columns[4])
 			}
-			reader.attachments[columns[0]+" "+columns[1]] = attachmentFact{digest: columns[2], size: size, pages: pages}
+			edge, measured := edges[columns[2]]
+			if !measured && strings.HasPrefix(columns[5], "image/") && columns[7] != "" {
+				edge = storedEdge(c.t.Context(), objects, "attachments/"+columns[6]+"/"+columns[2]+"/"+columns[7])
+				edges[columns[2]] = edge
+			}
+			reader.attachments[columns[0]+" "+columns[1]] = attachmentFact{digest: columns[2], size: size, pages: pages, edge: edge}
 		})
 	for _, arrival := range arrivals {
 		session, ours := markers[arrival.Session]
@@ -176,7 +187,6 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 		answered := arrival.Finished && arrival.Decision != "" && arrival.Decision != "rate limit" && !strings.HasPrefix(arrival.Decision, "cut")
 		r.arrived = append(r.arrived, reader.arrivedAs(arrivedAttempt{session: session, answered: answered, cut: arrival.Finished && strings.HasPrefix(arrival.Decision, "cut")}, arrival.Route, arrival.Body))
 	}
-	reader.measures(r.arrived)
 	for _, call := range gateway.callsOf("StreamProviderRequest") {
 		asked := decoded(c.t, call.request, &providergatewayv1.ProviderRequest{})
 		if !slices.Contains(ids, asked.GetSessionId()) {
@@ -229,8 +239,8 @@ const (
 )
 
 type attachmentFact struct {
-	digest      string
-	size, pages int
+	digest            string
+	size, pages, edge int
 }
 
 type mediaRule struct {
@@ -245,7 +255,6 @@ func (rule mediaRule) accepts(mime string) bool {
 type wireReader struct {
 	attachments     map[string]attachmentFact
 	rules           map[string]mediaRule
-	edges           map[string]int
 	canonical       map[string]string
 	trigger, target int
 }
@@ -277,7 +286,7 @@ func gatewayMediaReader(t testing.TB) wireReader {
 	if err := json.Unmarshal([]byte(read("protocol/src/model-media.json")), &support); err != nil {
 		t.Fatalf("decode the Gateway's media table: %v", err)
 	}
-	reader := wireReader{attachments: map[string]attachmentFact{}, rules: map[string]mediaRule{}, edges: map[string]int{}, canonical: map[string]string{}}
+	reader := wireReader{attachments: map[string]attachmentFact{}, rules: map[string]mediaRule{}, canonical: map[string]string{}}
 	for _, entry := range regexp.MustCompile(`(?s)\{\s*providerId: "([^"]+)",\s*modelId: "([^"]+)",(.*?)\n  \}`).FindAllStringSubmatch(read("provider-gateway/src/providers/catalog.ts"), -1) {
 		model := entry[1] + "/" + entry[2]
 		rule := mediaRule{
@@ -302,23 +311,24 @@ func gatewayMediaReader(t testing.TB) wireReader {
 	return reader
 }
 
-func (w wireReader) measures(arrived []arrivedAttempt) {
-	for _, attempt := range arrived {
-		for _, value := range attempt.said {
-			for _, part := range value.parts {
-				if part.edge > 0 {
-					w.edges[part.digest] = part.edge
-				}
-			}
-		}
+func storedEdge(ctx context.Context, objects blob.BlobStore, key string) int {
+	stored, err := objects.Get(ctx, key)
+	if err != nil {
+		return 0
 	}
+	defer func() { _ = stored.Close() }()
+	shape, _, err := image.DecodeConfig(stored)
+	if err != nil {
+		return 0
+	}
+	return max(shape.Width, shape.Height)
 }
 
 func (w wireReader) settled(asked *providergatewayv1.ProviderRequest, model string) []sentPart {
 	rule := w.rules[model]
 	type held struct {
-		at, bytes, pages             int
-		image, oversized, unmeasured bool
+		at, bytes, pages int
+		image, oversized bool
 	}
 	var parts []sentPart
 	var kept []held
@@ -347,8 +357,7 @@ func (w wireReader) settled(asked *providergatewayv1.ProviderRequest, model stri
 				case mime == "text/plain":
 					parts = append(parts, sentPart{digest: fact.digest})
 				default:
-					edge, measured := w.edges[fact.digest]
-					kept = append(kept, held{at: len(parts), bytes: 4 * ((fact.size + 2) / 3), pages: fact.pages, image: picture, oversized: edge > rule.edge, unmeasured: picture && !measured})
+					kept = append(kept, held{at: len(parts), bytes: 4 * ((fact.size + 2) / 3), pages: fact.pages, image: picture, oversized: picture && fact.edge > rule.edge})
 					parts = append(parts, sentPart{media: true, mime: mime, digest: fact.digest})
 				}
 			}
@@ -386,16 +395,7 @@ func (w wireReader) settled(asked *providergatewayv1.ProviderRequest, model stri
 	}
 	for images() > rule.images && removeOldest(true, false) {
 	}
-	for rule.edge > 0 && images() > rule.pixelsAbove {
-		if !slices.ContainsFunc(kept, func(h held) bool { return h.image && h.oversized }) {
-			if slices.ContainsFunc(kept, func(h held) bool { return h.unmeasured }) {
-				for _, h := range kept {
-					parts[h.at].note = removedNote(h)
-				}
-				return parts
-			}
-			break
-		}
+	for rule.edge > 0 && images() > rule.pixelsAbove && slices.ContainsFunc(kept, func(h held) bool { return h.oversized }) {
 		removeOldest(true, false)
 	}
 	if count(func(h held) int { return h.bytes }) > w.trigger {
@@ -431,6 +431,11 @@ func (w wireReader) gatewayAsked(asked *providergatewayv1.ProviderRequest, marke
 		callRole, resultRole = "", ""
 	}
 	settled := w.settled(asked, model)
+	for _, part := range settled {
+		if part.text != "" || part.note != "" {
+			request.notes++
+		}
+	}
 	media := func() sentPart {
 		if len(settled) == 0 {
 			return sentPart{media: true}
@@ -646,11 +651,7 @@ func encodedPart(mime, encoded string) sentPart {
 	if err != nil {
 		return sentPart{media: true, mime: mime}
 	}
-	part := sentPart{media: true, mime: mime, digest: fmt.Sprintf("%x", sha256.Sum256(decoded))}
-	if shape, _, err := image.DecodeConfig(bytes.NewReader(decoded)); err == nil {
-		part.edge = max(shape.Width, shape.Height)
-	}
-	return part
+	return sentPart{media: true, mime: mime, digest: fmt.Sprintf("%x", sha256.Sum256(decoded))}
 }
 
 func wireParts(content json.RawMessage) ([]sentPart, error) {
