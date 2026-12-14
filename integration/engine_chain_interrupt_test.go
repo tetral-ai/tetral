@@ -866,6 +866,8 @@ func TestAnInterruptThatEndsTheWaitOfATurnALostRuntimeLeftOutOfRetriesGivesTheNe
 	laptop := c.connectMachine(v.key, "laptop")
 	session, computers := c.createSessionOn(v.key, c.createAgentThatAsksBeforeAnEdit(v.key, 0), map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
+	before := eventIDs(c.sessionEvents(v.key, session))
+	feed := c.follow(v.key, session)
 	v.provider.holds("lost once", "fix it", "a reply nobody reads")
 	c.sendMessage(v.key, session, "fix it")
 	v.provider.reached("lost once", "arrived", 30*time.Second)
@@ -898,6 +900,7 @@ func TestAnInterruptThatEndsTheWaitOfATurnALostRuntimeLeftOutOfRetriesGivesTheNe
 	if !reflect.DeepEqual(shown, want) {
 		t.Fatalf("after an interrupt ended the wait of the turn a lost Runtime left out of retries, the next message shows\n%s\nwant its failed request asked again and answered, and the Session at rest\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
 	}
+	feed.givesAsListed("the interrupted Session stream", func() []map[string]any { return c.sessionEvents(v.key, session) }, before)
 }
 
 func TestAnInterruptThatEndsTheWaitOfATurnWhoseSummaryWasAskedAgainGivesTheNextSummaryItsOwnRetries(t *testing.T) {

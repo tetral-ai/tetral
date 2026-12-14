@@ -122,8 +122,13 @@ func TestACallToOpenOrToWriteToASubAgentWhoseRuntimeIsLostBeforeTheControllerToo
 			l := aLeadOfAWorker(t)
 			v, c := l.v, l.v.c
 			writes := lost.tool == "send_message"
+			var worker string
+			var feed *followedEvents
+			var before []string
 			if writes {
-				l.opensAWorker()
+				worker = l.opensAWorker()
+				before = eventIDs(c.sessionEvents(v.key, l.session))
+				feed = c.follow(v.key, l.session)
 			}
 			children, results := c.storedChildren(l.session)+"; "+c.rowsAboutChildren(l.session), c.results(v.key, l.session)
 			l.main("calls", "do it", calls(lost.call))
@@ -156,6 +161,12 @@ func TestACallToOpenOrToWriteToASubAgentWhoseRuntimeIsLostBeforeTheControllerToo
 				t.Fatalf("the Runtimes called %s %d times; want the call of the lost Runtime alone", lost.method, made)
 			}
 			l.wasSettledByTheRepairOfTheLostRuntime(lost.tool)
+			if writes {
+				feed.givesEachListed("the recovered Session stream", func() []map[string]any { return c.sessionEvents(v.key, l.session) }, before)
+				if frames := feed.seen("session.thread_status_rescheduled"); len(frames) != 1 || frames[0]["session_thread_id"] != worker {
+					t.Fatalf("want the worker %s rescheduled once, got %v", worker, frames)
+				}
+			}
 			v.killRuntime()
 		})
 	}
