@@ -1,18 +1,30 @@
 package integration
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	_ "golang.org/x/image/webp"
+
 	"github.com/tetral-ai/tetral/internal/eventwire"
+	"github.com/tetral-ai/tetral/internal/runtimeapistore"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
@@ -52,8 +64,9 @@ type feedFacts struct {
 }
 
 type sentPart struct {
-	media                     bool
-	text, mime, digest, model string
+	media                    bool
+	text, mime, digest, note string
+	edge                     int
 }
 
 type said struct {
@@ -63,10 +76,10 @@ type said struct {
 }
 
 type askedRequest struct {
-	id, session, marker, route, group string
-	inputs                            []said
-	least, most                       int
-	finished                          bool
+	id, session, marker, route, model, group string
+	inputs                                   []said
+	least, most                              int
+	finished                                 bool
 }
 
 type arrivedAttempt struct {
@@ -144,11 +157,26 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 			AND status IN ('queued', 'delivering', 'accepted') AND input_kind NOT IN ('machine_message', 'drive_sync')`, feed.id)
 		r.feeds = append(r.feeds, facts)
 	}
-	attachments := map[string]string{}
-	c.eachRow(`SELECT attachment_id, content_sha256 FROM session_attachments WHERE session_id = ANY($1)`, []any{ids}, func(columns []string) {
-		attachments[columns[0]] = columns[1]
-	})
-	reader := wireReader{attachments: attachments, canonical: map[string]string{}}
+	reader := gatewayMediaReader(c.t)
+	c.eachRow(`SELECT session_id, attachment_id, content_sha256, size_bytes, coalesce(pdf_page_count, 0) FROM session_attachments
+		WHERE session_id = ANY($1) AND created_at + make_interval(secs => $2::float8) > clock_timestamp()`,
+		[]any{ids, runtimeapistore.DefaultAttachmentLifetime.Seconds()}, func(columns []string) {
+			size, sizeErr := strconv.Atoi(columns[3])
+			pages, pagesErr := strconv.Atoi(columns[4])
+			if sizeErr != nil || pagesErr != nil {
+				c.t.Fatalf("the attachment %s states a size %q and %q pages", columns[1], columns[3], columns[4])
+			}
+			reader.attachments[columns[0]+" "+columns[1]] = attachmentFact{digest: columns[2], size: size, pages: pages}
+		})
+	for _, arrival := range arrivals {
+		session, ours := markers[arrival.Session]
+		if arrival.Role == "reviewer" || !ours {
+			continue
+		}
+		answered := arrival.Finished && arrival.Decision != "" && arrival.Decision != "rate limit" && !strings.HasPrefix(arrival.Decision, "cut")
+		r.arrived = append(r.arrived, reader.arrivedAs(arrivedAttempt{session: session, answered: answered, cut: arrival.Finished && strings.HasPrefix(arrival.Decision, "cut")}, arrival.Route, arrival.Body))
+	}
+	reader.measures(r.arrived)
 	for _, call := range gateway.callsOf("StreamProviderRequest") {
 		asked := decoded(c.t, call.request, &providergatewayv1.ProviderRequest{})
 		if !slices.Contains(ids, asked.GetSessionId()) {
@@ -179,14 +207,6 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 	   FROM session_runtime_tool_results WHERE tool_kind = 'machine_tool' AND session_id = ANY($1)`, []any{ids}, func(columns []string) {
 		r.uses[columns[0]] = ranCall(columns[1], columns[2], json.RawMessage(columns[3]))
 	})
-	for _, arrival := range arrivals {
-		session, ours := markers[arrival.Session]
-		if arrival.Role == "reviewer" || !ours {
-			continue
-		}
-		answered := arrival.Finished && arrival.Decision != "" && arrival.Decision != "rate limit" && !strings.HasPrefix(arrival.Decision, "cut")
-		r.arrived = append(r.arrived, reader.arrivedAs(arrivedAttempt{session: session, answered: answered, cut: arrival.Finished && strings.HasPrefix(arrival.Decision, "cut")}, arrival.Route, arrival.Body))
-	}
 	return r
 }
 
@@ -208,8 +228,183 @@ const (
 	removedDocumentNote = "[This document was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, ask the user to attach it again.]"
 )
 
+type attachmentFact struct {
+	digest      string
+	size, pages int
+}
+
+type mediaRule struct {
+	exact, prefixes                  []string
+	images, pixelsAbove, edge, pages int
+}
+
+func (rule mediaRule) accepts(mime string) bool {
+	return slices.Contains(rule.exact, mime) || slices.ContainsFunc(rule.prefixes, func(prefix string) bool { return strings.HasPrefix(mime, prefix) })
+}
+
 type wireReader struct {
-	attachments, canonical map[string]string
+	attachments     map[string]attachmentFact
+	rules           map[string]mediaRule
+	edges           map[string]int
+	canonical       map[string]string
+	trigger, target int
+}
+
+func gatewayMediaReader(t testing.TB) wireReader {
+	t.Helper()
+	read := func(path string) string {
+		source, err := os.ReadFile(filepath.Join("..", "services", "gateway", "packages", path))
+		if err != nil {
+			t.Fatalf("read the Gateway's media rules: %v", err)
+		}
+		return string(source)
+	}
+	number := func(text, pattern string) int {
+		found := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if found == nil {
+			return -1
+		}
+		value, err := strconv.Atoi(strings.ReplaceAll(found[1], "_", ""))
+		if err != nil {
+			return -1
+		}
+		return value
+	}
+	var support map[string]struct {
+		Exact    []string `json:"exactMimes"`
+		Prefixes []string `json:"mimePrefixes"`
+	}
+	if err := json.Unmarshal([]byte(read("protocol/src/model-media.json")), &support); err != nil {
+		t.Fatalf("decode the Gateway's media table: %v", err)
+	}
+	reader := wireReader{attachments: map[string]attachmentFact{}, rules: map[string]mediaRule{}, edges: map[string]int{}, canonical: map[string]string{}}
+	for _, entry := range regexp.MustCompile(`(?s)\{\s*providerId: "([^"]+)",\s*modelId: "([^"]+)",(.*?)\n  \}`).FindAllStringSubmatch(read("provider-gateway/src/providers/catalog.ts"), -1) {
+		model := entry[1] + "/" + entry[2]
+		rule := mediaRule{
+			exact:       support[model].Exact,
+			prefixes:    support[model].Prefixes,
+			images:      number(entry[3], `imageCountLimit: ([0-9_]+)`),
+			pixelsAbove: number(entry[3], `aboveImageCount: ([0-9_]+)`),
+			edge:        number(entry[3], `maxEdgePx: ([0-9_]+)`),
+			pages:       number(entry[3], `pdfPageLimit: ([0-9_]+)`),
+		}
+		if _, listed := support[model]; !listed || rule.images < 0 || rule.pages < 0 || (rule.pixelsAbove < 0) != (rule.edge < 0) {
+			t.Fatalf("the Gateway's media rules state no media and limits for %s", model)
+		}
+		reader.rules[model] = rule
+	}
+	budget := read("provider-gateway/src/media.ts")
+	reader.trigger = number(budget, `DefaultRequestMediaTriggerBytes = ([0-9_]+);`)
+	reader.target = number(budget, `DefaultRequestMediaTargetBytes = ([0-9_]+);`)
+	if len(reader.rules) != len(support) || reader.trigger < 0 || reader.target < 0 {
+		t.Fatalf("the Gateway's media rules name %d models of the %d its media table names, a trigger of %d bytes and a target of %d", len(reader.rules), len(support), reader.trigger, reader.target)
+	}
+	return reader
+}
+
+func (w wireReader) measures(arrived []arrivedAttempt) {
+	for _, attempt := range arrived {
+		for _, value := range attempt.said {
+			for _, part := range value.parts {
+				if part.edge > 0 {
+					w.edges[part.digest] = part.edge
+				}
+			}
+		}
+	}
+}
+
+func (w wireReader) settled(asked *providergatewayv1.ProviderRequest, model string) []sentPart {
+	rule := w.rules[model]
+	type held struct {
+		at, bytes, pages             int
+		image, oversized, unmeasured bool
+	}
+	var parts []sentPart
+	var kept []held
+	for _, entry := range asked.GetContext() {
+		for _, item := range entry.GetContent() {
+			refs := []*providergatewayv1.ProviderMediaRef{item.GetMedia()}
+			if item.GetMedia() == nil {
+				refs = nil
+				for _, part := range item.GetToolResult().GetParts() {
+					if part.GetMedia() != nil {
+						refs = append(refs, part.GetMedia())
+					}
+				}
+			}
+			for _, ref := range refs {
+				mime := ref.GetMime()
+				picture := strings.HasPrefix(mime, "image/")
+				fact, live := w.attachments[asked.GetSessionId()+" "+ref.GetAttachmentRef()]
+				switch {
+				case mime != "text/plain" && !rule.accepts(mime):
+					parts = append(parts, sentPart{text: "ERROR: media " + mime + " is not supported by " + model + "."})
+				case !live && picture:
+					parts = append(parts, sentPart{text: expiredImageNote})
+				case !live:
+					parts = append(parts, sentPart{text: expiredDocumentNote})
+				case mime == "text/plain":
+					parts = append(parts, sentPart{digest: fact.digest})
+				default:
+					edge, measured := w.edges[fact.digest]
+					kept = append(kept, held{at: len(parts), bytes: 4 * ((fact.size + 2) / 3), pages: fact.pages, image: picture, oversized: edge > rule.edge, unmeasured: picture && !measured})
+					parts = append(parts, sentPart{media: true, mime: mime, digest: fact.digest})
+				}
+			}
+		}
+	}
+	removedNote := func(h held) string {
+		if h.image {
+			return removedImageNote
+		}
+		return removedDocumentNote
+	}
+	count := func(take func(h held) int) int {
+		sum := 0
+		for _, h := range kept {
+			sum += take(h)
+		}
+		return sum
+	}
+	images := func() int {
+		return count(func(h held) int {
+			if h.image {
+				return 1
+			}
+			return 0
+		})
+	}
+	removeOldest := func(pictures, documents bool) bool {
+		at := slices.IndexFunc(kept, func(h held) bool { return h.image && pictures || !h.image && documents })
+		if at < 0 {
+			return false
+		}
+		parts[kept[at].at] = sentPart{text: removedNote(kept[at])}
+		kept = slices.Delete(kept, at, at+1)
+		return true
+	}
+	for images() > rule.images && removeOldest(true, false) {
+	}
+	for rule.edge > 0 && images() > rule.pixelsAbove {
+		if !slices.ContainsFunc(kept, func(h held) bool { return h.image && h.oversized }) {
+			if slices.ContainsFunc(kept, func(h held) bool { return h.unmeasured }) {
+				for _, h := range kept {
+					parts[h.at].note = removedNote(h)
+				}
+				return parts
+			}
+			break
+		}
+		removeOldest(true, false)
+	}
+	if count(func(h held) int { return h.bytes }) > w.trigger {
+		for count(func(h held) int { return h.bytes }) > w.target && removeOldest(true, true) {
+		}
+	}
+	for count(func(h held) int { return h.pages }) > rule.pages && removeOldest(false, true) {
+	}
+	return parts
 }
 
 func (w wireReader) canonicalJSON(text string) string {
@@ -225,8 +420,8 @@ func (w wireReader) canonicalJSON(text string) string {
 
 func (w wireReader) gatewayAsked(asked *providergatewayv1.ProviderRequest, marker string, finished bool) askedRequest {
 	provider := asked.GetModel().GetProviderId()
-	request := askedRequest{id: asked.GetModelRequestId(), session: asked.GetSessionId(), marker: marker, route: providerRoutes[provider], finished: finished}
 	model := provider + "/" + asked.GetModel().GetModelId()
+	request := askedRequest{id: asked.GetModelRequestId(), session: asked.GetSessionId(), marker: marker, route: providerRoutes[provider], model: model, finished: finished}
 	chat := request.route == "openai-chat"
 	callRole, resultRole := "assistant", "user"
 	switch request.route {
@@ -235,8 +430,14 @@ func (w wireReader) gatewayAsked(asked *providergatewayv1.ProviderRequest, marke
 	case "openai-responses":
 		callRole, resultRole = "", ""
 	}
-	media := func(ref *providergatewayv1.ProviderMediaRef) sentPart {
-		return sentPart{media: true, mime: ref.GetMime(), digest: w.attachments[ref.GetAttachmentRef()], model: model}
+	settled := w.settled(asked, model)
+	media := func() sentPart {
+		if len(settled) == 0 {
+			return sentPart{media: true}
+		}
+		part := settled[0]
+		settled = settled[1:]
+		return part
 	}
 	calls := map[string]string{}
 	for _, entry := range asked.GetContext() {
@@ -246,7 +447,7 @@ func (w wireReader) gatewayAsked(asked *providergatewayv1.ProviderRequest, marke
 				case item.GetText().GetText() != "":
 					request.inputs = append(request.inputs, said{kind: "text", role: "user", text: item.GetText().GetText()})
 				case item.GetMedia() != nil:
-					request.inputs = append(request.inputs, said{kind: "media", role: "user", parts: []sentPart{media(item.GetMedia())}})
+					request.inputs = append(request.inputs, said{kind: "media", role: "user", parts: []sentPart{media()}})
 				}
 			}
 			continue
@@ -278,9 +479,9 @@ func (w wireReader) gatewayAsked(asked *providergatewayv1.ProviderRequest, marke
 				for _, part := range result.GetParts() {
 					switch {
 					case part.GetMedia() != nil:
-						sent.parts = append(sent.parts, media(part.GetMedia()))
-						if chat {
-							moved.parts = append(moved.parts, media(part.GetMedia()))
+						sent.parts = append(sent.parts, media())
+						if last := sent.parts[len(sent.parts)-1]; chat && last.media {
+							moved.parts = append(moved.parts, last)
 						}
 					case part.GetText() != "":
 						sent.parts = append(sent.parts, sentPart{text: part.GetText()})
@@ -322,7 +523,7 @@ func (w wireReader) gatewayAsked(asked *providergatewayv1.ProviderRequest, marke
 		}
 		write(input.kind, input.role, input.id, input.name, input.text, fmt.Sprint(input.failed, input.optional, input.joined, len(input.parts)))
 		for _, part := range input.parts {
-			write(fmt.Sprint(part.media), part.text, part.mime, part.digest, part.model)
+			write(fmt.Sprint(part.media), part.text, part.mime, part.digest, part.note)
 		}
 	}
 	request.group = request.session + " " + fmt.Sprintf("%x", group.Sum(nil))
@@ -409,7 +610,7 @@ func (b wireBlock) media() (sentPart, bool) {
 		if b.Source == nil || b.Source.Type != "base64" {
 			return sentPart{media: true}, true
 		}
-		return sentPart{media: true, mime: b.Source.MediaType, digest: digestOf(b.Source.Data)}, true
+		return encodedPart(b.Source.MediaType, b.Source.Data), true
 	case "input_image", "image_url":
 		var url struct {
 			URL string `json:"url"`
@@ -437,15 +638,19 @@ func fromDataURL(url string) sentPart {
 	if !data || !base64ed {
 		return sentPart{media: true}
 	}
-	return sentPart{media: true, mime: mime, digest: digestOf(encoded)}
+	return encodedPart(mime, encoded)
 }
 
-func digestOf(encoded string) string {
+func encodedPart(mime, encoded string) sentPart {
 	decoded, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return ""
+		return sentPart{media: true, mime: mime}
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(decoded))
+	part := sentPart{media: true, mime: mime, digest: fmt.Sprintf("%x", sha256.Sum256(decoded))}
+	if shape, _, err := image.DecodeConfig(bytes.NewReader(decoded)); err == nil {
+		part.edge = max(shape.Width, shape.Height)
+	}
+	return part
 }
 
 func wireParts(content json.RawMessage) ([]sentPart, error) {
@@ -558,23 +763,14 @@ func (w wireReader) providerReceived(route, body string) ([]said, error) {
 
 func (want sentPart) takes(got sentPart) bool {
 	switch {
-	case !want.media:
-		return !got.media && got.text == want.text
 	case got.media:
-		return got.mime == want.mime && got.digest != "" && (want.digest == "" || got.digest == want.digest)
+		return want.media && got.mime == want.mime && got.digest != "" && got.digest == want.digest
+	case want.media:
+		return want.note != "" && got.text == want.note
+	case want.digest != "":
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(got.text))) == want.digest
 	}
-	return want.settledAs(got.text)
-}
-
-func (want sentPart) settledAs(text string) bool {
-	unsupported := "ERROR: media " + want.mime + " is not supported by " + want.model + "."
-	switch {
-	case want.mime == "text/plain":
-		return text == expiredDocumentNote || want.digest != "" && fmt.Sprintf("%x", sha256.Sum256([]byte(text))) == want.digest
-	case strings.HasPrefix(want.mime, "image/"):
-		return text == expiredImageNote || text == removedImageNote || text == unsupported
-	}
-	return text == expiredDocumentNote || text == removedDocumentNote || text == unsupported
+	return got.text == want.text
 }
 
 func (want said) takes(got said) bool {
@@ -587,7 +783,7 @@ func (want said) takes(got said) bool {
 	switch want.kind {
 	case "media":
 		if got.kind == "text" {
-			return want.parts[0].settledAs(got.text)
+			return want.parts[0].takes(sentPart{text: got.text})
 		}
 		return got.kind == "media" && want.parts[0].takes(got.parts[0])
 	case "result":
@@ -632,16 +828,24 @@ func joinedOmissions(parts []sentPart, text string) [][]sentPart {
 				return
 			}
 		}
-		if !part.media {
+		if !part.media && part.digest == "" {
 			if after, held := strings.CutPrefix(rest, part.text); held {
 				walk(at+1, after, false, omitted)
 			}
 			return
 		}
-		for end := 0; end <= len(rest); end++ {
-			if (end == len(rest) || rest[end] == '\n') && part.settledAs(rest[:end]) {
-				walk(at+1, rest[end:], false, omitted)
+		for end := 0; ; {
+			stop := len(rest)
+			if line := strings.IndexByte(rest[end:], '\n'); line >= 0 {
+				stop = end + line
 			}
+			if part.takes(sentPart{text: rest[:stop]}) {
+				walk(at+1, rest[stop:], false, omitted)
+			}
+			if stop == len(rest) {
+				break
+			}
+			end = stop + 1
 		}
 	}
 	walk(0, text, true, nil)
@@ -755,10 +959,14 @@ func (s said) String() string {
 	parts := make([]string, 0, len(s.parts))
 	for _, part := range s.parts {
 		switch {
+		case !part.media && part.digest != "":
+			parts = append(parts, fmt.Sprintf("a text of the content %.12s", part.digest))
 		case !part.media:
 			parts = append(parts, shown(part.text))
 		case part.digest == "":
 			parts = append(parts, "media "+part.mime)
+		case part.note != "":
+			parts = append(parts, fmt.Sprintf("media %s %.12s or %s", part.mime, part.digest, shown(part.note)))
 		default:
 			parts = append(parts, fmt.Sprintf("media %s %.12s", part.mime, part.digest))
 		}
@@ -1290,9 +1498,9 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 		name  string
 		kinds []string
 	}{
-		{"anthropic-messages", []string{"text", "call", "result", "reasoning", "media bytes", "media mime", "media as text", "call role", "result role"}},
-		{"openai-responses", []string{"text", "call", "result", "media bytes", "media mime", "media as text"}},
-		{"openai-chat", []string{"text", "call", "result", "media bytes", "media mime", "media as text", "call role"}},
+		{"anthropic-messages", []string{"text", "call", "result", "reasoning", "media bytes", "media mime", "media as text", "media as expired note", "media as removed note", "media as unsupported note", "call role", "result role"}},
+		{"openai-responses", []string{"text", "call", "result", "media bytes", "media mime", "media as text", "media as expired note", "media as removed note", "media as unsupported note"}},
+		{"openai-chat", []string{"text", "call", "result", "media bytes", "media mime", "media as text", "media as expired note", "media as removed note", "media as unsupported note", "call role"}},
 	} {
 		for _, kind := range route.kinds {
 			doctored, at, what := r.withAChange(t, route.name, kind)
@@ -1367,15 +1575,141 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	catches("a call a machine ran with another input than its Session stores", base.redone(doctored, judgedParts{machines: true}), "stores no such call")
 }
 
+func noteFor(as, mime, model string) string {
+	picture := strings.HasPrefix(mime, "image/")
+	return map[string]string{
+		"text":             "doctored: no image",
+		"unsupported note": "ERROR: media " + mime + " is not supported by " + model + ".",
+		"expired note":     map[bool]string{true: expiredImageNote, false: expiredDocumentNote}[picture],
+		"removed note":     map[bool]string{true: removedImageNote, false: removedDocumentNote}[picture],
+	}[as]
+}
+
+func (r reconciliation) withAJoinedNote(t *testing.T, as string) (reconciliation, int, string) {
+	t.Helper()
+	for at, attempt := range r.arrived {
+		if !attempt.answered || attempt.route != "openai-chat" || attempt.unread != nil {
+			continue
+		}
+		held := slices.IndexFunc(r.asked, func(request askedRequest) bool { return request.session == attempt.session && attempt.holds(request) })
+		if held < 0 {
+			continue
+		}
+		request := r.asked[held]
+		for n, input := range request.inputs {
+			for k, part := range input.parts {
+				if input.kind != "result" || !part.media {
+					continue
+				}
+				text := noteFor(as, part.mime, request.model)
+				body, doctored := joinedNoteBody(t, attempt.body, request, n, k, text)
+				if !doctored {
+					continue
+				}
+				changed := wireReader{}.arrivedAs(attempt, attempt.route, body)
+				justified := request
+				justified.inputs = slices.Clone(request.inputs)
+				justified.inputs[n].parts = slices.Clone(input.parts)
+				justified.inputs[n].parts[k].note = text
+				if changed.unread == nil && changed.holds(justified) {
+					r.arrived = slices.Clone(r.arrived)
+					r.arrived[at] = changed
+					return r, at, fmt.Sprintf("the media %s %.12s of the result of %s received on openai-chat as %q in its text in a request of %s the provider answered", part.mime, part.digest, input.id, text, attempt.session)
+				}
+			}
+		}
+	}
+	t.Fatalf("no request the provider answered on openai-chat holds a media of a result to change alone into the %s", as)
+	return r, 0, ""
+}
+
+func joinedNoteBody(t *testing.T, body string, request askedRequest, n, k int, note string) (string, bool) {
+	t.Helper()
+	tree := wireTree(t, body)
+	fields, _ := tree.(map[string]any)
+	messages, _ := fields["messages"].([]any)
+	results := map[any][]sentPart{}
+	for _, input := range request.inputs {
+		if input.kind == "result" {
+			results[input.id] = input.parts
+		}
+	}
+	tool := func(at int) map[string]any {
+		if message, _ := messages[at].(map[string]any); message["role"] == "tool" {
+			return message
+		}
+		return nil
+	}
+	at := slices.IndexFunc(messages, func(each any) bool {
+		message, _ := each.(map[string]any)
+		return message["role"] == "tool" && message["tool_call_id"] == request.inputs[n].id
+	})
+	if at < 0 {
+		return "", false
+	}
+	first, last := at, at
+	for first > 0 && tool(first-1) != nil {
+		first--
+	}
+	for last+1 < len(messages) && tool(last+1) != nil {
+		last++
+	}
+	if last+1 == len(messages) {
+		return "", false
+	}
+	user, _ := messages[last+1].(map[string]any)
+	content, _ := user["content"].([]any)
+	moved := 0
+	for before := first; before < at; before++ {
+		for _, part := range results[tool(before)["tool_call_id"]] {
+			if part.media {
+				moved++
+			}
+		}
+	}
+	var texts []string
+	for each, part := range request.inputs[n].parts {
+		switch {
+		case each == k:
+			texts = append(texts, note)
+		case part.media && each < k:
+			moved++
+		case !part.media:
+			texts = append(texts, part.text)
+		}
+	}
+	if user["role"] != "user" || moved >= len(content) {
+		return "", false
+	}
+	tool(at)["content"] = strings.Join(texts, "\n")
+	if content = slices.Delete(slices.Clone(content), moved, moved+1); len(content) > 0 {
+		user["content"] = content
+	} else {
+		fields["messages"] = slices.Delete(messages, last+1, last+2)
+	}
+	encoded, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded), true
+}
+
 func (r reconciliation) withAChange(t *testing.T, route, kind string) (reconciliation, int, string) {
 	t.Helper()
+	if as, noted := strings.CutPrefix(kind, "media as "); noted && as != "text" && route == "openai-chat" {
+		return r.withAJoinedNote(t, as)
+	}
 	for at, attempt := range r.arrived {
 		if !attempt.answered || attempt.route != route || attempt.unread != nil {
 			continue
 		}
-		for site := range doctoredSites(route, kind, wireTree(t, attempt.body), -1) {
+		model := ""
+		if at := slices.IndexFunc(r.asked, func(request askedRequest) bool { return request.session == attempt.session && request.route == route }); at >= 0 {
+			model = r.asked[at].model
+		}
+		for site := range doctoredSites(route, kind, model, wireTree(t, attempt.body), -1) {
 			tree := wireTree(t, attempt.body)
-			doctoredSites(route, kind, tree, site)
+			doctoredSites(route, kind, model, tree, site)
 			body, err := json.Marshal(tree)
 			if err != nil {
 				t.Fatal(err)
@@ -1403,7 +1737,7 @@ func wireTree(t *testing.T, body string) any {
 	return tree
 }
 
-func doctoredSites(route, kind string, tree any, apply int) int {
+func doctoredSites(route, kind, model string, tree any, apply int) int {
 	sites := 0
 	site := func(edit func()) {
 		if sites == apply {
@@ -1443,8 +1777,13 @@ func doctoredSites(route, kind string, tree any, apply int) int {
 			if _, isMedia := (wireBlock{Type: fmt.Sprint(block["type"])}).media(); !isMedia {
 				continue
 			}
-			if kind == "media as text" {
-				site(func() { list[at] = map[string]any{"type": textType, "text": "doctored: no image"} })
+			if as, noted := strings.CutPrefix(kind, "media as "); noted {
+				encoded, _ := json.Marshal(block)
+				var wire wireBlock
+				_ = json.Unmarshal(encoded, &wire)
+				part, _ := wire.media()
+				text := noteFor(as, part.mime, model)
+				site(func() { list[at] = map[string]any{"type": textType, "text": text} })
 				continue
 			}
 			source, _ := block["source"].(map[string]any)
@@ -1534,7 +1873,7 @@ func doctoredSites(route, kind string, tree any, apply int) int {
 					texts(inner)
 				}
 			}
-		case "media bytes", "media mime", "media as text":
+		case "media bytes", "media mime", "media as text", "media as expired note", "media as removed note", "media as unsupported note":
 			pictured(content)
 			if output, _ := message["output"].([]any); message["type"] == "function_call_output" {
 				pictured(output)
@@ -1639,7 +1978,7 @@ func changedAlone(before, after []said, kind string) (said, said, bool) {
 		return was, now, false
 	}
 	switch kind {
-	case "media as text":
+	case "media as text", "media as expired note", "media as removed note", "media as unsupported note":
 		return was, now, was.kind == "media" && now.kind == "text" && was.role == now.role ||
 			onePartChanged(was, now, func(before, after sentPart) bool { return before.media && !after.media })
 	case "media bytes":
