@@ -66,6 +66,11 @@ the same one, and nothing
 touches `.tetral-server/` or the ports 7700 to 7799 of a system you run
 yourself.
 
+The two largest-message cases run in the serial phase. Each commits over
+60,000 parts in one RPC. Running independent stacks alongside that write on
+a busy runner can force a reload and change the captured replay. Both cases
+use the normal RPC deadline and compare the full replay with its pinned vector.
+
 ## The tests
 
 | Test | File | What it proves |

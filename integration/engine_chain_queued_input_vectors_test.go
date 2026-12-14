@@ -31,18 +31,24 @@ type sizedMessage struct {
 }
 
 func (m sizedMessage) event() map[string]any {
-	content := []any{map[string]any{"type": "text", "text": m.text}}
-	for range m.oneByteBlocks {
-		content = append(content, map[string]any{"type": "text", "text": oneByteBlock})
+	type textBlock struct {
+		Text string `json:"text"`
+		Type string `json:"type"`
+	}
+	content := make([]textBlock, m.oneByteBlocks+1)
+	content[0] = textBlock{Text: m.text, Type: "text"}
+	for i := 1; i < len(content); i++ {
+		content[i] = textBlock{Text: oneByteBlock, Type: "text"}
 	}
 	return map[string]any{"type": "user.message", "content": content}
 }
 
 func (m sizedMessage) payload(t *testing.T) json.RawMessage {
 	t.Helper()
-	blocks := []sessionevent.ContentBlock{{Type: "text", Text: m.text}}
-	for range m.oneByteBlocks {
-		blocks = append(blocks, sessionevent.ContentBlock{Type: "text", Text: oneByteBlock})
+	blocks := make([]sessionevent.ContentBlock, m.oneByteBlocks+1)
+	blocks[0] = sessionevent.ContentBlock{Type: "text", Text: m.text}
+	for i := 1; i < len(blocks); i++ {
+		blocks[i] = sessionevent.ContentBlock{Type: "text", Text: oneByteBlock}
 	}
 	payload, err := json.Marshal(struct {
 		Content []sessionevent.ContentBlock `json:"content"`
@@ -183,7 +189,6 @@ func (q *queuedInputs) taken(role string, command deliveredCommand, said string)
 		command.loads[0].pages = append(command.loads[0].pages, decoded(q.c.t, page.answers[0], &agentcontrollerv1.ReadInputContentResponse{}))
 	}
 	q.loads, q.pages = len(loads), len(pages)
-	q.vector.record(q.c.t, command)
 	q.c.eventually("the turn of "+role+" rests idle", time.Minute, func() (bool, string) {
 		var status, failures string
 		if err := q.c.admin.QueryRow(`SELECT status, (SELECT coalesce(string_agg(left(payload_json::text, 600), ' '), '') FROM session_events WHERE session_id=$1 AND type='session.error') FROM sessions WHERE id=$1`, q.session).Scan(&status, &failures); err != nil {
@@ -195,6 +200,7 @@ func (q *queuedInputs) taken(role string, command deliveredCommand, said string)
 		state := q.rowState(row)
 		return status == "idle" && state == "messages committed -", fmt.Sprintf("the Session %s, the row %s", status, state)
 	})
+	q.vector.record(q.c.t, command)
 	return command
 }
 
@@ -296,27 +302,27 @@ func (q *queuedInputs) refused(messages ...sizedMessage) {
 func (q *queuedInputs) widestCommandSized(letter byte, target int) sizedMessage {
 	t := q.c.t
 	t.Helper()
-	messagesBytes := func(m sizedMessage) int {
-		messages, err := runtimecontrol.MessagesCommandJSON([]json.RawMessage{m.payload(t)})
+	sizes := func(m sizedMessage) (int, int) {
+		payload := m.payload(t)
+		messages, err := runtimecontrol.MessagesCommandJSON([]json.RawMessage{payload})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(messages)
-	}
-	storedBytes := func(m sizedMessage) int {
-		stored, err := runtimecontrol.InputContentJSON(m.payload(t))
+		stored, err := runtimecontrol.InputContentJSON(payload)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(stored)
+		return len(messages), len(stored)
 	}
 	shape := runtimecontrol.WidestAdmittedMessageCommand(q.c.workspaceOf(q.session), q.session)
-	bare := messagesBytes(sizedMessage{})
-	perBlock := messagesBytes(sizedMessage{oneByteBlocks: 1}) - bare
-	shape.MessagesJSONBytes = bare
-	envelope := shape.EncodedBytes() - bare
-	m := sizedMessage{oneByteBlocks: (target - envelope - bare - 900_000) / perBlock}
-	base, baseStored := messagesBytes(m), storedBytes(m)
+	// Measure the cost of one repeated block, then encode the full candidate once.
+	one, oneStored := sizes(sizedMessage{text: oneByteBlock})
+	two, twoStored := sizes(sizedMessage{text: oneByteBlock, oneByteBlocks: 1})
+	// Keep the text field present in both samples (empty text is omitted).
+	shape.MessagesJSONBytes = one - len(oneByteBlock)
+	m := sizedMessage{oneByteBlocks: (target - shape.EncodedBytes() - 900_000) / (two - one)}
+	base := shape.MessagesJSONBytes + m.oneByteBlocks*(two-one)
+	baseStored := oneStored - len(oneByteBlock) + m.oneByteBlocks*(twoStored-oneStored)
 	size := func(n int) int {
 		shape.MessagesJSONBytes = base + n
 		shape.StoredContentBytes = int64(baseStored + n)
@@ -330,8 +336,9 @@ func (q *queuedInputs) widestCommandSized(letter byte, target int) sizedMessage 
 		n++
 	}
 	m.text = strings.Repeat(string(letter), n)
-	shape.MessagesJSONBytes, shape.StoredContentBytes = messagesBytes(m), int64(storedBytes(m))
-	if shape.EncodedBytes() != target || size(n) != target || n > sessionevent.EventTextByteLimit {
+	messages, stored := sizes(m)
+	shape.MessagesJSONBytes, shape.StoredContentBytes = messages, int64(stored)
+	if shape.EncodedBytes() != target || messages != base+n || stored != baseStored+n || n > sessionevent.EventTextByteLimit {
 		t.Fatalf("no message of %d one-byte blocks gives a command of %d bytes", m.oneByteBlocks, target)
 	}
 	return m
@@ -347,12 +354,12 @@ func (q *queuedInputs) pin(name string) {
 }
 
 func TestTheLargestMessageTheEntryTakesFitsOneDeliveryAndOneByteMoreIsRefusedWithNothingStored(t *testing.T) {
-	t.Parallel()
+	// Each case writes tens of thousands of parts in a single CommitInputs.
+	// Keep other stacks off the database during that RPC's normal deadline.
 	limit := sessionrpc.MaxRuntimeCommandGRPCMessageBytes
 	run := func(letter string) string { return strings.Repeat(letter, 64) }
 
 	t.Run("in memory", func(t *testing.T) {
-		besideOtherTests(t)
 		q := newQueuedInputs(t)
 		five := []sizedMessage{{text: strings.Repeat("a", 1_000_000)}, {text: strings.Repeat("b", 1_000_000)}, {text: strings.Repeat("c", 1_000_000)}, {text: strings.Repeat("d", 1_000_000)}, {text: strings.Repeat("e", 1_000_000)}}
 		fiveRows := q.post(five...)
@@ -382,7 +389,6 @@ func TestTheLargestMessageTheEntryTakesFitsOneDeliveryAndOneByteMoreIsRefusedWit
 	})
 
 	t.Run("held, the largest message", func(t *testing.T) {
-		besideOtherTests(t)
 		q := newQueuedInputs(t)
 		q.refused(q.widestCommandSized('B', limit+1))
 		rows := q.post(sizedMessage{text: "message A " + strings.Repeat("a", 256)}, q.widestCommandSized('B', limit), sizedMessage{text: "message C " + strings.Repeat("c", 256)})
