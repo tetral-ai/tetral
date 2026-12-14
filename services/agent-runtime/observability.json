@@ -1311,6 +1311,7 @@
         "message": "string",
         "session.id": "string",
         "thread.id": "string",
+        "tool.use.event.id": "string",
         "workspace.id": "string"
       },
       "level": "ERROR",

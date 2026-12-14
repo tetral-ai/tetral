@@ -2077,11 +2077,11 @@ where
     returned(desk, thread, commands, event, outcome, run).await
 }
 
-fn record_unless_late(scope: &ThreadScope, end: &CallEnd) {
+fn record_unless_late(scope: &ThreadScope, call: &EventId, end: &CallEnd) {
     if let CallEnd::Unproven(Some(failure)) = end
         && !a_late_refusal(failure)
     {
-        record_unless_retried_out(scope, failure);
+        record_unless_retried_out(scope, call, failure);
     }
 }
 
@@ -2127,7 +2127,7 @@ where
                     Err(Halt::Leaves(ThreadExit::CustodyLost))
                 }
                 Err(failure) => {
-                    record_unless_retried_out(&desk.scope, &failure);
+                    record_unless_retried_out(&desk.scope, &call, &failure);
                     Err(Halt::Leaves(ThreadExit::Reload))
                 }
             }
@@ -2157,7 +2157,7 @@ where
                 }
                 ChildWritten::Stored(Written::Part(_)) => {
                     let failure = RuntimeFailure::MalformedAgentControllerAnswer;
-                    record_unless_retried_out(&desk.scope, &failure);
+                    record_unless_retried_out(&desk.scope, &call, &failure);
                     Err(Halt::Leaves(ThreadExit::Reload))
                 }
                 ChildWritten::Refused(text) => {
@@ -2173,7 +2173,7 @@ where
             if let Some(failure) = &failure
                 && a_late_refusal(failure)
             {
-                record_unless_retried_out(&desk.scope, failure);
+                record_unless_retried_out(&desk.scope, &call, failure);
             }
             Err(Halt::Leaves(ThreadExit::Reload))
         }
@@ -2227,7 +2227,7 @@ where
                     return Err(Halt::Leaves(ThreadExit::CustodyLost));
                 }
                 Err(failure) => {
-                    record_unless_retried_out(&desk.scope, &failure);
+                    record_unless_retried_out(&desk.scope, &call, &failure);
                     return Err(Halt::Leaves(ThreadExit::Reload));
                 }
             }
@@ -2304,7 +2304,7 @@ where
         let input = call.input.clone();
         if tool.family() == ToolFamily::SubAgent {
             let execution = call.execution.clone();
-            match child_launch(thread, &desk.scope, &execution, tool, &input) {
+            match child_launch(thread, &desk.scope, &started, &execution, tool, &input) {
                 Ok(launch) => start_child(desk, thread, started, launch),
                 Err(text) => {
                     let result = OwnCallResult::Thrown(text);
@@ -2344,6 +2344,7 @@ fn local_launch(call: EventId, server: &str, tool: &str, input: &Map<String, Val
 fn child_launch(
     thread: &Resident,
     scope: &ThreadScope,
+    event: &EventId,
     execution: &ScriptExecutionId,
     tool: Tool,
     input: &Map<String, Value>,
@@ -2360,6 +2361,7 @@ fn child_launch(
     child_call(
         thread,
         scope,
+        event,
         tool,
         input,
         reply.map(|reply| reply.sequence),
@@ -2380,7 +2382,7 @@ where
     };
     thread.scripts.spawn(async move {
         let end = child_call_end(&desk, &call, launch).await;
-        record_unless_late(&desk.scope, &end);
+        record_unless_late(&desk.scope, &call, &end);
         News::CallEnded { call, end }
     });
 }
@@ -2396,7 +2398,7 @@ where
     let scope = desk.scope.clone();
     thread.scripts.spawn(async move {
         let end = run_call(&calls, &owner, &scope, &call, launch).await;
-        record_unless_late(&scope, &end);
+        record_unless_late(&scope, &call, &end);
         News::CallEnded { call, end }
     });
 }

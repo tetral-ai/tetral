@@ -49,14 +49,14 @@ func (relayCodec) Name() string { return "proto" }
 var _ encoding.Codec = relayCodec{} //nolint:staticcheck
 
 type relayedCall struct {
-	method    string
-	request   []byte
-	answers   [][]byte
-	code      codes.Code
-	ended     bool
-	forwarded bool
-	began     time.Time
-	closed    time.Time
+	method      string
+	request     []byte
+	answers     [][]byte
+	code        codes.Code
+	ended       bool
+	sendStarted time.Time
+	began       time.Time
+	closed      time.Time
 }
 
 type holdPoint int
@@ -184,7 +184,7 @@ func (r *relay) stateOf(hold *heldCall) (forwarded, ended bool, answers [][]byte
 	if hold.call == nil {
 		return false, false, nil
 	}
-	return hold.call.forwarded, hold.call.ended, append([][]byte(nil), hold.call.answers...)
+	return !hold.call.sendStarted.IsZero(), hold.call.ended, append([][]byte(nil), hold.call.answers...)
 }
 
 func (r *relay) withdraw(hold *heldCall) bool {
@@ -305,11 +305,12 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 	if err != nil {
 		return end(err)
 	}
+	sendStarted := time.Now()
 	if err := backend.SendMsg(request); err != nil {
 		return end(err)
 	}
 	r.mu.Lock()
-	call.forwarded = true
+	call.sendStarted = sendStarted
 	r.mu.Unlock()
 	if err := backend.CloseSend(); err != nil {
 		return end(err)
@@ -348,7 +349,9 @@ func (r *relay) callsOf(method string) []relayedCall {
 	var calls []relayedCall
 	for _, call := range r.calls {
 		if call.method == method {
-			calls = append(calls, relayedCall{method: call.method, request: call.request, answers: append([][]byte(nil), call.answers...), code: call.code, ended: call.ended, began: call.began, closed: call.closed})
+			snapshot := *call
+			snapshot.answers = slices.Clone(call.answers)
+			calls = append(calls, snapshot)
 		}
 	}
 	return calls

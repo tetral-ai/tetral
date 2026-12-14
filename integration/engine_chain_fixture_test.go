@@ -39,19 +39,20 @@ const (
 )
 
 type engineChain struct {
-	t           *testing.T
-	bin         string
-	home        string
-	databaseURL string
-	admin       *sql.DB
-	portBase    int
-	entry       string
-	outputs     []string
-	initArgs    []string
-	env         []string
-	developer   *enginetest.Developer
-	runtime     string
-	faults      *faultLedger
+	t             *testing.T
+	bin           string
+	home          string
+	databaseURL   string
+	admin         *sql.DB
+	portBase      int
+	entry         string
+	outputs       []string
+	initArgs      []string
+	env           []string
+	developer     *enginetest.Developer
+	runtime       string
+	faults        *faultLedger
+	dispatchTrace func(session, thread, call string) string
 }
 
 func engineBin(t *testing.T) string {

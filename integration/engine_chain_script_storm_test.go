@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -372,6 +373,7 @@ type lostScript struct {
 }
 
 type scriptStorm struct {
+	started    time.Time
 	t          *testing.T
 	v          *conversation
 	c          *engineChain
@@ -409,7 +411,7 @@ type scriptStorm struct {
 
 func (s *scriptStorm) note(action, format string, args ...any) {
 	s.hits[action]++
-	s.lines = append(s.lines, fmt.Sprintf("%03d %s: %s", len(s.lines)+1, action, fmt.Sprintf(format, args...)))
+	s.lines = append(s.lines, fmt.Sprintf("%03d %s: +%dus %s", len(s.lines)+1, action, time.Since(s.started).Microseconds(), fmt.Sprintf(format, args...)))
 }
 
 func (s *scriptStorm) breaks(format string, args ...any) {
@@ -424,6 +426,102 @@ func (s *scriptStorm) sessionOf(id any) *scriptStormSession {
 		}
 	}
 	return nil
+}
+
+// The relay's clock orders observations even when a request waits behind a
+// fault injection. A committed reply bounds the write, not the server's start.
+func (s *scriptStorm) dispatchTrace(session, thread, call string) string {
+	owner := s.sessionOf(session)
+	if owner == nil || thread == "" || call == "" {
+		return "\nno matching script storm call"
+	}
+	here := func(scope *agentcontrollerv1.RuntimeScope) bool {
+		return scope.GetSessionId() == session && scope.GetSessionThreadId() == thread
+	}
+	type observation struct {
+		at   time.Time
+		text string
+	}
+	var timeline []observation
+	add := func(at time.Time, text string) {
+		if !at.IsZero() {
+			timeline = append(timeline, observation{at, text})
+		}
+	}
+	controller := s.v.controller
+	var script string
+	declarations := map[string]observation{}
+	for _, rpc := range controller.callsOf("WriteEvent") {
+		var q agentcontrollerv1.WriteEventRequest
+		var a agentcontrollerv1.WriteEventResponse
+		if len(rpc.answers) != 1 || proto.Unmarshal(rpc.request, &q) != nil || !here(q.GetScope()) || proto.Unmarshal(rpc.answers[0], &a) != nil {
+			continue
+		}
+		id, tool := a.GetCommitted().GetEventId(), q.GetToolDeclaration()
+		if id == call {
+			script = tool.GetScriptExecutionId()
+			add(rpc.closed, fmt.Sprintf("declared tool=%s script=%s", tool.GetToolName(), script))
+		}
+		switch tool.GetToolName() {
+		case "execute":
+			declarations[id] = observation{rpc.closed, fmt.Sprintf("declared execute=%s request=%s", id, q.GetModelRequestId())}
+		case "wait":
+			var input struct {
+				Terminate bool
+			}
+			if json.Unmarshal([]byte(tool.GetPublicExecutionInputJson()), &input) == nil {
+				declarations[id] = observation{rpc.closed, fmt.Sprintf("declared wait=%s request=%s terminate=%t", id, q.GetModelRequestId(), input.Terminate)}
+			}
+		}
+	}
+	for _, rpc := range controller.callsOf("AdmitToolCall") {
+		var q agentcontrollerv1.AdmitToolCallRequest
+		if proto.Unmarshal(rpc.request, &q) == nil && here(q.GetScope()) && q.GetToolUseEventId() == call {
+			add(rpc.began, "relay received admission")
+			add(rpc.sendStarted, "relay began forwarding admission")
+			add(rpc.closed, "admission closed status="+rpc.code.String())
+		}
+	}
+	for _, rpc := range controller.callsOf("SettleToolResult") {
+		var q agentcontrollerv1.SettleToolResultRequest
+		var a agentcontrollerv1.SettleToolResultResponse
+		if script == "" || proto.Unmarshal(rpc.request, &q) != nil || !here(q.GetScope()) || q.GetScriptState().GetScriptExecutionId() != script {
+			continue
+		}
+		id, state := q.GetSettlement().GetToolUseEventId(), q.GetScriptState()
+		if decl, ok := declarations[id]; ok {
+			add(decl.at, decl.text)
+			delete(declarations, id)
+		}
+		if len(rpc.answers) == 1 && proto.Unmarshal(rpc.answers[0], &a) == nil && a.GetCommitted() != nil {
+			if state.GetEnded() != nil {
+				add(rpc.closed, "script end committed for="+id)
+			} else if running := state.GetRunning(); running != nil {
+				add(rpc.closed, fmt.Sprintf("script running for=%s cell=%s", id, running.GetCellId()))
+			}
+		}
+	}
+
+	var trace strings.Builder
+	_, seen := s.sentOnce[call]
+	fmt.Fprintf(&trace, "\nseed=%d marker=%s session=%s thread=%s call=%s machine_observed=%t", s.seed, owner.marker, session, thread, call, seen)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var result string
+	var dispatches int
+	err := s.c.admin.QueryRowContext(ctx, `SELECT coalesce(result_event_id, 'pending'),
+        (SELECT count(*) FROM session_tool_dispatches WHERE session_id = $1 AND session_thread_id = $2 AND tool_use_event_id = $3)
+        FROM session_tool_calls WHERE session_id = $1 AND session_thread_id = $2 AND tool_use_event_id = $3`, session, thread, call).Scan(&result, &dispatches)
+	if err != nil {
+		trace.WriteString(" stored outcome unavailable")
+	} else {
+		fmt.Fprintf(&trace, " stored_result=%s dispatch_rows=%d", result, dispatches)
+	}
+	slices.SortStableFunc(timeline, func(a, b observation) int { return a.at.Compare(b.at) })
+	for _, entry := range timeline {
+		fmt.Fprintf(&trace, "\n  +%dus %s", entry.at.Sub(s.started).Microseconds(), entry.text)
+	}
+	return trace.String()
 }
 
 func (s *scriptStorm) givesTheMachinesAskedFor() {
@@ -514,7 +612,7 @@ func (s *scriptStorm) arrives(machine *connectedMachine, instruction toolInstruc
 		if session.ephemeral != (machine != s.laptop) {
 			s.breaks("the call %s of %s was sent to a machine that is not its computer's", use, session.marker)
 		}
-		s.note("arrives", "%s of %s", tool, session.marker)
+		s.note("arrives", "%s of %s call=%s", tool, session.marker, use)
 	default:
 		s.breaks("the machine was sent %s, which no call of the storm asks for: %s", instruction.kind, instruction.event.Data)
 	}
@@ -2073,12 +2171,13 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String(), "TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS=500", "TETRAL_LOG_BURST=1000")
 	c := v.c
 	link.to(c.address(15))
-	s := &scriptStorm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
+	s := &scriptStorm{started: time.Now(), t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
 		laptop: c.connectMachineWithLocalMcp(v.key, "laptop", protocol.Some(protocol.LocalMcpCapability{})), mcp: v.provider.withRemoteMcp(),
 		spare: true, released: map[int]bool{}, doomed: map[string]bool{}, cutOf: map[string]int{}, answered: map[string]bool{}, wrote: map[string]string{}, sentOnce: map[string]string{}, hits: map[string]int{}, reached: map[string]int{}}
 	s.machines = []*connectedMachine{s.laptop}
 	outcome.reached = s.reached
 	s.link = link
+	c.dispatchTrace = s.dispatchTrace
 	t.Cleanup(func() {
 		t.Logf("the storm of scripts of seed %d, %d steps:\n%s", seed, len(s.lines), strings.Join(s.lines, "\n"))
 	})
@@ -2662,7 +2761,7 @@ func (s *scriptStorm) verifies() {
 				decided = append(decided, fmt.Sprintf("%d %s: %s", arrival.Sequence, arrival.Thread, arrival.Decision))
 			}
 		}
-		t.Logf("what the model decided for %s, by the order in which its requests arrived:\n\t%s", session.marker, strings.Join(decided, "\n\t"))
+		t.Logf("what the model decided for %s, session %s, by the order in which its requests arrived:\n\t%s", session.marker, session.id, strings.Join(decided, "\n\t"))
 	}
 }
 

@@ -475,9 +475,18 @@ func (c *engineChain) unexpectedErrors() string {
 			}
 			found.WriteString("\n" + process + ".log: " + shownRecord(line, width))
 			var named struct {
-				Input string `json:"runtime.input.id"`
+				Input   string `json:"runtime.input.id"`
+				Session string `json:"session.id"`
+				Thread  string `json:"thread.id"`
+				Call    string `json:"tool.use.event.id"`
 			}
-			if json.Unmarshal([]byte(line), &named) == nil && named.Input != "" {
+			if json.Unmarshal([]byte(line), &named) != nil {
+				continue
+			}
+			if record.Event == "tool.dispatch_fault" && c.dispatchTrace != nil {
+				found.WriteString(c.dispatchTrace(named.Session, named.Thread, named.Call))
+			}
+			if named.Input != "" {
 				found.WriteString(c.recordsNaming(named.Input, width))
 			}
 		}

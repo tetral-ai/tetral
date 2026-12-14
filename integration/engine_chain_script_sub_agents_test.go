@@ -290,6 +290,22 @@ text(said.join("\n"));`
 	if got := withoutScriptTimes(endedMore.history); len(got) == 0 || got[len(got)-1] != resultLine("execute", "Script completed\nWall time N seconds\nOutput:\n", saidMore) {
 		t.Fatalf("the model reads\n%s\nwant the end of the script that opened the big, the heavy and the refused child\n%s", strings.Join(got, "\n"), saidMore)
 	}
+	var heavy string
+	for _, rpc := range v.controller.callsOf("CreateSubagentThread") {
+		var q agentcontrollerv1.CreateSubagentThreadRequest
+		if proto.Unmarshal(rpc.request, &q) == nil && q.GetTaskName() == "heavy" {
+			heavy = q.GetSourceToolUseEventId()
+		}
+	}
+	var faults []any
+	for _, record := range c.logRecords(v.runtime.name) {
+		if record["event"] == "tool.dispatch_fault" {
+			faults = append(faults, record["tool.use.event.id"])
+		}
+	}
+	if heavy == "" || !reflect.DeepEqual(faults, []any{heavy}) {
+		t.Fatalf("dispatch faults name calls %v; want only the rejected spawn %q", faults, heavy)
+	}
 	if state := c.inputsOfTheThread(session, opened["refused"]); state != "agent_mail dead_lettered" {
 		t.Fatalf("the mail the Runtime refused before its child's turn is stored as %q; want it dead-lettered", state)
 	}

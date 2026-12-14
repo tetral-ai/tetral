@@ -436,6 +436,10 @@ the result and answers the part that enters the history. A call that was
 | stale | makes the thread leave memory with nothing written |
 | with an outcome that stays unknown | makes the thread leave memory, with one `tool.dispatch_fault` record unless its last answer was `UNAVAILABLE` or `DEADLINE_EXCEEDED`; the loaded thread takes each open call from its stored state |
 
+Each `tool.dispatch_fault` carries the committed tool-use event ID in
+`tool.use.event.id`. It identifies the failed call even while other calls in
+the same thread are in flight.
+
 The call's task writes that record when the call's admission or wait fails,
 for a command to a child as for a call on a computer and for a plain call as
 for a script's; a write about a child (`spawn_agent`, `send_message`, a child

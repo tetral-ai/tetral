@@ -156,7 +156,7 @@ impl Work {
                 }
             };
             if let CallEnd::Unproven(Some(failure)) = &end {
-                record_unless_retried_out(&desk.scope, failure);
+                record_unless_retried_out(&desk.scope, &call, failure);
             }
             drop(reporter.send(Report { call, end }, &signal, None).await);
         })));
@@ -186,8 +186,9 @@ enum Undispatchable {
     StoredCallUnreadable,
 }
 
-pub(super) fn record_fault(scope: &ThreadScope, failure: &dyn std::error::Error) {
+pub(super) fn record_fault(scope: &ThreadScope, event: &EventId, failure: &dyn std::error::Error) {
     let mut fields = thread_fields(scope);
+    fields.push(("tool.use.event.id", FieldValue::Text(event.0.clone())));
     fields.push((
         "message",
         FieldValue::Text("a tool call was not dispatched".to_owned()),
@@ -200,13 +201,17 @@ pub(super) fn record_fault(scope: &ThreadScope, failure: &dyn std::error::Error)
     );
 }
 
-pub(super) fn record_unless_retried_out(scope: &ThreadScope, failure: &RuntimeFailure) {
+pub(super) fn record_unless_retried_out(
+    scope: &ThreadScope,
+    event: &EventId,
+    failure: &RuntimeFailure,
+) {
     let retried_out = matches!(
         failure,
         RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded)
     );
     if !retried_out {
-        record_fault(scope, failure);
+        record_fault(scope, event, failure);
     }
 }
 
@@ -246,6 +251,7 @@ pub(super) async fn run_call<B: MachineToolPort>(
         Ok(Admission::Conflict) => {
             record_fault(
                 scope,
+                call,
                 &RuntimeFailure::AgentControllerCall(GrpcCode::AlreadyExists),
             );
             None
@@ -258,7 +264,7 @@ pub(super) async fn run_call<B: MachineToolPort>(
                 )
                 .into(),
                 None => {
-                    record_fault(scope, &Undispatchable::MetadataTooLarge);
+                    record_fault(scope, call, &Undispatchable::MetadataTooLarge);
                     NOT_EXECUTED.into()
                 }
             });
@@ -272,6 +278,7 @@ pub(super) async fn run_call<B: MachineToolPort>(
         Ok(Admission::Refused) => {
             record_fault(
                 scope,
+                call,
                 &RuntimeFailure::AgentControllerCall(GrpcCode::InvalidArgument),
             );
             return CallEnd::NotExecuted(NOT_EXECUTED.into());
@@ -318,11 +325,12 @@ fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<
         .and_then(|reply| reply.input_of(&call.call).cloned())
         .and_then(|input| serde_json::from_str::<Value>(&input).ok());
     let (Some(tool), Some(Value::Object(input)), Some(reply)) = (tool, stored, reply) else {
-        record_fault(scope, &Undispatchable::StoredCallUnreadable);
+        record_fault(scope, event, &Undispatchable::StoredCallUnreadable);
         return Err(NOT_EXECUTED.into());
     };
     if about_a_sub_agent {
-        return child_call(thread, scope, tool, &input, Some(reply.sequence)).map(Launch::SubAgent);
+        return child_call(thread, scope, event, tool, &input, Some(reply.sequence))
+            .map(Launch::SubAgent);
     }
     machine_launch(thread, event, tool, &input)
 }
@@ -330,6 +338,7 @@ fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<
 pub(super) fn child_call(
     thread: &Resident,
     scope: &ThreadScope,
+    event: &EventId,
     tool: Tool,
     input: &Map<String, Value>,
     reply: Option<ContextSequence>,
@@ -338,7 +347,7 @@ pub(super) fn child_call(
         return Err(DEPTH_LIMIT.into());
     }
     let Some(call) = call_of(tool, input, &thread.config) else {
-        record_fault(scope, &Undispatchable::StoredCallUnreadable);
+        record_fault(scope, event, &Undispatchable::StoredCallUnreadable);
         return Err(NOT_EXECUTED.into());
     };
     let parent_entries = match (&call, reply) {
@@ -523,7 +532,7 @@ where
                     Err(Halt::Leaves(ThreadExit::CustodyLost))
                 }
                 Err(failure) => {
-                    record_unless_retried_out(&desk.scope, &failure);
+                    record_unless_retried_out(&desk.scope, &report.call, &failure);
                     Err(Halt::Leaves(ThreadExit::Reload))
                 }
             }
@@ -542,7 +551,7 @@ where
                 }
                 ChildWritten::Stored(Written::OfAScript(_)) => {
                     let failure = RuntimeFailure::MalformedAgentControllerAnswer;
-                    record_unless_retried_out(&desk.scope, &failure);
+                    record_unless_retried_out(&desk.scope, &report.call, &failure);
                     Err(Halt::Leaves(ThreadExit::Reload))
                 }
                 ChildWritten::Refused(text) => {

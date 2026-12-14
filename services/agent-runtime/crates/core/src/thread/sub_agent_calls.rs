@@ -88,7 +88,7 @@ pub(super) async fn run_child_call<B: SubAgentPort>(
     };
     match ended {
         Ok(end) => end,
-        Err(failure) => match failed(&desk.scope, &failure) {
+        Err(failure) => match failed(&desk.scope, event, &failure) {
             Failed::CustodyLost => ChildCallEnd::CustodyLost,
             Failed::Refused => ChildCallEnd::Refused(NOT_EXECUTED.into()),
             Failed::Unproven => ChildCallEnd::Unproven(Some(failure)),
@@ -102,13 +102,13 @@ enum Failed {
     Unproven,
 }
 
-fn failed(scope: &ThreadScope, failure: &RuntimeFailure) -> Failed {
+fn failed(scope: &ThreadScope, event: &EventId, failure: &RuntimeFailure) -> Failed {
     match failure {
         RuntimeFailure::CustodyLost => Failed::CustodyLost,
         RuntimeFailure::AgentControllerCall(
             GrpcCode::InvalidArgument | GrpcCode::AlreadyExists,
         ) => {
-            record_fault(scope, failure);
+            record_fault(scope, event, failure);
             Failed::Refused
         }
         _ => Failed::Unproven,
@@ -153,11 +153,11 @@ pub(super) async fn write_about_a_child<B: SubAgentPort>(
         };
     match written {
         Ok(written) => written,
-        Err(failure) => match failed(scope, &failure) {
+        Err(failure) => match failed(scope, event, &failure) {
             Failed::CustodyLost => ChildWritten::CustodyLost,
             Failed::Refused => ChildWritten::Refused(NOT_EXECUTED.into()),
             Failed::Unproven => {
-                record_unless_retried_out(scope, &failure);
+                record_unless_retried_out(scope, event, &failure);
                 ChildWritten::Unproven
             }
         },
