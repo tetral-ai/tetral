@@ -436,16 +436,23 @@ the result and answers the part that enters the history. A call that was
 | stale | makes the thread leave memory with nothing written |
 | with an outcome that stays unknown | makes the thread leave memory, with one `tool.dispatch_fault` record unless its last answer was `UNAVAILABLE` or `DEADLINE_EXCEEDED`; the loaded thread takes each open call from its stored state |
 
-The call's task writes that record when the call fails, for a sub-agent call
-as for a call on a computer and for a plain call as for a script's, with one
-exception: Agent Controller's `FAILED_PRECONDITION` refusal of a script's call
-is recorded by the thread when the call's report reaches it, and only while
-the script still holds the call. A call its script no longer holds, because a
-model's `wait` with `terminate`, the script's own end or the end of its turn
-ended the script while the call's admission was on its way, keeps the result
-its script's end gave it; that refusal of its late admission records nothing
-and leaves the thread in memory. A script's call that its script still holds
-makes the thread leave memory when its report reaches it.
+The call's task writes that record when the call's admission or wait fails,
+for a command to a child as for a call on a computer and for a plain call as
+for a script's; a write about a child (`spawn_agent`, `send_message`, a child
+call's settlement) is recorded by the thread that makes it. One exception:
+Agent Controller's `FAILED_PRECONDITION` refusal of a script's call is recorded
+by the thread when the call's report reaches it, and only while the script
+still holds the call. A call its script no longer holds, because a model's
+`wait` with `terminate`, the script's own end or the end of its turn ended the
+script while the call's admission was on its way, keeps the result its
+script's end gave it; that refusal of its late admission records nothing and
+leaves the thread in memory. A script's call that its script still holds makes
+the thread leave memory when its report reaches it. The Runtime reads only the
+code, so every `FAILED_PRECONDITION` of a call its script no longer holds is
+taken for that refusal whatever its cause, and one of a held call is not
+recorded if the thread leaves memory before its report reaches it; Agent
+Controller records its own refusals of a child's command, and a refusal of a
+call on a computer is recorded by neither.
 
 A reply's calls run while the reply still arrives. After the reply's end the
 turn waits until no call stands at the gate. Calls that still wait for an
