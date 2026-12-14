@@ -10,6 +10,13 @@ export const McpEndpoints: Readonly<Record<McpServerName, string>> = Object.free
   slack: "https://mcp.slack.com/mcp",
 });
 
+export const McpIssuers: Readonly<Record<McpServerName, string>> = Object.freeze({
+  github: "https://github.com/login/oauth/access_token",
+  slack: "https://slack.com/api/oauth.v2.access",
+});
+
+const RenewedFrom = "refresh-of-";
+
 export type McpAnswer =
   | { readonly kind: "result"; readonly result: Record<string, unknown>; readonly json_bytes?: number }
   | { readonly kind: "error"; readonly code: number; readonly message: string }
@@ -130,6 +137,18 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
       notify();
       return made;
     };
+    if (request.method === "POST" && request.headers.get(AskedURLHeader) === McpIssuers[at.name]) {
+      const form = new URLSearchParams(await request.text());
+      const refresh = form.get("refresh_token") ?? "";
+      const renewal = record("oauth/token", { grant_type: form.get("grant_type"), client_id: form.get("client_id"), refresh_token: refresh }, "");
+      renewal.answered = true;
+      notify();
+      if (form.get("grant_type") !== "refresh_token" || !refresh.startsWith(RenewedFrom)) {
+        renewal.http_status = 400;
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      }
+      return Response.json({ access_token: "token-of-" + refresh.slice(RenewedFrom.length), refresh_token: refresh, token_type: "Bearer", expires_in: 3600 });
+    }
     const sessionHeader = request.headers.get("mcp-session-id") ?? "";
     if (request.method === "GET") {
       const opened = record("", undefined, sessionHeader);
@@ -429,6 +448,8 @@ export async function startFakeMcp(options: { readonly violation: (text: string)
   const addresses = (): Record<string, string> => ({
     [McpEndpoints.github]: addressOf(listeners.github),
     [McpEndpoints.slack]: addressOf(listeners.slack),
+    [McpIssuers.github]: addressOf(listeners.github),
+    [McpIssuers.slack]: addressOf(listeners.slack),
   });
 
   return {

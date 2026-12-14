@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { mcpThroughLoopback } from "../gateway/mcp-loopback-fetch.ts";
-import { McpEndpoints, measuredJsonBytes, type McpRecord, type McpScript } from "../src/mcp.ts";
+import { McpEndpoints, McpIssuers, measuredJsonBytes, type McpRecord, type McpScript } from "../src/mcp.ts";
 import { scriptedProvider } from "./support.ts";
 import type { Scripted } from "./support.ts";
 import { McpSDKClient } from "../../../services/gateway/packages/mcp-connector/src/client.ts";
@@ -51,9 +51,21 @@ afterEach(async () => {
   await fake.close();
 });
 
-test("the addresses name a loopback listener for each catalogue endpoint", () => {
-  expect(Object.keys(addresses)).toEqual(["https://api.githubcopilot.com/mcp/", "https://mcp.slack.com/mcp"]);
+test("the addresses name a loopback listener for each catalogue endpoint and its issuer", () => {
+  expect(Object.keys(addresses)).toEqual(["https://api.githubcopilot.com/mcp/", "https://mcp.slack.com/mcp", "https://github.com/login/oauth/access_token", "https://slack.com/api/oauth.v2.access"]);
   for (const address of Object.values(addresses)) expect(address).toMatch(/^http:\/\/127\.0\.0\.1:[0-9]+$/);
+  expect(addresses[McpIssuers.github]).toBe(addresses[McpEndpoints.github]!);
+});
+
+test("the issuer of a fake MCP server renews a refresh token it gave and refuses another, and its record holds both", async () => {
+  const through = mcpThroughLoopback(() => JSON.stringify(addresses));
+  const renew = async (refresh: string): Promise<unknown[]> => {
+    const answer = await through(McpIssuers.github, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, client_id: "tetral-test" }) });
+    return [answer.status, await answer.json()];
+  };
+  expect(await renew("refresh-of-scripts-1")).toEqual([200, { access_token: "token-of-scripts-1", refresh_token: "refresh-of-scripts-1", token_type: "Bearer", expires_in: 3600 }]);
+  expect(await renew("another-refresh")).toEqual([400, { error: "invalid_grant" }]);
+  expect((await record("github")).map((made) => [made.method, (made.params as Record<string, unknown>).refresh_token, made.http_status])).toEqual([["oauth/token", "refresh-of-scripts-1", 200], ["oauth/token", "another-refresh", 400]]);
 });
 
 test("an SDK client over the loopback lists the tools set, with titles, schemas, hints and the server title, and the record holds each request", async () => {
