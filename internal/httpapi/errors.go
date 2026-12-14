@@ -92,6 +92,10 @@ func growthStopped(ctx context.Context) bool {
 	return stopped
 }
 
+func GrowthStopped(ctx context.Context) (retryAfter string, stopped bool) {
+	return growthStoppedRetryAfter, growthStopped(ctx)
+}
+
 func RefuseGrowth(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", growthStoppedRetryAfter)
 	workload.RefuseHTTP(w, http.StatusServiceUnavailable, "api_error", "the service is temporarily unavailable; send the request again after the time Retry-After gives")

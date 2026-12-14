@@ -65,8 +65,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(quota.WithLimits(r.Context(), h.parts.Quotas))
 	machine := underPrefix(r.URL.Path, "/v1/client")
-	if h.parts.Disk.GrowthStopped() && !machine && grows(r.Method, r.URL.Path) {
-		if !sessionEventsPath.MatchString(r.URL.Path) {
+	if h.parts.Disk.GrowthStopped() && grows(r.Method, r.URL.Path) {
+		if !machine && !sessionEventsPath.MatchString(r.URL.Path) {
 			httpapi.RefuseGrowth(w)
 			return
 		}

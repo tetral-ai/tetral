@@ -16,6 +16,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/drive"
+	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
@@ -170,6 +171,11 @@ func (h *clientHandler) uploadDriveContent(w http.ResponseWriter, r *http.Reques
 	}
 	if err := protocol.CheckUploadLength(headers); err != nil {
 		writeClientFailure(w, r, err)
+		return
+	}
+	if retryAfter, stopped := httpapi.GrowthStopped(ctx); stopped {
+		w.Header().Set("Retry-After", retryAfter)
+		writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorRateLimited, "the server is short of disk space and takes no new content; retry after "+retryAfter+" seconds"))
 		return
 	}
 	if err := h.Uploads.Take(ctx, id.Workspace, headers.ContentLength.Value); err != nil {

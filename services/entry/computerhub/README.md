@@ -532,8 +532,10 @@ nothing before it is changed or spent:
    `read_write` for an upload and a commit, `403 drive_access_denied`;
 5. a commit's change count, `413 request_too_large`; an upload's
    `Content-Length`, missing `400 invalid_message` and above 500,000,000 `413
-   file_too_large`, then the Workspace's upload budget, `429 rate_limited`
-   with `Retry-After`.
+   file_too_large`, then, while the entry's disk is below its floor (see
+   `services/entry/README.md`), `429 rate_limited` with `Retry-After: 60`
+   before a byte of the body is read, then the Workspace's upload budget,
+   `429 rate_limited` with `Retry-After`.
 
 A commit's body is read through a 16,777,216-byte bound first; a longer one
 answers `413 request_too_large` once the authority check passes, before
