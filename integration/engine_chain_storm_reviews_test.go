@@ -1285,9 +1285,13 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 		case got == "failure parse_failure" && kind == "review malformed" && arrival.finished:
 			v.reached["reviews parse-failed"]++
 		case got == "failure runtime_failure" && kind == "review error":
-			if record.message != unavailableVerdict || last.stored.state != "failed" || last.stored.failure != "provider_error" || answeredWithin >= stormReviewLimit {
+			failed := last.stored.failure == "provider_error" || (last.stored.failure == "gateway_stream_error" && cut)
+			if record.message != unavailableVerdict || last.stored.state != "failed" || !failed || answeredWithin >= stormReviewLimit {
 				wrong("the review %s of %s met a failing provider and is recorded %q with its request %s %s after %s", r.id, marker, record.message, last.stored.state, last.stored.failure, answeredWithin)
 				continue
+			}
+			if last.stored.failure == "gateway_stream_error" {
+				v.tally["reviews whose failing provider a lost gateway cut"]++
 			}
 			v.reached["reviews provider-failed"]++
 		case got == "failure timeout" && kind != "review looks":
@@ -1367,6 +1371,24 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 			}
 			if problems := judgeTheReviews(doctored).problems; slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, failedClosed) }) {
 				t.Errorf("with every judged review recorded as a Runtime failure and an Agent Controller lost while each of its requests failed to persist the verifier reported %q; want no review named as recorded against its answer", problems)
+			}
+			const providerFailed = "met a failing provider"
+			cutAway := of.copied()
+			cutAway.signals = nil
+			var cuts []runtimeSignal
+			for i := range cutAway.requests {
+				if request := &cutAway.requests[i]; request.failure == "provider_error" {
+					request.failure = "gateway_stream_error"
+					within := request.started.Add(request.ended.Sub(request.started) / 2)
+					cuts = append(cuts, runtimeSignal{kind: "gateway", before: within, after: within})
+				}
+			}
+			if len(cuts) != 0 {
+				catches("every request a failing provider answered stored as a broken gateway stream with no gateway lost", cutAway, providerFailed)
+				cutAway.signals = append(slices.Clone(of.signals), cuts...)
+				if problems := judgeTheReviews(cutAway).problems; slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, providerFailed) }) {
+					t.Errorf("with every request a failing provider answered stored as a broken gateway stream and a gateway lost while each was on its way the verifier reported %q; want no review named as meeting a failing provider", problems)
+				}
 			}
 		}
 		threadOf := map[string]string{}
