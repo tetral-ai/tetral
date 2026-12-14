@@ -277,6 +277,9 @@ func (c *engineChain) withFakeProvider() *fakeProvider {
 		c.t.Fatal(err)
 	}
 	for _, program := range []string{"tetral-server", "tetral-entry", "tetral-agent-controller", "tetral-agent-runtime", "tetral-script-host", "codex-code-mode-host"} {
+		if info, err := os.Lstat(filepath.Join(c.bin, program)); err != nil || !info.Mode().IsRegular() {
+			c.t.Fatalf("%s in %s is not a regular file: tetral-server starts the programs beside the file it really is, so a link would start the release Gateway and send model requests to the real providers", program, c.bin)
+		}
 		if err := os.Link(filepath.Join(c.bin, program), filepath.Join(private, program)); err != nil {
 			data, readErr := os.ReadFile(filepath.Join(c.bin, program)) //nolint:gosec
 			if readErr != nil {
