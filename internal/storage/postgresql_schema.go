@@ -837,6 +837,14 @@ const (
 		CONSTRAINT platform_provider_keys_status_shape CHECK (status IN ('active', 'disabled'))
 	)`
 
+	createPostgreSQLInstallationKeysTable = `CREATE TABLE IF NOT EXISTS installation_keys (
+		name TEXT PRIMARY KEY,
+		fingerprint TEXT NOT NULL,
+		recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		CONSTRAINT installation_keys_name_shape CHECK (name IN ('role', 'binding', 'page-token', 'vault')),
+		CONSTRAINT installation_keys_fingerprint_shape CHECK (fingerprint ~ '^[0-9a-f]{64}$')
+	)`
+
 	createPostgreSQLAgentsTable = `CREATE TABLE IF NOT EXISTS agents (
 		storage_sequence BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
 		workspace_id TEXT NOT NULL,
@@ -1108,6 +1116,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_attachment_objects_released", "CREATE INDEX IF NOT EXISTS idx_session_attachment_objects_released ON session_attachment_objects(released_at) WHERE released_at IS NOT NULL"},
 		{"create_session_provider_auth", createPostgreSQLSessionProviderAuthTable},
 		{"create_platform_provider_keys", createPostgreSQLPlatformProviderKeysTable},
+		{"create_installation_keys", createPostgreSQLInstallationKeysTable},
 	}...)
 	steps = append(steps, postgresqlInstanceTableSteps()...)
 	steps = append(steps, postgresqlComputerTableSteps()...)

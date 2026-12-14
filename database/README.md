@@ -12,12 +12,18 @@ Go services, Bun services and test infrastructure.
   `computer_lost_changes` and
   `session_drive_sync_reports`) get only a Workspace SELECT policy and a
   Workspace INSERT policy, so nobody updates or deletes their rows.
-  `constraints` lists every primary key, unique, foreign key, check and
-  exclusion constraint of that version with its definition as PostgreSQL prints
-  it. A readiness check requires each of them, validated and unchanged, which
-  is how it knows the database of the next version still holds what this
-  version writes against. `internal/storage` holds the list to a fresh schema
-  and rewrites it under `TETRAL_UPDATE_CONTRACT=1`.
+  `columns` lists every column of that version's tables with its type as
+  PostgreSQL prints it, whether it refuses a null, and its default, identity
+  or generation; `constraints` lists every primary key, unique, foreign key,
+  check and exclusion constraint with its definition as PostgreSQL prints it.
+  A readiness check requires each of them, unchanged and each constraint
+  validated, which is how it knows the database of the next version still
+  holds what this version reads and writes. On that database a table of this
+  version may hold a column the list does not name only when the database
+  fills it itself (it takes a null, or has a default, an identity or a
+  generation), since this version's writes never name it; on this version's
+  own database it may hold none. `internal/storage` holds both lists to a
+  fresh schema and rewrites them under `TETRAL_UPDATE_CONTRACT=1`.
 
 ## One account
 

@@ -1,7 +1,7 @@
 import postgresqlContractJSON from "../../../../../database/postgresql.json";
 
 export const PostgreSQLSchemaVersionOneChecksum =
-	"f96d1fa5146250b24f79ecdacf34f2813da17be2dc0f0016c07b0e616aa9ce17";
+	"adaef29ce3eb6260895dde33ee164084db0c4be76cf9f0046e169c313bfa7792";
 
 const PostgreSQLSchemaRegistry = [
 	PostgreSQLSchemaVersionOneChecksum,
@@ -19,6 +19,7 @@ export type SchemaVerificationErrorKind =
 	| "schema_checksum_drift"
 	| "schema_rls_drift"
 	| "schema_constraint_drift"
+	| "schema_column_drift"
 	| "runtime_role_invalid";
 
 export type SchemaSQL = <T = unknown>(
@@ -74,6 +75,26 @@ interface CatalogConstraintRow {
 	readonly definition: string;
 }
 
+interface CatalogColumnRow {
+	readonly table_name: string;
+	readonly column_name: string;
+	readonly column_type: string;
+	readonly not_null: boolean;
+	readonly default_expression: string;
+	readonly identity_kind: string;
+	readonly generated_kind: string;
+}
+
+interface ContractColumn {
+	readonly table: string;
+	readonly name: string;
+	readonly type: string;
+	readonly not_null: boolean;
+	readonly default?: string;
+	readonly identity?: string;
+	readonly generated?: string;
+}
+
 interface PostgreSQLContract {
 	readonly version: number;
 	readonly workspace_tables: readonly string[];
@@ -86,6 +107,7 @@ interface PostgreSQLContract {
 		readonly using: string;
 		readonly check: string;
 	}[];
+	readonly columns: readonly ContractColumn[];
 	readonly constraints: readonly {
 		readonly table: string;
 		readonly name: string;
@@ -99,6 +121,7 @@ export async function verifyPostgreSQLReadiness(sql: SchemaSQL): Promise<void> {
 	await verifyRuntimeRole(sql);
 	const later = await verifyPostgreSQLSchema(sql);
 	await verifyPostgreSQLRLS(sql, later);
+	await verifyPostgreSQLColumns(sql, later);
 	await verifyPostgreSQLConstraints(sql, later);
 }
 
@@ -132,6 +155,64 @@ function knownTables(): ReadonlySet<string> {
 		...postgresqlContract.append_only_workspace_tables,
 		...postgresqlContract.global_tables,
 	]);
+}
+
+function columnShape(column: ContractColumn): string {
+	return JSON.stringify([column.type, column.not_null, column.default ?? "", column.identity ?? "", column.generated ?? ""]);
+}
+
+async function verifyPostgreSQLColumns(sql: SchemaSQL, later: boolean): Promise<void> {
+	let rows: readonly CatalogColumnRow[];
+	try {
+		rows = await sql<readonly CatalogColumnRow[]>`
+      SELECT c.relname AS table_name,
+             a.attname AS column_name,
+             format_type(a.atttypid, a.atttypmod) AS column_type,
+             a.attnotnull AS not_null,
+             COALESCE(pg_get_expr(d.adbin, d.adrelid), '') AS default_expression,
+             a.attidentity::text AS identity_kind,
+             a.attgenerated::text AS generated_kind
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+       WHERE n.nspname = current_schema() AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+       ORDER BY c.relname, a.attname
+    `;
+	} catch (error) {
+		throw verificationFailure(error, "schema_column_drift");
+	}
+	const required = new Map<string, string>();
+	for (const column of postgresqlContract.columns) {
+		required.set(`${column.table}\0${column.name}`, columnShape(column));
+	}
+	const known = knownTables();
+	let found = 0;
+	for (const row of rows) {
+		if (!known.has(row.table_name)) continue;
+		const actual: ContractColumn = {
+			table: row.table_name,
+			name: row.column_name,
+			type: row.column_type,
+			not_null: row.not_null,
+			default: row.default_expression,
+			identity: row.identity_kind,
+			generated: row.generated_kind,
+		};
+		const want = required.get(`${row.table_name}\0${row.column_name}`);
+		if (want !== undefined && want === columnShape(actual)) {
+			found++;
+		} else if (want !== undefined || !later || !filledByTheDatabase(actual)) {
+			throw new SchemaVerificationError("schema_column_drift");
+		}
+	}
+	if (found !== required.size) {
+		throw new SchemaVerificationError("schema_column_drift");
+	}
+}
+
+function filledByTheDatabase(column: ContractColumn): boolean {
+	return !column.not_null || (column.default ?? "") !== "" || (column.identity ?? "") !== "" || (column.generated ?? "") !== "";
 }
 
 async function verifyPostgreSQLConstraints(sql: SchemaSQL, later: boolean): Promise<void> {
@@ -343,6 +424,8 @@ function publicMessage(kind: SchemaVerificationErrorKind): string {
 			return "postgresql workspace isolation contract does not match this binary";
 		case "schema_constraint_drift":
 			return "postgresql schema constraints do not match this binary";
+		case "schema_column_drift":
+			return "postgresql schema columns do not match this binary";
 		case "runtime_role_invalid":
 			return "postgresql runtime role is not permitted";
 		default:

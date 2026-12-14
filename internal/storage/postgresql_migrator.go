@@ -42,7 +42,8 @@ const (
 	SchemaErrorChecksumDrift   SchemaErrorKind = "schema_checksum_drift"
 	SchemaErrorRLSDrift        SchemaErrorKind = "schema_rls_drift"
 	SchemaErrorConstraintDrift SchemaErrorKind = "schema_constraint_drift"
-	SchemaErrorLock            SchemaErrorKind = "schema_lock_failed"
+	SchemaErrorColumnDrift     SchemaErrorKind = "schema_column_drift"
+	SchemaErrorLock           SchemaErrorKind = "schema_lock_failed"
 	SchemaErrorApply           SchemaErrorKind = "schema_apply_failed"
 	SchemaErrorCanceled        SchemaErrorKind = "schema_operation_canceled"
 	SchemaErrorUnreachable     SchemaErrorKind = "schema_database_unreachable"
@@ -72,6 +73,8 @@ func (e *SchemaMigrationError) Error() string {
 		return "postgresql workspace isolation contract does not match this binary"
 	case SchemaErrorConstraintDrift:
 		return "postgresql schema constraints do not match this binary"
+	case SchemaErrorColumnDrift:
+		return "postgresql schema columns do not match this binary"
 	case SchemaErrorLock:
 		return "postgresql schema migration lock failed"
 	case SchemaErrorApply:

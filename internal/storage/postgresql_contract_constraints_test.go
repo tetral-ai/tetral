@@ -3,17 +3,18 @@ package storage_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"github.com/tetral-ai/tetral/database"
+	"github.com/tetral-ai/tetral/internal/storage"
 )
 
 const contractFile = "../../database/postgresql.json"
 
-func TestTheContractNamesEveryConstraintOfAFreshSchemaWithItsDefinition(t *testing.T) {
+func TestTheContractNamesEveryColumnAndConstraintOfAFreshSchemaWithItsDefinition(t *testing.T) {
 	t.Parallel()
 	db := migratedCatalogDatabase(t)
 	rows, err := db.QueryContext(t.Context(), `
@@ -27,46 +28,57 @@ func TestTheContractNamesEveryConstraintOfAFreshSchemaWithItsDefinition(t *testi
 		t.Fatal(err)
 	}
 	defer func() { _ = rows.Close() }()
-	var fresh []database.Constraint
+	var constraints []database.Constraint
 	for rows.Next() {
 		var constraint database.Constraint
 		if err := rows.Scan(&constraint.Table, &constraint.Name, &constraint.Definition); err != nil {
 			t.Fatal(err)
 		}
-		fresh = append(fresh, constraint)
+		constraints = append(constraints, constraint)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if len(fresh) < 100 {
-		t.Fatalf("a fresh schema shows %d constraints, too few to be the whole of it", len(fresh))
+	columns, err := storage.CatalogColumns(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(constraints) < 100 || len(columns) < 500 {
+		t.Fatalf("a fresh schema shows %d constraints and %d columns, too few to be the whole of it", len(constraints), len(columns))
 	}
 	if os.Getenv("TETRAL_UPDATE_CONTRACT") == "1" {
-		rewriteContractConstraints(t, fresh)
+		rewriteContract(t, columns, constraints)
 		return
 	}
 	contract, err := database.LoadPostgreSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reflect.DeepEqual(contract.Constraints, fresh) {
-		return
+	if index, named, found := firstDifference(contract.Columns, columns); index >= 0 {
+		t.Fatalf("the contract names %d columns and a fresh schema holds %d; the first difference is at %d: the contract has %s and the schema %s; rewrite the lists with TETRAL_UPDATE_CONTRACT=1 if the schema is meant to change", len(contract.Columns), len(columns), index, named, found)
 	}
-	for index := range max(len(fresh), len(contract.Constraints)) {
-		var named, found database.Constraint
-		if index < len(contract.Constraints) {
-			named = contract.Constraints[index]
-		}
-		if index < len(fresh) {
-			found = fresh[index]
-		}
-		if named != found {
-			t.Fatalf("the contract names %d constraints and a fresh schema holds %d; the first difference is at %d: the contract has %+v and the schema %+v; rewrite the list with TETRAL_UPDATE_CONTRACT=1 if the schema is meant to change", len(contract.Constraints), len(fresh), index, named, found)
-		}
+	if index, named, found := firstDifference(contract.Constraints, constraints); index >= 0 {
+		t.Fatalf("the contract names %d constraints and a fresh schema holds %d; the first difference is at %d: the contract has %s and the schema %s; rewrite the lists with TETRAL_UPDATE_CONTRACT=1 if the schema is meant to change", len(contract.Constraints), len(constraints), index, named, found)
 	}
 }
 
-func rewriteContractConstraints(t *testing.T, fresh []database.Constraint) {
+func firstDifference[T comparable](named, found []T) (int, string, string) {
+	for index := range max(len(named), len(found)) {
+		var left, right T
+		if index < len(named) {
+			left = named[index]
+		}
+		if index < len(found) {
+			right = found[index]
+		}
+		if left != right {
+			return index, fmt.Sprintf("%+v", left), fmt.Sprintf("%+v", right)
+		}
+	}
+	return -1, "", ""
+}
+
+func rewriteContract(t *testing.T, columns []database.Column, constraints []database.Constraint) {
 	t.Helper()
 	path, err := filepath.Abs(contractFile)
 	if err != nil {
@@ -82,6 +94,7 @@ func rewriteContractConstraints(t *testing.T, fresh []database.Constraint) {
 		AppendOnlyWorkspaceTables json.RawMessage       `json:"append_only_workspace_tables"`
 		GlobalTables              json.RawMessage       `json:"global_tables"`
 		SpecialPolicies           json.RawMessage       `json:"special_policies"`
+		Columns                   []database.Column     `json:"columns"`
 		Constraints               []database.Constraint `json:"constraints"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(stored))
@@ -89,7 +102,7 @@ func rewriteContractConstraints(t *testing.T, fresh []database.Constraint) {
 	if err := decoder.Decode(&whole); err != nil {
 		t.Fatal(err)
 	}
-	whole.Constraints = fresh
+	whole.Columns, whole.Constraints = columns, constraints
 	var written bytes.Buffer
 	encoder := json.NewEncoder(&written)
 	encoder.SetEscapeHTML(false)
@@ -100,5 +113,5 @@ func rewriteContractConstraints(t *testing.T, fresh []database.Constraint) {
 	if err := os.WriteFile(path, written.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("wrote %d constraints to %s", len(fresh), path)
+	t.Logf("wrote %d columns and %d constraints to %s", len(columns), len(constraints), path)
 }

@@ -66,6 +66,7 @@
   ],
   "global_tables": [
     "platform_provider_keys",
+    "installation_keys",
     "tetral_schema_migrations",
     "workspaces",
     "runtime_identities",
@@ -299,6 +300,4972 @@
       "command": "SELECT",
       "using": "(current_setting('tetral.delivery_discovery'::text, true) = 'true'::text)",
       "check": ""
+    }
+  ],
+  "columns": [
+    {
+      "table": "agent_controller_incarnation",
+      "name": "incarnation",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "agent_controller_incarnation",
+      "name": "singleton",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "agent_versions",
+      "name": "agent_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "agent_versions",
+      "name": "config_hash",
+      "type": "text",
+      "not_null": true,
+      "default": "''::text"
+    },
+    {
+      "table": "agent_versions",
+      "name": "config_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "agent_versions",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "agent_versions",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "agent_versions",
+      "name": "version",
+      "type": "integer",
+      "not_null": true
+    },
+    {
+      "table": "agent_versions",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "agents",
+      "name": "archived_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "agents",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "agents",
+      "name": "description",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "agents",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "agents",
+      "name": "name",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "agents",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "agents",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "agents",
+      "name": "version",
+      "type": "integer",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "agents",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "authority_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "expires_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "federation_rule_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "grant_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "grant_revision",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "identity_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "identity_revision",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "issuance_operations",
+      "type": "jsonb",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "key_digest",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "key_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "key_prefix",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "last_used_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "name",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "api_keys",
+      "name": "parent_credential_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "revoked_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "role_version",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "rule_revision",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "api_keys",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "api_keys",
+      "name": "type",
+      "type": "text",
+      "not_null": true,
+      "default": "'api_key'::text"
+    },
+    {
+      "table": "api_keys",
+      "name": "usage_generation",
+      "type": "bigint",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "api_keys",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "expires_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "federation_rule_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "grant_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "grant_revision",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "identity_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "identity_revision",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "revoked_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "role_version",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "rule_revision",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "token_digest",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "auth_access_tokens",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "audience",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "enabled",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "issuer",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "organization_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "removed",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "revision",
+      "type": "bigint",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "security_config",
+      "type": "jsonb",
+      "not_null": true
+    },
+    {
+      "table": "auth_federation_rules",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "auth_identities",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "auth_identities",
+      "name": "enabled",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "auth_identities",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_identities",
+      "name": "identity_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_identities",
+      "name": "issuer",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_identities",
+      "name": "organization_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_identities",
+      "name": "removed",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "auth_identities",
+      "name": "revision",
+      "type": "bigint",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "auth_identities",
+      "name": "service_account_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "auth_identities",
+      "name": "subject",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_identities",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "enabled",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "identity_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "revision",
+      "type": "bigint",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "revoked_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "role",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "role_version",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "auth_workspace_grants",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "close_message_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_bindings",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "computer_bindings",
+      "name": "cwd",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_bindings",
+      "name": "error_code",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_bindings",
+      "name": "error_message",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_bindings",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "prepare_message_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_bindings",
+      "name": "reported_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "computer_bindings",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_bindings",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "fingerprint",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "idempotency_key",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "principal_credential_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "route",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_idempotency_records",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "request_message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_lost_changes",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_requests",
+      "name": "claim_credential_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_requests",
+      "name": "claimed_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "computer_requests",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_requests",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "computer_requests",
+      "name": "first_claimed_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "computer_requests",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_requests",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_requests",
+      "name": "kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_requests",
+      "name": "pending_since",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "computer_requests",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_requests",
+      "name": "state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computer_requests",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "computer_requests",
+      "name": "worker_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computer_requests",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "association_state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "computers",
+      "name": "current_instance_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "cwd",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "detached_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "drive_exclude",
+      "type": "jsonb",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "error_code",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "error_message",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "execution_state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "isolation",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "last_failed_code",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "networking",
+      "type": "jsonb",
+      "not_null": false
+    },
+    {
+      "table": "computers",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "computers",
+      "name": "working_directory",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "computers",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_instructions",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_instructions",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "envelope",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "connection_instructions",
+      "name": "first_written_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "connection_instructions",
+      "name": "issue_seq",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "connection_instructions",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_instructions",
+      "name": "reported_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "connection_instructions",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "connection_instructions",
+      "name": "trace_context",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "connection_instructions",
+      "name": "type",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_instructions",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "code",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "message",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "request_message_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "connection_protocol_errors",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "body",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "fingerprint",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "message_digest",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "route",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "status",
+      "type": "integer",
+      "not_null": true
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "connection_upstream_messages",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "credentials",
+      "name": "access_mode",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "credentials",
+      "name": "archived_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "credentials",
+      "name": "auth_public_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'{}'::text"
+    },
+    {
+      "table": "credentials",
+      "name": "auth_type",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "credentials",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "credentials",
+      "name": "display_name",
+      "type": "text",
+      "not_null": true,
+      "default": "''::text"
+    },
+    {
+      "table": "credentials",
+      "name": "encrypted_auth",
+      "type": "bytea",
+      "not_null": false
+    },
+    {
+      "table": "credentials",
+      "name": "expires_at",
+      "type": "text",
+      "not_null": true,
+      "default": "''::text"
+    },
+    {
+      "table": "credentials",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "credentials",
+      "name": "mcp_server_url",
+      "type": "text",
+      "not_null": true,
+      "default": "''::text"
+    },
+    {
+      "table": "credentials",
+      "name": "metadata_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'{}'::text"
+    },
+    {
+      "table": "credentials",
+      "name": "provider_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "credentials",
+      "name": "revoked_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "credentials",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "credentials",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "credentials",
+      "name": "vault_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "credentials",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "access",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "send_seq",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "drive_binding_sets",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_blob_cleanup",
+      "name": "blob_key",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_blob_cleanup",
+      "name": "delete_after",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "drive_blob_cleanup",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "change_index",
+      "type": "integer",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "content_sha256",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drive_changes",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "executable",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "operation",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "path",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "seq",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "size_bytes",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "version_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "writer_computer_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drive_changes",
+      "name": "writer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_changes",
+      "name": "writer_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_contents",
+      "name": "blob_key",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_contents",
+      "name": "content_sha256",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_contents",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_contents",
+      "name": "size_bytes",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "drive_contents",
+      "name": "uploaded_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "drive_contents",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "content_sha256",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "executable",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "fold_key",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "path",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "size_bytes",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "version_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_files",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_upload_budgets",
+      "name": "refilled_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "drive_upload_budgets",
+      "name": "tokens",
+      "type": "numeric",
+      "not_null": true
+    },
+    {
+      "table": "drive_upload_budgets",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "content_sha256",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drive_versions",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "executable",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "operation",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "path",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "redacted_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "drive_versions",
+      "name": "redacted_by_computer_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drive_versions",
+      "name": "redacted_by_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drive_versions",
+      "name": "redacted_by_kind",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drive_versions",
+      "name": "seq",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "size_bytes",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "superseded_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "drive_versions",
+      "name": "version_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "writer_computer_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drive_versions",
+      "name": "writer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_versions",
+      "name": "writer_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drive_workspace_usage",
+      "name": "bytes",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "drive_workspace_usage",
+      "name": "files",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "drive_workspace_usage",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drives",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "drives",
+      "name": "deleted_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "drives",
+      "name": "last_commit_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "last_seq",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "drives",
+      "name": "max_bytes",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "max_files",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "memory_instructions",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "memory_path",
+      "type": "text",
+      "not_null": true,
+      "default": "'memory/'::text"
+    },
+    {
+      "table": "drives",
+      "name": "metadata",
+      "type": "jsonb",
+      "not_null": true,
+      "default": "'{}'::jsonb"
+    },
+    {
+      "table": "drives",
+      "name": "removed_change_index",
+      "type": "integer",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "removed_change_seq",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "skills_path",
+      "type": "text",
+      "not_null": true,
+      "default": "'skills/'::text"
+    },
+    {
+      "table": "drives",
+      "name": "stored_bytes",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "drives",
+      "name": "usage_bytes",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "drives",
+      "name": "usage_files",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "drives",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "installation_keys",
+      "name": "fingerprint",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "installation_keys",
+      "name": "name",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "installation_keys",
+      "name": "recorded_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "now()"
+    },
+    {
+      "table": "instance_connections",
+      "name": "arch",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "capabilities",
+      "type": "jsonb",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "cli_version",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "connected_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "instance_connections",
+      "name": "credential_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_connections",
+      "name": "end_cause",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "ended_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "first_session_report_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "hub_replica",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_connections",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_connections",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_connections",
+      "name": "last_heartbeat_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "last_heartbeat_fingerprint",
+      "type": "bytea",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "last_heartbeat_message_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "last_heartbeat_seq",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "last_heartbeat_valid_for_ms",
+      "type": "integer",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "last_issue_seq",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "instance_connections",
+      "name": "lease_expires_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "instance_connections",
+      "name": "os",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "ready_accepted_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "ready_fingerprint",
+      "type": "bytea",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "ready_message_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "ready_refused_code",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "ready_refused_message",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "ready_valid_for_ms",
+      "type": "integer",
+      "not_null": false
+    },
+    {
+      "table": "instance_connections",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "instance_connections",
+      "name": "stream_count",
+      "type": "integer",
+      "not_null": true
+    },
+    {
+      "table": "instance_connections",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_credentials",
+      "name": "delivery",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_credentials",
+      "name": "expires_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "instance_credentials",
+      "name": "fetched_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instance_credentials",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_credentials",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_credentials",
+      "name": "issued_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "key_digest",
+      "type": "bytea",
+      "not_null": false
+    },
+    {
+      "table": "instance_credentials",
+      "name": "renewal_connection_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_credentials",
+      "name": "replaces_credential_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_credentials",
+      "name": "revocation_cause",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instance_credentials",
+      "name": "revoked_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instance_credentials",
+      "name": "state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_credentials",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "instance_credentials",
+      "name": "used_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instance_credentials",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "credential_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "fingerprint",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "idempotency_key",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "principal_credential_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "route",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "status",
+      "type": "integer",
+      "not_null": true
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "instance_idempotency_records",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "error_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "reported_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "seq",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "server",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "server_info_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "tools_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instance_mcp_tool_lists",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instances",
+      "name": "cli_version",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instances",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instances",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "instances",
+      "name": "deregistered_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instances",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instances",
+      "name": "isolation",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instances",
+      "name": "kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instances",
+      "name": "last_credential_reuse_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "instances",
+      "name": "last_credential_reuse_credential_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instances",
+      "name": "name",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instances",
+      "name": "registration_state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "instances",
+      "name": "session_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "instances",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "instances",
+      "name": "unused",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "instances",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "cache_scope",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "disabled_reason",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "encrypted_key",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "key_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "priority",
+      "type": "integer",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "provider_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "status",
+      "type": "text",
+      "not_null": true,
+      "default": "'active'::text"
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "platform_provider_keys",
+      "name": "weight",
+      "type": "integer",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "runtime_identities",
+      "name": "last_promoted_order",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "runtime_identities",
+      "name": "next_registration_order",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "runtime_identities",
+      "name": "runtime_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "runtime_process_liveness",
+      "name": "reported_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "runtime_process_liveness",
+      "name": "runtime_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "runtime_process_liveness",
+      "name": "runtime_process_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "runtime_processes",
+      "name": "address",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "runtime_processes",
+      "name": "capacity",
+      "type": "integer",
+      "not_null": true
+    },
+    {
+      "table": "runtime_processes",
+      "name": "is_current",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "phase",
+      "type": "text",
+      "not_null": true,
+      "default": "'starting'::text"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "registered_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "runtime_processes",
+      "name": "registration_order",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "runtime_processes",
+      "name": "registration_receipt",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "runtime_processes",
+      "name": "retired_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "runtime_processes",
+      "name": "runtime_process_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachment_objects",
+      "name": "content_sha256",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachment_objects",
+      "name": "object_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachment_objects",
+      "name": "released_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_attachment_objects",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachment_uploads",
+      "name": "check_after",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_attachment_uploads",
+      "name": "content_sha256",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachment_uploads",
+      "name": "upload_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachment_uploads",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachments",
+      "name": "attachment_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachments",
+      "name": "content_sha256",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachments",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "session_attachments",
+      "name": "media_type",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachments",
+      "name": "pdf_page_count",
+      "type": "integer",
+      "not_null": false
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachments",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_attachments",
+      "name": "size_bytes",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_attachments",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "dispatch_message_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "model_session_id",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "source_tool_use_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "task_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "terminal_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "terminal_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "terminal_result_digest",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "terminal_result_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_background_tasks",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "access",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "drive_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_bindings",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "drive_sync_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "runtime_input_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "task_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_drive_sync_reports",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "feed_key",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "pruned_through",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_event_feed_retention",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "canonical_request_hash",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "idempotency_key_digest",
+      "type": "bytea",
+      "not_null": true
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "response_events_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_event_idempotency_keys",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "changed_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "revision",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "session_visible",
+      "type": "boolean",
+      "not_null": true
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "stream_position",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "visibility",
+      "type": "text",
+      "not_null": true,
+      "default": "'public'::text"
+    },
+    {
+      "table": "session_event_stream_changes",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "delivery_status",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_events",
+      "name": "event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "insert_stream_position",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_events",
+      "name": "latest_stream_position",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_events",
+      "name": "model_request_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_events",
+      "name": "model_tool_call_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_events",
+      "name": "payload_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "processed_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_events",
+      "name": "revision",
+      "type": "bigint",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "session_events",
+      "name": "runtime_write_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_events",
+      "name": "sequence",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_events",
+      "name": "session_visible",
+      "type": "boolean",
+      "not_null": true,
+      "default": "true"
+    },
+    {
+      "table": "session_events",
+      "name": "tool_use_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_events",
+      "name": "type",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_events",
+      "name": "visibility",
+      "type": "text",
+      "not_null": true,
+      "default": "'public'::text"
+    },
+    {
+      "table": "session_events",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "change",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "payload_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "runtime_input_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_message_parts",
+      "name": "data_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_message_parts",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_message_parts",
+      "name": "model_tool_call_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_message_parts",
+      "name": "part_index",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_message_parts",
+      "name": "part_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_message_parts",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_message_parts",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_message_parts",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "input_key",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_messages",
+      "name": "kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "model_request_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_messages",
+      "name": "next_part_index",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_messages",
+      "name": "notice_key",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_messages",
+      "name": "reasoning_bytes",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_messages",
+      "name": "reasoning_part_count",
+      "type": "integer",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_messages",
+      "name": "sequence",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "source",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_messages",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_messages",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "context_through_message_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "counted_input_ids_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "ended_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "error_kind",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "failure_counted",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "input_cache_read_tokens",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "input_cache_write_tokens",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "input_total_tokens",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "input_uncached_tokens",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "model_request_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "output_reasoning_tokens",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "output_total_tokens",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_model_requests",
+      "name": "provider_usage_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "request_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "run_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "start_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "start_sequence",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "started_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_model_requests",
+      "name": "total_tokens",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_model_requests",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "access_mode",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "credential_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "provider_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "vault_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_provider_auth",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "binding_generation",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "bound_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "config_call_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "config_generation",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "runtime_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "runtime_process_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_bindings",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "disposition",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "handoff_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "recovery_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoff_threads",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "binding_generation",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "committed_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "handoff_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "operation_digest",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "operation_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "runtime_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "runtime_process_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_handoffs",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "accept_order",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "binding_generation",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "committed_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "content_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "control_action",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "control_disposition",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "control_operation_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "control_source_tool_use_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "delivery_call_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "delivery_refused",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "delivery_tries",
+      "type": "integer",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "event_ids_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'[]'::text"
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "input_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "mail_cause",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "mail_delivery_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "mail_source_thread_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "rejection_reason_code",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "run_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "runtime_input_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "sequence_from",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "sequence_to",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "target_runtime_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "trace_context",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_inbox",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "ack_status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "declaration_digest",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "error_code",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "idempotency_key",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "operation",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "receipt_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "request_hash",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "result_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'{}'::text"
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "runtime_input_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "runtime_write_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "source_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "stdin_write_seq",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_operations",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "active_seconds_total",
+      "type": "double precision",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "binding_generation",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "cleanup_after",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "idle_since",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "running_since",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "status_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_status",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "ack_status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "consumed_by_terminal_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "consumption_reason",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "execution_state",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "input_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "mcp_claim_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "mcp_claim_lease_expires_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "mcp_claim_status",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "model_tool_call_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "normalized_input_hash",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "result_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "task_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "tool_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "tool_name",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "tool_use_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_runtime_tool_results",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "call_event_ids",
+      "type": "text[]",
+      "not_null": true,
+      "default": "'{}'::text[]"
+    },
+    {
+      "table": "session_scripts",
+      "name": "cell_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_scripts",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "execute_tool_use_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "execution_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "notice",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_scripts",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "child_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "consumed_by_checkpoint_message_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "entries_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "parent_boundary_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "parent_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_context_prefixes",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "announced_state_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "prompt_version",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "system_segments_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "tool_definitions_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_prompts",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "checkpoint_message_sequence",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "covered_parts",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "covers_through_parent",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "covers_through_sequence",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "ended_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "model_request_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "path",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "previous_background_summary_failures",
+      "type": "integer",
+      "not_null": false
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "request_kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "start_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "started_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "summary_text",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "swapped_run_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "usage_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "void_reason",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_thread_summaries",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_threads",
+      "name": "agent_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "archived_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "background_summary_failures",
+      "type": "integer",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_threads",
+      "name": "closed_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "compaction_attempts",
+      "type": "integer",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_threads",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_threads",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_threads",
+      "name": "is_trunk",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "session_threads",
+      "name": "last_active_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_threads",
+      "name": "parent_thread_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "provider_attempts",
+      "type": "integer",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_threads",
+      "name": "recovery_call_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "recovery_handoff_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "recovery_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "recovery_source_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "recovery_tries",
+      "type": "integer",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "session_threads",
+      "name": "retry_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "role",
+      "type": "text",
+      "not_null": true,
+      "default": "'main'::text"
+    },
+    {
+      "table": "session_threads",
+      "name": "run_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "run_interrupted",
+      "type": "boolean",
+      "not_null": true,
+      "default": "false"
+    },
+    {
+      "table": "session_threads",
+      "name": "run_interrupted_by",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_threads",
+      "name": "source_tool_use_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_threads",
+      "name": "stop_reason",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "stop_reason_event_ids",
+      "type": "text[]",
+      "not_null": true,
+      "default": "'{}'::text[]"
+    },
+    {
+      "table": "session_threads",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "session_threads",
+      "name": "task_name",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "title",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "turn_error",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "turn_error_stop_reason",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_threads",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_threads",
+      "name": "visibility",
+      "type": "text",
+      "not_null": true,
+      "default": "'public'::text"
+    },
+    {
+      "table": "session_threads",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "canonical_execution_input",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "decision",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "deny_message",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "evaluated_permission",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "evaluation_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "mcp_server_name",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "model_request_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "model_tool_call_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "provider_input",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "result_event_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "result_json",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "route_capability",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "tool_name",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "tool_use_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_calls",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "computer_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "instance_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "last_write_seq",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "payload_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "request_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "session_thread_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "state",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "task_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "tool_use_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "trace_context",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "type",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "clock_timestamp()"
+    },
+    {
+      "table": "session_tool_dispatches",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "binding_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "body_json",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "connection_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "kind",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "phase",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "report_seq",
+      "type": "bigint",
+      "not_null": false
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "request_message_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "session_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "task_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "tool_use_event_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "session_tool_reports",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "agent_config_hash",
+      "type": "text",
+      "not_null": true,
+      "default": "''::text"
+    },
+    {
+      "table": "sessions",
+      "name": "agent_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "agent_version",
+      "type": "integer",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "agent_version_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "archived_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "sessions",
+      "name": "config_after_accept_order",
+      "type": "bigint",
+      "not_null": true,
+      "default": "0"
+    },
+    {
+      "table": "sessions",
+      "name": "config_generation",
+      "type": "bigint",
+      "not_null": true,
+      "default": "1"
+    },
+    {
+      "table": "sessions",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "delete_cleanup_finished_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "sessions",
+      "name": "delete_cleanup_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "sessions",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "installed_tools_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'[]'::text"
+    },
+    {
+      "table": "sessions",
+      "name": "lifecycle_state",
+      "type": "text",
+      "not_null": true,
+      "default": "'admitted'::text"
+    },
+    {
+      "table": "sessions",
+      "name": "main_thread_id",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "sessions",
+      "name": "metadata_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'{}'::text"
+    },
+    {
+      "table": "sessions",
+      "name": "provider_access_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'{}'::text"
+    },
+    {
+      "table": "sessions",
+      "name": "reviewer_instructions",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "sessions",
+      "name": "status",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "sessions",
+      "name": "title",
+      "type": "text",
+      "not_null": false
+    },
+    {
+      "table": "sessions",
+      "name": "type",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "sessions",
+      "name": "usage_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'{}'::text"
+    },
+    {
+      "table": "sessions",
+      "name": "vault_ids_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'[]'::text"
+    },
+    {
+      "table": "sessions",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "tetral_schema_migrations",
+      "name": "applied_at",
+      "type": "timestamp with time zone",
+      "not_null": true,
+      "default": "CURRENT_TIMESTAMP"
+    },
+    {
+      "table": "tetral_schema_migrations",
+      "name": "checksum",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "tetral_schema_migrations",
+      "name": "version",
+      "type": "bigint",
+      "not_null": true
+    },
+    {
+      "table": "vaults",
+      "name": "archived_at",
+      "type": "timestamp with time zone",
+      "not_null": false
+    },
+    {
+      "table": "vaults",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "vaults",
+      "name": "display_name",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "vaults",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "vaults",
+      "name": "metadata_json",
+      "type": "text",
+      "not_null": true,
+      "default": "'{}'::text"
+    },
+    {
+      "table": "vaults",
+      "name": "storage_sequence",
+      "type": "bigint",
+      "not_null": true,
+      "identity": "a"
+    },
+    {
+      "table": "vaults",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "vaults",
+      "name": "workspace_id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "workspaces",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "not_null": true
+    },
+    {
+      "table": "workspaces",
+      "name": "id",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "workspaces",
+      "name": "name",
+      "type": "text",
+      "not_null": true
+    },
+    {
+      "table": "workspaces",
+      "name": "type",
+      "type": "text",
+      "not_null": true,
+      "default": "'workspace'::text"
     }
   ],
   "constraints": [
@@ -1256,6 +6223,21 @@
       "table": "drives",
       "name": "drives_workspace_id_fkey",
       "definition": "FOREIGN KEY (workspace_id) REFERENCES workspaces(id)"
+    },
+    {
+      "table": "installation_keys",
+      "name": "installation_keys_fingerprint_shape",
+      "definition": "CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text))"
+    },
+    {
+      "table": "installation_keys",
+      "name": "installation_keys_name_shape",
+      "definition": "CHECK ((name = ANY (ARRAY['role'::text, 'binding'::text, 'page-token'::text, 'vault'::text])))"
+    },
+    {
+      "table": "installation_keys",
+      "name": "installation_keys_pkey",
+      "definition": "PRIMARY KEY (name)"
     },
     {
       "table": "instance_connections",
