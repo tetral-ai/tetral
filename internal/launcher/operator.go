@@ -101,6 +101,9 @@ func Migrate(ctx context.Context, home Home) error {
 	if err != nil {
 		return err
 	}
+	if err := home.prepare(); err != nil {
+		return err
+	}
 	unlock, err := home.lock()
 	if err != nil {
 		return err
@@ -122,7 +125,7 @@ func Exec(home Home, binDir, name string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(home.path("data"), 0o700); err != nil {
+		if err := home.prepare(); err != nil {
 			return err
 		}
 		dir := home.Dir

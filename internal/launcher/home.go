@@ -63,6 +63,15 @@ func (h Home) objectsDir() string         { return h.path("objects") }
 func (h Home) LogFile(name string) string { return filepath.Join(h.LogsDir(), name+".log") }
 func (h Home) pidFile(name string) string { return filepath.Join(h.runDir(), name+".pid") }
 
+func (h Home) prepare() error {
+	for _, dir := range []string{h.LogsDir(), h.runDir(), h.objectsDir(), h.path("data")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h Home) ReadSettings() (Settings, error) {
 	var settings Settings
 	data, err := os.ReadFile(h.settingsFile())

@@ -21,10 +21,17 @@ program of the release.
 | `settings.json` | `init` | `database_url`, `database_ca_path`, `port_base`; a later `init` with other values is refused |
 | `secrets/` | `init`, once each | the keys below, mode 0600; never rewritten |
 | `runtimes/<id>.json` | `init` writes `runtime-1.json` when it makes the folder; a person adds more | `id`, `grpc_address`, `http_address`, `capacity` |
-| `logs/<name>.log` | `start`; `init` writes `init.log` | each process's records, appended |
+| `logs/<name>.log` | `start`; `init` and `migrate` write `init.log` | each process's records, appended |
 | `run/<name>.pid` | `start` | PID, program name and stop grace in milliseconds of each started process |
 | `objects/` | the services | the folder object store, unused when `start`'s environment names an S3 store |
 | `data/` | the API | its data directory |
+
+`init`, `migrate`, `start` and `exec` each make whichever of `logs/`, `run/`,
+`objects/` and `data/` is missing, owner-only (0700), before they write into
+the home. A home put back from a backup holds only `settings.json`,
+`runtimes/`, `secrets/` and, with the folder store, `objects/`. It needs no
+`init`, which would write a new key in place of a missing one, and its first
+`migrate` makes the rest.
 
 A Runtime file's `id` may not be a service's name or hold a slash or a space,
 and two files may not name the same Runtime. A field this version does not
@@ -159,9 +166,9 @@ secrets stay valid.
   that fails stops the ones it started the same way. The database is left as
   it is.
 - `migrate` brings the schema to the one this version writes, as `init` does,
-  for a home that already exists. `deploy/promote.sh` runs it after the old
-  release's processes have stopped, so no process writes while the schema
-  changes.
+  for a home that already exists, one put back from a backup included.
+  `deploy/promote.sh` runs it after the old release's processes have
+  stopped, so no process writes while the schema changes.
 - `status [--wait SECONDS] [--pid PID] [NAME]` prints the version, whether
   the schema is one this version serves, and for each process, or the one
   named, whether its readiness address answers 200 (`ready`,
@@ -203,8 +210,11 @@ started by hand.
   content and each live attachment object) is in the object store `start`
   would use, which its last line names. A row it cannot read is a problem,
   not a row skipped. It prints each problem, names the first ten missing
-  objects, and fails on any. `init` records the fingerprints after the
-  schema and refuses a database that recorded other keys.
+  objects, and fails on any. It starts no process and makes no `logs/`,
+  `run/` or `data/`, so it runs on a restored home before its first
+  `migrate`, and nothing has started from a home it refuses. `init` records the
+  fingerprints after the schema and refuses a database that recorded other
+  keys.
 - `workspace create NAME` makes the workspace and its first API key in one
   transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An
   existing name is refused and no key is made.

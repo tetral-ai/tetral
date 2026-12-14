@@ -296,28 +296,65 @@ A backup is one consistent point of four things, copied off the machine:
    each key (an HMAC-SHA-256 keyed by the key, from which the key cannot be
    read back), so the database's backup says which keys belong to it.
 
-To restore on an empty machine: install the same release as above without
-running `init`; create the role and an empty database and `pg_restore` the
-dump into it; put the objects back, or point `tetral.env` at the bucket
-restored to the dump's time; put back `/etc/tetral/` and the home's
-`settings.json`, `runtimes/` and `secrets/` (0600, owner `tetral`); then
+To restore on an empty machine, as root, in this order, with the archive of
+the release that made the backup and the SHA-256 staging recorded for it:
 
-```bash
-systemd-run --wait --pipe --uid=tetral -p EnvironmentFile=/etc/tetral/tetral.env \
-  /opt/tetral/current/bin/tetral-server --home /var/lib/tetral verify-restore
-```
+1. **The release, checked.** Run the commands of
+   [First installation](#first-installation) up to
+   `systemctl restart systemd-journald`, except the copy of
+   `tetral.env.example`: put back the files of `/etc/tetral/` instead
+   (`tetral.env` mode 0640, group `tetral`). Then check the archive and the
+   release unpacked from it:
 
-which reads `tetral.env` as the units do, so it checks the bucket the
-restored processes will use; its last line names the bucket or folder it
-checked. It fails, naming each problem, when the schema is not one the
-release serves, a key is missing, `role.pub` is not `role.key`'s other half,
-a key is not the one whose fingerprint the database recorded, `vault.key`
-does not open every stored secret, a stored secret or an object's name
-cannot be read, or an object the database names is not in the store. Start
-the target only when it passes. After the
-start: an old Session's events read, a stored credential still works against
-its provider, a drive file's bytes match, a machine reconnects with the CLI,
-and a new message is answered.
+   ```bash
+   echo '<its SHA-256>  tetral-engine-v1.0.0-linux-amd64.tar.gz' | sha256sum --strict -c -
+   /tmp/tetral-engine-v1.0.0-linux-amd64/bin/tetral-server verify-install
+   ```
+
+2. **The database.** Create the role and an empty database as
+   [above](#the-database) and `pg_restore` the dump into it.
+3. **The objects.** Put them back into `/var/lib/tetral/objects/` (owner
+   `tetral`), or point
+   `tetral.env` at the bucket restored to the dump's time.
+4. **The home.** Put back `settings.json`, `runtimes/` and `secrets/` into
+   `/var/lib/tetral` (owner `tetral`, folders 0700, files 0600) and nothing
+   else. Never run `init` on a restored machine: it would write a new key in
+   place of a missing one. `logs/`, `run/` and `data/` are not in the backup;
+   the release's `migrate` makes them, owner-only.
+5. **Verify, before anything starts**, with the checked release's own
+   program:
+
+   ```bash
+   systemd-run --wait --pipe --uid=tetral -p EnvironmentFile=/etc/tetral/tetral.env \
+     /tmp/tetral-engine-v1.0.0-linux-amd64/bin/tetral-server --home /var/lib/tetral verify-restore
+   ```
+
+   It reads `tetral.env` as the units do, so it checks the bucket the
+   restored processes will use; its last line names the bucket or folder it
+   checked. It fails, naming each problem, when the schema is not one the
+   release serves, a key is missing, `role.pub` is not `role.key`'s other
+   half, a key is not the one whose fingerprint the database recorded,
+   `vault.key` does not open every stored secret, a stored secret or an
+   object's name cannot be read, or an object the database names is not in
+   the store. It starts nothing and makes no `logs/`, `run/` or `data/`:
+   correct what it names and run it again. Go on only when it passes.
+6. **Migrate, switch, start.**
+
+   ```bash
+   systemctl daemon-reload
+   systemctl enable tetral.target tetral-agent-controller tetral-gateway tetral-script-host tetral-agent-runtime@runtime-1 tetral-entry
+   /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/promote.sh tetral-engine-v1.0.0-linux-amd64.tar.gz <its SHA-256>
+   ```
+
+   with one `tetral-agent-runtime@ID` for each file in `runtimes/`.
+   `promote.sh` checks the archive again, runs `migrate`, which finds the
+   dump's schema already the release's and makes `logs/`, `run/` and
+   `data/`, points `/opt/tetral/current` at the release and starts the
+   target, as on a first installation.
+
+After the start: an old Session's events read, a stored credential still
+works against its provider, a drive file's bytes match, a machine reconnects
+with the CLI, and a new message is answered.
 
 ## Alerts
 

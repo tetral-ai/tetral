@@ -36,10 +36,8 @@ func Init(ctx context.Context, home Home, options InitOptions) error {
 	if err := home.writeSecrets(); err != nil {
 		return err
 	}
-	for _, dir := range []string{home.LogsDir(), home.runDir(), home.objectsDir()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
+	if err := home.prepare(); err != nil {
+		return err
 	}
 	if err := home.writeFirstRuntime(settings); err != nil {
 		return err

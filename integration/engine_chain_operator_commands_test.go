@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -54,6 +55,34 @@ func (c *engineChain) replaceSecret(name, value string) func() {
 		if err := os.WriteFile(path, held, 0o600); err != nil { //nolint:gosec
 			c.t.Fatal(err)
 		}
+	}
+}
+
+func copyTree(t *testing.T, from, to string) {
+	t.Helper()
+	if err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		inside, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(to, inside)
+		if entry.IsDir() {
+			return os.Mkdir(target, info.Mode().Perm())
+		}
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm()) //nolint:gosec
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -122,7 +151,8 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 	c.awaitTranscript(v.key, session, 60*time.Second, with([]string{"session.thread_created", "user.message " + said, "session.status_running"},
 		with(failedRequest(), "session.status_rescheduled", "span.model_request_start", "agent.message "+reply, "span.model_request_end is_error=false", "session.status_idle end_turn")...)...)
 	drive, _ := objectOf(t, "create a drive", c.call(http.MethodPost, "/v1/drives", apiKey(v.key), map[string]any{}), http.StatusCreated)["id"].(string)
-	objectOf(t, "upload a file", c.callForm("/v1/drives/"+drive+"/files", v.key, map[string]string{"path": "notes/a.txt"}, map[string][]byte{"file": []byte("bytes the restore must still hold")}), http.StatusCreated)
+	const uploaded = "bytes the restore must still hold"
+	objectOf(t, "upload a file", c.callForm("/v1/drives/"+drive+"/files", v.key, map[string]string{"path": "notes/a.txt"}, map[string][]byte{"file": []byte(uploaded)}), http.StatusCreated)
 
 	exported := c.run("export", session)
 	var export struct {
@@ -186,6 +216,78 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 	if err := c.admin.QueryRow(`SELECT blob_key FROM drive_contents`).Scan(&objectKey); err != nil {
 		t.Fatal(err)
 	}
+	otherKey := func() string {
+		value := make([]byte, 32)
+		if _, err := rand.Read(value); err != nil {
+			t.Fatal(err)
+		}
+		return hex.EncodeToString(value)
+	}
+
+	restored := newEngineChainOn(t, c.bin, c.databaseURL, c.admin)
+	restored.portBase, restored.entry, restored.env = c.portBase, c.entry, c.env
+	if err := os.Mkdir(restored.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"settings.json", "runtimes", "secrets", "objects"} {
+		copyTree(t, filepath.Join(c.home, part), filepath.Join(restored.home, part))
+	}
+	restoredHolds := func() []string {
+		entries, err := os.ReadDir(restored.home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var held []string
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, fmt.Sprintf("%s %o", entry.Name(), info.Mode().Perm()))
+		}
+		return held
+	}
+	backedUp := []string{"objects 700", "runtimes 700", "secrets 700", "settings.json 600"}
+	nothingStarted := func(after string) {
+		t.Helper()
+		status := restored.refused("status")
+		if held := restoredHolds(); !slices.Equal(held, backedUp) || !strings.Contains(status, "5 of 5 processes are not ready") {
+			t.Fatalf("after %s the restored home holds %v and its status is %q; want only the backed-up %v and no process started", after, held, status, backedUp)
+		}
+	}
+	restoredObject := filepath.Join(restored.home, "objects", filepath.FromSlash(objectKey))
+	if err := os.Rename(restoredObject, restoredObject+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if refused := restored.refused("verify-restore"); !strings.Contains(refused, "1 of the 1 objects the database names are not in the object store") || !strings.Contains(refused, objectKey) {
+		t.Fatalf("verify-restore of the restored home without the file's object was refused with %q; want the object named", refused)
+	}
+	nothingStarted("a verify-restore refused for a missing object")
+	if err := os.Rename(restoredObject+".away", restoredObject); err != nil {
+		t.Fatal(err)
+	}
+	putBack := restored.replaceSecret("vault.key", otherKey())
+	if refused := restored.refused("verify-restore"); !strings.Contains(refused, "the database was made with another key than vault.key") {
+		t.Fatalf("verify-restore of the restored home with another vault.key was refused with %q; want the key named", refused)
+	}
+	nothingStarted("a verify-restore refused for another vault.key")
+	putBack()
+	if verified := restored.run("verify-restore"); !strings.Contains(verified, whole) || !strings.Contains(verified, "all 2 stored secrets") || !strings.Contains(verified, "all 1 objects of 1 workspaces are in the folder "+filepath.Join(restored.home, "objects")) {
+		t.Fatalf("verify-restore of the home restored from settings.json, runtimes, secrets and objects alone = %q; want it whole, with the object in its own folder", verified)
+	}
+	nothingStarted("a verify-restore that passed")
+	if migrated := restored.run("migrate"); !strings.Contains(migrated, "the one this version writes") {
+		t.Fatalf("migrate of the restored home = %q", migrated)
+	}
+	if held, want := restoredHolds(), []string{"data 700", "logs 700", "objects 700", "run 700", "runtimes 700", "secrets 700", "settings.json 600"}; !slices.Equal(held, want) {
+		t.Fatalf("after its first migrate the restored home holds %v; want %v, the folders it lacked made owner-only", held, want)
+	}
+	restored.start()
+	if read := restored.call(http.MethodGet, "/v1/drives/"+drive+"/files/content?path=notes/a.txt", apiKey(v.key), nil); read.status != http.StatusOK || string(read.body) != uploaded {
+		t.Fatalf("the restored home serves the file as %d %q; want the bytes uploaded before the backup", read.status, read.body)
+	}
+	restored.stop()
+
 	objectPath := filepath.Join(c.home, "objects", filepath.FromSlash(objectKey))
 	if err := os.Rename(objectPath, objectPath+".away"); err != nil {
 		t.Fatalf("the object %s is not in the home's folder: %v", objectKey, err)
@@ -197,13 +299,6 @@ func TestTheOperatorCommandsAnswerFromTheHomesDatabaseKeysAndObjectsAndARestored
 		t.Fatal(err)
 	}
 
-	otherKey := func() string {
-		value := make([]byte, 32)
-		if _, err := rand.Read(value); err != nil {
-			t.Fatal(err)
-		}
-		return hex.EncodeToString(value)
-	}
 	otherPublic, otherPrivate, err := roletoken.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
