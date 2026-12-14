@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -51,15 +52,29 @@ type feedFacts struct {
 	untaken    int
 }
 
+type sentPart struct {
+	media bool
+	text  string
+}
+
+type said struct {
+	kind, role, id, name, text string
+	parts                      []sentPart
+	failed, optional, joined   bool
+}
+
 type askedRequest struct {
-	id, session, marker string
-	inputs              []string
-	finished            bool
+	id, session, marker, route, group string
+	inputs                            []said
+	least                             int
+	finished                          bool
 }
 
 type arrivedAttempt struct {
-	session, body string
-	answered, cut bool
+	session, route, body string
+	said                 []said
+	unread               error
+	answered, cut        bool
 }
 
 type reconciliation struct {
@@ -72,28 +87,26 @@ type reconciliation struct {
 	uses     map[string]string
 }
 
-func (r reconciliation) copied() reconciliation {
-	doctored := reconciliation{finishes: maps.Clone(r.finishes), asked: slices.Clone(r.asked), arrived: slices.Clone(r.arrived), requests: maps.Clone(r.requests), ran: maps.Clone(r.ran), uses: maps.Clone(r.uses)}
-	for _, feed := range r.feeds {
-		feed.listed, feed.stored, feed.projected = slices.Clone(feed.listed), slices.Clone(feed.stored), maps.Clone(feed.projected)
-		listed := make([]map[string]any, 0, len(feed.listed))
-		for _, event := range feed.listed {
-			listed = append(listed, maps.Clone(event))
-		}
-		feed.listed = listed
-		streams := make([]streamFacts, 0, len(feed.streams))
-		for _, stream := range feed.streams {
-			delivered := make([]map[string]any, 0, len(stream.delivered))
-			for _, event := range stream.delivered {
-				delivered = append(delivered, maps.Clone(event))
-			}
-			stream.delivered = delivered
-			streams = append(streams, stream)
-		}
-		feed.streams = streams
-		doctored.feeds = append(doctored.feeds, feed)
+func (r reconciliation) withFeed(at int) reconciliation {
+	r.feeds = slices.Clone(r.feeds)
+	feed := r.feeds[at]
+	feed.listed, feed.stored, feed.projected = clonedEvents(feed.listed), slices.Clone(feed.stored), maps.Clone(feed.projected)
+	streams := make([]streamFacts, 0, len(feed.streams))
+	for _, stream := range feed.streams {
+		stream.delivered = clonedEvents(stream.delivered)
+		streams = append(streams, stream)
 	}
-	return doctored
+	feed.streams = streams
+	r.feeds[at] = feed
+	return r
+}
+
+func clonedEvents(events []map[string]any) []map[string]any {
+	cloned := make([]map[string]any, 0, len(events))
+	for _, event := range events {
+		cloned = append(cloned, maps.Clone(event))
+	}
+	return cloned
 }
 
 func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay, arrivals []providerArrival, ran map[string]string) reconciliation {
@@ -152,7 +165,7 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 					marker = named
 				}
 			}
-			r.asked = append(r.asked, askedRequest{id: asked.GetModelRequestId(), session: asked.GetSessionId(), marker: marker, inputs: inputsOf(asked), finished: finished})
+			r.asked = append(r.asked, gatewayAsked(asked, marker, finished))
 		}
 	}
 	c.eachRow(`SELECT model_request_id, session_id FROM session_model_requests WHERE session_id = ANY($1)`, []any{ids}, func(columns []string) {
@@ -168,7 +181,7 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 			continue
 		}
 		answered := arrival.Finished && arrival.Decision != "" && arrival.Decision != "rate limit" && !strings.HasPrefix(arrival.Decision, "cut")
-		r.arrived = append(r.arrived, arrivedAttempt{session: session, body: arrival.Body, answered: answered, cut: arrival.Finished && strings.HasPrefix(arrival.Decision, "cut")})
+		r.arrived = append(r.arrived, arrivedAs(arrivedAttempt{session: session, answered: answered, cut: arrival.Finished && strings.HasPrefix(arrival.Decision, "cut")}, arrival.Route, arrival.Body))
 	}
 	return r
 }
@@ -191,33 +204,357 @@ func asJSONText(text string) string {
 	return quoted[1 : len(quoted)-1]
 }
 
-func inputsOf(asked *providergatewayv1.ProviderRequest) []string {
-	var inputs []string
+var providerRoutes = map[string]string{"anthropic": "anthropic-messages", "moonshotai": "anthropic-messages", "openai": "openai-responses", "deepseek": "openai-chat", "zai": "openai-chat"}
+
+func gatewayAsked(asked *providergatewayv1.ProviderRequest, marker string, finished bool) askedRequest {
+	provider := asked.GetModel().GetProviderId()
+	request := askedRequest{id: asked.GetModelRequestId(), session: asked.GetSessionId(), marker: marker, route: providerRoutes[provider], finished: finished}
+	chat, failures := request.route == "openai-chat", request.route == "anthropic-messages"
+	calls := map[string]string{}
 	for _, entry := range asked.GetContext() {
+		if entry.GetRole() == providergatewayv1.ProviderContextRole_PROVIDER_CONTEXT_ROLE_USER {
+			for _, item := range entry.GetContent() {
+				switch {
+				case item.GetText().GetText() != "":
+					request.inputs = append(request.inputs, said{kind: "text", role: "user", text: item.GetText().GetText()})
+				case item.GetMedia() != nil:
+					request.inputs = append(request.inputs, said{kind: "media", role: "user"})
+				}
+			}
+			continue
+		}
+		spoken := ""
+		var assistant, results, moved []said
 		for _, item := range entry.GetContent() {
 			switch {
-			case strings.TrimSpace(item.GetText().GetText()) != "":
-				inputs = append(inputs, asJSONText(item.GetText().GetText()))
+			case item.GetText().GetText() != "" && chat:
+				spoken += item.GetText().GetText()
+			case item.GetText().GetText() != "":
+				assistant = append(assistant, said{kind: "text", role: "assistant", text: item.GetText().GetText()})
+			case item.GetReasoning().GetText() != "" && !chat:
+				assistant = append(assistant, said{kind: "text", role: "assistant", text: item.GetReasoning().GetText(), optional: true})
 			case item.GetToolCall() != nil:
-				inputs = append(inputs, asJSONText(item.GetToolCall().GetModelToolCallId()))
+				call := item.GetToolCall()
+				id := call.GetModelToolCallId()
+				if provider == "anthropic" {
+					id = scrubbedCallID(id)
+				}
+				calls[call.GetModelToolCallId()] = id
+				assistant = append(assistant, said{kind: "call", id: id, name: call.GetName(), text: canonicalJSON(call.GetInputJson())})
 			case item.GetToolResult() != nil:
-				inputs = append(inputs, asJSONText(item.GetToolResult().GetModelToolCallId()))
+				result := item.GetToolResult()
+				sent := said{kind: "result", id: calls[result.GetModelToolCallId()], joined: chat}
+				for _, part := range result.GetParts() {
+					switch {
+					case part.GetMedia() != nil:
+						sent.parts = append(sent.parts, sentPart{media: true})
+						if chat {
+							moved = append(moved, said{kind: "media", role: "user", optional: true})
+						}
+					case part.GetText() != "":
+						sent.parts = append(sent.parts, sentPart{text: part.GetText()})
+					}
+				}
+				if result.Text != nil || (len(sent.parts) == 0 && !chat) {
+					sent.parts, sent.failed = []sentPart{{text: result.GetText()}}, failures && result.GetIsError()
+				}
+				results = append(results, sent)
 			}
 		}
+		if spoken != "" {
+			request.inputs = append(request.inputs, said{kind: "text", role: "assistant", text: spoken})
+		}
+		request.inputs = slices.Concat(request.inputs, assistant, results, moved)
 	}
-	return inputs
+	group := sha256.New()
+	_, _ = fmt.Fprintf(group, "%s %s\n", request.session, request.route)
+	for _, input := range request.inputs {
+		if !input.optional {
+			request.least++
+		}
+		_, _ = fmt.Fprintf(group, "%d:%s%d:%s%d:%s%d:%s%d:%s%t%t%t%d|", len(input.kind), input.kind, len(input.role), input.role, len(input.id), input.id, len(input.name), input.name,
+			len(input.text), input.text, input.failed, input.optional, input.joined, len(input.parts))
+		for _, part := range input.parts {
+			_, _ = fmt.Fprintf(group, "%t%d:%s", part.media, len(part.text), part.text)
+		}
+	}
+	request.group = request.session + " " + fmt.Sprintf("%x", group.Sum(nil))
+	return request
+}
+
+func scrubbedCallID(id string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, id)
+}
+
+func canonicalJSON(text string) string {
+	var decoded any
+	if err := json.Unmarshal([]byte(text), &decoded); err != nil {
+		return text
+	}
+	canonical, _ := json.Marshal(decoded)
+	return string(canonical)
+}
+
+func arrivedAs(attempt arrivedAttempt, route, body string) arrivedAttempt {
+	attempt.route, attempt.body = route, body
+	attempt.said, attempt.unread = providerReceived(route, body)
+	return attempt
+}
+
+type wireBlock struct {
+	Type       string          `json:"type"`
+	Role       string          `json:"role"`
+	Text       string          `json:"text"`
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Input      json.RawMessage `json:"input"`
+	ToolUseID  string          `json:"tool_use_id"`
+	IsError    bool            `json:"is_error"`
+	Content    json.RawMessage `json:"content"`
+	CallID     string          `json:"call_id"`
+	Arguments  string          `json:"arguments"`
+	Output     json.RawMessage `json:"output"`
+	ToolCallID string          `json:"tool_call_id"`
+	ToolCalls  []struct {
+		ID       string `json:"id"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	} `json:"tool_calls"`
+}
+
+func wireBlocks(content json.RawMessage) ([]wireBlock, error) {
+	var text string
+	if len(content) == 0 {
+		return nil, nil
+	}
+	if json.Unmarshal(content, &text) == nil {
+		return []wireBlock{{Type: "text", Text: text}}, nil
+	}
+	var blocks []wireBlock
+	err := json.Unmarshal(content, &blocks)
+	return blocks, err
+}
+
+func wireParts(content json.RawMessage) ([]sentPart, error) {
+	blocks, err := wireBlocks(content)
+	parts := make([]sentPart, 0, len(blocks))
+	for _, block := range blocks {
+		switch block.Type {
+		case "text", "input_text":
+			parts = append(parts, sentPart{text: block.Text})
+		case "image", "document", "input_image", "input_file":
+			parts = append(parts, sentPart{media: true})
+		default:
+			parts = append(parts, sentPart{text: "\x00" + block.Type})
+		}
+	}
+	return parts, err
+}
+
+func providerReceived(route, body string) ([]said, error) {
+	var asked struct {
+		Messages []wireBlock `json:"messages"`
+		Input    []wireBlock `json:"input"`
+	}
+	if err := json.Unmarshal([]byte(body), &asked); err != nil {
+		return nil, err
+	}
+	var received []said
+	spoken := func(role string, content json.RawMessage) error {
+		blocks, err := wireBlocks(content)
+		for _, block := range blocks {
+			switch block.Type {
+			case "text", "input_text", "output_text":
+				if block.Text != "" {
+					received = append(received, said{kind: "text", role: role, text: block.Text})
+				}
+			case "image", "document", "image_url", "file", "input_image", "input_file", "input_audio":
+				received = append(received, said{kind: "media", role: role})
+			case "tool_use":
+				received = append(received, said{kind: "call", id: block.ID, name: block.Name, text: canonicalJSON(string(block.Input))})
+			case "tool_result":
+				parts, partsErr := wireParts(block.Content)
+				err = errors.Join(err, partsErr)
+				received = append(received, said{kind: "result", id: block.ToolUseID, parts: parts, failed: block.IsError})
+			case "thinking", "redacted_thinking":
+			default:
+				received = append(received, said{kind: block.Type, role: role})
+			}
+		}
+		return err
+	}
+	var err error
+	switch route {
+	case "anthropic-messages":
+		for _, message := range asked.Messages {
+			if message.Role != "system" {
+				err = errors.Join(err, spoken(message.Role, message.Content))
+			}
+		}
+	case "openai-responses":
+		for _, item := range asked.Input {
+			switch {
+			case item.Type == "function_call":
+				received = append(received, said{kind: "call", id: item.CallID, name: item.Name, text: canonicalJSON(item.Arguments)})
+			case item.Type == "function_call_output":
+				parts, partsErr := wireParts(item.Output)
+				err = errors.Join(err, partsErr)
+				received = append(received, said{kind: "result", id: item.CallID, parts: parts})
+			case item.Type == "reasoning" || item.Role == "system" || item.Role == "developer":
+			case item.Role == "user" || item.Role == "assistant":
+				err = errors.Join(err, spoken(item.Role, item.Content))
+			default:
+				received = append(received, said{kind: item.Type, role: item.Role})
+			}
+		}
+	case "openai-chat":
+		for _, message := range asked.Messages {
+			switch message.Role {
+			case "system":
+			case "tool":
+				var text string
+				err = errors.Join(err, json.Unmarshal(message.Content, &text))
+				received = append(received, said{kind: "result", id: message.ToolCallID, parts: []sentPart{{text: text}}})
+			default:
+				err = errors.Join(err, spoken(message.Role, message.Content))
+				for _, call := range message.ToolCalls {
+					received = append(received, said{kind: "call", id: call.ID, name: call.Function.Name, text: canonicalJSON(call.Function.Arguments)})
+				}
+			}
+		}
+	default:
+		return nil, fmt.Errorf("no route of a provider is %q", route)
+	}
+	return received, err
+}
+
+func (want said) takes(got said) bool {
+	switch want.kind {
+	case "media":
+		return got.role == want.role && (got.kind == "media" || got.kind == "text" && !want.optional)
+	case "result":
+		if got.kind != "result" || got.id != want.id || got.failed != want.failed {
+			return false
+		}
+		if want.joined {
+			return len(got.parts) == 1 && !got.parts[0].media && joinedParts(want.parts, got.parts[0].text, "")
+		}
+		if len(got.parts) != len(want.parts) {
+			return false
+		}
+		for at, part := range want.parts {
+			if !part.media && (got.parts[at].media || got.parts[at].text != part.text) {
+				return false
+			}
+		}
+		return true
+	}
+	return got.kind == want.kind && got.role == want.role && got.id == want.id && got.name == want.name && got.text == want.text
+}
+
+func joinedParts(parts []sentPart, text, separator string) bool {
+	if len(parts) == 0 {
+		return text == ""
+	}
+	part := parts[0]
+	if part.media && joinedParts(parts[1:], text, separator) {
+		return true
+	}
+	rest, separated := strings.CutPrefix(text, separator)
+	if !separated {
+		return false
+	}
+	if part.media {
+		line, _, _ := strings.Cut(rest, "\n")
+		return joinedParts(parts[1:], rest[len(line):], "\n")
+	}
+	rest, held := strings.CutPrefix(rest, part.text)
+	return held && joinedParts(parts[1:], rest, "\n")
 }
 
 func (a arrivedAttempt) holds(request askedRequest) bool {
-	if len(request.inputs) > 0 && !strings.Contains(a.body, request.inputs[len(request.inputs)-1]) {
+	if a.unread != nil || a.route != request.route || len(a.said) < request.least || len(a.said) > len(request.inputs) {
 		return false
 	}
-	for _, input := range request.inputs {
-		if !strings.Contains(a.body, input) {
+	if last := request.inputs[len(request.inputs)-1:]; len(last) == 1 && !last[0].optional && !last[0].takes(a.said[len(a.said)-1]) {
+		return false
+	}
+	reach := []int{0}
+	for _, want := range request.inputs {
+		var next []int
+		for _, at := range reach {
+			if want.optional && (len(next) == 0 || next[len(next)-1] != at) {
+				next = append(next, at)
+			}
+			if at < len(a.said) && want.takes(a.said[at]) {
+				next = append(next, at+1)
+			}
+		}
+		if len(next) == 0 {
 			return false
 		}
+		reach = next
 	}
-	return true
+	return reach[len(reach)-1] == len(a.said)
+}
+
+func (a arrivedAttempt) agreesWith(request askedRequest) (int, string, string) {
+	at, got := 0, 0
+	for at < len(request.inputs) && got < len(a.said) {
+		switch {
+		case request.inputs[at].takes(a.said[got]):
+			at, got = at+1, got+1
+		case request.inputs[at].optional:
+			at++
+		default:
+			return got, request.inputs[at].String(), a.said[got].String()
+		}
+	}
+	held, received := "nothing more", "nothing more"
+	if at < len(request.inputs) {
+		held = request.inputs[at].String()
+	}
+	if got < len(a.said) {
+		received = a.said[got].String()
+	}
+	return got, held, received
+}
+
+func (s said) String() string {
+	shown := func(text string) string {
+		if runes := []rune(text); len(runes) > 80 {
+			return fmt.Sprintf("%q… (%d bytes)", string(runes[:80]), len(text))
+		}
+		return fmt.Sprintf("%q", text)
+	}
+	switch s.kind {
+	case "text":
+		return s.role + " text " + shown(s.text)
+	case "call":
+		return fmt.Sprintf("the call %s of %s with %s", s.id, s.name, shown(s.text))
+	case "result":
+		parts := make([]string, 0, len(s.parts))
+		for _, part := range s.parts {
+			if part.media {
+				parts = append(parts, "media")
+				continue
+			}
+			parts = append(parts, shown(part.text))
+		}
+		failed := ""
+		if s.failed {
+			failed = " failed"
+		}
+		return fmt.Sprintf("the%s result of %s: %s", failed, s.id, strings.Join(parts, " + "))
+	}
+	return s.role + " " + s.kind
 }
 
 func (c *engineChain) eachRow(query string, args []any, take func(columns []string)) {
@@ -417,10 +754,60 @@ func streamProblems(feed feedFacts) []string {
 	return problems
 }
 
+type judgement struct {
+	listings, gateway, attempts, machines []string
+	feeds                                 [][]string
+}
+
+type judgedParts struct {
+	feeds                       []int
+	gateway, attempts, machines bool
+}
+
+func judged(r reconciliation) judgement {
+	j := judgement{listings: judgeTheListings(r.feeds), gateway: judgeTheGateway(r), attempts: joinTheAttempts(r.asked, r.arrived), machines: judgeTheMachines(r)}
+	for _, feed := range r.feeds {
+		j.feeds = append(j.feeds, judgeAFeed(feed, r.feeds))
+	}
+	return j
+}
+
+func (j judgement) redone(r reconciliation, parts judgedParts) []string {
+	if len(parts.feeds) != 0 {
+		j.listings, j.feeds = judgeTheListings(r.feeds), slices.Clone(j.feeds)
+		for _, at := range parts.feeds {
+			j.feeds[at] = judgeAFeed(r.feeds[at], r.feeds)
+		}
+	}
+	if parts.gateway {
+		j.gateway = judgeTheGateway(r)
+	}
+	if parts.attempts {
+		j.attempts = joinTheAttempts(r.asked, r.arrived)
+	}
+	if parts.machines {
+		j.machines = judgeTheMachines(r)
+	}
+	return j.problems()
+}
+
+func (j judgement) problems() []string {
+	problems := slices.Concat(j.listings, j.gateway, j.attempts, j.machines)
+	for _, feed := range j.feeds {
+		problems = append(problems, feed...)
+	}
+	slices.Sort(problems)
+	return problems
+}
+
 func judgeTheFeeds(r reconciliation) []string {
+	return judged(r).problems()
+}
+
+func judgeTheListings(feeds []feedFacts) []string {
 	var problems []string
 	owner := map[string]string{}
-	for _, feed := range r.feeds {
+	for _, feed := range feeds {
 		for _, event := range feed.listed {
 			id, _ := event["id"].(string)
 			if earlier, seen := owner[id]; seen {
@@ -429,9 +816,11 @@ func judgeTheFeeds(r reconciliation) []string {
 			owner[id] = feed.marker
 		}
 	}
-	for _, feed := range r.feeds {
-		problems = append(problems, judgeAFeed(feed, r.feeds)...)
-	}
+	return problems
+}
+
+func judgeTheGateway(r reconciliation) []string {
+	var problems []string
 	for id, finishes := range r.finishes {
 		if finishes > 1 {
 			problems = append(problems, fmt.Sprintf("the Gateway finished the model request %s %d times", id, finishes))
@@ -440,13 +829,16 @@ func judgeTheFeeds(r reconciliation) []string {
 			problems = append(problems, fmt.Sprintf("the model request %s went to the Gateway and is not stored", id))
 		}
 	}
-	problems = append(problems, joinTheAttempts(r.asked, r.arrived)...)
+	return problems
+}
+
+func judgeTheMachines(r reconciliation) []string {
+	var problems []string
 	for use, ran := range r.ran {
 		if r.uses[use] != ran {
 			problems = append(problems, fmt.Sprintf("a machine ran the call %s as %s, and its Session stores no such call", use, ran))
 		}
 	}
-	slices.Sort(problems)
 	return problems
 }
 
@@ -522,17 +914,17 @@ func without(these, those []string) []string {
 
 func theReconciliationCatches(t *testing.T, r reconciliation) {
 	t.Helper()
-	if problems := judgeTheFeeds(r); len(problems) != 0 {
+	base := judged(r)
+	if problems := base.problems(); len(problems) != 0 {
 		t.Fatalf("the reconciliation to doctor already names %q", problems)
 	}
-	catches := func(what string, doctored reconciliation, want string) {
+	catches := func(what string, problems []string, wants ...string) {
 		t.Helper()
-		for _, problem := range judgeTheFeeds(doctored) {
-			if strings.Contains(problem, want) {
-				return
+		for _, want := range wants {
+			if !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, want) }) {
+				t.Errorf("with %s the reconciliation names %q; want a problem that says %q", what, problems, want)
 			}
 		}
-		t.Errorf("with %s the reconciliation names %q; want a problem that says %q", what, judgeTheFeeds(doctored), want)
 	}
 	if len(r.feeds) < 2 {
 		t.Fatalf("the reconciliation has %d feeds to doctor; want two", len(r.feeds))
@@ -562,43 +954,44 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	}
 	marker := r.feeds[feed].marker
 	theStream := fmt.Sprintf("the stream %d of %s", nth+1, marker)
+	ofTheFeed := judgedParts{feeds: []int{feed}}
 
-	doctored := r.copied()
-	doctored.feeds[other].listed = append(doctored.feeds[other].listed, doctored.feeds[feed].listed[0])
-	catches("an event of one Session listed by another", doctored, "is listed by")
+	doctored := r.withFeed(other)
+	doctored.feeds[other].listed = append(doctored.feeds[other].listed, maps.Clone(r.feeds[feed].listed[0]))
+	catches("an event of one Session listed by another", base.redone(doctored, judgedParts{feeds: []int{other}}), "is listed by")
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	doctored.feeds[feed].stored = doctored.feeds[feed].stored[:len(doctored.feeds[feed].stored)-1]
-	catches("an event listed and not stored", doctored, "the store holds")
+	catches("an event listed and not stored", base.redone(doctored, ofTheFeed), "the store holds")
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	doctored.feeds[feed].streams[nth].delivered = slices.Insert(doctored.feeds[feed].streams[nth].delivered, firsts[1], maps.Clone(r.feeds[other].listed[0]))
-	catches("a stream that delivers an event of another Session", doctored, theStream)
+	catches("a stream that delivers an event of another Session", base.redone(doctored, ofTheFeed), theStream)
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	stream := doctored.feeds[feed].streams[nth].delivered
 	stream[firsts[1]], stream[firsts[2]] = stream[firsts[2]], stream[firsts[1]]
-	catches("a stream that delivers two events in another order than their changes", doctored, theStream)
+	catches("a stream that delivers two events in another order than their changes", base.redone(doctored, ofTheFeed), theStream)
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	doctored.feeds[feed].streams[nth].delivered = slices.Delete(doctored.feeds[feed].streams[nth].delivered, firsts[1], firsts[1]+1)
-	catches("a stream that skipped an event between two it delivered", doctored, theStream)
+	catches("a stream that skipped an event between two it delivered", base.redone(doctored, ofTheFeed), theStream)
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	doctored.feeds[feed].streams[nth].delivered = slices.Insert(doctored.feeds[feed].streams[nth].delivered, firsts[1], maps.Clone(r.feeds[feed].streams[nth].delivered[firsts[1]]))
-	catches("a stream that delivered an event twice for one change", doctored, theStream)
+	catches("a stream that delivered an event twice for one change", base.redone(doctored, ofTheFeed), theStream)
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	lastly := doctored.feeds[feed].streams[len(doctored.feeds[feed].streams)-1].delivered
 	if len(lastly) == 0 {
 		t.Fatalf("the last stream of %s delivered nothing to doctor", marker)
 	}
 	lastly[len(lastly)-1]["processed_at"] = "doctored"
-	catches("a stream whose last delivery of an event differs from its list", doctored, "and its list shows")
+	catches("a stream whose last delivery of an event differs from its list", base.redone(doctored, ofTheFeed), "and its list shows")
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	doctored.feeds[feed].untaken = 1
-	catches("an input no Runtime took", doctored, "inputs no Runtime took")
+	catches("an input no Runtime took", base.redone(doctored, ofTheFeed), "inputs no Runtime took")
 
 	asked := ""
 	for id := range r.finishes {
@@ -608,27 +1001,29 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	if asked == "" {
 		t.Fatal("no model request went to the Gateway to doctor")
 	}
-	doctored = r.copied()
+	doctored = r
+	doctored.finishes = maps.Clone(r.finishes)
 	doctored.finishes[asked] = 2
-	catches("a model request the Gateway finished twice", doctored, "the Gateway finished the model request")
+	catches("a model request the Gateway finished twice", base.redone(doctored, judgedParts{gateway: true}), "the Gateway finished the model request")
 
-	doctored = r.copied()
+	doctored = r
+	doctored.requests = maps.Clone(r.requests)
 	delete(doctored.requests, asked)
-	catches("a model request at the Gateway that is not stored", doctored, "is not stored")
+	catches("a model request at the Gateway that is not stored", base.redone(doctored, judgedParts{gateway: true}), "is not stored")
 
-	doctored = r.copied()
+	ofTheAttempts := judgedParts{attempts: true}
+	doctored = r
 	doctored.arrived = slices.Clone(r.arrived)
 	slices.Reverse(doctored.arrived)
-	if problems := judgeTheFeeds(doctored); len(problems) != 0 {
+	if problems := base.redone(doctored, ofTheAttempts); len(problems) != 0 {
 		t.Errorf("with the provider's requests in the reverse order the reconciliation names %q; want none, the order of the attempts being no part of their join", problems)
 	}
 
-	groups, _, _ := groupTheAttempts(r.asked, r.arrived)
-	candidates := joinOrder(r.asked)
+	join := joined(r.asked, r.arrived)
 	owed := make([]*attemptGroup, len(r.arrived))
 	for at, attempt := range r.arrived {
-		if joined := joinedTo(r.asked, candidates[attempt.session], attempt); attempt.answered && joined >= 0 {
-			owed[at] = groups[inputGroup(r.asked[joined])]
+		if attempt.answered {
+			owed[at] = join.groups[join.of[at]]
 		}
 	}
 	first, second := -1, -1
@@ -650,13 +1045,18 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	if first < 0 {
 		t.Fatal("no Session had a request the provider answered once for each of its model requests beside another whose finished requests it answered, to doctor")
 	}
-	doctored = r.copied()
-	doctored.arrived[second].body = r.arrived[first].body
-	catches("a request the provider answered twice beside one it never answered", doctored, "want at most one for each")
-	catches("a request the provider answered twice beside one it never answered", doctored, "requests with their input")
+	doctored = r
+	doctored.arrived = slices.Clone(r.arrived)
+	doctored.arrived[second] = arrivedAs(r.arrived[second], r.arrived[first].route, r.arrived[first].body)
+	catches("a request the provider answered twice beside one it never answered", base.redone(doctored, ofTheAttempts), "want at most one for each", "requests with their input")
+
+	for _, kind := range []string{"text", "call", "result"} {
+		doctored, what := r.withAnInputChanged(t, kind)
+		catches(what, base.redone(doctored, ofTheAttempts), "whose input no model request of it at the Gateway holds")
+	}
 
 	text, at := "", -1
-	for n, event := range doctored.feeds[feed].streams[nth].delivered {
+	for n, event := range r.feeds[feed].streams[nth].delivered {
 		if event["type"] == "agent.message" {
 			text, at = fmt.Sprint(event["content"]), n
 			break
@@ -665,13 +1065,13 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	if at < 0 {
 		t.Fatalf("the longest stream of %s delivered no agent.message to doctor", marker)
 	}
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	doctored.feeds[feed].streams[nth].delivered[at]["content"] = []any{map[string]any{"type": "text", "text": "doctored " + text}}
-	catches("a stream that delivered an agent.message with another text under its identity", doctored, "delivered the event")
+	catches("a stream that delivered an agent.message with another text under its identity", base.redone(doctored, ofTheFeed), "delivered the event")
 
-	doctored = r.copied()
+	doctored = r.withFeed(feed)
 	doctored.feeds[feed].listed[0]["doctored"] = true
-	catches("a list that shows an event with a field the store does not hold", doctored, "the list of "+marker+" shows the event")
+	catches("a list that shows an event with a field the store does not hold", base.redone(doctored, ofTheFeed), "the list of "+marker+" shows the event")
 
 	imaged, event, block := -1, -1, -1
 	for f := range r.feeds {
@@ -694,14 +1094,14 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	if imaged < 0 {
 		t.Fatal("no Session listed an image to doctor")
 	}
-	doctored = r.copied()
+	doctored = r.withFeed(imaged)
 	content := slices.Clone(doctored.feeds[imaged].listed[event]["content"].([]any))
 	fields := maps.Clone(content[block].(map[string]any))
 	image := maps.Clone(fields["source"].(map[string]any))
 	image["data"] = base64.StdEncoding.EncodeToString([]byte("another image"))
 	fields["source"], content[block] = image, fields
 	doctored.feeds[imaged].listed[event]["content"] = content
-	catches("a list that shows another image than its store holds", doctored, "the list of "+r.feeds[imaged].marker+" shows the event")
+	catches("a list that shows another image than its store holds", base.redone(doctored, judgedParts{feeds: []int{imaged}}), "the list of "+r.feeds[imaged].marker+" shows the event")
 
 	use := ""
 	for id := range r.ran {
@@ -711,33 +1111,82 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	if use == "" {
 		t.Fatal("no machine ran a call to doctor")
 	}
-	doctored = r.copied()
+	doctored = r
+	doctored.uses = maps.Clone(r.uses)
 	delete(doctored.uses, use)
-	catches("a call a machine ran that no Session stores", doctored, "stores no such call")
+	catches("a call a machine ran that no Session stores", base.redone(doctored, judgedParts{machines: true}), "stores no such call")
 
-	doctored = r.copied()
+	doctored = r
+	doctored.ran = maps.Clone(r.ran)
 	doctored.ran[use] = r.ran[use] + " "
-	catches("a call a machine ran with another input than its Session stores", doctored, "stores no such call")
+	catches("a call a machine ran with another input than its Session stores", base.redone(doctored, judgedParts{machines: true}), "stores no such call")
 }
 
-func joinOrder(asked []askedRequest) map[string][]int {
-	order := map[string][]int{}
-	for at, request := range asked {
-		order[request.session] = append(order[request.session], at)
-	}
-	for _, candidates := range order {
-		slices.SortStableFunc(candidates, func(a, b int) int { return len(asked[b].inputs) - len(asked[a].inputs) })
-	}
-	return order
-}
-
-func joinedTo(asked []askedRequest, candidates []int, attempt arrivedAttempt) int {
-	for _, at := range candidates {
-		if attempt.holds(asked[at]) {
-			return at
+func (r reconciliation) withAnInputChanged(t *testing.T, kind string) (reconciliation, string) {
+	t.Helper()
+	quoted := func(text string) string { return `"` + asJSONText(text) + `"` }
+	quotedTwice := func(text string) string { return asJSONText(quoted(text)) }
+	for at, attempt := range r.arrived {
+		if !attempt.answered {
+			continue
+		}
+		for n, value := range attempt.said {
+			for _, old := range value.changeable(kind) {
+				for _, encoded := range []func(string) string{quoted, quotedTwice} {
+					if strings.Count(attempt.body, encoded(old)) != 1 {
+						continue
+					}
+					changed := arrivedAs(attempt, attempt.route, strings.Replace(attempt.body, encoded(old), encoded(old+" doctored"), 1))
+					if len(changed.said) != len(attempt.said) || changed.unread != nil {
+						continue
+					}
+					only := true
+					for each := range attempt.said {
+						if (each == n) == attempt.said[each].same(changed.said[each]) {
+							only = false
+						}
+					}
+					now := changed.said[n]
+					if !only || now.kind != value.kind || now.role != value.role || now.id != value.id || now.name != value.name {
+						continue
+					}
+					r.arrived = slices.Clone(r.arrived)
+					r.arrived[at] = changed
+					return r, fmt.Sprintf("%s received as %s under its identity in a request of %s the provider answered", value, now, attempt.session)
+				}
+			}
 		}
 	}
-	return -1
+	t.Fatalf("no request the provider answered holds a %s whose whole value changes alone under its identity", kind)
+	return r, ""
+}
+
+func (s said) changeable(kind string) []string {
+	var values []string
+	switch {
+	case s.kind != kind:
+	case kind == "text":
+		values = append(values, s.text)
+	case kind == "call":
+		var input map[string]any
+		_ = json.Unmarshal([]byte(s.text), &input)
+		for _, key := range slices.Sorted(maps.Keys(input)) {
+			if value, ok := input[key].(string); ok {
+				values = append(values, value)
+			}
+		}
+	case kind == "result":
+		for _, part := range s.parts {
+			if !part.media {
+				values = append(values, part.text)
+			}
+		}
+	}
+	return slices.DeleteFunc(values, func(value string) bool { return value == "" })
+}
+
+func (s said) same(other said) bool {
+	return s.kind == other.kind && s.role == other.role && s.id == other.id && s.name == other.name && s.text == other.text && s.failed == other.failed && slices.Equal(s.parts, other.parts)
 }
 
 type attemptGroup struct {
@@ -746,19 +1195,21 @@ type attemptGroup struct {
 	requests, finished, answered, cut int
 }
 
-func inputGroup(request askedRequest) string {
-	return request.session + "\n" + strings.Join(request.inputs, "\n")
+type joinedAttempts struct {
+	groups map[string]*attemptGroup
+	order  []string
+	of     []string
 }
 
-func groupTheAttempts(asked []askedRequest, arrived []arrivedAttempt) (map[string]*attemptGroup, []string, []arrivedAttempt) {
-	groups := map[string]*attemptGroup{}
-	var order []string
-	for _, request := range asked {
-		key := inputGroup(request)
-		group, seen := groups[key]
+func joined(asked []askedRequest, arrived []arrivedAttempt) joinedAttempts {
+	join := joinedAttempts{groups: map[string]*attemptGroup{}, of: make([]string, len(arrived))}
+	candidates := map[string][]int{}
+	for at, request := range asked {
+		group, seen := join.groups[request.group]
 		if !seen {
 			group = &attemptGroup{}
-			groups[key], order = group, append(order, key)
+			join.groups[request.group], join.order = group, append(join.order, request.group)
+			candidates[request.session] = append(candidates[request.session], at)
 		}
 		group.ids = append(group.ids, request.id)
 		group.requests++
@@ -769,38 +1220,34 @@ func groupTheAttempts(asked []askedRequest, arrived []arrivedAttempt) (map[strin
 			group.finished++
 		}
 	}
-	var unjoined []arrivedAttempt
-	candidates := joinOrder(asked)
-	for _, attempt := range arrived {
-		at := joinedTo(asked, candidates[attempt.session], attempt)
-		if at < 0 {
-			unjoined = append(unjoined, attempt)
-			continue
+	for at, attempt := range arrived {
+		for _, candidate := range candidates[attempt.session] {
+			if attempt.holds(asked[candidate]) {
+				join.of[at] = asked[candidate].group
+				break
+			}
 		}
-		switch {
+		switch group := join.groups[join.of[at]]; {
+		case group == nil:
 		case attempt.answered:
-			groups[inputGroup(asked[at])].answered++
+			group.answered++
 		case attempt.cut:
-			groups[inputGroup(asked[at])].cut++
+			group.cut++
 		}
 	}
-	return groups, order, unjoined
+	return join
 }
 
 func joinTheAttempts(asked []askedRequest, arrived []arrivedAttempt) []string {
 	var problems []string
-	groups, order, unjoined := groupTheAttempts(asked, arrived)
-	for _, attempt := range unjoined {
-		marker := attempt.session
-		for _, request := range asked {
-			if request.session == attempt.session && request.marker != "" {
-				marker = request.marker
-			}
+	join := joined(asked, arrived)
+	for at, attempt := range arrived {
+		if join.of[at] == "" {
+			problems = append(problems, attempt.unjoined(asked))
 		}
-		problems = append(problems, fmt.Sprintf("the provider received a request of %s whose input no model request of it at the Gateway holds", marker))
 	}
-	for _, key := range order {
-		group := groups[key]
+	for _, key := range join.order {
+		group := join.groups[key]
 		ids := strings.Join(group.ids, ", ")
 		if group.answered > group.requests {
 			problems = append(problems, fmt.Sprintf("the provider answered %d requests with the input of the model requests %s of %s; want at most one for each", group.answered, ids, group.marker))
@@ -810,4 +1257,27 @@ func joinTheAttempts(asked []askedRequest, arrived []arrivedAttempt) []string {
 		}
 	}
 	return problems
+}
+
+func (a arrivedAttempt) unjoined(asked []askedRequest) string {
+	marker, nearest, agreed, held, received := a.session, -1, -1, "", ""
+	for at, request := range asked {
+		if request.session != a.session {
+			continue
+		}
+		if request.marker != "" {
+			marker = request.marker
+		}
+		if n, wanted, got := a.agreesWith(request); request.route == a.route && n > agreed {
+			nearest, agreed, held, received = at, n, wanted, got
+		}
+	}
+	said := fmt.Sprintf("the provider received a request of %s whose input no model request of it at the Gateway holds", marker)
+	switch {
+	case a.unread != nil:
+		return fmt.Sprintf("%s: it does not read as a request of %s: %v", said, a.route, a.unread)
+	case nearest < 0:
+		return fmt.Sprintf("%s: none went to %s", said, a.route)
+	}
+	return fmt.Sprintf("%s: the nearest, %s, agrees with its first %d of %d values and then holds %s where the provider received %s", said, asked[nearest].id, agreed, len(a.said), held, received)
 }
