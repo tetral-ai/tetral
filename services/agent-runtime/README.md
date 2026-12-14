@@ -979,8 +979,11 @@ requests' `tokens.input_uncached`, `tokens.input_cache_read`,
 (`requires_action` included), `yielded`, `interrupted`, `custody_lost` or
 `failed`, which carries `error.class` `run_failed` and `error.code`
 `run_model_request_failed` or `run_terminated`. A run that ends waiting for
-the client's answer to a call, and the run that the answer starts, carry that
-call's `tool.use.event.id`. A run that the thread's load found open carries
+the client's answer to a call carries that call's event id in
+`run.waiting.tool.use.event.id`, and the run that the answer starts carries
+it in `run.answered.tool.use.event.id`, so a run that answers one call and
+ends waiting on the next carries both, and the client's time between them is
+in neither run. A run that the thread's load found open carries
 `run.taken_over: true` and counts from the start of the load. A run that its
 process leaves by a kill, a stop or a reload records nothing.
 

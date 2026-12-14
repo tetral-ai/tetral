@@ -392,6 +392,7 @@ struct Metering {
     tool_calls: i64,
     tokens: Tokens,
     answered: Option<EventId>,
+    waiting: Option<EventId>,
     outcome: Option<RunOutcome>,
 }
 
@@ -452,6 +453,7 @@ impl RunMeter {
             tool_calls: 0,
             tokens: Tokens::default(),
             answered,
+            waiting: None,
             outcome: None,
         });
         span
@@ -513,7 +515,7 @@ impl RunMeter {
 
     pub(super) fn waits_on(&mut self, call: Option<&EventId>) {
         if let (Some(run), Some(call)) = (self.run.as_mut(), call) {
-            run.answered = Some(call.clone());
+            run.waiting = Some(call.clone());
         }
     }
 
@@ -575,7 +577,16 @@ impl RunMeter {
             fields.push(("run.taken_over", FieldValue::from(true)));
         }
         if let Some(answered) = &run.answered {
-            fields.push(("tool.use.event.id", FieldValue::from(answered.0.as_str())));
+            fields.push((
+                "run.answered.tool.use.event.id",
+                FieldValue::from(answered.0.as_str()),
+            ));
+        }
+        if let Some(waiting) = &run.waiting {
+            fields.push((
+                "run.waiting.tool.use.event.id",
+                FieldValue::from(waiting.0.as_str()),
+            ));
         }
         run.span.in_scope(|| match outcome {
             RunOutcome::Failed(failure) => {
