@@ -61,7 +61,11 @@ func Start(ctx context.Context, home Home, binDir string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p := plan{home: home, settings: settings, secrets: secrets, binDir: binDir, bun: bun}
+	cli, err := releaseCLI(binDir)
+	if err != nil {
+		return err
+	}
+	p := plan{home: home, settings: settings, secrets: secrets, binDir: binDir, bun: bun, cli: cli}
 	if err := os.MkdirAll(home.path("data"), 0o700); err != nil {
 		return err
 	}

@@ -49,7 +49,19 @@ func Init(ctx context.Context, home Home, options InitOptions) error {
 		return err
 	}
 	defer unlock()
-	return migrate(ctx, home, settings)
+	if err := migrate(ctx, home, settings); err != nil {
+		return err
+	}
+	secrets, err := home.ReadSecrets()
+	if err != nil {
+		return err
+	}
+	opened, err := openDatabase(ctx, settings)
+	if err != nil {
+		return fmt.Errorf("the database cannot be reached: %w", err)
+	}
+	defer func() { _ = opened.Client.Close() }()
+	return recordInstallationKeys(ctx, opened.RawDatabaseForExcludedStores, secrets)
 }
 
 func (h Home) settle(options InitOptions) (Settings, error) {

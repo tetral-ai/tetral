@@ -419,6 +419,8 @@ class Smoke:
             self.private_bin = self.work / "bin"
             self.private_bin.mkdir(mode=0o700)
             engine_bin = Path(self.args.engine_bin).resolve()
+            if (engine_bin.parent / "MANIFEST.json").exists():
+                shutil.copy2(engine_bin.parent / "MANIFEST.json", self.work / "MANIFEST.json")
             for name in ENGINE_PROGRAMS:
                 try:
                     os.link(engine_bin / name, self.private_bin / name)

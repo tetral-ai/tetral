@@ -32,8 +32,9 @@ const usage = `usage: tetral-server [--home DIR] COMMAND
                          then the Agent Controller
   status [--wait SECONDS] [--pid PID] [NAME]
                          say whether the schema and each process, or the one
-                         named, are ready; wait that long for them to be, and
-                         no longer than the process PID lives
+                         named, are ready, NAME schema naming the schema
+                         alone; wait that long for them to be, and no longer
+                         than the process PID lives
   exec NAME              become one process of the home with its settings, for
                          a supervisor that owns each process itself; refused
                          while that process of the home already runs

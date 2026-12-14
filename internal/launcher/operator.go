@@ -29,6 +29,7 @@ const (
 	statusProbe     = 2 * time.Second
 	exportedRecords = 2000
 	namedMissing    = 10
+	schemaOnly      = "schema"
 )
 
 func (h Home) lock() (func(), error) {
@@ -87,7 +88,11 @@ func (h Home) planned(binDir string) (plan, []program, []string, error) {
 	if err != nil {
 		return plan{}, nil, nil, err
 	}
-	p := plan{home: h, settings: settings, secrets: secrets, binDir: binDir, bun: bun}
+	cli, err := releaseCLI(binDir)
+	if err != nil {
+		return plan{}, nil, nil, err
+	}
+	p := plan{home: h, settings: settings, secrets: secrets, binDir: binDir, bun: bun, cli: cli}
 	return p, p.programs(runtimes), unread, nil
 }
 
@@ -148,7 +153,9 @@ func Status(ctx context.Context, home Home, binDir, only string, pid int, wait t
 	if err != nil {
 		return err
 	}
-	if only != "" {
+	if only == schemaOnly {
+		programs = nil
+	} else if only != "" {
 		programs = slices.DeleteFunc(programs, func(prog program) bool { return prog.name != only })
 		if len(programs) == 0 {
 			return fmt.Errorf("%s names no process of this home", only)
@@ -500,9 +507,26 @@ func VerifyRestore(ctx context.Context, home Home, out io.Writer) error {
 		return fmt.Errorf("the restored home %s cannot serve: %d problems", home.Dir, len(problems))
 	}
 	defer closeDB()
+	if recorded, err := recordedInstallationKeys(ctx, db); err != nil {
+		note("the fingerprints of the keys the database was made with cannot be read: %v", err)
+	} else {
+		for _, key := range installationKeys {
+			stored, named := recorded[key.name]
+			switch {
+			case !named:
+				note("the database records no fingerprint of %s, so the restored one cannot be checked against it", key.files)
+			case stored != fingerprint(key.value(secrets)):
+				note("the database was made with another key than %s", key.files)
+			}
+		}
+	}
 	cfg, err := &blob.Config{Directory: home.objectsDir()}, error(nil)
 	if os.Getenv(objectStoreBucketSetting) != "" {
 		cfg, err = blob.LoadConfig()
+	}
+	objectStore := "the folder " + home.objectsDir()
+	if err == nil && cfg.Bucket != "" {
+		objectStore = "the bucket " + cfg.Bucket
 	}
 	var store blob.OwnedBlobStore
 	if err != nil {
@@ -529,9 +553,14 @@ func VerifyRestore(ctx context.Context, home Home, out io.Writer) error {
 	} else {
 		for keys.Next() {
 			var ciphertext []byte
-			if err := keys.Scan(&ciphertext); err == nil {
-				open(ciphertext)
+			if err := keys.Scan(&ciphertext); err != nil {
+				note("the provider keys cannot be read: %v", err)
+				break
 			}
+			open(ciphertext)
+		}
+		if err := keys.Err(); err != nil {
+			note("the provider keys cannot be read: %v", err)
 		}
 		_ = keys.Close()
 	}
@@ -551,9 +580,15 @@ func VerifyRestore(ctx context.Context, home Home, out io.Writer) error {
 			}
 			for rows.Next() {
 				var ciphertext []byte
-				if err := rows.Scan(&ciphertext); err == nil {
-					open(ciphertext)
+				if err := rows.Scan(&ciphertext); err != nil {
+					_ = rows.Close()
+					return err
 				}
+				open(ciphertext)
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
 			}
 			if err := rows.Close(); err != nil {
 				return err
@@ -598,6 +633,6 @@ func VerifyRestore(ctx context.Context, home Home, out io.Writer) error {
 	if len(problems) > 0 {
 		return fmt.Errorf("the restored home %s cannot serve: %d problems", home.Dir, len(problems))
 	}
-	_, err = fmt.Fprintf(out, "the restored home can serve: the schema is one this version serves, role.key and role.pub are a pair, vault.key opens all %d stored secrets, and all %d objects of %d workspaces are in the object store\n", sealed, objects, len(ids))
+	_, err = fmt.Fprintf(out, "the restored home can serve: the schema is one this version serves, role.key and role.pub are a pair, every key is the one the database was made with, vault.key opens all %d stored secrets, and all %d objects of %d workspaces are in %s\n", sealed, objects, len(ids), objectStore)
 	return err
 }

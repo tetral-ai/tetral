@@ -86,7 +86,9 @@ secrets stay valid.
   and `TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV`; the entry also
   `TETRAL_OPERATOR_API_KEY`, `TETRAL_TRUSTED_PROXIES` and the two CLI versions it holds machines to,
   `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` and
-  `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION`; Agent Controller
+  `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION`, which are the `cli`
+  versions of the `MANIFEST.json` beside the program's folder when the
+  environment sets neither; Agent Controller
   also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL`,
   `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS`,
   `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS`,
@@ -152,14 +154,15 @@ secrets stay valid.
   that fails stops the ones it started the same way. The database is left as
   it is.
 - `migrate` brings the schema to the one this version writes, as `init` does,
-  for a home that already exists. The processes may be running: a version
-  serves the schema of the version after it (`database/README.md`), so the
-  new release's `migrate` runs before the old release's processes are
-  replaced.
+  for a home that already exists. `deploy/promote.sh` runs it after the old
+  release's processes have stopped, so no process writes while the schema
+  changes.
 - `status [--wait SECONDS] [--pid PID] [NAME]` prints the version, whether
   the schema is one this version serves, and for each process, or the one
   named, whether its readiness address answers 200 (`ready`,
-  `not ready (CODE)` or `down`). It fails unless all of them are ready, and
+  `not ready (CODE)` or `down`); `status schema` asks about the schema
+  alone, which is how one release is asked whether it serves the database
+  another release left. It fails unless all of them are ready, and
   with `--wait` asks again until they are, the time has passed, or the
   process `--pid` names has ended.
 - `exec NAME` replaces itself with one process of the home, under the same
@@ -188,10 +191,15 @@ started by hand.
   Bun on `PATH` against the version the release names.
 - `verify-restore` checks that a home put back from a backup can serve: the
   schema is one this version serves; `role.key` and `role.pub` are a pair;
-  `vault.key` opens every stored provider key and credential; and every
-  object the database names (each drive content and each live attachment
-  object) is in the object store `start` would use. It prints each problem,
-  names the first ten missing objects, and fails on any.
+  each key is the one whose fingerprint `init` recorded in the database's
+  `installation_keys` (an HMAC-SHA-256 keyed by `role.pub`, `binding.key`,
+  `page-token.key` and `vault.key`); `vault.key` opens every stored provider
+  key and credential; and every object the database names (each drive
+  content and each live attachment object) is in the object store `start`
+  would use, which its last line names. A row it cannot read is a problem,
+  not a row skipped. It prints each problem, names the first ten missing
+  objects, and fails on any. `init` records the fingerprints after the
+  schema and refuses a database that recorded other keys.
 - `workspace create NAME` makes the workspace and its first API key in one
   transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An
   existing name is refused and no key is made.

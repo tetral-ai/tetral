@@ -1,7 +1,10 @@
 package launcher
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -11,12 +14,18 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/buildinfo"
+	"github.com/tetral-ai/tetral/internal/release"
 	"github.com/tetral-ai/tetral/internal/roletoken"
 )
 
 const (
 	portEntry        = 0
 	portEntryMetrics = 1
+)
+
+const (
+	minCLIVersionSetting         = "TETRAL_COMPUTER_HUB_MIN_CLI_VERSION"
+	recommendedCLIVersionSetting = "TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION"
 )
 
 const (
@@ -68,6 +77,7 @@ type program struct {
 	noCredentials bool
 	command       []string
 	env           map[string]string
+	defaults      map[string]string
 	inherit       []string
 	ready         string
 	stopGrace     time.Duration
@@ -79,7 +89,30 @@ type plan struct {
 	secrets  Secrets
 	binDir   string
 	bun      string
+	cli      release.CLIVersions
 	lookup   func(string) (string, bool)
+}
+
+func releaseCLI(binDir string) (release.CLIVersions, error) {
+	encoded, err := os.ReadFile(filepath.Join(filepath.Dir(binDir), release.ManifestFile)) //nolint:gosec
+	if errors.Is(err, fs.ErrNotExist) {
+		return release.CLIVersions{}, nil
+	}
+	if err != nil {
+		return release.CLIVersions{}, err
+	}
+	var manifest release.Manifest
+	if err := json.Unmarshal(encoded, &manifest); err != nil {
+		return release.CLIVersions{}, fmt.Errorf("the %s beside %s cannot be read: %w", release.ManifestFile, binDir, err)
+	}
+	return manifest.CLI, nil
+}
+
+func (p plan) cliDefaults() map[string]string {
+	if p.cli.Minimum == "" || p.cli.Recommended == "" {
+		return nil
+	}
+	return map[string]string{minCLIVersionSetting: p.cli.Minimum, recommendedCLIVersionSetting: p.cli.Recommended}
 }
 
 func (p plan) addr(offset int) string { return loopback(p.settings.PortBase + offset) }
@@ -177,8 +210,8 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_MCP_CONNECTOR_GRPC_ADDR":    p.addr(portMCPConnectorGRPC),
 		}})
 	}
-	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", inherit: []string{
-		"TETRAL_OPERATOR_API_KEY", "TETRAL_COMPUTER_HUB_MIN_CLI_VERSION", "TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION", "TETRAL_TRUSTED_PROXIES",
+	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", defaults: p.cliDefaults(), inherit: []string{
+		"TETRAL_OPERATOR_API_KEY", minCLIVersionSetting, recommendedCLIVersionSetting, "TETRAL_TRUSTED_PROXIES",
 		"TETRAL_ENTRY_MAX_STREAMS", "TETRAL_ENTRY_MAX_WORKSPACE_STREAMS", "TETRAL_ENTRY_HTTP_MAX_CONNECTIONS", "TETRAL_ENTRY_HTTP_IDLE_TIMEOUT_MS",
 		"TETRAL_DISK_PATHS", "TETRAL_DISK_WARN_USED_PERCENT", "TETRAL_DISK_WARN_FREE_BYTES", "TETRAL_DISK_STOP_FREE_BYTES",
 		"TETRAL_WORKSPACE_MAX_SESSIONS", "TETRAL_WORKSPACE_MAX_AGENTS", "TETRAL_WORKSPACE_MAX_VAULTS", "TETRAL_WORKSPACE_MAX_API_KEYS", "TETRAL_WORKSPACE_MAX_INSTANCES",
@@ -201,7 +234,7 @@ func (p plan) environment(prog program) ([]string, error) {
 			"TETRAL_SERVICE_VERSION":     buildinfo.Version,
 			"TETRAL_ROLE_PUBLIC_KEY":     p.secrets.RolePublicKey,
 		}
-		return p.assemble(values, append(append([]string{}, sharedSettings...), prog.inherit...), prog.env), nil
+		return p.assemble(values, append(append([]string{}, sharedSettings...), prog.inherit...), prog.defaults, prog.env), nil
 	}
 	token, err := roletoken.Sign(p.secrets.RolePrivateKey, prog.role)
 	if err != nil {
@@ -228,7 +261,7 @@ func (p plan) environment(prog program) ([]string, error) {
 		values["TETRAL_DATABASE_TLS_CA_PATH"] = p.settings.DatabaseCAPath
 		values["TETRAL_DATABASE_TLS_SERVER_NAME"] = serverName
 	}
-	return p.assemble(values, append(inherit, prog.inherit...), prog.env), nil
+	return p.assemble(values, append(inherit, prog.inherit...), prog.defaults, prog.env), nil
 }
 
 func deploymentEnvironment() string {
@@ -245,10 +278,21 @@ func (p plan) publicURL() string {
 	return p.url(portEntry)
 }
 
-func (p plan) assemble(values map[string]string, inherit []string, fixed map[string]string) []string {
+func (p plan) assemble(values map[string]string, inherit []string, defaults, fixed map[string]string) []string {
 	lookup := p.lookup
 	if lookup == nil {
 		lookup = os.LookupEnv
+	}
+	overridden := false
+	for key := range defaults {
+		if _, ok := lookup(key); ok {
+			overridden = true
+		}
+	}
+	if !overridden {
+		for key, value := range defaults {
+			values[key] = value
+		}
 	}
 	for _, key := range inherit {
 		if value, ok := lookup(key); ok {
