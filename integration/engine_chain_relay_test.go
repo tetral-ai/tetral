@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/encoding"
@@ -137,6 +138,7 @@ func newRelay(t *testing.T, target string) *relay {
 		t.Fatal(err)
 	}
 	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 10 * time.Millisecond, Multiplier: 1, MaxDelay: 10 * time.Millisecond}, MinConnectTimeout: 20 * time.Second}),
 		grpc.WithDefaultCallOptions(grpc.ForceCodec(relayCodec{}), grpc.MaxCallRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes), grpc.MaxCallSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes))) //nolint:staticcheck
 	if err != nil {
 		t.Fatal(err)
