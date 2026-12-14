@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"math/rand/v2"
 	"mime/multipart"
@@ -64,6 +65,15 @@ func engineBin(t *testing.T) string {
 	}
 	if _, err := os.Stat(filepath.Join(bin, "tetral-server")); err != nil { //nolint:gosec
 		t.Fatalf("%s holds no tetral-server: %v", engineBinEnvironment, err)
+	}
+	entries, err := os.ReadDir(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			t.Fatalf("%s in %s is a link: tetral-server starts the programs beside the file it really is, so a link would start the programs of another build and send model requests to the real providers", entry.Name(), bin)
+		}
 	}
 	return bin
 }
