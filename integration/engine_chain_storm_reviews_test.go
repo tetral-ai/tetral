@@ -476,6 +476,7 @@ type relayedReview struct {
 	began, closed            time.Time
 	said, failure            string
 	asked                    int
+	finished                 bool
 }
 
 type arrivedAtTheProvider struct {
@@ -741,6 +742,9 @@ func (s *storm) reviewFacts() reviewFacts {
 			relayed.said += frame.GetTextComplete().GetText()
 			if frame.GetToolCallComplete() != nil {
 				relayed.asked++
+			}
+			if frame.GetFinish() != nil {
+				relayed.finished = true
 			}
 			if failure := frame.GetProviderError().GetError(); failure != nil {
 				relayed.failure = failure.GetCode()
@@ -1261,7 +1265,7 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 		got := strings.TrimSpace(record.kind + " " + record.outcome + record.failure)
 		cut := false
 		for _, signal := range f.signals {
-			if signal.kind == "gateway" && last.stored.state != "completed" && last.stored.started.Before(signal.before) && last.stored.ended.After(signal.after) {
+			if signal.kind == "gateway" && last.stored.state != "completed" && (last.relayed == nil || !last.relayed.finished) && last.stored.started.Before(signal.before) && last.stored.ended.After(signal.after) {
 				cut = true
 			}
 		}
@@ -1392,6 +1396,9 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 					arrival.finished, arrival.disconnected = true, false
 				}
 			}
+			for i := range doctored.relayed {
+				doctored.relayed[i].finished = false
+			}
 			doctored.signals = []runtimeSignal{
 				{kind: "gateway", before: begun.Add(-time.Millisecond), after: begun.Add(-time.Second)},
 				{kind: "gateway", before: ended.Add(time.Second), after: ended.Add(time.Millisecond)},
@@ -1401,12 +1408,22 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 			if problems := judgeTheReviews(doctored).problems; slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, failedClosed) }) {
 				t.Errorf("with every judged review recorded as a Runtime failure, the provider done with each of its requests, each stored as a broken gateway stream and a gateway lost while each was on its way the verifier reported %q; want no review named as recorded against its answer", problems)
 			}
+			for i := range doctored.relayed {
+				doctored.relayed[i].finished = true
+			}
+			catches("every judged review recorded as a Runtime failure, each stored as a broken gateway stream, a gateway lost while each was on its way and its finish passed on to the Runtime before", doctored, failedClosed)
+			for i := range doctored.relayed {
+				doctored.relayed[i].finished = false
+			}
 			for i := range doctored.requests {
 				doctored.requests[i].state, doctored.requests[i].failure = "completed", ""
 			}
 			catches("every judged review recorded as a Runtime failure, each of its requests stored as completed and a gateway lost while each was on its way", doctored, failedClosed)
 			const providerFailed = "met a failing provider"
 			cutAway := of.copied()
+			for i := range cutAway.relayed {
+				cutAway.relayed[i].finished = false
+			}
 			var cuts []runtimeSignal
 			var earliest, latest time.Time
 			for i := range cutAway.requests {
