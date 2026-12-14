@@ -344,13 +344,17 @@ the release that made the backup and the SHA-256 staging recorded for it:
    systemctl daemon-reload
    systemctl enable tetral.target tetral-agent-controller tetral-gateway tetral-script-host tetral-agent-runtime@runtime-1 tetral-entry
    /tmp/tetral-engine-v1.0.0-linux-amd64/deploy/promote.sh tetral-engine-v1.0.0-linux-amd64.tar.gz <its SHA-256>
+   systemctl enable --now tetral-backup.timer
    ```
 
    with one `tetral-agent-runtime@ID` for each file in `runtimes/`.
    `promote.sh` checks the archive again, runs `migrate`, which finds the
    dump's schema already the release's and makes `logs/`, `run/` and
    `data/`, points `/opt/tetral/current` at the release and starts the
-   target, as on a first installation.
+   target, as on a first installation. The last line enables the nightly
+   backup, with the `/etc/tetral/backup` put back in step 1, once the
+   promotion has started the Engine; without it the restored machine takes
+   no backup.
 
 After the start: an old Session's events read, a stored credential still
 works against its provider, a drive file's bytes match, a machine reconnects
