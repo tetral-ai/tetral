@@ -79,6 +79,7 @@ func TestNATSSubscriberConnectBudgetCoversTLSAndINFO(t *testing.T) {
 		_, _ = io.Copy(io.Discard, connection)
 	}()
 	config := fixtureNATSCredentials(t)
+	config.ConnectTimeout = time.Second
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
 	config.Servers = []string{"tls://localhost:" + port}
 	transport := &NATSPreviewTransport{config: config, servers: config.Servers, ctx: t.Context(), trust: trust, metrics: NewPreviewMetrics(), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -97,7 +98,7 @@ func TestNATSSubscriberConnectBudgetCoversTLSAndINFO(t *testing.T) {
 		t.Fatal("TLS client did not connect")
 	}
 
-	timer := time.AfterFunc(150*time.Millisecond, func() { close(gate) })
+	timer := time.AfterFunc(time.Until(started.Add(config.ConnectTimeout/2)), func() { close(gate) })
 	defer timer.Stop()
 	select {
 	case <-handshaken:
@@ -109,7 +110,7 @@ func TestNATSSubscriberConnectBudgetCoversTLSAndINFO(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("connection failure=%v want shared deadline", err)
 		}
-		if elapsed := time.Since(started); elapsed > 300*time.Millisecond {
+		if elapsed := time.Since(started); elapsed >= config.ConnectTimeout*7/5 {
 			t.Fatalf("TLS and INFO consumed separate budgets: %s", elapsed)
 		}
 	case <-time.After(5 * time.Second):
