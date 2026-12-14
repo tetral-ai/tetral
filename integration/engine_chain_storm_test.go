@@ -1496,6 +1496,23 @@ func turnsOutOfRetries(events []map[string]any, status string, inALoss func(fail
 	return turns, spanned, provided, workedAfter, problems
 }
 
+func errorsOfTheSessionItself(feed, ofTheMain []map[string]any) []string {
+	main := map[any]bool{}
+	for _, event := range ofTheMain {
+		main[event["id"]] = true
+	}
+	var problems []string
+	for _, event := range feed {
+		if _, ofAChild := event["session_thread_id"].(string); event["type"] != "session.error" || ofAChild || main[event["id"]] {
+			continue
+		}
+		failure, _ := event["error"].(map[string]any)
+		retry, _ := failure["retry_status"].(map[string]any)
+		problems = append(problems, fmt.Sprintf("shows the error %v: %v (%v) of no thread, which is not that of a turn out of retries", failure["type"], failure["message"], retry["type"]))
+	}
+	return problems
+}
+
 func turnsTheProviderEndedBeyondItsFailures(provided map[string]int, arrivals []providerArrival) []string {
 	failed := map[string]int{}
 	for _, arrival := range arrivals {
@@ -1740,8 +1757,12 @@ func (s *storm) verifies() {
 				messages++
 			}
 		}
-		judged := s.judgesTheErrorsOf(session.marker, session.id, c.mainThread(session.id), events, statusOfASession)
+		ofTheMain := c.mainThreadEvents(v.key, session.id)
+		judged := s.judgesTheErrorsOf(session.marker, session.id, c.mainThread(session.id), ofTheMain, statusOfASession)
 		ranOut, provided[session.marker] = append(ranOut, judged), provided[session.marker]+judged.provided
+		for _, problem := range errorsOfTheSessionItself(events, ofTheMain) {
+			t.Errorf("%s %s", session.marker, problem)
+		}
 		if session.sent > 0 && s.everyMessageWasCancelled(session) {
 			s.hits["Sessions whose every message an interrupt cancelled"]++
 		}
@@ -1871,6 +1892,13 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 	}
 	if turns, workedAfter, problems := judged(events, records); turns != 1 || workedAfter || len(problems) != 0 {
 		t.Fatalf("the turn that ran out of retries is judged as %d turns out of retries, worked after: %t, with the problems %q; want one such turn, no turn that worked after it and no problem", turns, workedAfter, problems)
+	}
+	ofTheMain := c.mainThreadEvents(v.key, session)
+	ofItsOwn := slices.Insert(copied(events), at(events, "session.status_idle", 0)+1, map[string]any{"id": "sevt_of_the_session", "type": "session.error",
+		"error": map[string]any{"type": "computer_preparation_error", "message": "the machine could not be prepared", "retry_status": map[string]any{"type": "retrying"}}})
+	if asItIs, withItsOwn := errorsOfTheSessionItself(events, ofTheMain), errorsOfTheSessionItself(ofItsOwn, ofTheMain); len(asItIs) != 0 || len(withItsOwn) != 1 ||
+		!strings.Contains(withItsOwn[0], "computer_preparation_error: the machine could not be prepared (retrying) of no thread") {
+		t.Errorf("the storm's judge of what the Session shows of its own reported %q on the Session with the error of its main thread and %q with an error of no thread added; want none and one that names that error", asItIs, withItsOwn)
 	}
 
 	shows := []struct {
@@ -2051,6 +2079,59 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 	c.awaitTranscript(v.key, session, 30*time.Second, append(shown, answered("the next message", "the next reply")...)...)
 	if turns, workedAfter, problems := judged(c.sessionEvents(v.key, session), records); turns != 1 || !workedAfter || len(problems) != 0 {
 		t.Fatalf("once the next turn is answered the Session is judged as %d turns out of retries, worked after: %t, with the problems %q; want the one turn, a turn that worked after it and no problem", turns, workedAfter, problems)
+	}
+}
+
+func (c *engineChain) mainThreadEvents(key, session string) []map[string]any {
+	c.t.Helper()
+	return c.threadEvents(key, session, c.mainThread(session))
+}
+
+func TestAMainThreadThatRunsOutOfRetriesWhileItsChildRunsRestsOnItsOwnStreamWhileTheSessionRunsOnAndTheStormJudgesItsTurnThere(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	v.provider.expect(providerExpectation{ID: "splits", Thread: "main", Contains: "split the work", Answer: calls(spawn("worker", nil))})
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: textReply("Done by worker.")})
+	v.provider.expect(providerExpectation{ID: "down before", Thread: "main", Contains: "do the part of worker", Answer: providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"}})
+	v.provider.expect(providerExpectation{ID: "goes on", Thread: "main", Contains: "do the part of worker", Answer: textReply("Going on.")})
+	for _, id := range []string{"down once", "down twice", "down a third time", "down a last time"} {
+		v.provider.expect(providerExpectation{ID: id, Thread: "main", Contains: "try again", Answer: providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"}})
+	}
+	c.sendMessage(v.key, session, "split the work")
+	v.provider.reached("works", "arrived", 60*time.Second)
+	v.provider.reached("goes on", "finished", 60*time.Second)
+	main := c.mainThread(session)
+	ofTheMain := func() string { return strings.Join(transcript(c.threadEvents(v.key, session, main)), "\n") }
+	c.eventually("the main thread rests from the turn it answered after one rescheduled attempt", 30*time.Second, func() (bool, string) {
+		shown := ofTheMain()
+		return strings.HasSuffix(shown, "\nagent.message Going on.\nspan.model_request_end is_error=false\nsession.status_idle end_turn"), shown
+	})
+	c.sendMessage(v.key, session, "try again")
+	v.provider.reached("down a last time", "finished", 60*time.Second)
+	c.eventually("the main thread rests out of retries on its own stream", 30*time.Second, func() (bool, string) {
+		shown := ofTheMain()
+		return strings.HasSuffix(shown, "\nsession.status_idle retries_exhausted"), shown
+	})
+	shown := transcript(c.sessionEvents(v.key, session))
+	failed := slices.IndexFunc(shown, func(line string) bool { return strings.HasPrefix(line, "session.error ") })
+	if status, _ := c.sessionShows(v.key, session); status != "running" || failed < 0 || slices.ContainsFunc(shown[failed:], func(line string) bool { return strings.HasPrefix(line, "session.status_idle") }) {
+		t.Fatalf("with its child at work and its main thread at rest out of retries the Session shows %q and\n%s\nwant it running, with the main thread's error and no rest after it", status, strings.Join(shown, "\n"))
+	}
+
+	v.provider.answers("next", "the next message", "the next reply")
+	c.sendMessage(v.key, session, "the next message")
+	v.provider.reached("next", "finished", 30*time.Second)
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Done by worker.", Answer: textReply("Noted.")})
+	v.provider.release("works")
+	v.provider.reached("notes", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+	turns, _, provided, workedAfter, problems := turnsOutOfRetries(c.mainThreadEvents(v.key, session), statusOfASession, nil)
+	problems = append(problems, errorsOfTheSessionItself(c.sessionEvents(v.key, session), c.mainThreadEvents(v.key, session))...)
+	if turns != 0 || provided != 1 || !workedAfter || len(problems) != 0 {
+		t.Fatalf("the storm's judge takes the main thread as %d turns out of retries at a loss and %d at a failure of its provider, worked after: %t, with the problems %q; want the one turn its provider ended after three rescheduled attempts, a turn that worked after it and no problem; the Session shows\n%s\nand the main thread\n%s",
+			turns, provided, workedAfter, problems, strings.Join(transcript(c.sessionEvents(v.key, session)), "\n"), ofTheMain())
 	}
 }
 
