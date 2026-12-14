@@ -1125,8 +1125,8 @@ where
         }
     };
     let waits_on = match &stop {
-        TurnStop::RequiresAction { event_ids } => event_ids.first().cloned(),
-        TurnStop::EndTurn | TurnStop::RetriesExhausted => None,
+        TurnStop::RequiresAction { event_ids } => event_ids.clone(),
+        TurnStop::EndTurn | TurnStop::RetriesExhausted => Vec::new(),
     };
     let idle = through(
         thread,
@@ -1139,7 +1139,7 @@ where
     applied(idle, Refusal::OfATurnWrite)?;
     let failed = stopped == IdleStop::RetriesExhausted
         || (stopped == IdleStop::EndTurn && thread.stored.facts.owed_error.is_some());
-    thread.meter.waits_on(waits_on.as_ref());
+    thread.meter.waits_on(&waits_on);
     thread.meter.closed(match (interrupted, failed) {
         (true, _) => RunOutcome::Interrupted,
         (false, true) => RunOutcome::Failed(RunFailure::ModelRequestFailed),

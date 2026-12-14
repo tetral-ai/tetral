@@ -195,7 +195,7 @@
   "rpc.grpc.status_name",
   "run.answered.tool.use.event.id",
   "run.taken_over",
-  "run.waiting.tool.use.event.id",
+  "run.waiting.tool.use.event.ids",
   "runtime.binding.current",
   "runtime.id",
   "runtime.input.id",

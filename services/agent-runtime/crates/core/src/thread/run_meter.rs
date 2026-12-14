@@ -392,7 +392,7 @@ struct Metering {
     tool_calls: i64,
     tokens: Tokens,
     answered: Option<EventId>,
-    waiting: Option<EventId>,
+    waiting: Vec<EventId>,
     outcome: Option<RunOutcome>,
 }
 
@@ -453,7 +453,7 @@ impl RunMeter {
             tool_calls: 0,
             tokens: Tokens::default(),
             answered,
-            waiting: None,
+            waiting: Vec::new(),
             outcome: None,
         });
         span
@@ -513,9 +513,9 @@ impl RunMeter {
         }
     }
 
-    pub(super) fn waits_on(&mut self, call: Option<&EventId>) {
-        if let (Some(run), Some(call)) = (self.run.as_mut(), call) {
-            run.waiting = Some(call.clone());
+    pub(super) fn waits_on(&mut self, calls: &[EventId]) {
+        if let Some(run) = self.run.as_mut() {
+            run.waiting = calls.to_vec();
         }
     }
 
@@ -582,10 +582,11 @@ impl RunMeter {
                 FieldValue::from(answered.0.as_str()),
             ));
         }
-        if let Some(waiting) = &run.waiting {
+        if !run.waiting.is_empty() {
+            let waiting: Vec<&str> = run.waiting.iter().map(|call| call.0.as_str()).collect();
             fields.push((
-                "run.waiting.tool.use.event.id",
-                FieldValue::from(waiting.0.as_str()),
+                "run.waiting.tool.use.event.ids",
+                FieldValue::from(waiting.join(",")),
             ));
         }
         run.span.in_scope(|| match outcome {

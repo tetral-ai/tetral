@@ -197,7 +197,7 @@ var approvedDiagnosticFields = map[string]bool{
 	"rpc.grpc.status_name":                true,
 	"run.answered.tool.use.event.id":      true,
 	"run.taken_over":                      true,
-	"run.waiting.tool.use.event.id":       true,
+	"run.waiting.tool.use.event.ids":      true,
 	"runtime.binding.current":             true,
 	"runtime.id":                          true,
 	"runtime.input.id":                    true,

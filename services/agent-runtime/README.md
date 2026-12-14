@@ -979,10 +979,14 @@ requests' `tokens.input_uncached`, `tokens.input_cache_read`,
 (`requires_action` included), `yielded`, `interrupted`, `custody_lost` or
 `failed`, which carries `error.class` `run_failed` and `error.code`
 `run_model_request_failed` or `run_terminated`. A run that ends waiting for
-the client's answer to a call carries that call's event id in
-`run.waiting.tool.use.event.id`, and the run that the answer starts carries
-it in `run.answered.tool.use.event.id`, so a run that answers one call and
-ends waiting on the next carries both, and the client's time between them is
+the client's answers carries the event ids of every call it waits on, the
+ones its `requires_action` names, in `run.waiting.tool.use.event.ids`,
+separated by commas; past a field's 1,024 bytes, about 48 calls, the field
+reads `[TRUNCATED]`. The run that an answer starts carries the answered
+call's event id, the first answer's when it takes several, in
+`run.answered.tool.use.event.id`: one of the ids the run before it waited on,
+in whatever order the client answers them. So a run that answers one call and
+ends waiting on others carries both, and the client's time between them is
 in neither run. A run that the thread's load found open carries
 `run.taken_over: true` and counts from the start of the load. A run that its
 process leaves by a kill, a stop or a reload records nothing.

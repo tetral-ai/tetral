@@ -2,6 +2,7 @@ package integration
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -11,7 +12,7 @@ type runRecord struct {
 	modelRequests int
 	takenOver     bool
 	answeredCall  string
-	waitingCall   string
+	waitingCalls  string
 	trace         string
 }
 
@@ -26,11 +27,20 @@ func (c *engineChain) runsOf(log, session string) []runRecord {
 		outcome, _ := record["outcome"].(string)
 		takenOver, _ := record["run.taken_over"].(bool)
 		answered, _ := record["run.answered.tool.use.event.id"].(string)
-		waiting, _ := record["run.waiting.tool.use.event.id"].(string)
+		waiting, _ := record["run.waiting.tool.use.event.ids"].(string)
 		trace, _ := record["trace_id"].(string)
-		runs = append(runs, runRecord{outcome: outcome, modelRequests: int(requests), takenOver: takenOver, answeredCall: answered, waitingCall: waiting, trace: trace})
+		runs = append(runs, runRecord{outcome: outcome, modelRequests: int(requests), takenOver: takenOver, answeredCall: answered, waitingCalls: waiting, trace: trace})
 	}
 	return runs
+}
+
+func (r runRecord) waitsOn() []string {
+	if r.waitingCalls == "" {
+		return nil
+	}
+	calls := strings.Split(r.waitingCalls, ",")
+	slices.Sort(calls)
+	return calls
 }
 
 func (c *engineChain) awaitRuns(log, session string, count int) []runRecord {

@@ -476,7 +476,7 @@
         "outcome": "string",
         "run.answered.tool.use.event.id": "string",
         "run.taken_over": "boolean",
-        "run.waiting.tool.use.event.id": "string",
+        "run.waiting.tool.use.event.ids": "string",
         "session.id": "string",
         "thread.id": "string",
         "tokens.input_cache_read": "integer",

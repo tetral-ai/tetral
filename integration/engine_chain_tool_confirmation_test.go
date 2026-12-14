@@ -154,7 +154,7 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 		owed := c.measured(controllerMetrics, "tetral_agent_controller_owed_sessions")
 		return owed == 0, fmt.Sprint(owed)
 	})
-	if want := (runRecord{outcome: "idle", modelRequests: 1, waitingCall: uses[0], trace: traceOf(first.traceparent)}); waited[0] != want || want.trace == "" {
+	if want := (runRecord{outcome: "idle", modelRequests: 1, waitingCalls: uses[0], trace: traceOf(first.traceparent)}); waited[0] != want || want.trace == "" {
 		t.Fatalf("before the answer the Runtime recorded the run %+v; want %+v, in the trace of the command it sent", waited[0], want)
 	}
 
@@ -499,12 +499,86 @@ func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCall
 			laptop.wasSentNoOtherTool()
 			var joins [][2]string
 			for _, run := range c.awaitRuns(v.runtime.name, session, 3) {
-				joins = append(joins, [2]string{run.answeredCall, run.waitingCall})
+				joins = append(joins, [2]string{run.answeredCall, run.waitingCalls})
 			}
 			if want := [][2]string{{"", first}, {first, second}, {second, ""}}; !reflect.DeepEqual(joins, want) {
 				t.Fatalf("the runs answered and waited on the calls %q; want %q, the run between the two waits naming both", joins, want)
 			}
 		})
+	}
+}
+
+func TestCallsThatWaitTogetherAndAreAnsweredOutOfOrderEachJoinTheRunThatWaitedOnThem(t *testing.T) {
+	besideOtherTests(t)
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "run them", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", map[string]any{"cmd": "one", "computer_id": computers[0]}),
+		callOf("exec_command", map[string]any{"cmd": "two", "computer_id": computers[0]}),
+		callOf("exec_command", map[string]any{"cmd": "three", "computer_id": computers[0]}),
+	}}})
+	words := "Not the second."
+	v.provider.expect(providerExpectation{ID: "answered", Contains: words, Answer: textReply("Ran the first.")})
+	waitsFor := func(calls ...string) {
+		t.Helper()
+		c.eventually(fmt.Sprintf("the Session waits for the calls %q", calls), 30*time.Second, func() (bool, string) {
+			lines := transcript(c.sessionEvents(v.key, session))
+			waiting := c.callsThatWait(v.key, session)
+			return lastStatusOf(lines) == "session.status_idle requires_action" && slices.Equal(waiting, calls), fmt.Sprint(lines, waiting)
+		})
+	}
+
+	c.sendMessage(v.key, session, "run them")
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second,
+		"session.thread_created",
+		"user.message run them",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use exec_command ask",
+		"agent.tool_use exec_command ask",
+		"agent.tool_use exec_command ask",
+		"span.model_request_end is_error=false",
+		"session.status_idle requires_action",
+	)
+	uses := c.toolUses(v.key, session)
+	if answer := c.answerCall(v.key, session, uses[2], "deny", nil); answer.status != http.StatusOK {
+		t.Fatalf("the denial of the third call = %d %s", answer.status, answer.body)
+	}
+	waitsFor(uses[0], uses[1])
+	c.allow(v.key, session, uses[0])
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "one\n", "")
+	waitsFor(uses[1])
+	if answer := c.answerCall(v.key, session, uses[1], "deny", &words); answer.status != http.StatusOK {
+		t.Fatalf("the denial of the second call = %d %s", answer.status, answer.body)
+	}
+	v.provider.reached("answered", "finished", 30*time.Second)
+	var runs []runRecord
+	c.eventually("the run that the answer to the second call started is recorded", 30*time.Second, func() (bool, string) {
+		runs = c.runsOf("runtime-1", session)
+		return slices.ContainsFunc(runs, func(run runRecord) bool { return run.answeredCall == uses[1] }), fmt.Sprint(runs)
+	})
+
+	type join struct {
+		outcome  string
+		requests int
+		answered string
+		waiting  []string
+	}
+	var got []join
+	for _, run := range runs {
+		got = append(got, join{run.outcome, run.modelRequests, run.answeredCall, run.waitsOn()})
+	}
+	set := func(calls ...string) []string { return slices.Sorted(slices.Values(calls)) }
+	if want := []join{
+		{"idle", 1, "", set(uses...)},
+		{"idle", 0, uses[2], set(uses[0], uses[1])},
+		{"idle", 0, uses[0], set(uses[1])},
+		{"idle", 1, uses[1], nil},
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the runs ended, asked the model, answered and waited on %+v; want %+v, each answer among the calls the run before it waited on and the developer's time in no run", got, want)
 	}
 }
 
