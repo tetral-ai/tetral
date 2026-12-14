@@ -1,0 +1,4 @@
+interface:
+  display_name: "Tetral Engine Review"
+  short_description: "Review Tetral changes through real user journeys"
+  default_prompt: "Use $engine-review to assess this Tetral Engine change and demonstrate what works or breaks for its callers."
