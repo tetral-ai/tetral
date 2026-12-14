@@ -396,6 +396,7 @@ type scriptStorm struct {
 	faults     int
 	awaited    []string
 	link       *hostLink
+	linkCut    *expectedFault
 	spare      bool
 	reports    []*scriptStormCall
 	unreported []*scriptStormCall
@@ -1102,6 +1103,9 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 		}
 	}
 	arrived, at := s.arrived(), time.Now()
+	if s.linkCut != nil {
+		s.linkCut.end()
+	}
 	switch fault {
 	case "Runtime":
 		s.v.killRuntime()
@@ -1125,7 +1129,7 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 			s.reached["Sessions a stopping Runtime handed over"] += handed
 		}
 	case "link to the script host":
-		s.c.expectsErrors(everyProcess, "script.session_ended")
+		s.linkCut = s.c.cutsTheScriptHostLinkOf(s.v.runtime.name)
 		if cut := s.link.cut(); cut == 0 {
 			s.breaks("the link to the script host held no connection when it was cut")
 		}

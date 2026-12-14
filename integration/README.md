@@ -875,7 +875,12 @@ loss settles: one default Runtime process freshness (10 s, the time within
 which Agent Controller retires a Runtime the loss left behind) after the test
 sees a life started after the loss serve, or after the loss if none does. A
 life serves once a start printed it `ready`, or once `c.replaces`, a Runtime's
-`awaitReady`, `c.startController` or `c.startScriptHost` returns. A later
+`awaitReady`, `c.startController` or `c.startScriptHost` returns. A thread
+learns that its session on the script host ended only when it next acts, so
+after a loss of the script host a script whose session ended is expected of
+each life started before the loss for as long as that life runs; a cut of the
+link to the script host (`c.cutsTheScriptHostLinkOf(process)`) expects it of
+the life of that process at the cut alone, until the test's `.end()`. A later
 failure of such a life that the test causes on purpose, such as a refusal of a
 call it held past that time, is named with `c.expectsErrors` and its `.end()`.
 

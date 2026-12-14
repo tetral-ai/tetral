@@ -49,6 +49,7 @@ type expectedFault struct {
 	generation  int
 	aroundALoss bool
 	livesBefore int
+	livesOn     bool
 	served      time.Time
 	events      []string
 	texts       []string
@@ -100,6 +101,13 @@ func (l *faultLedger) aroundALoss(events []string) *expectedFault {
 	defer l.mu.Unlock()
 	fault.aroundALoss, fault.livesBefore = true, len(l.births)
 	return fault
+}
+
+func (f *expectedFault) forAsLongAsTheyRun() *expectedFault {
+	f.ledger.mu.Lock()
+	defer f.ledger.mu.Unlock()
+	f.livesOn = true
+	return f
 }
 
 func (f *expectedFault) naming(texts ...string) *expectedFault {
@@ -154,7 +162,7 @@ func (f *expectedFault) settled() time.Time {
 func (f *expectedFault) allows(process string, pid int, births map[life]int, event, line string, at, last time.Time) bool {
 	birth, known := births[life{process, pid}]
 	if !slices.Contains(f.events, event) || (f.process != everyProcess && f.process != process) || (f.bound && (f.generation == 0 || pid != f.generation)) ||
-		(f.aroundALoss && (!known || birth >= f.livesBefore || last.After(f.settled()))) || at.Before(f.from) || (!f.until.IsZero() && last.After(f.until)) {
+		(f.aroundALoss && (!known || birth >= f.livesBefore || (!f.livesOn && last.After(f.settled())))) || at.Before(f.from) || (!f.until.IsZero() && last.After(f.until)) {
 		return false
 	}
 	for _, text := range f.texts {
@@ -173,11 +181,18 @@ func (c *engineChain) expectsTheServerAway(server string) *expectedFault {
 	return c.expectsErrors("gateway", "mcp_manifest_discovery_failed").naming(`"mcp.server.name":"`+server+`"`, `"mcp.failure.kind":"server_unavailable"`).ofItsLatestGeneration()
 }
 
+func (c *engineChain) cutsTheScriptHostLinkOf(process string) *expectedFault {
+	return c.expectsErrors(process, "script.session_ended").ofItsLatestGeneration()
+}
+
 func (c *engineChain) loses(processes ...string) {
 	for _, process := range processes {
 		c.faults.expect(process, slices.Concat(failuresOfTheLostOne, failuresAroundTheLoss)).ofItsLatestGeneration()
 		if strings.HasPrefix(process, "agent-controller") {
 			c.faults.aroundALoss([]string{"workload.command_failed"}).naming("an Agent Controller call ended with the gRPC status Unavailable")
+		}
+		if process == "script-host" {
+			c.faults.aroundALoss([]string{"script.session_ended"}).forAsLongAsTheyRun()
 		}
 	}
 	c.faults.aroundALoss(failuresAroundTheLoss)
@@ -401,6 +416,29 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGe
 			lossAt(c, "gateway", 30*time.Second)
 			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 45*time.Second, ""))
 		}, `agent-controller.log: {"event":"runtime.binding.release_rejected","process.pid":40}`},
+		{"a script whose session ended, of a life started before a loss of the script host, once that loss settled", func(c *engineChain, logs map[string][]string) {
+			lossAt(c, "script-host", 30*time.Second)
+			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "script.session_ended", 600*time.Second, ""))
+		}, ""},
+		{"a script whose session ended, of a life started after a loss of the script host", func(c *engineChain, logs map[string][]string) {
+			lossAt(c, "script-host", 30*time.Second)
+			c.notesTheStarts("runtime-1 started as process 48\n", false)
+			logs["runtime-1"] = append(logs["runtime-1"], record(48, "ERROR", "script.session_ended", 40*time.Second, ""))
+		}, `runtime-1.log: {"event":"script.session_ended","process.pid":48}`},
+		{"a script whose session ended over a cut link to the script host, of the life that held the link, before the next fault", func(c *engineChain, logs map[string][]string) {
+			c.cutsTheScriptHostLinkOf("runtime-1").from = at.Add(30 * time.Second)
+			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "script.session_ended", 31*time.Second, ""))
+		}, ""},
+		{"a script whose session ended over a cut link to the script host, of a later life of the process that held the link", func(c *engineChain, logs map[string][]string) {
+			c.cutsTheScriptHostLinkOf("runtime-1").from = at.Add(30 * time.Second)
+			c.notesTheStarts("runtime-1 started as process 48\n", false)
+			logs["runtime-1"] = append(logs["runtime-1"], record(48, "ERROR", "script.session_ended", 31*time.Second, ""))
+		}, `runtime-1.log: {"event":"script.session_ended","process.pid":48}`},
+		{"a script whose session ended over a cut link to the script host, after the next fault ended what the cut expects", func(c *engineChain, logs map[string][]string) {
+			cut := c.cutsTheScriptHostLinkOf("runtime-1")
+			cut.from, cut.until = at.Add(30*time.Second), at.Add(32*time.Second)
+			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "script.session_ended", 35*time.Second, ""))
+		}, `runtime-1.log: {"event":"script.session_ended","process.pid":43}`},
 		{"a failure around the loss of the process that replaced the lost one", func(_ *engineChain, logs map[string][]string) {
 			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "runtime_process_report_failed", 5500*time.Millisecond, ""))
 		}, `runtime-1.log: {"event":"runtime_process_report_failed","process.pid":43}`},
