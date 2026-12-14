@@ -49,7 +49,7 @@ const (
 	runtimeStopMargin           = 15 * time.Second
 )
 
-var sharedSettings = []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL", "OTEL_EXPORTER_OTLP_ENDPOINT", "TETRAL_TRACE_SAMPLE_RATIO", deploymentEnvironmentSetting}
+var sharedSettings = []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL", "TETRAL_LOG_MAX_RECORD_BYTES", "TETRAL_LOG_SUMMARY_INTERVAL_MS", "TETRAL_LOG_BURST", "OTEL_EXPORTER_OTLP_ENDPOINT", "TETRAL_TRACE_SAMPLE_RATIO", deploymentEnvironmentSetting}
 
 const (
 	deploymentEnvironmentSetting = "TETRAL_DEPLOYMENT_ENVIRONMENT"

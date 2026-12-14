@@ -67,7 +67,9 @@ secrets stay valid.
   absent; running it again finishes it.
 - `start` refuses while a recorded process still runs. A process gets its
   addresses and keys from the home and, of `start`'s own environment, only
-  `PATH`, `HOME`, `TMPDIR`, `LANG`, `TETRAL_LOG_LEVEL`,
+  `PATH`, `HOME`, `TMPDIR`, `LANG`, the four settings of its log
+  `TETRAL_LOG_LEVEL`, `TETRAL_LOG_MAX_RECORD_BYTES`,
+  `TETRAL_LOG_SUMMARY_INTERVAL_MS` and `TETRAL_LOG_BURST`,
   `OTEL_EXPORTER_OTLP_ENDPOINT`, `TETRAL_TRACE_SAMPLE_RATIO` and
   `TETRAL_DEPLOYMENT_ENVIRONMENT` (`local` when unset), with the version its
   build was stamped with as `TETRAL_SERVICE_VERSION`. Each process with a
@@ -81,7 +83,7 @@ secrets stay valid.
   home's `objects/` folder. The entry sends remote machines to
   `TETRAL_COMPUTER_HUB_SERVER_URL` when it is set, the public address, and to
   its own listening address otherwise. The script
-  host only `TETRAL_LOG_LEVEL`, `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS`,
+  host also `TETRAL_SCRIPT_HOST_IDLE_SESSION_CLOSE_MS`,
   `TETRAL_SCRIPT_HOST_PEER_TIMEOUT_MS`, `TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS`
   and `TETRAL_SCRIPT_HOST_ALLOW_UNSANDBOXED_DEV`; the entry also
   `TETRAL_OPERATOR_API_KEY`, `TETRAL_TRUSTED_PROXIES` and the two CLI versions it holds machines to,

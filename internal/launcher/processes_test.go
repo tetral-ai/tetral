@@ -223,8 +223,9 @@ func TestEachProgramIsGivenTheLimitsItReadsFromTheLaunchersEnvironmentNoOtherPro
 
 func TestEveryProgramTheScriptHostIncludedIsGivenTheSharedSettingsOfTheLaunchersEnvironment(t *testing.T) {
 	t.Parallel()
+	shared := []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL", "TETRAL_LOG_MAX_RECORD_BYTES", "TETRAL_LOG_SUMMARY_INTERVAL_MS", "TETRAL_LOG_BURST", "OTEL_EXPORTER_OTLP_ENDPOINT", "TETRAL_TRACE_SAMPLE_RATIO", "TETRAL_DEPLOYMENT_ENVIRONMENT"}
 	given := map[string]string{}
-	for _, name := range sharedSettings {
+	for _, name := range shared {
 		given[name] = "the value of " + name
 	}
 	environments := environmentsGiven(t, given)
@@ -232,7 +233,7 @@ func TestEveryProgramTheScriptHostIncludedIsGivenTheSharedSettingsOfTheLaunchers
 		t.Fatalf("the launcher plans no Script Host; it plans %d programs", len(environments))
 	}
 	for program, held := range environments {
-		for _, name := range sharedSettings {
+		for _, name := range shared {
 			if held[name] != given[name] {
 				t.Fatalf("the environment of %s holds %s=%q; want %q", program, name, held[name], given[name])
 			}
