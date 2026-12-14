@@ -94,12 +94,13 @@ func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAf
 		name         string
 		lost         holdPoint
 		closeoutLost int
+		refused      string
 		declared     []string
 		closedOut    []string
 		stored       []string
 		shown        []string
 	}{
-		{name: "when Agent Controller never stored it", lost: beforeTheCall,
+		{name: "when Agent Controller never stored it", lost: beforeTheCall, refused: "model request is already sealed",
 			declared: []string{lostAfter(0), lostAfter(0), lostAfter(0), "FailedPrecondition after 0 answers"}, closedOut: []string{}, stored: []string{},
 			shown: []string{"session.thread_created", "span.model_request_start", "approval_review.failure", "span.model_request_end is_error=true"}},
 		{name: "when Agent Controller stored it and none of its answers arrived", lost: beforeItsAnswer,
@@ -116,6 +117,9 @@ func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAf
 		t.Run(declaration.name, func(t *testing.T) {
 			besideOtherTests(t)
 			r := commandsUnderReview(t)
+			if declaration.refused != "" {
+				r.v.c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming(declaration.refused)
+			}
 			command := r.reviewed("sudo make")
 			r.looksFirst(command, "cat Makefile")
 			r.loses(3, "WriteEvent", declaration.lost, declaring("cat Makefile"))
