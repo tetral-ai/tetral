@@ -445,10 +445,15 @@ workflow runs. A release is rehearsed with no model costs on its server through
   test-db` with a MinIO and Docker, `make test-gateway-db`, `make
   integration-test`, the whole-system tests on the storms' own seeds with
   the gate of the API file over a record that starts empty, each on a
-  PostgreSQL 18 of its own, and the [release smoke](#the-release-smoke-of-engine-and-the-cli)
-  with the release `tetral` built with `--locked` in `cli/` by its own
-  toolchain. The Runtime's and the script host's cargo builds and the
-  code-mode host's checkout are cached. A failed whole-system run keeps its
+  PostgreSQL 18 of its own, and the [release smoke](#the-release-smoke-of-engine-and-the-cli),
+  which also takes the release `tetral` and the CLI's test MCP server that
+  the job `cli-build` builds beside `build` with `--locked` in `cli/` by
+  its own toolchain and cache, and installs the Gateway's and the fake
+  provider's packages itself. The Runtime's and the script host's cargo
+  builds, the code-mode host's checkout, Bun's downloads (by Bun's version and
+  both lockfiles, `.github/actions/bun`) and golangci-lint, Buf and the Rust
+  generators (by their versions, the architecture and the toolchains,
+  `.github/actions/static-tools`) are cached. A failed whole-system run keeps its
   log; the smoke always keeps its evidence. The job `conclusion` passes only
   when every other job passed: a job that failed, was skipped or was
   cancelled fails it, and so does a job of the workflow that it does not
@@ -466,27 +471,39 @@ workflow runs. A release is rehearsed with no model costs on its server through
   transport probe, the protected connections, `integration/transporttest`
   and the MinIO tests of `internal/blob`; and `make vulncheck`.
 - `run-selected-test` runs by hand the tests that a `-run` pattern selects in
-  one package, a chosen number of times, with a chosen seed, on programs it
-  builds. Its summary names each test with how many of its runs passed,
-  failed and were skipped, and the run keeps the log and the SHA-256 of each
-  program.
-- `release` runs on a pushed tag `v…`. One job runs `make test-full` and
-  `make audit`. Another builds the archive once with `make release`, the tag
-  as `GIT_VERSION` and the repository variables `TETRAL_CLI_MINIMUM` and
-  `TETRAL_CLI_RECOMMENDED` as the CLI versions; unpacks it with
-  `scripts/check-release.sh`, which checks `checksums.txt` with `sha256sum`,
-  `tetral-server --version` against the tag and the release with
+  one package, a chosen number of times, at least one, with a chosen seed, on
+  programs it builds, and fails when the pattern selects no test. Its summary
+  names each test with how many of its runs passed, failed and were skipped,
+  and the run keeps the log and the SHA-256 of each program.
+- `release` runs on a pushed tag `v…`. One job runs `make test-full`, with
+  the Buf and the Rust generators of the static rules, and `make audit`.
+  `make test-full` runs each Go package once: the packages under
+  `internal/`, `services/` and `cmd/` in `make test-db` with `-race`, the
+  others in `make test-go-unraced`. Another job builds the archive once with
+  `make release`, the tag as `GIT_VERSION` and the repository variables
+  `TETRAL_CLI_MINIMUM` and `TETRAL_CLI_RECOMMENDED` as the CLI versions;
+  unpacks it with `scripts/check-release.sh`, which checks `checksums.txt`
+  with `sha256sum`, that no file of the archive holds a path of the machine
+  that built it (the checkout, `HOME`, the Go and cargo homes, a runner's
+  workspace), `tetral-server --version` against the tag and the release with
   `verify-install`; writes the archive's SHA-256 beside it; and runs the
   test of the next version's database on the unpacked programs. A third job
-  checks that SHA-256 and runs the release smoke on the archive's programs.
-  When the three pass, the archive and its SHA-256 are published as the
-  tag's release.
+  checks that SHA-256 and runs the release smoke on the archive's programs
+  with the CLI that `cli-build` built beside them. When they pass, the
+  archive and its SHA-256 are published as the tag's release.
 - `promote` runs by hand on the environment `dev` or `prod`, each with the
-  secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`.
-  To promote, it fetches the release that a tag names, refuses it unless it
-  has the SHA-256 given, and runs that release's `deploy/promote.sh` on the
-  server ([bootstrap](bootstrap.md#upgrade-and-rollback)); to roll back, it
-  runs `deploy/rollback.sh` of the release the server runs.
+  secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`;
+  `dev`, whose server is reachable only on the tailnet, also with
+  `TETRAL_TAILNET_OAUTH_CLIENT_ID` and `TETRAL_TAILNET_OAUTH_SECRET`, an
+  OAuth client that may add nodes with the tag `tag:ci` only, with which the
+  job joins the tailnet before it connects. A missing secret, a host key
+  other than the pinned one, a server it cannot reach or an account that
+  needs a password for `sudo` fails the job before anything changes. To
+  promote, it fetches the release that a tag names, refuses it unless it has
+  the SHA-256 given, checks the SHA-256 again on the server and runs the
+  `deploy/promote.sh` taken from that archive
+  ([bootstrap](bootstrap.md#upgrade-and-rollback)); to roll back, it runs
+  `deploy/rollback.sh` of the release the server runs.
 
 `TestEngineCargoCommandsRunWithTheLockedLockfile` reads the workflows but
 `cli-pr` for a `cargo` command without `--locked`.

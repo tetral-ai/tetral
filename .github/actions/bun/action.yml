@@ -1,0 +1,14 @@
+name: Bun and its download cache
+description: Install the Bun that both package.json files pin and restore Bun's download cache for both lockfiles
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: services/gateway/package.json
+    - shell: bash
+      run: echo "BUN_INSTALL_CACHE_DIR=$HOME/.cache/bun-install" >> "$GITHUB_ENV"
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/bun-install
+        key: bun-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/gateway/package.json', 'integration/fakeprovider/package.json', 'services/gateway/bun.lock', 'integration/fakeprovider/bun.lock') }}

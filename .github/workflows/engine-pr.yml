@@ -36,17 +36,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: services/agent-runtime
-      - name: Install golangci-lint, Buf and the Rust generators of the static checks
-        run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
-          go install github.com/bufbuild/buf/cmd/buf@v1.70.0
-          ./scripts/install-rust-proto-plugins.sh
+      - uses: ./.github/actions/static-tools
       - name: Refuse a change of the API file that may break a client
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -79,9 +73,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - run: make lint-gateway
       - run: make test-gateway
 
@@ -91,9 +83,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: integration/fakeprovider/package.json
+      - uses: ./.github/actions/bun
       - run: make test-fakeprovider
 
   audit:
@@ -105,9 +95,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - run: ./scripts/install-cargo-deny.sh
       - run: make audit
 
@@ -120,9 +108,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -138,6 +124,26 @@ jobs:
         with:
           name: engine-bin
           path: engine-bin.tar
+          retention-days: 3
+
+  cli-build:
+    name: Build the release tetral and the CLI's test MCP server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - working-directory: cli
+        run: |
+          cargo build --locked --release -p tetral
+          cargo build --locked -p tetral-tests --bin mcp-test-server
+          tar -cf "$RUNNER_TEMP/cli-bin.tar" target/release/tetral target/debug/mcp-test-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-bin
+          path: ${{ runner.temp }}/cli-bin.tar
           retention-days: 3
 
   go-db:
@@ -166,9 +172,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - name: Start MinIO
         run: |
           docker run -d --name minio -p 127.0.0.1:9000:9000 \
@@ -205,9 +209,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - run: make test-gateway-db
 
   integration:
@@ -232,9 +234,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: integration/fakeprovider/package.json
+      - uses: ./.github/actions/bun
       - uses: actions/download-artifact@v4
         with:
           name: engine-bin
@@ -252,7 +252,7 @@ jobs:
 
   cli-smoke:
     name: The real Linux tetral against the real Engine
-    needs: build
+    needs: [build, cli-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -269,12 +269,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: integration/fakeprovider/package.json
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: cli
+      - uses: ./.github/actions/bun
       - uses: actions/download-artifact@v4
         with:
           name: engine-bin
@@ -284,12 +279,14 @@ jobs:
           ./scripts/install-bubblewrap.sh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: docker pull ubuntu:24.04
-      - name: Build the release tetral and the CLI's test MCP server
-        working-directory: cli
-        run: |
-          cargo build --locked --release -p tetral
-          cargo build --locked -p tetral-tests --bin mcp-test-server
-      - run: cd integration/fakeprovider && bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-bin
+          path: ${{ runner.temp }}
+      - run: tar -xf "$RUNNER_TEMP/cli-bin.tar" -C cli
+      - run: |
+          (cd services/gateway && bun install --frozen-lockfile)
+          (cd integration/fakeprovider && bun install --frozen-lockfile)
       - run: >-
           python3 scripts/smoke-engine-cli.py --engine-bin "$PWD/bin"
           --tetral "$PWD/cli/target/release/tetral"
@@ -305,7 +302,7 @@ jobs:
   conclusion:
     name: Every required job passed
     if: always()
-    needs: [go-fast, runtime-fast, gateway-fast, fakeprovider, audit, build, go-db, gateway-db, integration, cli-smoke]
+    needs: [go-fast, runtime-fast, gateway-fast, fakeprovider, audit, build, cli-build, go-db, gateway-db, integration, cli-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -53,13 +53,13 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
+      - name: Refuse a count below one
+        run: '[[ "$COUNT" =~ ^[1-9][0-9]*$ ]] || { echo "count is how many times each test runs, at least 1; it was $COUNT" >&2; exit 1; }'
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -89,6 +89,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/selected"
           (cd bin && sha256sum *) > "$RUNNER_TEMP/selected/programs.sha256"
           TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -race -count="$COUNT" -timeout 280m -v -run "$RUN" "$PACKAGE" 2>&1 | tee "$RUNNER_TEMP/selected/test.log"
+          grep -qE '^--- (PASS|FAIL|SKIP): ' "$RUNNER_TEMP/selected/test.log" || { echo "the pattern $RUN selected no test in $PACKAGE" >&2; exit 1; }
       - name: Report every run
         if: always()
         run: |

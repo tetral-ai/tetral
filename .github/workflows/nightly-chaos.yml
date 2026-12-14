@@ -63,9 +63,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -153,9 +151,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |

@@ -42,9 +42,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -54,6 +52,7 @@ jobs:
         with:
           path: ~/.cache/tetral-script-host
           key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
+      - uses: ./.github/actions/static-tools
       - run: |
           ./scripts/install-cargo-nextest.sh
           ./scripts/install-cargo-deny.sh
@@ -98,9 +97,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: services/gateway/package.json
+      - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -134,9 +131,29 @@ jobs:
             dist/tetral-engine-${{ github.ref_name }}-linux-amd64.tar.gz.sha256
           retention-days: 90
 
+  cli-build:
+    name: Build the release tetral and the CLI's test MCP server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - working-directory: cli
+        run: |
+          cargo build --locked --release -p tetral
+          cargo build --locked -p tetral-tests --bin mcp-test-server
+          tar -cf "$RUNNER_TEMP/cli-bin.tar" target/release/tetral target/debug/mcp-test-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-bin
+          path: ${{ runner.temp }}/cli-bin.tar
+          retention-days: 3
+
   cli-smoke:
     name: The real Linux tetral against the archive's programs
-    needs: archive
+    needs: [archive, cli-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -153,12 +170,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: integration/fakeprovider/package.json
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: cli
+      - uses: ./.github/actions/bun
       - uses: actions/download-artifact@v4
         with:
           name: release
@@ -172,12 +184,14 @@ jobs:
           ./scripts/install-bubblewrap.sh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: docker pull ubuntu:24.04
-      - name: Build the release tetral and the CLI's test MCP server
-        working-directory: cli
-        run: |
-          cargo build --locked --release -p tetral
-          cargo build --locked -p tetral-tests --bin mcp-test-server
-      - run: cd integration/fakeprovider && bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-bin
+          path: ${{ runner.temp }}
+      - run: tar -xf "$RUNNER_TEMP/cli-bin.tar" -C cli
+      - run: |
+          (cd services/gateway && bun install --frozen-lockfile)
+          (cd integration/fakeprovider && bun install --frozen-lockfile)
       - run: >-
           python3 scripts/smoke-engine-cli.py
           --engine-bin "$RUNNER_TEMP/unpacked/tetral-engine-$GIT_VERSION-linux-amd64/bin"
@@ -193,7 +207,7 @@ jobs:
 
   publish:
     name: Publish the checked archive
-    needs: [full-check, archive, cli-smoke]
+    needs: [full-check, archive, cli-build, cli-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
