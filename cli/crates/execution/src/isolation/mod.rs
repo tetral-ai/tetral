@@ -434,6 +434,11 @@ fn prepare_child(
     no_new_privileges: bool,
 ) -> io::Result<()> {
     codex_utils_pty::process_group::detach_from_tty()?;
+    #[cfg(not(target_os = "linux"))]
+    if no_new_privileges {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    #[cfg(target_os = "linux")]
     if no_new_privileges && unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
         return Err(io::Error::last_os_error());
     }
