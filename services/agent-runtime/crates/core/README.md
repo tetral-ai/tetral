@@ -147,7 +147,11 @@ delivered again is refused as behind the interrupt by the thread that applied
 the receipt as by a thread loaded later; the entries it committed for the inputs the run
 had taken are placed in the history, the entry that says a reply was cut is
 placed after the stored part of that reply, and a part of a reply that was
-not stored is dropped. An open run is then closed with `end_turn`.
+not stored is dropped. An open run is then closed with `end_turn`. With no
+open run, the turn rests `end_turn` as Agent Controller's commit leaves it:
+an error the turn owed and its tries are dropped, so a turn that a lost
+Runtime left out of retries and waiting on a call does not fail the next
+message.
 
 A receipt that says its commit closed the thread, as the commit of a
 `close_agent` does for a sub-agent, is applied the same way and then ends the

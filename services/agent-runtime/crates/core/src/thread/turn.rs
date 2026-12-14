@@ -1309,7 +1309,11 @@ where
     thread.stored.inputs.settle(delivered.order);
     thread.stored.facts.retry_in = None;
     let Some(run) = thread.stored.facts.run.as_mut() else {
-        thread.stored.facts.stop = Some(IdleStop::EndTurn);
+        let facts = &mut thread.stored.facts;
+        facts.owed_error = None;
+        facts.provider_attempts = RetryAttempt(0);
+        facts.compaction_attempts = RetryAttempt(0);
+        facts.stop = Some(IdleStop::EndTurn);
         return Ok(());
     };
     run.standing = RunStanding::Interrupted;

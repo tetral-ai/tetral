@@ -795,3 +795,46 @@ func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOf
 		t.Errorf("the message after the interrupts asked the model with\n%s\nwant the end of the command and the mail once each and not the message that waited\n%s", strings.Join(history, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestAnInterruptThatEndsTheWaitOfATurnALostRuntimeLeftOutOfRetriesLeavesTheNextMessageAnsweredAndTheSessionAtRest(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t, "TETRAL_PROVIDER_RESCHEDULE_BUDGET=0")
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithToolset(v.key, "asks before an edit", toolset("always_allow", map[string]map[string]any{
+		"edit": {"permission_policy": map[string]any{"type": "always_ask"}},
+	}))
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "lost", Route: "anthropic-messages", Contains: "fix it", Answer: providerAnswer{
+		Kind: "reply", PauseAfterToolCalls: 1, Events: []providerReplyEvent{callOf("edit", edit), {Type: "text", Text: "never sent"}},
+	}})
+	c.sendMessage(v.key, session, "fix it")
+	c.eventually("the edit is declared while its reply is held", 30*time.Second, func() (bool, string) {
+		uses := c.toolUses(v.key, session)
+		return len(uses) == 1, fmt.Sprint(uses)
+	})
+	v.killRuntime()
+	v.startRuntime()
+	waits := []string{"session.thread_created", "user.message fix it", "session.status_running", "span.model_request_start",
+		"agent.tool_use edit ask", "span.model_request_end is_error=true", "session.status_idle requires_action"}
+	c.awaitTranscript(v.key, session, 60*time.Second, waits...)
+
+	c.interrupt(v.key, session)
+	rests := append(slices.Clone(waits), "user.interrupt", "agent.tool_result error "+noEffect, "session.status_idle end_turn")
+	c.awaitTranscript(v.key, session, 30*time.Second, rests...)
+
+	v.provider.answers("next", "the next message", "the next reply")
+	c.sendMessage(v.key, session, "the next message")
+	v.provider.reached("next", "finished", 30*time.Second)
+	want := append(slices.Clone(rests), answered("the next message", "the next reply")...)
+	var shown []string
+	c.eventually("the next message's turn rests or its Session ends", 30*time.Second, func() (bool, string) {
+		shown = transcript(c.sessionEvents(v.key, session))
+		last := lastStatusOf(shown)
+		return last == "session.status_terminated" || (len(shown) >= len(want) && last == "session.status_idle end_turn"), strings.Join(shown, "\n")
+	})
+	if !reflect.DeepEqual(shown, want) {
+		t.Fatalf("after an interrupt ended the wait of the turn a lost Runtime left out of retries, the next message shows\n%s\nwant it answered and the Session at rest\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
+	}
+}
