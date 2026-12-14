@@ -150,7 +150,6 @@ jobs:
 
   go-db:
     name: Go tests with a database
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -186,13 +185,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:9000/minio/health/ready
-      - uses: actions/download-artifact@v8
-        with:
-          name: engine-bin
-      - run: tar -xf engine-bin.tar
-      - run: make test-db
-        env:
-          TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin
+      - run: make test-db-pr
 
   gateway-db:
     name: Gateway tests with a database
@@ -327,6 +320,11 @@ jobs:
         with:
           name: engine-bin
       - run: tar -xf engine-bin.tar
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Test the launcher against the built Engine
+        run: TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -race -count=1 -v ./internal/launcher
       - name: Install bubblewrap and allow unprivileged user namespaces
         run: |
           ./scripts/install-bubblewrap.sh

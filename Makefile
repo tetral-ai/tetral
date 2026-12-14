@@ -1,4 +1,4 @@
-.PHONY: build release engine-programs runtime-programs code-mode-host gateway-deps test test-go test-go-unraced test-runtime test-rust test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
+.PHONY: build release engine-programs runtime-programs code-mode-host gateway-deps test test-go test-go-unraced test-runtime test-rust test-gateway test-fakeprovider test-db test-db-pr test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -58,6 +58,7 @@ engine-programs:
 GO_UNIT_PACKAGES = go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... | \
 	awk '$$1 ~ /\.test$$/ && $$1 !~ /\/integration\/transporttest\.test$$/ && !/\/internal\/storage\/storagetest( |$$)/ { sub(/\.test$$/, "", $$1); print $$1 }'
 GO_UNRACED_UNIT_PACKAGES = $(GO_UNIT_PACKAGES) | awk '$$1 !~ /^github\.com\/tetral-ai\/tetral\/(internal|services|cmd)\//'
+GO_RACE_PACKAGES := ./internal/... ./services/... ./cmd/...
 GO_OBJECT_STORE_TESTS = ^(TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey|TestTheS3StoreBehavesAsTheFolderStore)$$
 
 test:
@@ -86,7 +87,12 @@ test-fakeprovider: gateway-deps
 	cd integration/fakeprovider && bun install --frozen-lockfile && bun run typecheck && bun run test
 
 test-db: gateway-deps
-	go test -race -count=1 ./internal/... ./services/... ./cmd/...
+	go test -race -count=1 $(GO_RACE_PACKAGES)
+
+# Only the launcher needs engine-bin. Its race run lives with the PR smoke.
+test-db-pr: gateway-deps
+	@packages=$$(go list -f '{{if ne .ImportPath "github.com/tetral-ai/tetral/internal/launcher"}}{{.ImportPath}}{{end}}' $(GO_RACE_PACKAGES)) && \
+		test -n "$$packages" && go test -race -count=1 $$packages
 
 test-gateway-db: gateway-deps
 	cd services/gateway && \

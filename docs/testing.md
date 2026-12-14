@@ -121,9 +121,11 @@ docker exec tetral-test-pg pg_isready -h 127.0.0.1 -U postgres
 ```
 
 Run the suites once PostgreSQL accepts connections. This example allows up
-to six concurrent Engine stacks. Each CI shard runs up to two with a
-100-connection database. Stop the disposable
-database with `docker stop tetral-test-pg` when finished.
+to six concurrent Engine stacks. With spare CPU and memory, set
+`max_connections=400` at initialization for up to eight. The harness budgets
+50 connections per stack and also respects the CPU and Go test parallelism
+limits. Each CI shard runs up to two with a 100-connection database.
+Stop the disposable database with `docker stop tetral-test-pg` when finished.
 
 Without the variable a test that asks for a database fails, and a few tests
 of `internal/httpapi` and `services/entry/eventstream` skip. The two MinIO
@@ -510,9 +512,13 @@ workflow runs. A release is rehearsed with no model costs on its server through
   test-go`, with Bun, Buf and the Rust generators the static rules run.
   Beside it run `make lint-runtime` and `make test-runtime`, `make
   lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
-  audit`. The `build` job supplies `bin/` to `make test-db` (with MinIO and
-  Docker), the four [whole-system shards](#whole-system-tests) and the
-  [release smoke](#the-release-smoke-of-engine-and-the-cli). The Gateway
+  audit`. The Go database job starts alongside the build. `make test-db-pr`
+  runs the race suite with MinIO and Docker except for `internal/launcher`,
+  the one package that needs the built programs. The
+  [release smoke](#the-release-smoke-of-engine-and-the-cli) job runs that
+  package with `-race -count=1` against the same `bin/` artifact as the
+  four [whole-system shards](#whole-system-tests). Local and release
+  `make test-db` runs still include the launcher. The Gateway
   runs `make test-gateway-db` separately. Each database job gets its own
   PostgreSQL 18. The long-running `Storm` suites run in `nightly-chaos` and
   `release`. The smoke also takes the release `tetral` and the CLI's test MCP
