@@ -2070,7 +2070,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 	}
 	link := newHostLink(t)
 	v := newRelayedConversationWithPlacesFor(t, len(shapes), "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=10000", fmt.Sprintf("TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS=%d", scriptStormReviewMs),
-		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String(), "TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS=500")
+		"TETRAL_RUNTIME_SCRIPT_HOST_ADDR="+link.listener.Addr().String(), "TETRAL_SCRIPT_HOST_DRAIN_LIMIT_MS=500", "TETRAL_LOG_BURST=1000")
 	c := v.c
 	link.to(c.address(15))
 	s := &scriptStorm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), //nolint:gosec
