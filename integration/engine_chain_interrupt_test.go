@@ -93,6 +93,32 @@ func commitsAnInterrupt(request []byte) bool {
 
 func commitsNoInterrupt(request []byte) bool { return !commitsAnInterrupt(request) }
 
+func commitsAnInterruptOf(thread string) func(request []byte) bool {
+	return func(request []byte) bool {
+		var commit agentcontrollerv1.CommitInputsRequest
+		return proto.Unmarshal(request, &commit) == nil && commit.GetInterruptRef() != nil && commit.GetScope().GetSessionThreadId() == thread
+	}
+}
+
+func deliversAnotherInterruptTo(thread, than string) func(request []byte) bool {
+	return func(request []byte) bool {
+		var delivery agentruntimev1.InterruptRequest
+		return proto.Unmarshal(request, &delivery) == nil && delivery.GetSessionThreadId() == thread && delivery.GetRuntimeInputId() != than
+	}
+}
+
+func (c *engineChain) awaitCommitted(session, input, what string) {
+	c.t.Helper()
+	c.eventually(what, 30*time.Second, func() (bool, string) {
+		for _, row := range c.inbox(session) {
+			if row.id == input {
+				return row.status == "committed", row.status
+			}
+		}
+		return false, "not stored"
+	})
+}
+
 func settlesAnInterrupt(request []byte) bool {
 	var end agentcontrollerv1.WriteRequestEndRequest
 	return proto.Unmarshal(request, &end) == nil && end.GetInterruptSettlement() != nil
@@ -703,6 +729,7 @@ func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOf
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
+	toRuntime := v.reachTheRuntimeThroughARelay()
 	laptop := c.connectMachine(v.key, "laptop")
 	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_allow")), onTheLaptop(laptop))
 	opens := spawn("worker", map[string]any{"fork_turns": "none"})
@@ -739,18 +766,36 @@ func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOf
 		}
 	}
 	asked := len(v.provider.arrivals())
+	mainThread := c.mainThread(session)
 
-	firstCommit := v.controller.hold("CommitInputs", beforeTheCall, commitsAnInterrupt)
+	firstCommit := v.controller.hold("CommitInputs", beforeTheCall, commitsAnInterruptOf(mainThread))
 	var both sync.WaitGroup
 	for range 2 {
 		both.Go(func() { c.interrupt(v.key, session) })
 	}
 	both.Wait()
 	firstCommit.await(30 * time.Second)
+	later := deliversAnotherInterruptTo(mainThread, decoded(t, firstCommit.request(), &agentcontrollerv1.CommitInputsRequest{}).GetRuntimeInputId())
+	mailStarted, passes := make(chan struct{}), make(chan struct{})
+	close(passes)
+	toRuntime.passesWhenOpened("Interrupt", func(request []byte) <-chan struct{} {
+		if later(request) {
+			return mailStarted
+		}
+		return passes
+	})
+	second := toRuntime.hold("Interrupt", beforeItsAnswer, later)
+	mailRun := v.controller.hold("WriteEvent", beforeItsAnswer, writes(session, "session.status_running"))
 	firstCommit.release()
 	if cancel := laptop.nextTool(30 * time.Second); cancel.kind != "tool.cancel" || cancel.payload["task_id"] != made.payload["task_id"] {
 		t.Fatalf("the interrupts sent the machine %s for the task %v; want a cancel of the open command, %v", cancel.kind, cancel.payload["task_id"], made.payload["task_id"])
 	}
+	mailRun.await(30 * time.Second)
+	close(mailStarted)
+	second.await(30 * time.Second)
+	mailRun.release()
+	c.awaitCommitted(session, decoded(t, second.request(), &agentruntimev1.InterruptRequest{}).GetRuntimeInputId(), "the second interrupt is committed")
+	second.release()
 	c.eventually("both interrupts are committed in the main thread and in the idle child", 30*time.Second, func() (bool, string) {
 		got := statuses(c.inbox(session))
 		return len(got) == 10 && !slices.ContainsFunc(got[6:], func(row string) bool { return row != "interrupt_control committed" }), strings.Join(got, ", ")
