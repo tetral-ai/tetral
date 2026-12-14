@@ -896,3 +896,31 @@ func TestAnInterruptThatEndsTheWaitOfATurnWhoseSummaryWasAskedAgainGivesTheNextS
 		t.Fatalf("after an interrupt ended the wait of a turn whose summary was asked again, the next message's turn rests as %q with the errors %q; want it compacted, its summary asked again and answered, and at rest with end_turn and no error:\n%s", stops, errors, strings.Join(shown[before:], "\n"))
 	}
 }
+
+func TestARequestEndRefusedForAnEarlierDeliveryOfItsInterruptIsEndedByTheNextDeliveryAndNotAskedAgain(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	toRuntime := v.reachTheRuntimeThroughARelay()
+	session := c.createSession(v.key, v.agent)
+	v.provider.holds("interrupted", "the interrupted message", "a reply nobody reads")
+	c.sendMessage(v.key, session, "the interrupted message")
+	v.provider.reached("interrupted", "arrived", 30*time.Second)
+	c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming("interrupt closeout call is stale").ofItsLatestGeneration()
+	closeout := v.controller.hold("WriteRequestEnd", beforeTheCall, settlesAnInterrupt)
+	end := v.controller.hold("FinishIdle", beforeTheCall, of(session))
+	c.interrupt(v.key, session)
+	closeout.await(30 * time.Second)
+	again := toRuntime.hold("Interrupt", beforeTheCall, nil)
+	again.await(30 * time.Second)
+	reload := v.controller.hold("LoadContext", beforeItsAnswer, of(session))
+	closeout.release()
+	reload.await(30 * time.Second)
+	again.release()
+	reload.release()
+	end.await(30 * time.Second)
+	v.killRuntime()
+	v.startRuntime()
+
+	c.awaitTranscript(v.key, session, 60*time.Second, interruptedOnce("the interrupted message")...)
+}

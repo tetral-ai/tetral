@@ -247,6 +247,9 @@ where
             return Ok(Turn::Interrupted);
         }
         if let Some(left_open) = thread.stored.requests.open.clone() {
+            if thread.stored.inputs.awaits_an_interrupt() {
+                return Ok(Turn::Interrupted);
+            }
             let reply = if left_open.kind == RequestKind::OfASummary {
                 match summary::lost_summary(desk, thread, commands, &left_open).await? {
                     Afterwards::Failed => Reply::Failed,

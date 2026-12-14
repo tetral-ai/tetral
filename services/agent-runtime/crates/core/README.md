@@ -115,7 +115,11 @@ of a thread that is not in memory. The thread answers a recovery ID it has
 not seen `Accepted` and the same one again `Duplicate`. Nothing else is
 needed to recover: a turn always goes on from what is stored. A model
 request left open is ended as failed by a lost Runtime, which counts one try
-and is asked again while the budget lasts; a stored wait before a retry is
+and is asked again while the budget lasts; while an interrupt of the thread is
+delivered and not committed, the request is instead left to that interrupt,
+whose delivery the turn waits for, as after Agent Controller refused a
+closeout whose call a later delivery of the interrupt had replaced; a stored
+wait before a retry is
 waited; an owed error or an interrupted run is only closed; and a run that
 holds nothing the model has not seen is only closed with `idle`. A run asks
 the model when it took an input it has not committed yet, when its latest

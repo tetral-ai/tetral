@@ -268,6 +268,7 @@ func TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRun
 	v.provider.holds("interrupted", "the interrupted message", "a reply nobody reads")
 	c.sendMessage(v.key, session, "the interrupted message")
 	v.provider.reached("interrupted", "arrived", 30*time.Second)
+	c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming("interrupt closeout call is stale").ofItsLatestGeneration()
 	end := v.controller.hold("FinishIdle", beforeTheCall, of(session))
 	c.interrupt(v.key, session)
 	end.await(30 * time.Second)

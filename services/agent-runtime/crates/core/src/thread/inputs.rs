@@ -181,6 +181,10 @@ impl ThreadInputs {
         self.settled_through = self.settled_through.max(Some(interrupt));
     }
 
+    pub fn awaits_an_interrupt(&self) -> bool {
+        self.interrupted_through > self.settled_through
+    }
+
     pub fn accept_notice(&mut self, notice: QueuedNotice) -> Acceptance {
         if self.committed.contains(&notice.id) {
             return Acceptance::Duplicate;
