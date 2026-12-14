@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,12 +22,12 @@ import (
 const (
 	everyProcess           = ""
 	processRecordTimeWidth = time.Millisecond
+	aControllerCallEnded   = "an Agent Controller call ended with the gRPC status "
 )
 
 var (
-	failuresOutside       = []string{"provider_request_streamed_failed"}
-	failuresOfTheLostOne  = []string{"workload.command_failed", "shutdown_drain_timeout"}
-	failuresAroundTheLoss = []string{"runtime_binding_handoff_incomplete", "runtime.binding.release_rejected", "runtime_declaration_rejected", "runtime_process_report_failed", "script.session_ended"}
+	failuresOutside      = []string{"provider_request_streamed_failed"}
+	failuresOfTheLostOne = []string{"workload.command_failed", "shutdown_drain_timeout", "runtime_binding_handoff_incomplete", "runtime.binding.release_rejected", "runtime_declaration_rejected", "runtime_process_report_failed", "script.session_ended"}
 )
 
 type life struct {
@@ -40,11 +41,15 @@ type faultLedger struct {
 	generations map[string][]int
 	births      map[life]int
 	unserved    map[life]bool
+	paused      map[string][]*expectedFault
 }
 
 type expectedFault struct {
 	ledger      *faultLedger
 	process     string
+	writers     string
+	about       life
+	aboutALife  bool
 	bound       bool
 	generation  int
 	aroundALoss bool
@@ -58,7 +63,7 @@ type expectedFault struct {
 }
 
 func newFaultLedger() *faultLedger {
-	return &faultLedger{generations: map[string][]int{}, births: map[life]int{}, unserved: map[life]bool{}}
+	return &faultLedger{generations: map[string][]int{}, births: map[life]int{}, unserved: map[life]bool{}, paused: map[string][]*expectedFault{}}
 }
 
 func (l *faultLedger) expect(process string, events []string) *expectedFault {
@@ -67,6 +72,14 @@ func (l *faultLedger) expect(process string, events []string) *expectedFault {
 	defer l.mu.Unlock()
 	l.expected = append(l.expected, fault)
 	return fault
+}
+
+func (l *faultLedger) since(at time.Time, faults []*expectedFault) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, fault := range faults {
+		fault.from = at.Round(0).Truncate(processRecordTimeWidth)
+	}
 }
 
 func (l *faultLedger) started(process string, pid int) {
@@ -95,12 +108,40 @@ func (l *faultLedger) reapedBeforeItServed(reaped life) {
 	l.unserved[reaped] = true
 }
 
-func (l *faultLedger) aroundALoss(events []string) *expectedFault {
+func (l *faultLedger) aroundALoss(writers string, events ...string) *expectedFault {
 	fault := l.expect(everyProcess, events)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	fault.aroundALoss, fault.livesBefore = true, len(l.births)
+	fault.writers, fault.aroundALoss, fault.livesBefore = writers, true, len(l.births)
 	return fault
+}
+
+func (l *faultLedger) pauses(process string, faults []*expectedFault) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, fault := range faults {
+		fault.livesOn = true
+	}
+	l.paused[process] = faults
+}
+
+func (l *faultLedger) continues(process string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, fault := range l.paused[process] {
+		fault.until = at.Add(runtimecontrol.DefaultProcessPolicy().Freshness)
+	}
+	delete(l.paused, process)
+}
+
+func (f *expectedFault) aboutTheLatestLifeOf(process string) *expectedFault {
+	f.ledger.mu.Lock()
+	defer f.ledger.mu.Unlock()
+	f.aboutALife = true
+	if generations := f.ledger.generations[process]; len(generations) > 0 {
+		f.about = life{process, generations[len(generations)-1]}
+	}
+	return f
 }
 
 func (f *expectedFault) forAsLongAsTheyRun() *expectedFault {
@@ -159,9 +200,10 @@ func (f *expectedFault) settled() time.Time {
 	return f.served.Add(runtimecontrol.DefaultProcessPolicy().Freshness)
 }
 
-func (f *expectedFault) allows(process string, pid int, births map[life]int, event, line string, at, last time.Time) bool {
+func (f *expectedFault) allows(process string, pid int, births map[life]int, event, line string, at, last time.Time, about life) bool {
 	birth, known := births[life{process, pid}]
-	if !slices.Contains(f.events, event) || (f.process != everyProcess && f.process != process) || (f.bound && (f.generation == 0 || pid != f.generation)) ||
+	if !slices.Contains(f.events, event) || (f.process != everyProcess && f.process != process) || !strings.HasPrefix(process, f.writers) ||
+		(f.aboutALife && (about == life{} || about != f.about)) || (f.bound && (f.generation == 0 || pid != f.generation)) ||
 		(f.aroundALoss && (!known || birth >= f.livesBefore || (!f.livesOn && last.After(f.settled())))) || at.Before(f.from) || (!f.until.IsZero() && last.After(f.until)) {
 		return false
 	}
@@ -185,17 +227,42 @@ func (c *engineChain) cutsTheScriptHostLinkOf(process string) *expectedFault {
 	return c.expectsErrors(process, "script.session_ended").ofItsLatestGeneration()
 }
 
-func (c *engineChain) loses(processes ...string) {
+func (c *engineChain) expectsAStartToCrossAnInterrupt() *expectedFault {
+	return c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming("a model request cannot start while the thread's interrupt is delivered and not committed")
+}
+
+func (c *engineChain) loses(processes ...string) []*expectedFault {
+	var faults []*expectedFault
 	for _, process := range processes {
-		c.faults.expect(process, slices.Concat(failuresOfTheLostOne, failuresAroundTheLoss)).ofItsLatestGeneration()
-		if strings.HasPrefix(process, "agent-controller") {
-			c.faults.aroundALoss([]string{"workload.command_failed"}).naming("an Agent Controller call ended with the gRPC status Unavailable")
-		}
-		if process == "script-host" {
-			c.faults.aroundALoss([]string{"script.session_ended"}).forAsLongAsTheyRun()
+		faults = append(faults, c.faults.expect(process, failuresOfTheLostOne).ofItsLatestGeneration())
+		switch {
+		case strings.HasPrefix(process, "agent-controller"):
+			faults = append(faults, c.faults.aroundALoss("runtime-", "workload.command_failed").naming(aControllerCallEnded+"Unavailable"))
+			for _, status := range []string{"Unavailable", "Unknown", "DeadlineExceeded"} {
+				faults = append(faults, c.faults.aroundALoss("runtime-", "runtime_process_report_failed").naming(aControllerCallEnded+status))
+			}
+		case process == "script-host":
+			faults = append(faults, c.faults.aroundALoss("runtime-", "script.session_ended").forAsLongAsTheyRun())
+		case strings.HasPrefix(process, "runtime-"):
+			for _, kind := range []string{"authorization", "lineage"} {
+				faults = append(faults, c.faults.aroundALoss("agent-controller", "runtime_declaration_rejected").naming(`"rejection.kind":"`+kind+`"`, `"rpc.grpc.status_name":"FailedPrecondition"`, " is stale"))
+			}
+			faults = append(faults, c.faults.aroundALoss("agent-controller", "runtime.binding.release_rejected").naming(`"grpc.code":"FailedPrecondition"`).aboutTheLatestLifeOf(process))
 		}
 	}
-	c.faults.aroundALoss(failuresAroundTheLoss)
+	return faults
+}
+
+func (c *engineChain) notesThe(signal syscall.Signal, process string, at time.Time) {
+	if signal == syscall.SIGCONT {
+		c.faults.continues(process, at)
+		return
+	}
+	lost := c.loses(process)
+	c.faults.since(at, lost)
+	if signal == syscall.SIGSTOP {
+		c.faults.pauses(process, lost)
+	}
 }
 
 func (l *faultLedger) processesOf(runtimeID string) []string {
@@ -292,6 +359,16 @@ func (c *engineChain) unexpectedErrors() string {
 		Time      string `json:"time"`
 		FirstSeen string `json:"first_seen"`
 		LastSeen  string `json:"last_seen"`
+		Runtime   string `json:"runtime.process.id"`
+	}
+	announced := map[string]life{}
+	for process, log := range logs {
+		for _, line := range strings.Split(string(log), "\n") {
+			var record errorRecord
+			if strings.Contains(line, `"runtime_process_accepting"`) && json.Unmarshal([]byte(line), &record) == nil && record.Event == "runtime_process_accepting" && record.Runtime != "" {
+				announced[record.Runtime] = life{process, record.PID}
+			}
+		}
 	}
 	for _, process := range slices.Sorted(maps.Keys(logs)) {
 		lines := strings.Split(string(logs[process]), "\n")
@@ -313,11 +390,13 @@ func (c *engineChain) unexpectedErrors() string {
 					event, at, last = record.Original, record.FirstSeen, record.LastSeen
 					first = firsts[event+" "+at]
 				}
+				var named errorRecord
+				_ = json.Unmarshal([]byte(first), &named)
 				from, err := time.Parse(time.RFC3339Nano, at)
 				until, lastErr := time.Parse(time.RFC3339Nano, last)
 				allowed := slices.Contains(failuresOutside, event)
 				for i := 0; err == nil && lastErr == nil && first != "" && !allowed && i < len(expected); i++ {
-					allowed = expected[i].allows(process, record.PID, births, event, first, from, until)
+					allowed = expected[i].allows(process, record.PID, births, event, first, from, until, announced[named.Runtime])
 				}
 				if allowed {
 					continue
@@ -346,14 +425,20 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGe
 			original, at.Add(first).Format(time.RFC3339Nano), at.Add(last).Format(time.RFC3339Nano)))
 	}
 	lossAt := func(c *engineChain, process string, offset time.Duration) {
-		declared := len(c.faults.expected)
-		c.loses(process)
-		for _, fault := range c.faults.expected[declared:] {
-			fault.from = at.Add(offset)
-		}
+		c.faults.since(at.Add(offset), c.loses(process))
+	}
+	pausedBetween := func(c *engineChain, process string, stopped, continued time.Duration) {
+		c.notesThe(syscall.SIGSTOP, process, at.Add(stopped))
+		c.notesThe(syscall.SIGCONT, process, at.Add(continued))
 	}
 	const github, slack = `,"mcp.server.name":"` + remoteMcpGitHub + `"`, `,"mcp.server.name":"` + remoteMcpSlack + `"`
 	const unavailable, internal = `,"mcp.failure.kind":"server_unavailable"`, `,"mcp.failure.kind":"internal"`
+	const stale = `,"error.message":"rpc error: code = FailedPrecondition desc = runtime binding is stale","rejection.kind":"authorization","rpc.grpc.status_name":"FailedPrecondition"`
+	announced := func(id string) string { return `,"runtime.process.id":"` + id + `"` }
+	released := func(id string) string { return `,"grpc.code":"FailedPrecondition"` + announced(id) }
+	reported := func(status string) string {
+		return `,"error.message":"an Agent Controller call ended with the gRPC status ` + status + `"`
+	}
 	for _, test := range []struct {
 		name   string
 		change func(c *engineChain, logs map[string][]string)
@@ -400,22 +485,82 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGe
 			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "shutdown_drain_timeout", 6*time.Second, ""))
 		}, `runtime-1.log: {"event":"shutdown_drain_timeout","process.pid":43}`},
 		{"a failure around the loss after the process that replaced the lost one served, before the loss settled", func(_ *engineChain, logs map[string][]string) {
-			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 14*time.Second, ""))
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 14*time.Second, stale))
 		}, ""},
 		{"a failure around the loss once it settled after the process that replaced the lost one served", func(_ *engineChain, logs map[string][]string) {
-			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 600*time.Second, ""))
-		}, `agent-controller.log: {"event":"runtime.binding.release_rejected","process.pid":40}`},
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 600*time.Second, released("rtpr_42")))
+		}, `agent-controller.log: {"event":"runtime.binding.release_rejected","grpc.code":"FailedPrecondition","process.pid":40,"runtime.process.id":"rtpr_42"}`},
 		{"a failure around the loss of the lost process itself, once the loss settled", func(_ *engineChain, logs map[string][]string) {
-			logs["runtime-1"] = append(logs["runtime-1"], record(42, "ERROR", "runtime_process_report_failed", 20*time.Second, ""))
+			logs["runtime-1"] = append(logs["runtime-1"], record(42, "ERROR", "runtime_process_report_failed", 20*time.Second, reported("Unavailable")))
 		}, ""},
 		{"a failure around a loss no process served after, before it settled", func(c *engineChain, logs map[string][]string) {
-			lossAt(c, "gateway", 30*time.Second)
-			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 35*time.Second, ""))
+			lossAt(c, "runtime-2", 30*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 35*time.Second, released("rtpr_44")))
 		}, ""},
 		{"a failure around a loss no process served after, once it settled", func(c *engineChain, logs map[string][]string) {
-			lossAt(c, "gateway", 30*time.Second)
-			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 45*time.Second, ""))
-		}, `agent-controller.log: {"event":"runtime.binding.release_rejected","process.pid":40}`},
+			lossAt(c, "runtime-2", 30*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 45*time.Second, released("rtpr_44")))
+		}, `agent-controller.log: {"event":"runtime.binding.release_rejected","grpc.code":"FailedPrecondition","process.pid":40,"runtime.process.id":"rtpr_44"}`},
+		{"a refusal of a write around the loss for a cause no loss gives", func(_ *engineChain, logs map[string][]string) {
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 8*time.Second,
+				`,"error.message":"rpc error: code = Internal desc = the write broke a constraint","rejection.kind":"durable_constraint","rpc.grpc.status_name":"Internal"`))
+		}, `agent-controller.log: {"error.message":"rpc error: code = Internal desc = the write broke a constraint","event":"runtime_declaration_rejected","process.pid":40,"rejection.kind":"durable_constraint"`},
+		{"a refusal of a write around the loss for a lineage that is not stale", func(_ *engineChain, logs map[string][]string) {
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 8*time.Second,
+				`,"error.message":"rpc error: code = FailedPrecondition desc = a reviewer thread runs no script","rejection.kind":"lineage","rpc.grpc.status_name":"FailedPrecondition"`))
+		}, `agent-controller.log: {"error.message":"rpc error: code = FailedPrecondition desc = a reviewer thread runs no script","event":"runtime_declaration_rejected"`},
+		{"a refusal of a write around the loss written by a process other than Agent Controller", func(_ *engineChain, logs map[string][]string) {
+			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "runtime_declaration_rejected", 8*time.Second, stale))
+		}, `gateway.log: {"error.message":"rpc error: code = FailedPrecondition desc = runtime binding is stale","event":"runtime_declaration_rejected","process.pid":41`},
+		{"a report failure around the loss of a Runtime from a Runtime that was not lost", func(_ *engineChain, logs map[string][]string) {
+			logs["runtime-2"] = append(logs["runtime-2"], record(44, "ERROR", "runtime_process_report_failed", 15*time.Second, reported("Unavailable")))
+		}, `runtime-2.log: {"error.message":"an Agent Controller call ended with the gRPC status Unavailable","event":"runtime_process_report_failed","process.pid":44}`},
+		{"a release refusal around the loss written by a process other than Agent Controller", func(_ *engineChain, logs map[string][]string) {
+			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "runtime.binding.release_rejected", 8*time.Second, released("rtpr_42")))
+		}, `gateway.log: {"event":"runtime.binding.release_rejected","grpc.code":"FailedPrecondition","process.pid":41,"runtime.process.id":"rtpr_42"}`},
+		{"a release refusal around the loss naming the lost life", func(_ *engineChain, logs map[string][]string) {
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 8*time.Second, released("rtpr_42")))
+		}, ""},
+		{"a release refusal around the loss naming the life of a Runtime that was not lost", func(_ *engineChain, logs map[string][]string) {
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 8*time.Second, released("rtpr_44")))
+		}, `agent-controller.log: {"event":"runtime.binding.release_rejected","grpc.code":"FailedPrecondition","process.pid":40,"runtime.process.id":"rtpr_44"}`},
+		{"a release refusal around the loss naming the life that replaced the lost one", func(_ *engineChain, logs map[string][]string) {
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime.binding.release_rejected", 8*time.Second, released("rtpr_43")))
+		}, `agent-controller.log: {"event":"runtime.binding.release_rejected","grpc.code":"FailedPrecondition","process.pid":40,"runtime.process.id":"rtpr_43"}`},
+		{"a report failure of a Runtime around a loss of Agent Controller", func(c *engineChain, logs map[string][]string) {
+			lossAt(c, "agent-controller", 30*time.Second)
+			logs["runtime-2"] = append(logs["runtime-2"], record(44, "ERROR", "runtime_process_report_failed", 35*time.Second, reported("Unknown")))
+		}, ""},
+		{"a report failure of a Runtime around a loss of Agent Controller for a cause no loss gives", func(c *engineChain, logs map[string][]string) {
+			lossAt(c, "agent-controller", 30*time.Second)
+			logs["runtime-2"] = append(logs["runtime-2"], record(44, "ERROR", "runtime_process_report_failed", 35*time.Second, reported("PermissionDenied")))
+		}, `runtime-2.log: {"error.message":"an Agent Controller call ended with the gRPC status PermissionDenied","event":"runtime_process_report_failed","process.pid":44}`},
+		{"a failure of a paused Runtime itself, within one freshness after it was continued", func(c *engineChain, logs map[string][]string) {
+			pausedBetween(c, "runtime-2", 30*time.Second, 45*time.Second)
+			logs["runtime-2"] = append(logs["runtime-2"], record(44, "ERROR", "runtime_process_report_failed", 50*time.Second, reported("DeadlineExceeded")))
+		}, ""},
+		{"a failure of a paused Runtime itself, once one freshness passed after it was continued", func(c *engineChain, logs map[string][]string) {
+			pausedBetween(c, "runtime-2", 30*time.Second, 45*time.Second)
+			logs["runtime-2"] = append(logs["runtime-2"], record(44, "ERROR", "workload.command_failed", 600*time.Second, ""))
+		}, `runtime-2.log: {"event":"workload.command_failed","process.pid":44}`},
+		{"a stale refusal around a Runtime paused for longer than one freshness, while it was paused", func(c *engineChain, logs map[string][]string) {
+			pausedBetween(c, "runtime-2", 30*time.Second, 45*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 42*time.Second, stale))
+		}, ""},
+		{"a stale refusal around a paused Runtime, once one freshness passed after it was continued", func(c *engineChain, logs map[string][]string) {
+			pausedBetween(c, "runtime-2", 30*time.Second, 45*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 600*time.Second, stale))
+		}, `agent-controller.log: {"error.message":"rpc error: code = FailedPrecondition desc = runtime binding is stale","event":"runtime_declaration_rejected","process.pid":40`},
+		{"a refused start that crossed an interrupt, of a test that names that crossing", func(c *engineChain, logs map[string][]string) {
+			c.faults.since(at, []*expectedFault{c.expectsAStartToCrossAnInterrupt()})
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 600*time.Second,
+				`,"error.message":"rpc error: code = FailedPrecondition desc = a model request cannot start while the thread's interrupt is delivered and not committed","rejection.kind":"lineage","rpc.grpc.status_name":"FailedPrecondition"`))
+		}, ""},
+		{"a write refused by an interrupt for another cause, of a test that names a start that crossed an interrupt", func(c *engineChain, logs map[string][]string) {
+			c.faults.since(at, []*expectedFault{c.expectsAStartToCrossAnInterrupt()})
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 600*time.Second,
+				`,"error.message":"rpc error: code = FailedPrecondition desc = thread interrupt barrier is active","rejection.kind":"lineage","rpc.grpc.status_name":"FailedPrecondition"`))
+		}, `agent-controller.log: {"error.message":"rpc error: code = FailedPrecondition desc = thread interrupt barrier is active","event":"runtime_declaration_rejected","process.pid":40`},
 		{"a script whose session ended, of a life started before a loss of the script host, once that loss settled", func(c *engineChain, logs map[string][]string) {
 			lossAt(c, "script-host", 30*time.Second)
 			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "script.session_ended", 600*time.Second, ""))
@@ -440,8 +585,8 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGe
 			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "script.session_ended", 35*time.Second, ""))
 		}, `runtime-1.log: {"event":"script.session_ended","process.pid":43}`},
 		{"a failure around the loss of the process that replaced the lost one", func(_ *engineChain, logs map[string][]string) {
-			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "runtime_process_report_failed", 5500*time.Millisecond, ""))
-		}, `runtime-1.log: {"event":"runtime_process_report_failed","process.pid":43}`},
+			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "runtime_process_report_failed", 5500*time.Millisecond, reported("Unavailable")))
+		}, `runtime-1.log: {"error.message":"an Agent Controller call ended with the gRPC status Unavailable","event":"runtime_process_report_failed","process.pid":43}`},
 		{"a process a failed start stopped before it served, whose log holds no record", func(c *engineChain, logs map[string][]string) {
 			c.notesTheStarts("entry started as process 47\n", true)
 			logs["entry"] = nil
@@ -461,17 +606,18 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGe
 				t.Fatal(err)
 			}
 			c := &engineChain{t: t, home: home, faults: newFaultLedger()}
-			c.notesTheStarts("agent-controller started as process 40\ngateway started as process 41\nruntime-1 started as process 42\nruntime-1 ready\n", false)
+			c.notesTheStarts("agent-controller started as process 40\ngateway started as process 41\nruntime-1 started as process 42\nruntime-2 started as process 44\nruntime-1 ready\nruntime-2 ready\n", false)
 			outage := c.expectsTheServerAway(remoteMcpGitHub)
 			outage.from, outage.until = at.Add(time.Second), at.Add(3*time.Second)
 			lossAt(c, "runtime-1", 3*time.Second)
 			c.notesTheStarts("runtime-1 started as process 43\n", false)
 			c.faults.serves("runtime-1", 43, at.Add(6*time.Second))
 			logs := map[string][]string{
-				"agent-controller": {record(40, "INFO", "cold_start.phase_completed", 0, ""), record(40, "ERROR", "runtime_declaration_rejected", 4*time.Second, "")},
+				"agent-controller": {record(40, "INFO", "cold_start.phase_completed", 0, ""), record(40, "ERROR", "runtime_declaration_rejected", 4*time.Second, stale)},
 				"gateway":          {record(41, "INFO", "cold_start.phase_completed", 0, ""), record(41, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, github+unavailable)},
-				"runtime-1": {record(42, "INFO", "cold_start.phase_completed", 0, ""), record(42, "ERROR", "shutdown_drain_timeout", 4*time.Second, ""),
-					record(43, "INFO", "cold_start.phase_completed", 5*time.Second, "")},
+				"runtime-1": {record(42, "INFO", "runtime_process_accepting", 0, announced("rtpr_42")), record(42, "ERROR", "shutdown_drain_timeout", 4*time.Second, ""),
+					record(43, "INFO", "runtime_process_accepting", 5*time.Second, announced("rtpr_43"))},
+				"runtime-2": {record(44, "INFO", "runtime_process_accepting", 0, announced("rtpr_44"))},
 			}
 			test.change(c, logs)
 			for name, lines := range logs {

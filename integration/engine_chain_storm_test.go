@@ -1307,6 +1307,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	}
 	slices.Sort(plan)
 	s.random.Shuffle(len(plan), func(i, j int) { plan[i], plan[j] = plan[j], plan[i] })
+	c.expectsAStartToCrossAnInterrupt()
 	for _, session := range s.sessions {
 		if !session.silent {
 			s.sends(session, 0)

@@ -156,7 +156,7 @@ func (c *engineChain) rowsOf(session string) string {
 
 func (c *engineChain) signal(name string, signal syscall.Signal) {
 	c.t.Helper()
-	c.loses(name)
+	c.notesThe(signal, name, time.Now())
 	if err := syscall.Kill(c.pid(name), signal); err != nil {
 		c.t.Fatalf("signal %s: %v", name, err)
 	}

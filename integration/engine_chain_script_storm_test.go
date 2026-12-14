@@ -397,6 +397,7 @@ type scriptStorm struct {
 	awaited    []string
 	link       *hostLink
 	linkCut    *expectedFault
+	crossing   *expectedFault
 	spare      bool
 	reports    []*scriptStormCall
 	unreported []*scriptStormCall
@@ -1105,6 +1106,7 @@ func (s *scriptStorm) loses(action, fault string, interruptFirst bool, written .
 	arrived, at := s.arrived(), time.Now()
 	if s.linkCut != nil {
 		s.linkCut.end()
+		s.linkCut = nil
 	}
 	switch fault {
 	case "Runtime":
@@ -1230,6 +1232,9 @@ func (s *scriptStorm) interrupts(session *scriptStormSession) int {
 
 func (s *scriptStorm) interruptsTheThread(session *scriptStormSession, child string) int {
 	s.t.Helper()
+	if s.crossing == nil {
+		s.crossing = s.c.expectsAStartToCrossAnInterrupt()
+	}
 	interrupt := map[string]any{"type": "user.interrupt"}
 	if child != "" {
 		interrupt["session_thread_id"] = child

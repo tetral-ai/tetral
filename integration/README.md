@@ -874,13 +874,24 @@ incomplete, a write of a Runtime refused, a report that failed and a script
 whose session ended are expected of the life it lost for as long as that life
 runs, with an end with a failure and a drain that ran out; the life started in
 its place gets none of them. Of the other lives that were started before the
-loss, the same failures but the end and the drain (and, after a loss of Agent
-Controller, a command that ended on its `Unavailable`) are expected until the
-loss settles: one default Runtime process freshness (10 s, the time within
-which Agent Controller retires a Runtime the loss left behind) after the test
-sees a life started after the loss serve, or after the loss if none does. A
-life serves once a start printed it `ready`, or once `c.replaces`, a Runtime's
-`awaitReady`, `c.startController` or `c.startScriptHost` returns. A thread
+loss, only what that loss causes is expected, each from the service that
+writes it and for its cause, until the loss settles. After a loss of a
+Runtime, Agent Controller refuses a write as stale (`rejection.kind`
+`authorization` or `lineage`, `rpc.grpc.status_name` `FailedPrecondition`, a
+message that says `is stale`) and refuses a release (`grpc.code`
+`FailedPrecondition`) whose `runtime.process.id` is the one the lost life
+announced in its `runtime_process_accepting`. After a loss of Agent
+Controller, a Runtime's report fails on an Agent Controller call that ended
+`Unavailable`, `Unknown` or `DeadlineExceeded`, and its command ends on one
+that ended `Unavailable`. A loss of the Gateway or of the entry expects
+nothing of the other lives. The loss settles one default Runtime process
+freshness (10 s, the time within which Agent Controller retires a Runtime the
+loss left behind) after the test sees a life started after the loss serve, or
+after the loss if none does. A Runtime paused by `c.signal(name, SIGSTOP)` is
+lost from the pause and does not settle while it is paused; its `SIGCONT` ends
+what the pause expects one freshness later. A life serves once a start printed
+it `ready`, or once `c.replaces`, a Runtime's `awaitReady`, `c.startController`
+or `c.startScriptHost` returns. A thread
 learns that its session on the script host ended only when it next acts, so
 after a loss of the script host a script whose session ended is expected of
 each life started before the loss for as long as that life runs; a cut of the
@@ -888,6 +899,11 @@ link to the script host (`c.cutsTheScriptHostLinkOf(process)`) expects it of
 the life of that process at the cut alone, until the test's `.end()`. A later
 failure of such a life that the test causes on purpose, such as a refusal of a
 call it held past that time, is named with `c.expectsErrors` and its `.end()`.
+Agent Controller refuses a run's start of a model request while an interrupt
+of its thread is delivered and not committed, answers it `refused_by_interrupt`
+and records the refusal as an error; a test whose interrupts reach runs at no
+fixed point, as the storms' do, names that refusal alone from its first
+interrupt on with `c.expectsAStartToCrossAnInterrupt()`.
 
 ## Add a test
 
