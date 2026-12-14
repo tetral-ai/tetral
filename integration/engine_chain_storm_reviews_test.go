@@ -1374,17 +1374,27 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 			}
 			const providerFailed = "met a failing provider"
 			cutAway := of.copied()
-			cutAway.signals = nil
 			var cuts []runtimeSignal
+			var earliest, latest time.Time
 			for i := range cutAway.requests {
 				if request := &cutAway.requests[i]; request.failure == "provider_error" {
 					request.failure = "gateway_stream_error"
 					within := request.started.Add(request.ended.Sub(request.started) / 2)
 					cuts = append(cuts, runtimeSignal{kind: "gateway", before: within, after: within})
+					if earliest.IsZero() || request.started.Before(earliest) {
+						earliest = request.started
+					}
+					if request.ended.After(latest) {
+						latest = request.ended
+					}
 				}
 			}
 			if len(cuts) != 0 {
-				catches("every request a failing provider answered stored as a broken gateway stream with no gateway lost", cutAway, providerFailed)
+				cutAway.signals = []runtimeSignal{
+					{kind: "gateway", before: earliest.Add(-time.Millisecond), after: earliest.Add(-time.Second)},
+					{kind: "gateway", before: latest.Add(time.Second), after: latest.Add(time.Millisecond)},
+				}
+				catches("every request a failing provider answered stored as a broken gateway stream and a gateway lost only before the first of them began and after the last of them ended", cutAway, providerFailed)
 				cutAway.signals = append(slices.Clone(of.signals), cuts...)
 				if problems := judgeTheReviews(cutAway).problems; slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, providerFailed) }) {
 					t.Errorf("with every request a failing provider answered stored as a broken gateway stream and a gateway lost while each was on its way the verifier reported %q; want no review named as meeting a failing provider", problems)
