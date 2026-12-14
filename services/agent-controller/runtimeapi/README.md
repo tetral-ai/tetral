@@ -975,6 +975,18 @@ Image-store attachment GC logs INFO `runtimeapi.attachment.gc_completed` with
 an empty one. Deletion failures log WARN `runtimeapi.attachment.gc_partial`; a failed
 scan logs ERROR `runtimeapi.attachment.gc_failed`.
 
+An admission of a child's interrupt or close (`AdmitChildInterrupt`) that the
+service refuses with `FailedPrecondition` is recorded as the other writes of a
+sub-agent call record theirs: WARN `actor_boundary_rejected` with `operation`
+`admit_child_interrupt`, the call as `operation.id`, `phase` `admission` and
+the status as `reason`. Such a refusal is expected: the Runtime does not cut an
+admission it began, so it can reach the service after an interrupt of its
+thread committed, and that interrupt already gave the call its one result
+(nothing written, the call takes no effect). Any other failure of the
+admission, a broken invariant among them, and a failure of the wait
+(`AwaitChildInterrupt`), is recorded ERROR `thread_control_failed` with its
+`stage`.
+
 ## Testing
 
 The stores are tested on a real PostgreSQL in `internal/runtimeapistore` and

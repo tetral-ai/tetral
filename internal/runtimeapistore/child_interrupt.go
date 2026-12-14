@@ -113,6 +113,10 @@ func (s *PostgreSQLStore) AdmitChildInterrupt(ctx context.Context, request *agen
 		}
 		return nil
 	})
+	if status.Code(err) == codes.FailedPrecondition {
+		logActorBoundaryRejected(s.Logger, request.GetScope(), "admit_child_interrupt", request.GetSourceToolUseEventId(), "admission", err)
+		return nil, err
+	}
 	if err != nil {
 		logThreadControlFailure(ctx, s.Logger, request.GetScope(), request.GetSourceToolUseEventId(), "admission", err)
 		return nil, err

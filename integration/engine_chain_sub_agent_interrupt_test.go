@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
@@ -297,5 +299,70 @@ func TestAnInterruptOfTheSessionReachesAChildWhoseInterruptByItsParentIsStillOnI
 	if stopped, want := withoutUpdateTimes(c.rowsOfTheThread(session, mainThread)+"\n"+c.rowsOfTheThread(session, worker)),
 		"idle no run interrupted=false\nmessages committed\nmessages committed\ninterrupt_control committed\nidle no run interrupted=false\nagent_mail committed\ninterrupt_control committed\ninterrupt_control committed"; stopped != want {
 		t.Errorf("after both interrupts the main thread and the child are stored\n%s\nwant both idle with no run and their inputs committed\n%s", stopped, want)
+	}
+}
+
+func TestAnInterruptOfAChildWhoseAdmissionReachesAgentControllerAfterTheSessionsInterruptGaveItsCallAResultIsRefusedTakesNoEffectAndIsRecordedAsARefusal(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	v.provider.expect(providerExpectation{ID: "opens", Thread: "main", Contains: "start it", Answer: calls(spawn("worker", map[string]any{"fork_turns": "none"}))})
+	v.provider.expect(providerExpectation{ID: "opened", Thread: "main", Contains: "do the part of worker", Answer: textReply("Opened.")})
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: textReply("Worked.")})
+	c.sendMessage(v.key, session, "start it")
+	v.provider.reached("opened", "finished", 60*time.Second)
+	v.provider.reached("works", "arrived", 60*time.Second)
+	mainThread := c.mainThread(session)
+	admission := v.controller.hold("AdmitChildInterrupt", beforeTheCall, nil)
+	t.Cleanup(admission.release)
+	v.provider.expect(providerExpectation{ID: "stops", Thread: "main", Contains: "stop it", Answer: calls(about("interrupt_agent", "worker"))})
+	c.sendMessage(v.key, session, "stop it")
+	admission.await(60 * time.Second)
+
+	c.interrupt(v.key, session)
+	c.eventually("the interrupt of the Session is committed in the main thread while the admission of its call that interrupts the child is held", 30*time.Second, func() (bool, string) {
+		rows := c.interruptRowsOfTheThread(session, mainThread)
+		return slices.Contains(rows, "none committed"), fmt.Sprint(rows)
+	})
+	admission.release()
+	var arrived providerArrival
+	c.eventually("the held admission is answered and the child's request ended", 30*time.Second, func() (bool, string) {
+		for _, arrival := range v.provider.arrivals() {
+			if arrival.Expectation == "works" {
+				arrived = arrival
+			}
+		}
+		_, ended, _ := v.controller.stateOf(admission)
+		return ended && (arrived.Finished || arrived.Disconnected), ""
+	})
+	c.awaitIdle(v.key, session, 1)
+	var call string
+	var results []string
+	for _, event := range c.sessionEvents(v.key, session) {
+		switch {
+		case event["type"] == "agent.tool_use" && event["name"] == "interrupt_agent":
+			call, _ = event["id"].(string)
+		case event["type"] == "agent.tool_result" && call != "" && event["tool_use_id"] == call:
+			results = append(results, transcript([]map[string]any{event})...)
+		}
+	}
+	v.controller.mu.Lock()
+	answered := admission.call.code
+	v.controller.mu.Unlock()
+	controls := c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND control_source_tool_use_event_id = $2`, session, call)
+	var refusals, failures []string
+	for _, record := range c.logRecords("agent-controller") {
+		switch {
+		case record["msg"] == "thread_control_failed":
+			failures = append(failures, fmt.Sprintf("%v %v %v", record["operation.id"], record["stage"], record["error.message"]))
+		case record["event.kind"] == "actor_boundary_rejected" && record["operation"] == "admit_child_interrupt":
+			refusals = append(refusals, fmt.Sprintf("%v %v %v %v", record["level"], record["operation.id"], record["phase"], record["reason"]))
+		}
+	}
+	if want := []string{"agent.tool_result error Tool execution was cancelled; the call took no effect."}; answered != codes.FailedPrecondition || !reflect.DeepEqual(results, want) || controls != 0 ||
+		!reflect.DeepEqual(refusals, []string{"WARN " + call + " admission FailedPrecondition"}) || len(failures) != 0 {
+		t.Fatalf("the admission of the call %s that reached Agent Controller after the interrupt of the Session gave the call its result was answered %v, the call shows the results %q, %d control rows name it, and Agent Controller recorded the refusals %q and the failures %q; want it answered FailedPrecondition, the one result %q, no control row, one refusal of the admission at WARN and no failure",
+			call, answered, results, controls, refusals, failures, want)
 	}
 }
