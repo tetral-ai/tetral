@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -53,8 +52,8 @@ type feedFacts struct {
 }
 
 type sentPart struct {
-	media bool
-	text  string
+	media                     bool
+	text, mime, digest, model string
 }
 
 type said struct {
@@ -66,7 +65,7 @@ type said struct {
 type askedRequest struct {
 	id, session, marker, route, group string
 	inputs                            []said
-	least                             int
+	least, most                       int
 	finished                          bool
 }
 
@@ -145,6 +144,11 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 			AND status IN ('queued', 'delivering', 'accepted') AND input_kind NOT IN ('machine_message', 'drive_sync')`, feed.id)
 		r.feeds = append(r.feeds, facts)
 	}
+	attachments := map[string]string{}
+	c.eachRow(`SELECT attachment_id, content_sha256 FROM session_attachments WHERE session_id = ANY($1)`, []any{ids}, func(columns []string) {
+		attachments[columns[0]] = columns[1]
+	})
+	reader := wireReader{attachments: attachments, canonical: map[string]string{}}
 	for _, call := range gateway.callsOf("StreamProviderRequest") {
 		asked := decoded(c.t, call.request, &providergatewayv1.ProviderRequest{})
 		if !slices.Contains(ids, asked.GetSessionId()) {
@@ -165,7 +169,7 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 					marker = named
 				}
 			}
-			r.asked = append(r.asked, gatewayAsked(asked, marker, finished))
+			r.asked = append(r.asked, reader.gatewayAsked(asked, marker, finished))
 		}
 	}
 	c.eachRow(`SELECT model_request_id, session_id FROM session_model_requests WHERE session_id = ANY($1)`, []any{ids}, func(columns []string) {
@@ -181,7 +185,7 @@ func (c *engineChain) reconciles(key string, feeds []watchedFeed, gateway *relay
 			continue
 		}
 		answered := arrival.Finished && arrival.Decision != "" && arrival.Decision != "rate limit" && !strings.HasPrefix(arrival.Decision, "cut")
-		r.arrived = append(r.arrived, arrivedAs(arrivedAttempt{session: session, answered: answered, cut: arrival.Finished && strings.HasPrefix(arrival.Decision, "cut")}, arrival.Route, arrival.Body))
+		r.arrived = append(r.arrived, reader.arrivedAs(arrivedAttempt{session: session, answered: answered, cut: arrival.Finished && strings.HasPrefix(arrival.Decision, "cut")}, arrival.Route, arrival.Body))
 	}
 	return r
 }
@@ -195,21 +199,45 @@ func ranCall(session, tool string, input json.RawMessage) string {
 	return session + " " + tool + " " + string(canonical)
 }
 
-func asJSONText(text string) string {
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(text)
-	quoted := strings.TrimSpace(encoded.String())
-	return quoted[1 : len(quoted)-1]
-}
-
 var providerRoutes = map[string]string{"anthropic": "anthropic-messages", "moonshotai": "anthropic-messages", "openai": "openai-responses", "deepseek": "openai-chat", "zai": "openai-chat"}
 
-func gatewayAsked(asked *providergatewayv1.ProviderRequest, marker string, finished bool) askedRequest {
+const (
+	expiredImageNote    = "[This image is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]"
+	expiredDocumentNote = "[This document is no longer available. Do not make claims about its contents from memory. If needed, ask the user to attach it again.]"
+	removedImageNote    = "[This image was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]"
+	removedDocumentNote = "[This document was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, ask the user to attach it again.]"
+)
+
+type wireReader struct {
+	attachments, canonical map[string]string
+}
+
+func (w wireReader) canonicalJSON(text string) string {
+	canonical, known := w.canonical[text]
+	if !known {
+		canonical = canonicalJSON(text)
+		if w.canonical != nil {
+			w.canonical[text] = canonical
+		}
+	}
+	return canonical
+}
+
+func (w wireReader) gatewayAsked(asked *providergatewayv1.ProviderRequest, marker string, finished bool) askedRequest {
 	provider := asked.GetModel().GetProviderId()
 	request := askedRequest{id: asked.GetModelRequestId(), session: asked.GetSessionId(), marker: marker, route: providerRoutes[provider], finished: finished}
-	chat, failures := request.route == "openai-chat", request.route == "anthropic-messages"
+	model := provider + "/" + asked.GetModel().GetModelId()
+	chat := request.route == "openai-chat"
+	callRole, resultRole := "assistant", "user"
+	switch request.route {
+	case "openai-chat":
+		resultRole = "tool"
+	case "openai-responses":
+		callRole, resultRole = "", ""
+	}
+	media := func(ref *providergatewayv1.ProviderMediaRef) sentPart {
+		return sentPart{media: true, mime: ref.GetMime(), digest: w.attachments[ref.GetAttachmentRef()], model: model}
+	}
 	calls := map[string]string{}
 	for _, entry := range asked.GetContext() {
 		if entry.GetRole() == providergatewayv1.ProviderContextRole_PROVIDER_CONTEXT_ROLE_USER {
@@ -218,21 +246,24 @@ func gatewayAsked(asked *providergatewayv1.ProviderRequest, marker string, finis
 				case item.GetText().GetText() != "":
 					request.inputs = append(request.inputs, said{kind: "text", role: "user", text: item.GetText().GetText()})
 				case item.GetMedia() != nil:
-					request.inputs = append(request.inputs, said{kind: "media", role: "user"})
+					request.inputs = append(request.inputs, said{kind: "media", role: "user", parts: []sentPart{media(item.GetMedia())}})
 				}
 			}
 			continue
 		}
-		spoken := ""
-		var assistant, results, moved []said
+		spoken, thought := "", ""
+		var assistant, results []said
+		moved := said{kind: "moved", role: "user"}
 		for _, item := range entry.GetContent() {
 			switch {
 			case item.GetText().GetText() != "" && chat:
 				spoken += item.GetText().GetText()
 			case item.GetText().GetText() != "":
 				assistant = append(assistant, said{kind: "text", role: "assistant", text: item.GetText().GetText()})
-			case item.GetReasoning().GetText() != "" && !chat:
-				assistant = append(assistant, said{kind: "text", role: "assistant", text: item.GetReasoning().GetText(), optional: true})
+			case item.GetReasoning() != nil && chat:
+				thought += item.GetReasoning().GetText()
+			case item.GetReasoning() != nil:
+				assistant = append(assistant, said{kind: "reasoning", role: callRole, text: item.GetReasoning().GetText(), optional: true})
 			case item.GetToolCall() != nil:
 				call := item.GetToolCall()
 				id := call.GetModelToolCallId()
@@ -240,42 +271,58 @@ func gatewayAsked(asked *providergatewayv1.ProviderRequest, marker string, finis
 					id = scrubbedCallID(id)
 				}
 				calls[call.GetModelToolCallId()] = id
-				assistant = append(assistant, said{kind: "call", id: id, name: call.GetName(), text: canonicalJSON(call.GetInputJson())})
+				assistant = append(assistant, said{kind: "call", role: callRole, id: id, name: call.GetName(), text: w.canonicalJSON(call.GetInputJson())})
 			case item.GetToolResult() != nil:
 				result := item.GetToolResult()
-				sent := said{kind: "result", id: calls[result.GetModelToolCallId()], joined: chat}
+				sent := said{kind: "result", role: resultRole, id: calls[result.GetModelToolCallId()], joined: chat}
 				for _, part := range result.GetParts() {
 					switch {
 					case part.GetMedia() != nil:
-						sent.parts = append(sent.parts, sentPart{media: true})
+						sent.parts = append(sent.parts, media(part.GetMedia()))
 						if chat {
-							moved = append(moved, said{kind: "media", role: "user", optional: true})
+							moved.parts = append(moved.parts, media(part.GetMedia()))
 						}
 					case part.GetText() != "":
 						sent.parts = append(sent.parts, sentPart{text: part.GetText()})
 					}
 				}
 				if result.Text != nil || (len(sent.parts) == 0 && !chat) {
-					sent.parts, sent.failed = []sentPart{{text: result.GetText()}}, failures && result.GetIsError()
+					sent.parts, sent.failed = []sentPart{{text: result.GetText()}}, request.route == "anthropic-messages" && result.GetIsError()
 				}
 				results = append(results, sent)
 			}
 		}
+		if thought != "" {
+			request.inputs = append(request.inputs, said{kind: "reasoning", role: "assistant", text: thought})
+		}
 		if spoken != "" {
 			request.inputs = append(request.inputs, said{kind: "text", role: "assistant", text: spoken})
 		}
-		request.inputs = slices.Concat(request.inputs, assistant, results, moved)
+		request.inputs = slices.Concat(request.inputs, assistant, results)
+		if len(moved.parts) > 0 {
+			request.inputs = append(request.inputs, moved)
+		}
 	}
 	group := sha256.New()
-	_, _ = fmt.Fprintf(group, "%s %s\n", request.session, request.route)
-	for _, input := range request.inputs {
-		if !input.optional {
-			request.least++
+	write := func(values ...string) {
+		for _, value := range values {
+			_, _ = fmt.Fprintf(group, "%d:%s", len(value), value)
 		}
-		_, _ = fmt.Fprintf(group, "%d:%s%d:%s%d:%s%d:%s%d:%s%t%t%t%d|", len(input.kind), input.kind, len(input.role), input.role, len(input.id), input.id, len(input.name), input.name,
-			len(input.text), input.text, input.failed, input.optional, input.joined, len(input.parts))
+	}
+	write(request.session, request.route, model)
+	for _, input := range request.inputs {
+		switch {
+		case input.kind == "moved":
+			request.most += len(input.parts)
+		case input.optional:
+			request.most++
+		default:
+			request.least++
+			request.most++
+		}
+		write(input.kind, input.role, input.id, input.name, input.text, fmt.Sprint(input.failed, input.optional, input.joined, len(input.parts)))
 		for _, part := range input.parts {
-			_, _ = fmt.Fprintf(group, "%t%d:%s", part.media, len(part.text), part.text)
+			write(fmt.Sprint(part.media), part.text, part.mime, part.digest, part.model)
 		}
 	}
 	request.group = request.session + " " + fmt.Sprintf("%x", group.Sum(nil))
@@ -300,27 +347,40 @@ func canonicalJSON(text string) string {
 	return string(canonical)
 }
 
-func arrivedAs(attempt arrivedAttempt, route, body string) arrivedAttempt {
+func (w wireReader) arrivedAs(attempt arrivedAttempt, route, body string) arrivedAttempt {
 	attempt.route, attempt.body = route, body
-	attempt.said, attempt.unread = providerReceived(route, body)
+	attempt.said, attempt.unread = w.providerReceived(route, body)
 	return attempt
 }
 
+type wireSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
 type wireBlock struct {
-	Type       string          `json:"type"`
-	Role       string          `json:"role"`
-	Text       string          `json:"text"`
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Input      json.RawMessage `json:"input"`
-	ToolUseID  string          `json:"tool_use_id"`
-	IsError    bool            `json:"is_error"`
-	Content    json.RawMessage `json:"content"`
-	CallID     string          `json:"call_id"`
-	Arguments  string          `json:"arguments"`
-	Output     json.RawMessage `json:"output"`
-	ToolCallID string          `json:"tool_call_id"`
-	ToolCalls  []struct {
+	Type             string          `json:"type"`
+	Role             string          `json:"role"`
+	Text             string          `json:"text"`
+	Thinking         string          `json:"thinking"`
+	ID               string          `json:"id"`
+	Name             string          `json:"name"`
+	Input            json.RawMessage `json:"input"`
+	ToolUseID        string          `json:"tool_use_id"`
+	IsError          bool            `json:"is_error"`
+	Content          json.RawMessage `json:"content"`
+	Source           *wireSource     `json:"source"`
+	ImageURL         json.RawMessage `json:"image_url"`
+	FileData         string          `json:"file_data"`
+	File             *wireBlock      `json:"file"`
+	Summary          []wireBlock     `json:"summary"`
+	CallID           string          `json:"call_id"`
+	Arguments        string          `json:"arguments"`
+	Output           json.RawMessage `json:"output"`
+	ToolCallID       string          `json:"tool_call_id"`
+	ReasoningContent string          `json:"reasoning_content"`
+	ToolCalls        []struct {
 		ID       string `json:"id"`
 		Function struct {
 			Name      string `json:"name"`
@@ -330,27 +390,74 @@ type wireBlock struct {
 }
 
 func wireBlocks(content json.RawMessage) ([]wireBlock, error) {
-	var text string
-	if len(content) == 0 {
+	switch {
+	case len(content) == 0:
 		return nil, nil
-	}
-	if json.Unmarshal(content, &text) == nil {
-		return []wireBlock{{Type: "text", Text: text}}, nil
+	case content[0] == '"':
+		var text string
+		err := json.Unmarshal(content, &text)
+		return []wireBlock{{Type: "text", Text: text}}, err
 	}
 	var blocks []wireBlock
 	err := json.Unmarshal(content, &blocks)
 	return blocks, err
 }
 
+func (b wireBlock) media() (sentPart, bool) {
+	switch b.Type {
+	case "image", "document":
+		if b.Source == nil || b.Source.Type != "base64" {
+			return sentPart{media: true}, true
+		}
+		return sentPart{media: true, mime: b.Source.MediaType, digest: digestOf(b.Source.Data)}, true
+	case "input_image", "image_url":
+		var url struct {
+			URL string `json:"url"`
+		}
+		if len(b.ImageURL) > 0 && b.ImageURL[0] == '"' {
+			_ = json.Unmarshal(b.ImageURL, &url.URL)
+		} else {
+			_ = json.Unmarshal(b.ImageURL, &url)
+		}
+		return fromDataURL(url.URL), true
+	case "input_file":
+		return fromDataURL(b.FileData), true
+	case "file":
+		if b.File == nil {
+			return sentPart{media: true}, true
+		}
+		return fromDataURL(b.File.FileData), true
+	}
+	return sentPart{}, false
+}
+
+func fromDataURL(url string) sentPart {
+	rest, data := strings.CutPrefix(url, "data:")
+	mime, encoded, base64ed := strings.Cut(rest, ";base64,")
+	if !data || !base64ed {
+		return sentPart{media: true}
+	}
+	return sentPart{media: true, mime: mime, digest: digestOf(encoded)}
+}
+
+func digestOf(encoded string) string {
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(decoded))
+}
+
 func wireParts(content json.RawMessage) ([]sentPart, error) {
 	blocks, err := wireBlocks(content)
 	parts := make([]sentPart, 0, len(blocks))
 	for _, block := range blocks {
-		switch block.Type {
-		case "text", "input_text":
+		media, isMedia := block.media()
+		switch {
+		case isMedia:
+			parts = append(parts, media)
+		case block.Type == "text" || block.Type == "input_text":
 			parts = append(parts, sentPart{text: block.Text})
-		case "image", "document", "input_image", "input_file":
-			parts = append(parts, sentPart{media: true})
 		default:
 			parts = append(parts, sentPart{text: "\x00" + block.Type})
 		}
@@ -358,7 +465,7 @@ func wireParts(content json.RawMessage) ([]sentPart, error) {
 	return parts, err
 }
 
-func providerReceived(route, body string) ([]said, error) {
+func (w wireReader) providerReceived(route, body string) ([]said, error) {
 	var asked struct {
 		Messages []wireBlock `json:"messages"`
 		Input    []wireBlock `json:"input"`
@@ -367,49 +474,60 @@ func providerReceived(route, body string) ([]said, error) {
 		return nil, err
 	}
 	var received []said
-	spoken := func(role string, content json.RawMessage) error {
-		blocks, err := wireBlocks(content)
+	var err error
+	spoken := func(role string, content json.RawMessage) {
+		blocks, blocksErr := wireBlocks(content)
+		err = errors.Join(err, blocksErr)
 		for _, block := range blocks {
 			switch block.Type {
 			case "text", "input_text", "output_text":
 				if block.Text != "" {
 					received = append(received, said{kind: "text", role: role, text: block.Text})
 				}
-			case "image", "document", "image_url", "file", "input_image", "input_file", "input_audio":
-				received = append(received, said{kind: "media", role: role})
+			case "thinking":
+				received = append(received, said{kind: "reasoning", role: role, text: block.Thinking})
+			case "redacted_thinking":
+				received = append(received, said{kind: "reasoning", role: role})
 			case "tool_use":
-				received = append(received, said{kind: "call", id: block.ID, name: block.Name, text: canonicalJSON(string(block.Input))})
+				received = append(received, said{kind: "call", role: role, id: block.ID, name: block.Name, text: w.canonicalJSON(string(block.Input))})
 			case "tool_result":
 				parts, partsErr := wireParts(block.Content)
 				err = errors.Join(err, partsErr)
-				received = append(received, said{kind: "result", id: block.ToolUseID, parts: parts, failed: block.IsError})
-			case "thinking", "redacted_thinking":
+				received = append(received, said{kind: "result", role: role, id: block.ToolUseID, parts: parts, failed: block.IsError})
 			default:
+				if media, isMedia := block.media(); isMedia {
+					received = append(received, said{kind: "media", role: role, parts: []sentPart{media}})
+					continue
+				}
 				received = append(received, said{kind: block.Type, role: role})
 			}
 		}
-		return err
 	}
-	var err error
 	switch route {
 	case "anthropic-messages":
 		for _, message := range asked.Messages {
 			if message.Role != "system" {
-				err = errors.Join(err, spoken(message.Role, message.Content))
+				spoken(message.Role, message.Content)
 			}
 		}
 	case "openai-responses":
 		for _, item := range asked.Input {
 			switch {
 			case item.Type == "function_call":
-				received = append(received, said{kind: "call", id: item.CallID, name: item.Name, text: canonicalJSON(item.Arguments)})
+				received = append(received, said{kind: "call", role: item.Role, id: item.CallID, name: item.Name, text: w.canonicalJSON(item.Arguments)})
 			case item.Type == "function_call_output":
 				parts, partsErr := wireParts(item.Output)
 				err = errors.Join(err, partsErr)
-				received = append(received, said{kind: "result", id: item.CallID, parts: parts})
-			case item.Type == "reasoning" || item.Role == "system" || item.Role == "developer":
+				received = append(received, said{kind: "result", role: item.Role, id: item.CallID, parts: parts})
+			case item.Type == "reasoning" && len(item.Summary) == 0:
+				received = append(received, said{kind: "reasoning", role: item.Role})
+			case item.Type == "reasoning":
+				for _, summary := range item.Summary {
+					received = append(received, said{kind: "reasoning", role: item.Role, text: summary.Text})
+				}
+			case item.Role == "system" || item.Role == "developer":
 			case item.Role == "user" || item.Role == "assistant":
-				err = errors.Join(err, spoken(item.Role, item.Content))
+				spoken(item.Role, item.Content)
 			default:
 				received = append(received, said{kind: item.Type, role: item.Role})
 			}
@@ -421,11 +539,14 @@ func providerReceived(route, body string) ([]said, error) {
 			case "tool":
 				var text string
 				err = errors.Join(err, json.Unmarshal(message.Content, &text))
-				received = append(received, said{kind: "result", id: message.ToolCallID, parts: []sentPart{{text: text}}})
+				received = append(received, said{kind: "result", role: message.Role, id: message.ToolCallID, parts: []sentPart{{text: text}}})
 			default:
-				err = errors.Join(err, spoken(message.Role, message.Content))
+				if message.ReasoningContent != "" {
+					received = append(received, said{kind: "reasoning", role: message.Role, text: message.ReasoningContent})
+				}
+				spoken(message.Role, message.Content)
 				for _, call := range message.ToolCalls {
-					received = append(received, said{kind: "call", id: call.ID, name: call.Function.Name, text: canonicalJSON(call.Function.Arguments)})
+					received = append(received, said{kind: "call", role: message.Role, id: call.ID, name: call.Function.Name, text: w.canonicalJSON(call.Function.Arguments)})
 				}
 			}
 		}
@@ -435,96 +556,193 @@ func providerReceived(route, body string) ([]said, error) {
 	return received, err
 }
 
+func (want sentPart) takes(got sentPart) bool {
+	switch {
+	case !want.media:
+		return !got.media && got.text == want.text
+	case got.media:
+		return got.mime == want.mime && got.digest != "" && (want.digest == "" || got.digest == want.digest)
+	}
+	return want.settledAs(got.text)
+}
+
+func (want sentPart) settledAs(text string) bool {
+	unsupported := "ERROR: media " + want.mime + " is not supported by " + want.model + "."
+	switch {
+	case want.mime == "text/plain":
+		return text == expiredDocumentNote || want.digest != "" && fmt.Sprintf("%x", sha256.Sum256([]byte(text))) == want.digest
+	case strings.HasPrefix(want.mime, "image/"):
+		return text == expiredImageNote || text == removedImageNote || text == unsupported
+	}
+	return text == expiredDocumentNote || text == removedDocumentNote || text == unsupported
+}
+
 func (want said) takes(got said) bool {
+	if want.kind == "reasoning" && want.optional && want.text != "" && got.kind == "text" && got.role == "assistant" {
+		return got.text == want.text
+	}
+	if got.role != want.role {
+		return false
+	}
 	switch want.kind {
 	case "media":
-		return got.role == want.role && (got.kind == "media" || got.kind == "text" && !want.optional)
+		if got.kind == "text" {
+			return want.parts[0].settledAs(got.text)
+		}
+		return got.kind == "media" && want.parts[0].takes(got.parts[0])
 	case "result":
 		if got.kind != "result" || got.id != want.id || got.failed != want.failed {
 			return false
 		}
 		if want.joined {
-			return len(got.parts) == 1 && !got.parts[0].media && joinedParts(want.parts, got.parts[0].text, "")
+			return len(got.parts) == 1 && !got.parts[0].media && len(joinedOmissions(want.parts, got.parts[0].text)) > 0
 		}
 		if len(got.parts) != len(want.parts) {
 			return false
 		}
 		for at, part := range want.parts {
-			if !part.media && (got.parts[at].media || got.parts[at].text != part.text) {
+			if !part.takes(got.parts[at]) {
 				return false
 			}
 		}
 		return true
+	case "moved":
+		return false
 	}
-	return got.kind == want.kind && got.role == want.role && got.id == want.id && got.name == want.name && got.text == want.text
+	return got.kind == want.kind && got.id == want.id && got.name == want.name && got.text == want.text
 }
 
-func joinedParts(parts []sentPart, text, separator string) bool {
-	if len(parts) == 0 {
-		return text == ""
-	}
-	part := parts[0]
-	if part.media && joinedParts(parts[1:], text, separator) {
-		return true
-	}
-	rest, separated := strings.CutPrefix(text, separator)
-	if !separated {
-		return false
-	}
-	if part.media {
-		line, _, _ := strings.Cut(rest, "\n")
-		return joinedParts(parts[1:], rest[len(line):], "\n")
-	}
-	rest, held := strings.CutPrefix(rest, part.text)
-	return held && joinedParts(parts[1:], rest, "\n")
-}
-
-func (a arrivedAttempt) holds(request askedRequest) bool {
-	if a.unread != nil || a.route != request.route || len(a.said) < request.least || len(a.said) > len(request.inputs) {
-		return false
-	}
-	if last := request.inputs[len(request.inputs)-1:]; len(last) == 1 && !last[0].optional && !last[0].takes(a.said[len(a.said)-1]) {
-		return false
-	}
-	reach := []int{0}
-	for _, want := range request.inputs {
-		var next []int
-		for _, at := range reach {
-			if want.optional && (len(next) == 0 || next[len(next)-1] != at) {
-				next = append(next, at)
+func joinedOmissions(parts []sentPart, text string) [][]sentPart {
+	var found [][]sentPart
+	var walk func(at int, rest string, first bool, omitted []sentPart)
+	walk = func(at int, rest string, first bool, omitted []sentPart) {
+		if at == len(parts) {
+			if rest == "" {
+				found = append(found, omitted)
 			}
-			if at < len(a.said) && want.takes(a.said[at]) {
-				next = append(next, at+1)
+			return
+		}
+		part := parts[at]
+		if part.media {
+			walk(at+1, rest, first, slices.Concat(omitted, []sentPart{part}))
+		}
+		if !first {
+			separated := false
+			if rest, separated = strings.CutPrefix(rest, "\n"); !separated {
+				return
+			}
+		}
+		if !part.media {
+			if after, held := strings.CutPrefix(rest, part.text); held {
+				walk(at+1, after, false, omitted)
+			}
+			return
+		}
+		for end := 0; end <= len(rest); end++ {
+			if (end == len(rest) || rest[end] == '\n') && part.settledAs(rest[:end]) {
+				walk(at+1, rest[end:], false, omitted)
+			}
+		}
+	}
+	walk(0, text, true, nil)
+	return found
+}
+
+type reached struct {
+	at   int
+	owed []sentPart
+}
+
+func (want said) advances(got []said, from reached) []reached {
+	switch {
+	case want.kind == "moved":
+		if len(got)-from.at < len(from.owed) {
+			return nil
+		}
+		for n, part := range from.owed {
+			if each := got[from.at+n]; each.kind != "media" || each.role != want.role || !part.takes(each.parts[0]) {
+				return nil
+			}
+		}
+		return []reached{{at: from.at + len(from.owed)}}
+	case from.at == len(got):
+		return nil
+	case want.kind == "result" && want.joined:
+		received := got[from.at]
+		if received.kind != "result" || received.role != want.role || received.id != want.id || received.failed != want.failed || len(received.parts) != 1 || received.parts[0].media {
+			return nil
+		}
+		var next []reached
+		for _, omitted := range joinedOmissions(want.parts, received.parts[0].text) {
+			next = append(next, reached{at: from.at + 1, owed: slices.Concat(from.owed, omitted)})
+		}
+		return next
+	case want.takes(got[from.at]):
+		return []reached{{at: from.at + 1, owed: from.owed}}
+	}
+	return nil
+}
+
+func withReached(states []reached, state reached) []reached {
+	for _, each := range states {
+		if each.at == state.at && slices.Equal(each.owed, state.owed) {
+			return states
+		}
+	}
+	return append(states, state)
+}
+
+func (a arrivedAttempt) follow(request askedRequest) (bool, int, int) {
+	reach, furthest := []reached{{}}, 0
+	for n, want := range request.inputs {
+		var next []reached
+		for _, from := range reach {
+			if want.optional {
+				next = withReached(next, from)
+			}
+			for _, to := range want.advances(a.said, from) {
+				next = withReached(next, to)
 			}
 		}
 		if len(next) == 0 {
-			return false
+			return false, n, furthest
 		}
 		reach = next
+		for _, each := range reach {
+			furthest = max(furthest, each.at)
+		}
 	}
-	return reach[len(reach)-1] == len(a.said)
+	for _, each := range reach {
+		if each.at == len(a.said) && len(each.owed) == 0 {
+			return true, -1, furthest
+		}
+	}
+	return false, len(request.inputs), furthest
+}
+
+func (a arrivedAttempt) holds(request askedRequest) bool {
+	if a.unread != nil || a.route != request.route || len(a.said) < request.least || len(a.said) > request.most {
+		return false
+	}
+	if n := len(request.inputs); n > 0 && len(a.said) > 0 {
+		if last := request.inputs[n-1]; !last.optional && last.kind != "moved" && !last.takes(a.said[len(a.said)-1]) {
+			return false
+		}
+	}
+	held, _, _ := a.follow(request)
+	return held
 }
 
 func (a arrivedAttempt) agreesWith(request askedRequest) (int, string, string) {
-	at, got := 0, 0
-	for at < len(request.inputs) && got < len(a.said) {
-		switch {
-		case request.inputs[at].takes(a.said[got]):
-			at, got = at+1, got+1
-		case request.inputs[at].optional:
-			at++
-		default:
-			return got, request.inputs[at].String(), a.said[got].String()
-		}
-	}
+	_, stuck, furthest := a.follow(request)
 	held, received := "nothing more", "nothing more"
-	if at < len(request.inputs) {
-		held = request.inputs[at].String()
+	if stuck >= 0 && stuck < len(request.inputs) {
+		held = request.inputs[stuck].String()
 	}
-	if got < len(a.said) {
-		received = a.said[got].String()
+	if furthest < len(a.said) {
+		received = a.said[furthest].String()
 	}
-	return got, held, received
+	return furthest, held, received
 }
 
 func (s said) String() string {
@@ -534,27 +752,38 @@ func (s said) String() string {
 		}
 		return fmt.Sprintf("%q", text)
 	}
-	switch s.kind {
-	case "text":
-		return s.role + " text " + shown(s.text)
-	case "call":
-		return fmt.Sprintf("the call %s of %s with %s", s.id, s.name, shown(s.text))
-	case "result":
-		parts := make([]string, 0, len(s.parts))
-		for _, part := range s.parts {
-			if part.media {
-				parts = append(parts, "media")
-				continue
-			}
+	parts := make([]string, 0, len(s.parts))
+	for _, part := range s.parts {
+		switch {
+		case !part.media:
 			parts = append(parts, shown(part.text))
+		case part.digest == "":
+			parts = append(parts, "media "+part.mime)
+		default:
+			parts = append(parts, fmt.Sprintf("media %s %.12s", part.mime, part.digest))
 		}
+	}
+	role := ""
+	if s.role != "" {
+		role = s.role + ": "
+	}
+	switch s.kind {
+	case "text", "reasoning":
+		return role + s.kind + " " + shown(s.text)
+	case "call":
+		return fmt.Sprintf("%sthe call %s of %s with %s", role, s.id, s.name, shown(s.text))
+	case "result":
 		failed := ""
 		if s.failed {
 			failed = " failed"
 		}
-		return fmt.Sprintf("the%s result of %s: %s", failed, s.id, strings.Join(parts, " + "))
+		return fmt.Sprintf("%sthe%s result of %s: %s", role, failed, s.id, strings.Join(parts, " + "))
+	case "media":
+		return role + strings.Join(parts, " + ")
+	case "moved":
+		return role + "the media moved out of its results: " + strings.Join(parts, " + ")
 	}
-	return s.role + " " + s.kind
+	return role + s.kind
 }
 
 func (c *engineChain) eachRow(query string, args []any, take func(columns []string)) {
@@ -757,15 +986,18 @@ func streamProblems(feed feedFacts) []string {
 type judgement struct {
 	listings, gateway, attempts, machines []string
 	feeds                                 [][]string
+	join                                  joinedAttempts
 }
 
 type judgedParts struct {
 	feeds                       []int
 	gateway, attempts, machines bool
+	arrival                     int
 }
 
 func judged(r reconciliation) judgement {
-	j := judgement{listings: judgeTheListings(r.feeds), gateway: judgeTheGateway(r), attempts: joinTheAttempts(r.asked, r.arrived), machines: judgeTheMachines(r)}
+	j := judgement{listings: judgeTheListings(r.feeds), gateway: judgeTheGateway(r), join: joined(r.asked, r.arrived), machines: judgeTheMachines(r)}
+	j.attempts = j.join.problems(r.asked, r.arrived)
 	for _, feed := range r.feeds {
 		j.feeds = append(j.feeds, judgeAFeed(feed, r.feeds))
 	}
@@ -782,8 +1014,13 @@ func (j judgement) redone(r reconciliation, parts judgedParts) []string {
 	if parts.gateway {
 		j.gateway = judgeTheGateway(r)
 	}
-	if parts.attempts {
-		j.attempts = joinTheAttempts(r.asked, r.arrived)
+	switch {
+	case parts.attempts:
+		j.join = joined(r.asked, r.arrived)
+		j.attempts = j.join.problems(r.asked, r.arrived)
+	case parts.arrival > 0:
+		j.join = j.join.rejoined(r.asked, r.arrived, parts.arrival-1)
+		j.attempts = j.join.problems(r.asked, r.arrived)
 	}
 	if parts.machines {
 		j.machines = judgeTheMachines(r)
@@ -1019,11 +1256,10 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 		t.Errorf("with the provider's requests in the reverse order the reconciliation names %q; want none, the order of the attempts being no part of their join", problems)
 	}
 
-	join := joined(r.asked, r.arrived)
 	owed := make([]*attemptGroup, len(r.arrived))
 	for at, attempt := range r.arrived {
 		if attempt.answered {
-			owed[at] = join.groups[join.of[at]]
+			owed[at] = base.join.groups[base.join.of[at]]
 		}
 	}
 	first, second := -1, -1
@@ -1047,12 +1283,21 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	}
 	doctored = r
 	doctored.arrived = slices.Clone(r.arrived)
-	doctored.arrived[second] = arrivedAs(r.arrived[second], r.arrived[first].route, r.arrived[first].body)
-	catches("a request the provider answered twice beside one it never answered", base.redone(doctored, ofTheAttempts), "want at most one for each", "requests with their input")
+	doctored.arrived[second] = wireReader{}.arrivedAs(r.arrived[second], r.arrived[first].route, r.arrived[first].body)
+	catches("a request the provider answered twice beside one it never answered", base.redone(doctored, judgedParts{arrival: second + 1}), "want at most one for each", "requests with their input")
 
-	for _, kind := range []string{"text", "call", "result"} {
-		doctored, what := r.withAnInputChanged(t, kind)
-		catches(what, base.redone(doctored, ofTheAttempts), "whose input no model request of it at the Gateway holds")
+	for _, route := range []struct {
+		name  string
+		kinds []string
+	}{
+		{"anthropic-messages", []string{"text", "call", "result", "reasoning", "media bytes", "media mime", "media as text", "call role", "result role"}},
+		{"openai-responses", []string{"text", "call", "result", "media bytes", "media mime", "media as text"}},
+		{"openai-chat", []string{"text", "call", "result", "media bytes", "media mime", "media as text", "call role"}},
+	} {
+		for _, kind := range route.kinds {
+			doctored, at, what := r.withAChange(t, route.name, kind)
+			catches(what, base.redone(doctored, judgedParts{arrival: at + 1}), "whose input no model request of it at the Gateway holds")
+		}
 	}
 
 	text, at := "", -1
@@ -1122,67 +1367,307 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	catches("a call a machine ran with another input than its Session stores", base.redone(doctored, judgedParts{machines: true}), "stores no such call")
 }
 
-func (r reconciliation) withAnInputChanged(t *testing.T, kind string) (reconciliation, string) {
+func (r reconciliation) withAChange(t *testing.T, route, kind string) (reconciliation, int, string) {
 	t.Helper()
-	quoted := func(text string) string { return `"` + asJSONText(text) + `"` }
-	quotedTwice := func(text string) string { return asJSONText(quoted(text)) }
 	for at, attempt := range r.arrived {
-		if !attempt.answered {
+		if !attempt.answered || attempt.route != route || attempt.unread != nil {
 			continue
 		}
-		for n, value := range attempt.said {
-			for _, old := range value.changeable(kind) {
-				for _, encoded := range []func(string) string{quoted, quotedTwice} {
-					if strings.Count(attempt.body, encoded(old)) != 1 {
-						continue
-					}
-					changed := arrivedAs(attempt, attempt.route, strings.Replace(attempt.body, encoded(old), encoded(old+" doctored"), 1))
-					if len(changed.said) != len(attempt.said) || changed.unread != nil {
-						continue
-					}
-					only := true
-					for each := range attempt.said {
-						if (each == n) == attempt.said[each].same(changed.said[each]) {
-							only = false
-						}
-					}
-					now := changed.said[n]
-					if !only || now.kind != value.kind || now.role != value.role || now.id != value.id || now.name != value.name {
-						continue
-					}
-					r.arrived = slices.Clone(r.arrived)
-					r.arrived[at] = changed
-					return r, fmt.Sprintf("%s received as %s under its identity in a request of %s the provider answered", value, now, attempt.session)
-				}
+		for site := range doctoredSites(route, kind, wireTree(t, attempt.body), -1) {
+			tree := wireTree(t, attempt.body)
+			doctoredSites(route, kind, tree, site)
+			body, err := json.Marshal(tree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := wireReader{}.arrivedAs(attempt, route, string(body))
+			if was, now, alone := changedAlone(attempt.said, changed.said, kind); alone && changed.unread == nil {
+				r.arrived = slices.Clone(r.arrived)
+				r.arrived[at] = changed
+				return r, at, fmt.Sprintf("%s received on %s as %s in a request of %s the provider answered", was, route, now, attempt.session)
 			}
 		}
 	}
-	t.Fatalf("no request the provider answered holds a %s whose whole value changes alone under its identity", kind)
-	return r, ""
+	t.Fatalf("no request the provider answered on %s holds a %s to change alone", route, kind)
+	return r, 0, ""
 }
 
-func (s said) changeable(kind string) []string {
-	var values []string
-	switch {
-	case s.kind != kind:
-	case kind == "text":
-		values = append(values, s.text)
-	case kind == "call":
-		var input map[string]any
-		_ = json.Unmarshal([]byte(s.text), &input)
-		for _, key := range slices.Sorted(maps.Keys(input)) {
-			if value, ok := input[key].(string); ok {
-				values = append(values, value)
-			}
+func wireTree(t *testing.T, body string) any {
+	t.Helper()
+	decoder := json.NewDecoder(strings.NewReader(body))
+	decoder.UseNumber()
+	var tree any
+	if err := decoder.Decode(&tree); err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+func doctoredSites(route, kind string, tree any, apply int) int {
+	sites := 0
+	site := func(edit func()) {
+		if sites == apply {
+			edit()
 		}
-	case kind == "result":
-		for _, part := range s.parts {
-			if !part.media {
-				values = append(values, part.text)
+		sites++
+	}
+	appended := func(fields map[string]any, key string) {
+		if text, _ := fields[key].(string); text != "" {
+			site(func() { fields[key] = text + " doctored" })
+		}
+	}
+	argued := func(fields map[string]any, key string) {
+		input, _ := fields[key].(map[string]any)
+		encoded, isText := fields[key].(string)
+		if isText {
+			_ = json.Unmarshal([]byte(encoded), &input)
+		}
+		for _, name := range slices.Sorted(maps.Keys(input)) {
+			if value, _ := input[name].(string); value != "" {
+				site(func() {
+					input[name] = value + " doctored"
+					fields[key] = input
+					if isText {
+						changed, _ := json.Marshal(input)
+						fields[key] = string(changed)
+					}
+				})
+				return
 			}
 		}
 	}
-	return slices.DeleteFunc(values, func(value string) bool { return value == "" })
+	textType := map[string]string{"anthropic-messages": "text", "openai-responses": "input_text", "openai-chat": "text"}[route]
+	pictured := func(list []any) {
+		for at, each := range list {
+			block, _ := each.(map[string]any)
+			if _, isMedia := (wireBlock{Type: fmt.Sprint(block["type"])}).media(); !isMedia {
+				continue
+			}
+			if kind == "media as text" {
+				site(func() { list[at] = map[string]any{"type": textType, "text": "doctored: no image"} })
+				continue
+			}
+			source, _ := block["source"].(map[string]any)
+			url, _ := block["image_url"].(map[string]any)
+			switch {
+			case source != nil && kind == "media mime":
+				site(func() { source["media_type"] = otherMime(fmt.Sprint(source["media_type"])) })
+			case source != nil:
+				site(func() { source["data"] = otherBytes(fmt.Sprint(source["data"])) })
+			case url != nil:
+				site(func() { url["url"] = otherDataURL(fmt.Sprint(url["url"]), kind) })
+			case block["image_url"] != nil:
+				site(func() { block["image_url"] = otherDataURL(fmt.Sprint(block["image_url"]), kind) })
+			}
+		}
+	}
+	texts := func(list []any) {
+		for _, each := range list {
+			if block, _ := each.(map[string]any); block["type"] == "text" || block["type"] == "input_text" || block["type"] == "output_text" {
+				appended(block, "text")
+			}
+		}
+	}
+	body, _ := tree.(map[string]any)
+	key := "messages"
+	if route == "openai-responses" {
+		key = "input"
+	}
+	items, _ := body[key].([]any)
+	for at, item := range items {
+		message, _ := item.(map[string]any)
+		role, _ := message["role"].(string)
+		content, _ := message["content"].([]any)
+		var blocks []map[string]any
+		for _, each := range content {
+			if block, _ := each.(map[string]any); block != nil {
+				blocks = append(blocks, block)
+			}
+		}
+		holding := func(kind string) bool {
+			return slices.ContainsFunc(blocks, func(block map[string]any) bool { return block["type"] == kind })
+		}
+		switch kind {
+		case "text":
+			if role == "user" || role == "assistant" {
+				appended(message, "content")
+				texts(content)
+			}
+		case "reasoning":
+			appended(message, "reasoning_content")
+			for _, block := range blocks {
+				if block["type"] == "thinking" {
+					appended(block, "thinking")
+				}
+			}
+			if summary, _ := message["summary"].([]any); message["type"] == "reasoning" {
+				texts(summary)
+			}
+		case "call":
+			for _, block := range blocks {
+				if block["type"] == "tool_use" {
+					argued(block, "input")
+				}
+			}
+			if message["type"] == "function_call" {
+				argued(message, "arguments")
+			}
+			calls, _ := message["tool_calls"].([]any)
+			for _, call := range calls {
+				fields, _ := call.(map[string]any)
+				function, _ := fields["function"].(map[string]any)
+				argued(function, "arguments")
+			}
+		case "result":
+			if role == "tool" {
+				appended(message, "content")
+			}
+			if message["type"] == "function_call_output" {
+				appended(message, "output")
+				output, _ := message["output"].([]any)
+				texts(output)
+			}
+			for _, block := range blocks {
+				if block["type"] == "tool_result" {
+					appended(block, "content")
+					inner, _ := block["content"].([]any)
+					texts(inner)
+				}
+			}
+		case "media bytes", "media mime", "media as text":
+			pictured(content)
+			if output, _ := message["output"].([]any); message["type"] == "function_call_output" {
+				pictured(output)
+			}
+			for _, block := range blocks {
+				if inner, _ := block["content"].([]any); block["type"] == "tool_result" {
+					pictured(inner)
+				}
+			}
+		case "call role":
+			if role == "assistant" && (holding("tool_use") || message["tool_calls"] != nil) {
+				site(func() { body[key] = slices.Concat(items[:at], regrouped(message, "tool_use", "user"), items[at+1:]) })
+			}
+		case "result role":
+			if role == "user" && holding("tool_result") {
+				site(func() {
+					body[key] = slices.Concat(items[:at], regrouped(message, "tool_result", "assistant"), items[at+1:])
+				})
+			}
+		}
+	}
+	return sites
+}
+
+func regrouped(message map[string]any, target, role string) []any {
+	if calls, held := message["tool_calls"]; held {
+		kept := maps.Clone(message)
+		delete(kept, "tool_calls")
+		return []any{kept, map[string]any{"role": role, "content": nil, "tool_calls": calls}}
+	}
+	content, _ := message["content"].([]any)
+	var grouped []any
+	for _, each := range content {
+		block, _ := each.(map[string]any)
+		owner := message["role"]
+		if block["type"] == target {
+			owner = role
+		}
+		if len(grouped) > 0 {
+			if last, _ := grouped[len(grouped)-1].(map[string]any); last["role"] == owner {
+				last["content"] = append(last["content"].([]any), each)
+				continue
+			}
+		}
+		grouped = append(grouped, map[string]any{"role": owner, "content": []any{each}})
+	}
+	return grouped
+}
+
+func otherBytes(encoded string) string {
+	decoded, _ := base64.StdEncoding.DecodeString(encoded)
+	return base64.StdEncoding.EncodeToString(append(decoded, " doctored"...))
+}
+
+func otherMime(mime string) string {
+	if mime == "image/jpeg" {
+		return "image/png"
+	}
+	return "image/jpeg"
+}
+
+func otherDataURL(url, kind string) string {
+	prefix, encoded, _ := strings.Cut(url, ";base64,")
+	if kind == "media mime" {
+		return "data:" + otherMime(strings.TrimPrefix(prefix, "data:")) + ";base64," + encoded
+	}
+	return prefix + ";base64," + otherBytes(encoded)
+}
+
+func changedAlone(before, after []said, kind string) (said, said, bool) {
+	if len(before) != len(after) {
+		return said{}, said{}, false
+	}
+	var changed []int
+	for at := range before {
+		if !before[at].same(after[at]) {
+			changed = append(changed, at)
+		}
+	}
+	if len(changed) == 0 {
+		return said{}, said{}, false
+	}
+	if target, roled := strings.CutSuffix(kind, " role"); roled {
+		hit := -1
+		for _, at := range changed {
+			moved := after[at]
+			moved.role = before[at].role
+			if !before[at].same(moved) {
+				return said{}, said{}, false
+			}
+			if before[at].kind == target && hit < 0 {
+				hit = at
+			}
+		}
+		if hit < 0 {
+			return said{}, said{}, false
+		}
+		return before[hit], after[hit], true
+	}
+	was, now := before[changed[0]], after[changed[0]]
+	if len(changed) != 1 {
+		return was, now, false
+	}
+	switch kind {
+	case "media as text":
+		return was, now, was.kind == "media" && now.kind == "text" && was.role == now.role ||
+			onePartChanged(was, now, func(before, after sentPart) bool { return before.media && !after.media })
+	case "media bytes":
+		return was, now, onePartChanged(was, now, func(before, after sentPart) bool {
+			return before.media && after.media && before.mime == after.mime && before.digest != "" && after.digest != "" && before.digest != after.digest
+		})
+	case "media mime":
+		return was, now, onePartChanged(was, now, func(before, after sentPart) bool {
+			return before.media && after.media && before.digest != "" && before.digest == after.digest && before.mime != after.mime
+		})
+	}
+	return was, now, was.kind == kind && now.kind == kind && was.role == now.role && was.id == now.id && was.name == now.name
+}
+
+func onePartChanged(was, now said, changed func(before, after sentPart) bool) bool {
+	if was.kind != now.kind || was.role != now.role || was.id != now.id || len(was.parts) != len(now.parts) {
+		return false
+	}
+	differ := 0
+	for at := range was.parts {
+		if was.parts[at] != now.parts[at] {
+			if !changed(was.parts[at], now.parts[at]) {
+				return false
+			}
+			differ++
+		}
+	}
+	return differ == 1
 }
 
 func (s said) same(other said) bool {
@@ -1196,20 +1681,20 @@ type attemptGroup struct {
 }
 
 type joinedAttempts struct {
-	groups map[string]*attemptGroup
-	order  []string
-	of     []string
+	groups     map[string]*attemptGroup
+	order      []string
+	of         []string
+	candidates map[string][]int
 }
 
 func joined(asked []askedRequest, arrived []arrivedAttempt) joinedAttempts {
-	join := joinedAttempts{groups: map[string]*attemptGroup{}, of: make([]string, len(arrived))}
-	candidates := map[string][]int{}
+	join := joinedAttempts{groups: map[string]*attemptGroup{}, of: make([]string, len(arrived)), candidates: map[string][]int{}}
 	for at, request := range asked {
 		group, seen := join.groups[request.group]
 		if !seen {
 			group = &attemptGroup{}
 			join.groups[request.group], join.order = group, append(join.order, request.group)
-			candidates[request.session] = append(candidates[request.session], at)
+			join.candidates[request.session] = append(join.candidates[request.session], at)
 		}
 		group.ids = append(group.ids, request.id)
 		group.requests++
@@ -1221,33 +1706,53 @@ func joined(asked []askedRequest, arrived []arrivedAttempt) joinedAttempts {
 		}
 	}
 	for at, attempt := range arrived {
-		for _, candidate := range candidates[attempt.session] {
-			if attempt.holds(asked[candidate]) {
-				join.of[at] = asked[candidate].group
-				break
-			}
-		}
-		switch group := join.groups[join.of[at]]; {
-		case group == nil:
-		case attempt.answered:
-			group.answered++
-		case attempt.cut:
-			group.cut++
-		}
+		join.of[at] = join.joinOf(asked, attempt)
+		join.count(attempt, join.of[at], 1)
 	}
 	return join
 }
 
-func joinTheAttempts(asked []askedRequest, arrived []arrivedAttempt) []string {
+func (j joinedAttempts) joinOf(asked []askedRequest, attempt arrivedAttempt) string {
+	for _, candidate := range j.candidates[attempt.session] {
+		if attempt.holds(asked[candidate]) {
+			return asked[candidate].group
+		}
+	}
+	return ""
+}
+
+func (j joinedAttempts) count(attempt arrivedAttempt, key string, by int) {
+	switch group := j.groups[key]; {
+	case group == nil:
+	case attempt.answered:
+		group.answered += by
+	case attempt.cut:
+		group.cut += by
+	}
+}
+
+func (j joinedAttempts) rejoined(asked []askedRequest, arrived []arrivedAttempt, at int) joinedAttempts {
+	groups := make(map[string]*attemptGroup, len(j.groups))
+	for key, group := range j.groups {
+		kept := *group
+		groups[key] = &kept
+	}
+	j.groups, j.of = groups, slices.Clone(j.of)
+	j.count(arrived[at], j.of[at], -1)
+	j.of[at] = j.joinOf(asked, arrived[at])
+	j.count(arrived[at], j.of[at], 1)
+	return j
+}
+
+func (j joinedAttempts) problems(asked []askedRequest, arrived []arrivedAttempt) []string {
 	var problems []string
-	join := joined(asked, arrived)
 	for at, attempt := range arrived {
-		if join.of[at] == "" {
+		if j.of[at] == "" {
 			problems = append(problems, attempt.unjoined(asked))
 		}
 	}
-	for _, key := range join.order {
-		group := join.groups[key]
+	for _, key := range j.order {
+		group := j.groups[key]
 		ids := strings.Join(group.ids, ", ")
 		if group.answered > group.requests {
 			problems = append(problems, fmt.Sprintf("the provider answered %d requests with the input of the model requests %s of %s; want at most one for each", group.answered, ids, group.marker))
@@ -1268,7 +1773,10 @@ func (a arrivedAttempt) unjoined(asked []askedRequest) string {
 		if request.marker != "" {
 			marker = request.marker
 		}
-		if n, wanted, got := a.agreesWith(request); request.route == a.route && n > agreed {
+		if request.route != a.route || a.unread != nil {
+			continue
+		}
+		if n, wanted, got := a.agreesWith(request); n > agreed || n == agreed && held == "nothing more" {
 			nearest, agreed, held, received = at, n, wanted, got
 		}
 	}

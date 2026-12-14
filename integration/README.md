@@ -436,11 +436,15 @@ Session. No input is left `queued`, `delivering` or `accepted`. Every model
 request the Gateway was asked is stored and finished there at most once, the
 provider answers no more requests of a Session than its Runtimes asked the
 Gateway, each request the provider received holds, value for value and in
-order (each text whole, each call's name and arguments, each result's parts
-and error flag), the input of a model request of its Session and route at the
-Gateway as the Gateway lowers it, and every call a machine ran is a stored
-call of the Session it ran for. The first own seed's reconciliation is then doctored once for each of
-these rules, and each doctored copy must be found wrong. In the storm of
+order (each text whole in its role, each call's name, arguments and role, each
+result's parts, role and error flag, each image or file by its type and the
+bytes of the attachment it names, or the Gateway's exact note in its place,
+and the reasoning the Gateway sent, which may be left out but not changed),
+the input of a model request of its Session and route at the Gateway as the
+Gateway lowers it, and every call a machine ran is a stored call of the
+Session it ran for. The first own seed's reconciliation is then doctored once
+for each of these rules and once for each kind of received value on each
+route that carries it, and each doctored copy must be found wrong. In the storm of
 scripts every call the remote MCP server received is a stored call of its
 Session. A seed that fails
 still has what it reached counted and logged with the seeds of the run; the
