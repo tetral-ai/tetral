@@ -27,6 +27,7 @@ type owedSessions struct {
 	most       int
 	scans      int
 	tries      int
+	tried      map[[2]string]int
 	reads      map[string]int
 	read       chan string
 	scanned    chan time.Time
@@ -35,7 +36,7 @@ type owedSessions struct {
 }
 
 func newOwedSessions() *owedSessions {
-	return &owedSessions{work: map[string][]deliverystore.OwedWork{}, reads: map[string]int{}, read: make(chan string, 32),
+	return &owedSessions{work: map[string][]deliverystore.OwedWork{}, tried: map[[2]string]int{}, reads: map[string]int{}, read: make(chan string, 32),
 		scanned: make(chan time.Time, 64), let: map[string]chan struct{}{}, delivered: make(chan string, 8)}
 }
 
@@ -102,6 +103,7 @@ func (s *owedSessions) Deliver(_ context.Context, owed deliverystore.OwedWork) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tries++
+	s.tried[[2]string{owed.SessionID, owed.SessionThreadID}]++
 	if owed.WorkspaceID == s.unanswered {
 		return deliverystore.RuntimeDeliveryResult{}, errors.New("no Runtime of this workspace answers")
 	}
@@ -165,10 +167,12 @@ func (s *owedSessions) withdrawLocked(sessionID string) {
 	s.owed = slices.DeleteFunc(s.owed, func(owed deliverystore.OwedSession) bool { return owed.SessionID == sessionID })
 }
 
-func (s *owedSessions) hold(sessionID string) {
+func (s *owedSessions) hold(sessions ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.let[sessionID] = make(chan struct{})
+	for _, session := range sessions {
+		s.let[session] = make(chan struct{})
+	}
 }
 
 func (s *owedSessions) run(t *testing.T, config delivery.Config, wake *dbnotify.WakeSignal) (stop func()) {
@@ -218,7 +222,7 @@ func (s *owedSessions) noneStarted(t *testing.T) func(string) {
 
 func (s *owedSessions) scanBegunAfter(t *testing.T, after time.Time) {
 	t.Helper()
-	deadline := time.After(20 * time.Second)
+	deadline := time.After(time.Until(after) + 20*time.Second)
 	for {
 		select {
 		case began := <-s.scanned:
@@ -358,31 +362,41 @@ func TestInterruptsThatKeepFindingNoRuntimePauseWithoutTakingTheWorkersOfALaterW
 	}
 }
 
-func TestASessionWhoseWorkAllPausedRestsOnlyUntilTheEarliestOfItsPausesEndsAndThenTakesTheNextWorkerToEndAheadOfAnInterruptBehindIt(t *testing.T) {
+func TestSessionsWhoseWorkAllPausedRestOnlyUntilTheEarliestOfTheirPausesEndsAndThenTakeTheNextWorkersToEndAheadOfTheInterruptsBehindThem(t *testing.T) {
 	t.Parallel()
 	store := newOwedSessions()
 	store.unanswered = "ws_a"
-	store.oweInterrupt("ws_a", "a1", 0)
-	store.oweInput("ws_a", "a1", "thread_side", "messages", 0)
-	for thread := range 5 {
-		store.oweInput("ws_a", "a1", fmt.Sprintf("thread_%d", thread), "messages", runtimeinput.MaxDeliveryTries-2)
+	var resting, held, behind []string
+	for session := range 5 {
+		resting = append(resting, fmt.Sprintf("a%d", session+1))
+		store.oweInput("ws_a", resting[session], "thread_side", "messages", runtimeinput.MaxDeliveryTries-2)
+		store.oweInterrupt("ws_a", resting[session], 0)
+		held = append(held, fmt.Sprintf("b%d", session+1))
+		store.oweInterrupt("ws_b", held[session], 0)
 	}
-	store.oweInterrupt("ws_b", "b1", 0)
-	store.oweInterrupt("ws_c", "c1", 0)
-	store.oweInterrupt("ws_c", "c2", 0)
-	stop := store.run(t, delivery.Config{MaxSessions: 1, MaxWorkers: 1, ScanInterval: 100 * time.Millisecond}, nil)
+	for session := range 10 {
+		behind = append(behind, fmt.Sprintf("c%02d", session+1))
+		store.oweInterrupt("ws_c", behind[session], 0)
+	}
+	stop := store.run(t, delivery.Config{MaxSessions: 5, MaxWorkers: 5, ScanInterval: 100 * time.Millisecond}, nil)
 	t.Cleanup(stop)
 	started := store.started(t)
-	first := started(2)
-	store.letGo("a1")
-	behind := started(1)
+	first := started(10)
+	store.letGo(resting...)
+	second := started(5)
 	rested := time.Now()
-	store.hold("a1")
-	store.scanBegunAfter(t, rested.Add(delivery.PauseBaseForTest))
-	store.letGo("b1")
-	next := started(1)
-	if got, want := slices.Concat(first, behind, next), []string{"a1", "b1", "c1", "a1"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("with one worker and one place the controller started %q as workers ended; want %q, a1 rests only until the earliest of its pauses ends, at most %v after a first failed try, so the worker b1 left goes to it ahead of c2", got, want, delivery.PauseBaseForTest)
+	store.hold(resting...)
+	var longest time.Duration
+	store.mu.Lock()
+	for _, session := range resting {
+		longest = max(longest, delivery.PauseBaseForTest<<(store.tried[[2]string{session, "thread_main"}]-1))
+	}
+	store.mu.Unlock()
+	store.scanBegunAfter(t, rested.Add(longest))
+	store.letGo(held...)
+	third := started(5)
+	if got, want := slices.Concat(first, second, third), slices.Concat(resting, held, behind[:5], resting); !reflect.DeepEqual(got, want) {
+		t.Fatalf("with five workers and five places the controller started %q as workers ended; want %q, each a rests only until the earliest of its pauses ends, no later than its interrupt's, at most %v after that interrupt's last failed try, so the workers the b's left go to the a's ahead of %s", got, want, longest, behind[5])
 	}
 }
 
