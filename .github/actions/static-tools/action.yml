@@ -10,7 +10,7 @@ runs:
         echo "buf=v1.70.0" >> "$GITHUB_OUTPUT"
         echo "$HOME/.cache/tetral-ci-tools/bin" >> "$GITHUB_PATH"
     - id: cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/tetral-ci-tools
         key: ci-tools-${{ runner.os }}-${{ runner.arch }}-golangci-lint-${{ steps.tools.outputs.golangci-lint }}-buf-${{ steps.tools.outputs.buf }}-${{ hashFiles('go.mod', 'scripts/install-rust-proto-plugins.sh', 'services/agent-runtime/rust-toolchain.toml') }}

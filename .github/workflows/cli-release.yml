@@ -1,0 +1,149 @@
+name: cli-release
+
+on:
+  push:
+    tags: ["cli-v[0-9]*"]
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  CARGO_TERM_COLOR: never
+
+jobs:
+  check:
+    name: Verify the tag version and CLI dependency policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Refuse a tag whose version differs from cli/Cargo.toml
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' cli/Cargo.toml)
+          expected="cli-v$version"
+          if [ -z "$version" ] || [ "$TAG" != "$expected" ]; then
+            echo "tag '$TAG' does not match cli/Cargo.toml version '$version' (expected '$expected')" >&2
+            exit 1
+          fi
+      - run: ./scripts/install-cargo-deny.sh
+      - working-directory: cli
+        run: cargo deny --locked check advisories licenses sources
+
+  package:
+    name: Package and verify ${{ matrix.target }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/reference/go.mod
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - name: Install Linux musl build tools and allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools pkg-config make perl curl xz-utils git
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - id: cargo-about-version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^CARGO_ABOUT_VERSION=\(.*\)$/\1/p' cli/scripts/package.sh)
+          [ -n "$version" ] || { echo "CARGO_ABOUT_VERSION not found in cli/scripts/package.sh" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "$HOME/.cache/tetral-cli-tools/bin" >> "$GITHUB_PATH"
+      - id: cargo-about-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/tetral-cli-tools
+          key: cli-cargo-about-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo-about-version.outputs.version }}-${{ hashFiles('cli/rust-toolchain.toml') }}
+      - name: Install cargo-about
+        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
+        working-directory: cli
+        run: cargo install --locked --root "$HOME/.cache/tetral-cli-tools" --features cli cargo-about --version "${{ steps.cargo-about-version.outputs.version }}"
+      - name: Add target toolchain component
+        working-directory: cli
+        run: rustup target add "${{ matrix.target }}"
+      - name: Build the CLI archive and write its SHA-256
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest=$(./cli/scripts/package.sh "${{ matrix.target }}")
+          name="tetral-${{ matrix.target }}.tar.gz"
+          printf '%s  %s\n' "$digest" "$name" > "cli/target/dist/$name.sha256"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Verify the built archive against the reference control server
+        working-directory: cli
+        env:
+          TETRAL_ACCEPTANCE_DIR: ${{ runner.temp }}/acceptance
+          TETRAL_TEST_ARCHIVE: ${{ github.workspace }}/cli/target/dist/tetral-${{ matrix.target }}.tar.gz
+          TETRAL_TEST_ARCHIVE_SHA256: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$TETRAL_ACCEPTANCE_DIR"
+          cargo test --locked --test release_archive -- --ignored
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-release-${{ matrix.target }}
+          path: |
+            cli/target/dist/tetral-${{ matrix.target }}.tar.gz
+            cli/target/dist/tetral-${{ matrix.target }}.tar.gz.sha256
+          retention-days: 90
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-acceptance-${{ matrix.target }}
+          path: ${{ runner.temp }}/acceptance
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    name: Publish the checked CLI archives
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cli-release-*
+          merge-multiple: true
+          path: release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release
+          shopt -s nullglob
+          sums=(tetral-*.tar.gz.sha256)
+          [ "${#sums[@]}" -eq 4 ] || { echo "expected 4 CLI archives, found ${#sums[@]}" >&2; exit 1; }
+          cat "${sums[@]}" | sort -k2 > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+          extra=()
+          if [[ "${TAG#cli-v}" == *-* ]]; then
+            extra+=(--prerelease)
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" "${extra[@]}" \
+            --notes "$(printf 'SHA-256 checksums:\n\n```\n%s\n```' "$(cat SHA256SUMS)")" \
+            tetral-*.tar.gz tetral-*.tar.gz.sha256 SHA256SUMS

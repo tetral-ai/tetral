@@ -46,7 +46,8 @@ process that the test kills for real.
 | `make test-fakeprovider` | The fake provider's typecheck and tests. | Bun |
 | `make vulncheck` | `govulncheck` over the root module. | network access |
 | `make audit` | `make vulncheck`, `bun audit` of the Gateway's and the fake provider's lockfiles (`scripts/run-bun-audit.sh`), and `cargo deny --locked check` in the Runtime's workspace and in the script host, each against its own `deny.toml`. | network access, cargo-deny (`./scripts/install-cargo-deny.sh`) |
-| `make integration-test` | The Gateway's and the fake provider's packages, then `go test -race ./integration`, the whole-system tests and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
+| `make integration-pr` | The Gateway's and the fake provider's packages, then `go test -race -skip 'Storm' ./integration` (every deterministic whole-system test) with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
+| `make integration-test` | The Gateway's and the fake provider's packages, then `go test -race ./integration`, the whole-system tests (including the storms) and the connection tests below, with a new record of what the developer client checked, then the gate of the API file over that record ([api](../api/README.md#keeping-it-true)). | a PostgreSQL, the programs of `make build`, Docker, Bun |
 | `make test-full` | `make build`, then `make test`, `make test-fakeprovider`, `make test-db`, `make test-gateway-db` and `make integration-test` on the programs it built. | everything the five need |
 
 The Go version is the one `go.mod` names, the Bun version the one each Bun
@@ -425,7 +426,7 @@ that ran, with its counts and its time, or `none` and the reason.
 
 ## CI
 
-Six workflows of `.github/workflows/` run the commands above on GitHub.
+Seven workflows of `.github/workflows/` run the commands above on GitHub.
 None calls a paid model, and none runs a failed step again; the one place
 that does call paid models is
 [the paid probe](../services/gateway/README.md#the-paid-probe), which no
@@ -443,8 +444,9 @@ workflow runs. A release is rehearsed with no model costs on its server through
   lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
   audit`. One job runs `make build` and hands `bin/` to four more: `make
   test-db` with a MinIO and Docker, `make test-gateway-db`, `make
-  integration-test`, the whole-system tests on the storms' own seeds with
-  the gate of the API file over a record that starts empty, each on a
+  integration-pr`, every deterministic whole-system test with
+  the gate of the API file over a record that starts empty (the long-running
+  `Storm` suites run in `nightly-chaos` and `release`), each on a
   PostgreSQL 18 of its own, and the [release smoke](#the-release-smoke-of-engine-and-the-cli),
   which also takes the release `tetral` and the CLI's test MCP server that
   the job `cli-build` builds beside `build` with `--locked` in `cli/` by
@@ -461,6 +463,13 @@ workflow runs. A release is rehearsed with no model costs on its server through
 - `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
   CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps.
+- `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
+  differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
+  licenses sources`, builds each of the four release targets natively with
+  `cli/scripts/package.sh <target>`, verifies each archive with
+  `cargo test --locked --test release_archive -- --ignored`, and publishes all
+  four archives, their `.sha256` files and `SHA256SUMS` as the tag's GitHub
+  Release (marking prerelease tags with `--prerelease`).
 - `nightly-chaos` runs each night, and by hand with one seed of one's choice:
   the storms of `integration/`, whose log, seed and the SHA-256 of each
   program they ran the run keeps, and the five state machines of the Runtime's
@@ -506,7 +515,7 @@ workflow runs. A release is rehearsed with no model costs on its server through
   `deploy/rollback.sh` of the release the server runs.
 
 `TestEngineCargoCommandsRunWithTheLockedLockfile` reads the workflows but
-`cli-pr` for a `cargo` command without `--locked`.
+`cli-*` for a `cargo` command without `--locked`.
 
 ## Diagnosis
 

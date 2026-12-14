@@ -312,7 +312,10 @@ Every `cargo` command runs with `cli/` as its working directory, so that
 
 ## Continuous integration
 
-The repository holds no workflow at present. Nothing runs these profiles on a
-pull request or on a schedule, and nothing publishes a release from a tag: the
-profiles above and the `cargo deny` check are run by hand.
-The rules and the commands are in [testing](../docs/testing.md#the-clis-tests).
+`.github/workflows/cli-pr.yml` runs the Linux and macOS verification profiles
+on pull requests and pushes to `main` that touch `cli/`, `protocol/` or the
+CLI's scripts. `.github/workflows/cli-release.yml` runs on a pushed tag
+`cli-v<version>`, checks the tag against `cli/Cargo.toml` and `cargo deny`,
+builds and verifies all four native release archives, and publishes them with
+`SHA256SUMS` to GitHub Releases. The rules and commands are in
+[testing](../docs/testing.md#the-clis-tests).

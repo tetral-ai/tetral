@@ -55,8 +55,8 @@ jobs:
     steps:
       - name: Refuse a count below one
         run: '[[ "$COUNT" =~ ^[1-9][0-9]*$ ]] || { echo "count is how many times each test runs, at least 1; it was $COUNT" >&2; exit 1; }'
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
@@ -65,7 +65,7 @@ jobs:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/tetral-script-host
           key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
@@ -105,7 +105,7 @@ jobs:
             grep -E '^--- (PASS|FAIL|SKIP): ' "$log" | awk '{ name = $3; result[name, $2]++; names[name] = 1 } END { for (name in names) printf "| %s | %d | %d | %d |\n", name, result[name, "PASS:"], result[name, "FAIL:"], result[name, "SKIP:"] }' | sort
           } >> "$GITHUB_STEP_SUMMARY"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: selected-${{ github.run_id }}
           path: ${{ runner.temp }}/selected

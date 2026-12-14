@@ -38,8 +38,8 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
@@ -48,7 +48,7 @@ jobs:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/tetral-script-host
           key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
@@ -70,7 +70,7 @@ jobs:
         run: make test-full 2>&1 | tee "$RUNNER_TEMP/test-full.log"
       - run: make audit
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-full-log
           path: ${{ runner.temp }}/test-full.log
@@ -93,8 +93,8 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
@@ -103,7 +103,7 @@ jobs:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/tetral-script-host
           key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
@@ -123,7 +123,7 @@ jobs:
           (cd integration/fakeprovider && bun install --frozen-lockfile)
           TETRAL_TEST_ENGINE_BIN="$RUNNER_TEMP/unpacked/tetral-engine-$GIT_VERSION-linux-amd64/bin" \
             go test -race -count=1 -timeout 15m -run '^TestTheBuiltProgramsServeTheirDatabaseAgainAfterTheNextVersionUpgradedItAndWroteAndTheUpgradeRunsAgainAfterThem$' -v ./integration
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: |
@@ -136,7 +136,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: cli
@@ -145,7 +145,7 @@ jobs:
           cargo build --locked --release -p tetral
           cargo build --locked -p tetral-tests --bin mcp-test-server
           tar -cf "$RUNNER_TEMP/cli-bin.tar" target/release/tetral target/debug/mcp-test-server
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-bin
           path: ${{ runner.temp }}/cli-bin.tar
@@ -169,9 +169,9 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release
           path: ${{ runner.temp }}/release
@@ -184,7 +184,7 @@ jobs:
           ./scripts/install-bubblewrap.sh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: docker pull ubuntu:24.04
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: cli-bin
           path: ${{ runner.temp }}
@@ -199,7 +199,7 @@ jobs:
           --mcp-server "$PWD/cli/target/debug/mcp-test-server"
           --evidence-dir "$RUNNER_TEMP/cli-smoke"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cli-smoke-evidence
           path: ${{ runner.temp }}/cli-smoke
@@ -213,7 +213,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release
           path: release
@@ -222,6 +222,10 @@ jobs:
         run: |
           name="tetral-engine-$GIT_VERSION-linux-amd64"
           (cd release && sha256sum --strict -c "$name.tar.gz.sha256")
+          extra=()
+          if [[ "${GIT_VERSION#v}" == *-* ]]; then
+            extra+=(--prerelease)
+          fi
           gh release create "$GIT_VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GIT_VERSION" --notes "SHA-256 of $name.tar.gz: $(cut -d' ' -f1 "release/$name.tar.gz.sha256")" \
+            --title "$GIT_VERSION" "${extra[@]}" --notes "SHA-256 of $name.tar.gz: $(cut -d' ' -f1 "release/$name.tar.gz.sha256")" \
             "release/$name.tar.gz" "release/$name.tar.gz.sha256"

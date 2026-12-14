@@ -1,4 +1,4 @@
-.PHONY: build release engine-programs code-mode-host test test-go test-go-unraced test-runtime test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-test api-breaking run-agent-controller
+.PHONY: build release engine-programs code-mode-host test test-go test-go-unraced test-runtime test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-pr integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -104,6 +104,13 @@ audit: vulncheck
 
 run-agent-controller:
 	go run ./services/agent-controller/cmd/tetral-agent-controller
+
+integration-pr:
+	cd services/gateway && bun install --frozen-lockfile
+	cd integration/fakeprovider && bun install --frozen-lockfile
+	@record="$$(mktemp)" && trap 'rm -f "$$record"' EXIT && \
+		TETRAL_API_COVERAGE_FILE="$$record" go test -race -count=1 -timeout 25m -skip 'Storm' ./integration && \
+		go run ./api/unreached "$$record"
 
 integration-test:
 	cd services/gateway && bun install --frozen-lockfile

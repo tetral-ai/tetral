@@ -8,7 +8,7 @@ runs:
         bun-version-file: services/gateway/package.json
     - shell: bash
       run: echo "BUN_INSTALL_CACHE_DIR=$HOME/.cache/bun-install" >> "$GITHUB_ENV"
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       with:
         path: ~/.cache/bun-install
         key: bun-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/gateway/package.json', 'integration/fakeprovider/package.json', 'services/gateway/bun.lock', 'integration/fakeprovider/bun.lock') }}

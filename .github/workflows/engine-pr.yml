@@ -7,6 +7,7 @@ on:
       - "scripts/verify-cli.py"
       - "scripts/install-bubblewrap.sh"
       - ".github/workflows/cli-pr.yml"
+      - ".github/workflows/cli-release.yml"
   push:
     branches: [main]
     paths-ignore:
@@ -14,6 +15,7 @@ on:
       - "scripts/verify-cli.py"
       - "scripts/install-bubblewrap.sh"
       - ".github/workflows/cli-pr.yml"
+      - ".github/workflows/cli-release.yml"
 
 concurrency:
   group: engine-pr-${{ github.ref }}
@@ -32,8 +34,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
@@ -53,13 +55,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/tetral-script-host
           key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
@@ -72,7 +74,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
       - run: make lint-gateway
       - run: make test-gateway
@@ -82,7 +84,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
       - run: make test-fakeprovider
 
@@ -91,8 +93,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
@@ -104,8 +106,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
@@ -114,13 +116,13 @@ jobs:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/tetral-script-host
           key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
       - run: make build
       - run: tar -cf engine-bin.tar bin
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: engine-bin
           path: engine-bin.tar
@@ -131,7 +133,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: cli
@@ -140,7 +142,7 @@ jobs:
           cargo build --locked --release -p tetral
           cargo build --locked -p tetral-tests --bin mcp-test-server
           tar -cf "$RUNNER_TEMP/cli-bin.tar" target/release/tetral target/debug/mcp-test-server
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-bin
           path: ${{ runner.temp }}/cli-bin.tar
@@ -168,8 +170,8 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
@@ -183,7 +185,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:9000/minio/health/ready
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: engine-bin
       - run: tar -xf engine-bin.tar
@@ -208,7 +210,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
       - run: make test-gateway-db
 
@@ -230,21 +232,21 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/bun
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: engine-bin
       - run: tar -xf engine-bin.tar
       - shell: bash
-        run: make integration-test 2>&1 | tee "$RUNNER_TEMP/integration.log"
+        run: make integration-pr 2>&1 | tee "$RUNNER_TEMP/integration.log"
         env:
           TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: integration-log
           path: ${{ runner.temp }}/integration.log
@@ -268,9 +270,9 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: engine-bin
       - run: tar -xf engine-bin.tar
@@ -279,7 +281,7 @@ jobs:
           ./scripts/install-bubblewrap.sh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: docker pull ubuntu:24.04
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: cli-bin
           path: ${{ runner.temp }}
@@ -293,7 +295,7 @@ jobs:
           --mcp-server "$PWD/cli/target/debug/mcp-test-server"
           --evidence-dir "$RUNNER_TEMP/cli-smoke"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cli-smoke-evidence
           path: ${{ runner.temp }}/cli-smoke
@@ -306,7 +308,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/workflows/engine-pr.yml
           sparse-checkout-cone-mode: false
