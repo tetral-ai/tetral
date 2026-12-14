@@ -273,7 +273,7 @@ func (h *clientHandler) commitDriveChanges(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if _, stopped := httpapi.GrowthStopped(ctx); stopped && slices.ContainsFunc(request.Changes, writesAFile) {
-		httpapi.RefuseGrowth(w)
+		httpapi.RefuseGrowth(w, r)
 		return
 	}
 	result, err := h.Drives.Commit(ctx, id.Workspace, params.DriveID, drive.Writer{Kind: drive.WriterSession, ID: binding.SessionID, ComputerID: binding.ComputerID},

@@ -96,7 +96,7 @@ func (h *SessionEventHandler) appendClientEvents(w http.ResponseWriter, r *http.
 		return
 	}
 	if growthStopped(r.Context()) && !onlyInterrupts(request) {
-		RefuseGrowth(w)
+		RefuseGrowth(w, r)
 		return
 	}
 	workspaceID, err := requestWorkspace(r.Context())

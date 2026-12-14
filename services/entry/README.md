@@ -100,9 +100,13 @@ the journal's and, when PostgreSQL runs here, its data folder)
   machine's commit (`POST /v1/client/drives/{drive_id}/commits`) that writes
   any file, also one that only names content the server already holds, is
   answered `503 api_error` with `Retry-After: 60` before it is decided and
-  stores nothing, which the CLI retries as it retries every `503` (the
-  protocol gives a commit no `429`). A machine's commit that only deletes
-  still lands, as a delete does;
+  stores nothing. The protocol gives a commit no `429`; the CLI sends a
+  commit answered `503` again after 1, 2, 4, 8 and 16 seconds and then every
+  30 seconds, each wait up to a fifth longer, and does not read
+  `Retry-After`. A machine's commit that only deletes still lands, as a
+  delete does. A refusal at the floor is no failure: it writes no
+  `http.request.failed` and counts no internal error;
+  `disk.growth_stopped` is the operator's record;
 - a folder that cannot be measured keeps its last standing and writes
   `disk.measure_failed` once for each time it starts to fail.
 

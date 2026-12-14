@@ -67,7 +67,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	machine := underPrefix(r.URL.Path, "/v1/client")
 	if h.parts.Disk.GrowthStopped() && grows(r.Method, r.URL.Path) {
 		if !machine && !sessionEventsPath.MatchString(r.URL.Path) {
-			httpapi.RefuseGrowth(w)
+			httpapi.RefuseGrowth(w, r)
 			return
 		}
 		r = r.WithContext(httpapi.WithGrowthStopped(r.Context()))

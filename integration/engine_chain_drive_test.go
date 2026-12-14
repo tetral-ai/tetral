@@ -329,7 +329,6 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 		copied = append(copied, fmt.Sprintf("copies/%03d.txt", i))
 		copies = append(copies, protocol.WriteChange{Path: copied[i], BaseSHA256: protocol.Null[string](), ContentSHA256: sha256Of(machineWords)})
 	}
-	c.expectsErrors(full.name, "http.request.failed").naming("/v1/client/drives/{drive_id}/commits")
 	atTheFloor := stateOfTheDrive()
 	refusedCommit, err := throughTheFullDisk.Request(laptop.ctx, http.MethodPost, transferPath+"/commits", asJSON, commitOf(copies...))
 	if err != nil || refusedCommit.Status != http.StatusServiceUnavailable || refusedCommit.Header.Get("Retry-After") != "60" {
@@ -338,6 +337,21 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 	}
 	if after := stateOfTheDrive(); !reflect.DeepEqual(after, atTheFloor) {
 		t.Fatalf("the commit the entry whose disk is full refused took the drive from %+v to %+v; want it unchanged", atTheFloor, after)
+	}
+	var recorded []any
+	c.eventually("the record of the commit the entry whose disk is full refused", 10*time.Second, func() (bool, string) {
+		recorded = nil
+		answered := false
+		for _, record := range c.logRecords(full.name) {
+			if record["http.route"] == "/v1/client/drives/{drive_id}/commits" {
+				recorded = append(recorded, record["msg"])
+				answered = answered || record["msg"] == "http.request.completed" && record["http.response.status_code"] == float64(http.StatusServiceUnavailable)
+			}
+		}
+		return answered, fmt.Sprint(recorded)
+	})
+	if want := []any{"http.request.completed"}; !reflect.DeepEqual(recorded, want) {
+		t.Fatalf("the entry whose disk is full recorded the commit it refused as %v; want only %v, since a refusal at the floor is no internal error", recorded, want)
 	}
 	settled, err := throughTheFullDisk.Request(laptop.ctx, http.MethodPost, transferPath+"/commits", asJSON, commitOf(protocol.DeleteChange{Path: "from-the-machine.txt", BaseSHA256: sha256Of(machineWords)}))
 	afterTheDeletion, want := stateOfTheDrive(), atTheFloor

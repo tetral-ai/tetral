@@ -690,7 +690,8 @@ it updates the matching section here.
 ## Process diagnostics
 
 HTTP boundary records (`http.request.completed` for every request and
-`http.request.failed` for a 5xx) and authorization
+`http.request.failed` for a 5xx other than a refusal while the disk is below
+its floor, see `services/entry/README.md`) and authorization
 decision records carry `request.id`, the API's own `req_` ID that is also the
 `request-id` response header and error `request_id`. An incoming
 `X-Request-Id` header never supplies it. A drive download that breaks after

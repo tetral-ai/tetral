@@ -135,7 +135,8 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			if !quiet {
 				logger.LogAttrs(ctx, slog.LevelInfo, "http.request.completed", attrs...)
 			}
-			if counted >= http.StatusInternalServerError {
+			failed := counted >= http.StatusInternalServerError && !failure.refusedOnPurpose()
+			if failed {
 				fields := make([]any, len(attrs))
 				for i, attr := range attrs {
 					fields[i] = attr
@@ -151,7 +152,7 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			span.SetName(method + " " + route)
 			span.SetString("http.route", route)
 			span.SetInt("http.response.status_code", int64(tracker.status))
-			if counted >= http.StatusInternalServerError {
+			if failed {
 				span.SetFailure("http_error", "server_error")
 			}
 			span.End()
@@ -171,12 +172,29 @@ type requestFailure struct {
 	mu       sync.Mutex
 	err      error
 	transfer string
+	refused  bool
 }
 
 func (f *requestFailure) transferOutcome() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.transfer
+}
+
+func (f *requestFailure) refusedOnPurpose() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refused
+}
+
+func noteRefusal(r *http.Request) {
+	failure, _ := r.Context().Value(requestFailureKey{}).(*requestFailure)
+	if failure == nil {
+		return
+	}
+	failure.mu.Lock()
+	defer failure.mu.Unlock()
+	failure.refused = true
 }
 
 func noteBrokenTransfer(r *http.Request, outcome string, err error) {
