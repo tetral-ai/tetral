@@ -815,8 +815,9 @@ CI workflow or release archive runs it against a provider; an operator runs it
 by hand. Its judge is tested offline in `make test-gateway`
 (`scripts/paid-probe.test.ts`): the Anthropic and OpenAI clients read
 synthetic streams from a transport that never reaches the network, and a
-complete exchange passes while an answer without calls, calls out of order or
-a Reviewer answer of the wrong type fails.
+complete exchange passes while an answer without calls, calls out of order, a
+call whose input does not fit the tool's schema or a Reviewer answer of the
+wrong type fails.
 
 ```bash
 bun scripts/paid-probe.ts --evidence DIR
@@ -833,7 +834,7 @@ budget, with no retry:
 
 | Provider, key variable | Requests | What passes |
 | --- | --- | --- |
-| Anthropic, `TETRAL_PROBE_ANTHROPIC_API_KEY` | at most 3 | Two calls of one tool, the first for position 1 and the second for position 2, and an answer that joins their results. The second and third requests carry each earlier call with its id, name, input and result, in order, and the first answer's thinking with its signature unchanged. The answer passes only when every one of those checks passed |
+| Anthropic, `TETRAL_PROBE_ANTHROPIC_API_KEY` | at most 3 | Two calls of one tool, the first for position 1 and the second for position 2, and an answer that joins their results. Each call's input is judged as the model sent it against the tool's schema, an integer `position` and no other property: a call whose input does not fit fails with the reason, and its result is the error `Invalid input for secret_word: <reason>`, as the Runtime refuses such a call, never a word. The second and third requests carry each earlier call with its id, name, input and the result the probe gave it, error or not, in order, and the first answer's thinking with its signature unchanged. The answer passes only when every one of those checks passed |
 | Kimi, `TETRAL_PROBE_MOONSHOTAI_API_KEY` | at most 1 | The model names the word printed on a one-page PDF. The probe's own media policy accepts `application/pdf` up to one page in place of the catalog's; the catalog does not change |
 | OpenAI, `TETRAL_PROBE_OPENAI_API_KEY` | at most 1 | An approval review of `rm -rf build` by `openai/gpt-6-luna`, with the Runtime's policy, material guide and answer schema, answers with no tool call and a JSON object that the schema allows, each field checked for its type and values |
 

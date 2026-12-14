@@ -240,11 +240,11 @@ function resultText(content: unknown): string {
   return Array.isArray(content) ? (content as Record<string, unknown>[]).map((part) => typeof part.text === "string" ? part.text : "").join("") : "";
 }
 
-function toolExchangesOf(body: Record<string, unknown>): { readonly id: string; readonly name: string; readonly input: string; readonly result: string | undefined }[] {
+function toolExchangesOf(body: Record<string, unknown>): { readonly id: string; readonly name: string; readonly input: string; readonly result: string | undefined; readonly error: boolean }[] {
   const blocks = blocksOf(body);
   return blocks.filter((block) => block.type === "tool_use").map((use) => {
     const answered = blocks.find((block) => block.type === "tool_result" && block.tool_use_id === use.id);
-    return { id: String(use.id), name: String(use.name), input: JSON.stringify(use.input), result: answered === undefined ? undefined : resultText(answered.content) };
+    return { id: String(use.id), name: String(use.name), input: JSON.stringify(use.input), result: answered === undefined ? undefined : resultText(answered.content), error: answered?.is_error === true };
   });
 }
 
@@ -271,10 +271,14 @@ function schemaProblems(rule: Record<string, unknown>, value: unknown, at: strin
   return problems;
 }
 
+function jsonProblems(schemaJson: string, text: string, at: string): string[] {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return [`${at} is not JSON`]; }
+  return schemaProblems(JSON.parse(schemaJson) as Record<string, unknown>, value, at);
+}
+
 export function reviewerAnswerProblems(schemaJson: string, text: string): string[] {
-  let answer: unknown;
-  try { answer = JSON.parse(text); } catch { return ["the answer is not JSON"]; }
-  return schemaProblems(JSON.parse(schemaJson) as Record<string, unknown>, answer, "the answer");
+  return jsonProblems(schemaJson, text, "the answer");
 }
 
 const baseSystem: SystemSegment[] = [{
@@ -283,11 +287,13 @@ const baseSystem: SystemSegment[] = [{
   cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE,
 }];
 
+const wordInputSchemaJson = JSON.stringify({ type: "object", properties: { position: { type: "integer" } }, required: ["position"], additionalProperties: false });
+
 const wordTool: RuntimeToolDefinition = {
   name: "secret_word",
   description: "Returns the secret word stored at a position.",
   function: {
-    inputSchemaJson: JSON.stringify({ type: "object", properties: { position: { type: "integer" } }, required: ["position"], additionalProperties: false }),
+    inputSchemaJson: wordInputSchemaJson,
     outputSchemaJson: undefined,
   },
 };
@@ -301,7 +307,7 @@ export async function anthropicProbe(ledger: Ledger, model: string, apiKey: stri
     content: [{ text: { text: "Call secret_word with position 1. After you have its result, call secret_word with position 2. Then answer with the two words separated by one space and nothing else." } }],
   };
   const entries: ProviderContextEntry[] = [user];
-  const calls: { readonly id: string; readonly name: string; readonly inputJson: string }[] = [];
+  const calls: { readonly id: string; readonly name: string; readonly inputJson: string; readonly result: { readonly isError: boolean; readonly text: string } }[] = [];
   let firstThinking: { readonly thinking: string; readonly signature: string } | undefined;
   let replayed = 0;
   let answer: string | undefined;
@@ -318,7 +324,7 @@ export async function anthropicProbe(ledger: Ledger, model: string, apiKey: stri
           ? { name: `request ${turn} returns the signed thinking`, verdict: "passed", detail: `the thinking of the first answer went back with its signature of ${firstThinking.signature.length} characters` }
           : { name: `request ${turn} returns the signed thinking`, verdict: "failed", detail: `the request held ${returned.length} thinking blocks and none is the first answer's` });
       const exchanges = toolExchangesOf(body);
-      const want = calls.map((call, index) => ({ id: call.id, name: call.name, input: JSON.stringify(JSON.parse(call.inputJson)), result: Words[index] }));
+      const want = calls.map((call) => ({ id: call.id, name: call.name, input: JSON.stringify(JSON.parse(call.inputJson)), result: call.result.text, error: call.result.isError }));
       checks.push(JSON.stringify(exchanges) === JSON.stringify(want)
         ? { name: `request ${turn} carries each call and its result`, verdict: "passed", detail: want.map((call) => `${call.id} -> ${call.result}`).join(", ") }
         : { name: `request ${turn} carries each call and its result`, verdict: "failed", detail: `carried ${JSON.stringify(exchanges)}; want ${JSON.stringify(want)}` });
@@ -339,17 +345,22 @@ export async function anthropicProbe(ledger: Ledger, model: string, apiKey: stri
       answer = outcome.texts.join("").trim();
       break;
     }
-    const position = Number((JSON.parse(call.inputJson) as { position?: unknown }).position);
     const expected = calls.length + 1;
-    checks.push(outcome.toolCalls.length === 1 && call.name === wordTool.name && position === expected
+    const invalid = jsonProblems(wordInputSchemaJson, call.inputJson, "the input");
+    const position = invalid.length === 0 ? (JSON.parse(call.inputJson) as { readonly position: number }).position : undefined;
+    const problems = [...invalid, ...(position !== undefined && position !== expected ? [`the input.position is ${position}, not ${expected}`] : [])];
+    checks.push(outcome.toolCalls.length === 1 && call.name === wordTool.name && problems.length === 0
       ? { name: `call ${expected} asks for position ${expected}`, verdict: "passed", detail: `${call.id} ${call.inputJson}` }
-      : { name: `call ${expected} asks for position ${expected}`, verdict: "failed", detail: `${outcome.toolCalls.length} calls, the first ${call.name} ${call.inputJson}` });
-    calls.push(call);
+      : { name: `call ${expected} asks for position ${expected}`, verdict: "failed", detail: `${outcome.toolCalls.length} calls, the first ${call.name} ${call.inputJson}${problems.length === 0 ? "" : `: ${problems.join("; ")}`}` });
+    const result = position === undefined
+      ? { isError: true, text: `Invalid input for ${call.name}: ${invalid.join("; ")}` }
+      : { isError: false, text: Words[position - 1] ?? "no word is stored there" };
+    calls.push({ ...call, result });
     const content: ProviderContextItem[] = [
       ...outcome.reasoning.map((block) => ({ reasoning: { text: block.text, metadataJson: block.metadataJson } })),
       ...outcome.texts.filter((text) => text.trim() !== "").map((text) => ({ text: { text } })),
       { toolCall: { modelToolCallId: call.id, name: call.name, inputJson: call.inputJson } },
-      { toolResult: { modelToolCallId: call.id, isError: false, text: Words[position - 1] ?? "no word is stored there", parts: [] } },
+      { toolResult: { modelToolCallId: call.id, isError: result.isError, text: result.text, parts: [] } },
     ];
     entries.push({ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT, content });
   }

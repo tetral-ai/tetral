@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { anthropicProbe, Ledger, reviewerProbe } from "./paid-probe.js";
 
-type Block = { readonly thinking: string; readonly signature: string } | { readonly text: string } | { readonly call: string; readonly position: number };
+type Block = { readonly thinking: string; readonly signature: string } | { readonly text: string } | { readonly call: string; readonly input: Readonly<Record<string, unknown>> };
 
 function stream(events: readonly Record<string, unknown>[]): string {
   return events.map((value) => `event: ${String(value.type)}\ndata: ${JSON.stringify(value)}\n\n`).join("");
@@ -21,7 +21,7 @@ function anthropicReply(blocks: readonly Block[]): string {
         { type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } });
     } else {
       events.push({ type: "content_block_start", index, content_block: { type: "tool_use", id: block.call, name: "secret_word", input: {} } },
-        { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify({ position: block.position }) } });
+        { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) } });
     }
     events.push({ type: "content_block_stop", index });
   });
@@ -52,11 +52,17 @@ function verdicts(checks: readonly { readonly name: string; readonly verdict: st
   return Object.fromEntries(checks.map((check) => [check.name, check.verdict]));
 }
 
+function resultSentFor(body: Record<string, unknown>, id: string): Record<string, unknown> | undefined {
+  const messages = Array.isArray(body.messages) ? body.messages as { readonly content?: unknown }[] : [];
+  return messages.flatMap((message) => Array.isArray(message.content) ? message.content as Record<string, unknown>[] : [])
+    .find((block) => block.type === "tool_result" && block.tool_use_id === id);
+}
+
 describe("the paid probe judged offline, with no request leaving the machine", () => {
   test("two calls in turn, each result and the signed thinking sent back, and the joined answer pass", async () => {
     const ledger = answering([
-      anthropicReply([signed, { call: "toolu_first", position: 1 }]),
-      anthropicReply([{ call: "toolu_second", position: 2 }]),
+      anthropicReply([signed, { call: "toolu_first", input: { position: 1 } }]),
+      anthropicReply([{ call: "toolu_second", input: { position: 2 } }]),
       anthropicReply([{ text: "amber cobalt" }]),
     ]);
     const record = await anthropicProbe(ledger, "claude-opus-5-5", "offline-key");
@@ -74,13 +80,34 @@ describe("the paid probe judged offline, with no request leaving the machine", (
 
   test("calls in the other order fail though the answer names both words", async () => {
     const ledger = answering([
-      anthropicReply([signed, { call: "toolu_first", position: 2 }]),
-      anthropicReply([{ call: "toolu_second", position: 1 }]),
+      anthropicReply([signed, { call: "toolu_first", input: { position: 2 } }]),
+      anthropicReply([{ call: "toolu_second", input: { position: 1 } }]),
       anthropicReply([{ text: "amber cobalt" }]),
     ]);
     const record = await anthropicProbe(ledger, "claude-opus-5-5", "offline-key");
     const judged = verdicts(record.checks);
     expect([judged["call 1 asks for position 1"], judged["call 2 asks for position 2"], judged["the answer joins both tool results"]]).toEqual(["failed", "failed", "failed"]);
+  });
+
+  test.each([
+    ["a boolean position", 1, { position: true }, "the input.position is boolean, not integer"],
+    ["a quoted position", 2, { position: "2" }, "the input.position is string, not integer"],
+    ["a property the schema does not name", 1, { position: 1, extra: 7 }, "the input.extra is not in the schema"],
+    ["no position", 2, {}, "the input.position is missing"],
+  ] as const)("a call with %s fails, goes back refused instead of answered, and the joined answer cannot pass", async (_, at, input, problem) => {
+    const ids = ["toolu_first", "toolu_second"];
+    const inputs: Readonly<Record<string, unknown>>[] = [{ position: 1 }, { position: 2 }];
+    inputs[at - 1] = input;
+    const ledger = answering([
+      anthropicReply([signed, { call: ids[0]!, input: inputs[0]! }]),
+      anthropicReply([{ call: ids[1]!, input: inputs[1]! }]),
+      anthropicReply([{ text: "amber cobalt" }]),
+    ]);
+    const record = await anthropicProbe(ledger, "claude-opus-5-5", "offline-key");
+    const failed = record.checks.filter((check) => check.verdict !== "passed");
+    expect(failed.map((check) => `${check.verdict}: ${check.name}`)).toEqual([`failed: call ${at} asks for position ${at}`, "failed: the answer joins both tool results"]);
+    expect(failed[0]!.detail).toContain(problem);
+    expect(resultSentFor(ledger.sent[at]!.body, ids[at - 1]!)).toMatchObject({ is_error: true, content: expect.stringContaining(problem) });
   });
 
   test("a Reviewer answer whose rationale is a number fails the schema and one that fits passes", async () => {
