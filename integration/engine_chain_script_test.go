@@ -649,6 +649,57 @@ text("third");`}
 	})
 }
 
+func TestACallWhoseAdmissionReachesAgentControllerAfterAWaitEndedItsScriptIsRefusedTakesNoEffectAndTheRuntimeRecordsNoFault(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with scripts", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	yields := map[string]any{"yield_time_ms": 300000, "code": fmt.Sprintf(`text("first"); yield_control(); await tools.exec_command({cmd: "ls", computer_id: %q}); text("never");`, computers[0])}
+	v.provider.expect(providerExpectation{ID: "yields", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("execute", yields)}}})
+	v.provider.expect(providerExpectation{ID: "ends it", Contains: "Script running with cell ID 1", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("wait", map[string]any{"cell_id": "1", "terminate": true})}}})
+	v.provider.expect(providerExpectation{ID: "stopped", Contains: "Script terminated", Held: true, Answer: textReply("Stopped.")})
+	admission := v.controller.hold("AdmitToolCall", beforeTheCall, nil)
+	t.Cleanup(admission.release)
+	c.sendMessage(v.key, session, "start it")
+	admission.await(60 * time.Second)
+	v.provider.reached("stopped", "arrived", 60*time.Second)
+
+	admission.release()
+	c.eventually("the held admission is answered", 30*time.Second, func() (bool, string) {
+		_, ended, _ := v.controller.stateOf(admission)
+		return ended, ""
+	})
+	v.provider.release("stopped")
+	c.awaitRest(v.key, session)
+	v.controller.mu.Lock()
+	answered := admission.call.code
+	v.controller.mu.Unlock()
+	var call string
+	var results []string
+	for _, event := range c.sessionEvents(v.key, session) {
+		switch {
+		case event["type"] == "agent.tool_use" && event["name"] == "exec_command":
+			call, _ = event["id"].(string)
+		case event["type"] == "agent.tool_result" && call != "" && event["tool_use_id"] == call:
+			results = append(results, transcript([]map[string]any{event})...)
+		}
+	}
+	dispatched := c.count(`SELECT count(*) FROM session_tool_dispatches WHERE session_id = $1`, session)
+	var faults []string
+	for _, record := range c.logRecords(v.runtime.name) {
+		if record["msg"] == "tool.dispatch_fault" {
+			faults = append(faults, fmt.Sprint(record["error.message"]))
+		}
+	}
+	if want := []string{"agent.tool_result error Tool execution was cancelled; the call took no effect."}; answered != codes.FailedPrecondition || !reflect.DeepEqual(results, want) || dispatched != 0 || len(faults) != 0 {
+		t.Fatalf("the admission of the call %s that reached Agent Controller after the wait ended its script was answered %v, the call shows the results %q, the Session holds %d dispatches and the Runtime recorded the dispatch faults %q; want it answered FailedPrecondition, the one result %q, no dispatch and no fault",
+			call, answered, results, dispatched, faults, want)
+	}
+	laptop.wasSentNoOtherTool()
+}
+
 func TestAScriptThatThrowsEndsAsAnErrorWithItsOutputAndTheListOfItsCallsAndOneThatExitsEndsWell(t *testing.T) {
 	besideOtherTests(t)
 	v := newConversation(t)

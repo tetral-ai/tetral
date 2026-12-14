@@ -2153,7 +2153,12 @@ where
             }
         }
         CallEnd::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
-        CallEnd::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
+        CallEnd::Unproven(failure) => {
+            if let Some(failure) = &failure {
+                record_unless_retried_out(&desk.scope, failure);
+            }
+            Err(Halt::Leaves(ThreadExit::Reload))
+        }
     }
 }
 

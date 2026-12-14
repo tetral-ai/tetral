@@ -434,7 +434,14 @@ the result and answers the part that enters the history. A call that was
 | `INVALID_ARGUMENT` | gets `The tool call was not executed.` and one `tool.dispatch_fault` record |
 | `ALREADY_EXISTS` | waits for the end of the stored call, with one `tool.dispatch_fault` record |
 | stale | makes the thread leave memory with nothing written |
-| with an outcome that stays unknown | makes the thread leave memory; the loaded thread takes each open call from its stored state |
+| with an outcome that stays unknown | makes the thread leave memory, with one `tool.dispatch_fault` record unless its last answer was `UNAVAILABLE` or `DEADLINE_EXCEEDED`; the loaded thread takes each open call from its stored state |
+
+A plain call's task writes that record. A script's call is recorded by its
+thread when the call's report reaches it, and the thread leaves memory, only
+while its script still holds the call: a call whose script ended while its
+admission was on its way, as a model's `wait` with `terminate` ends it, keeps
+the result its script's end gave it, and Agent Controller's refusal of the
+late admission records nothing and leaves the thread in memory.
 
 A reply's calls run while the reply still arrives. After the reply's end the
 turn waits until no call stands at the gate. Calls that still wait for an

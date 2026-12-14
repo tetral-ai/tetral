@@ -114,6 +114,43 @@ fn an_admission_that_records_no_call_gives_the_call_its_error_result_and_only_a_
     });
 }
 
+#[test]
+fn an_admission_that_fails_while_its_thread_holds_the_call_records_one_fault_and_the_call_runs_once_its_thread_is_loaded_again()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("always_allow"));
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("build", "exec_command", exec(SANDBOX, "make"))],
+        )
+        .await;
+        stream.send(finished());
+        let admission = turns.until("AdmitToolCall").await;
+        admission.fail(GrpcCode::Internal);
+        ends(&mut turns, "build", output("built")).await;
+        closes_with_text(&mut turns, "done").await;
+
+        let faults: Vec<Value> = fault_records(&recorded)
+            .iter()
+            .map(|record| record["error.message"].clone())
+            .collect();
+        assert_eq!(
+            (faults, result_of(&turns, "build"), turns.loads),
+            (
+                vec![json!(
+                    "an Agent Controller call ended with the gRPC status Internal"
+                )],
+                Some((json!("built"), false)),
+                2
+            )
+        );
+    });
+}
+
 async fn admissions(turns: &mut ToolTurns<'_>, failed: usize) -> (Vec<u128>, u128) {
     let mut offsets = Vec::new();
     let mut first = None;

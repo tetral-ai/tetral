@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use prost::Message;
 use serde_json::{Value, json};
+use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
     ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ScriptExecutionId,
     ScriptSessionId, TokenCount,
@@ -1292,6 +1293,37 @@ fn a_turn_whose_script_call_waits_for_its_client_rests_only_once_a_direct_call_s
                     vec![second],
                 ),
             )
+        );
+        turns.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_scripts_call_whose_admission_fails_while_its_script_holds_it_records_one_fault_of_its_dispatch()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let mut turns = ToolTurns::over(&recorded, harness, scripted_config());
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        script.calls_a_tool("inv_edit", None, "edit", edit(SANDBOX, "/workspace/a"));
+        let admission = turns.until("AdmitToolCall").await;
+        admission.fail(GrpcCode::Internal);
+        turns.rest().await;
+
+        let faults: Vec<Value> = fault_records(&recorded)
+            .iter()
+            .map(|record| record["error.message"].clone())
+            .collect();
+        assert_eq!(
+            faults,
+            vec![json!(
+                "an Agent Controller call ended with the gRPC status Internal"
+            )]
         );
         turns.harness.root.close().await;
     });

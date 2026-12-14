@@ -66,7 +66,7 @@ pub(super) enum CallEnd {
     Answered(Answer),
     NotExecuted(Arc<str>),
     CustodyLost,
-    Unproven,
+    Unproven(Option<RuntimeFailure>),
 }
 
 pub(super) enum Launch {
@@ -152,7 +152,11 @@ impl Work {
             let end = match launch {
                 Launch::SubAgent(launch) => child_call_end(&desk, &call, launch).await,
                 Launch::Execute(_) | Launch::Control(_) | Launch::Await(_) => {
-                    run_call(&desk.calls, &desk.owner, &desk.scope, &call, launch).await
+                    let end = run_call(&desk.calls, &desk.owner, &desk.scope, &call, launch).await;
+                    if let CallEnd::Unproven(Some(failure)) = &end {
+                        record_unless_retried_out(&desk.scope, failure);
+                    }
+                    end
                 }
             };
             drop(reporter.send(Report { call, end }, &signal, None).await);
@@ -274,10 +278,7 @@ pub(super) async fn run_call<B: MachineToolPort>(
             return CallEnd::NotExecuted(NOT_EXECUTED.into());
         }
         Ok(Admission::Stale) | Err(RuntimeFailure::CustodyLost) => return CallEnd::CustodyLost,
-        Err(failure) => {
-            record_unless_retried_out(scope, &failure);
-            return CallEnd::Unproven;
-        }
+        Err(failure) => return CallEnd::Unproven(Some(failure)),
     };
     awaited(calls, owner, scope, call, process).await
 }
@@ -292,10 +293,7 @@ async fn awaited<B: MachineToolPort>(
     match calls.await_call(owner, scope, call).await {
         Ok(Awaited::Settled) => CallEnd::Settled { process },
         Ok(Awaited::Stale) | Err(RuntimeFailure::CustodyLost) => CallEnd::CustodyLost,
-        Err(failure) => {
-            record_unless_retried_out(scope, &failure);
-            CallEnd::Unproven
-        }
+        Err(failure) => CallEnd::Unproven(Some(failure)),
     }
 }
 
@@ -366,7 +364,7 @@ pub(super) async fn child_call_end<B: SubAgentPort>(
         ChildCallEnd::Answered(answer) => CallEnd::Answered(answer),
         ChildCallEnd::Refused(text) => CallEnd::NotExecuted(text),
         ChildCallEnd::CustodyLost => CallEnd::CustodyLost,
-        ChildCallEnd::Unproven => CallEnd::Unproven,
+        ChildCallEnd::Unproven => CallEnd::Unproven(None),
     }
 }
 
@@ -565,7 +563,7 @@ where
             write_own(desk, thread, commands, work, &report.call, result).await
         }
         CallEnd::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
-        CallEnd::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
+        CallEnd::Unproven(_) => Err(Halt::Leaves(ThreadExit::Reload)),
     }
 }
 
