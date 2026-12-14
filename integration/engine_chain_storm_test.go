@@ -1229,7 +1229,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	}
 	v := newRelayedConversationPreparedBy(t, withThePlatformPool, len(shapes)+besidePlaces, "TETRAL_RUNTIME_THREAD_IDLE_MS=600", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=150", "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=1000",
 		fmt.Sprintf("TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS=%d", stormReviewLimit.Milliseconds()), fmt.Sprintf("TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN=%d", stormDenials),
-		"TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE="+reviews.policy)
+		"TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE="+reviews.policy, "TETRAL_LOG_BURST=1000")
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	s := &storm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), machines: []*connectedMachine{laptop}, reviews: reviews, //nolint:gosec
@@ -1489,6 +1489,10 @@ func lossesNoTurnAccountsFor(ranOut []outOfRetries, records []map[string]any) []
 	}
 	var problems []string
 	for _, record := range records {
+		if record["event.original"] == "session.internal_error" {
+			problems = append(problems, fmt.Sprintf("Agent Controller held back %v internal errors %v between %v and %v, so no turn can be held to them", record["suppressed.count"], record["error.code"], record["first_seen"], record["last_seen"]))
+			continue
+		}
 		if record["msg"] != "session.internal_error" {
 			continue
 		}
@@ -1949,6 +1953,9 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		{"two lost Runtimes recorded for the one turn", func(logged []map[string]any) []map[string]any {
 			return append(logged, logged[0])
 		}, "recorded the internal error runtime_lost for the thread " + thread + " of " + session + ", and no turn out of retries of that thread nor a turn an interrupt ended before it showed an error accounts for it"},
+		{"a lost Runtime held back by the log's limiter", func(logged []map[string]any) []map[string]any {
+			return append(logged, map[string]any{"msg": "diagnostic.suppressed", "event.original": "session.internal_error", "error.code": "runtime_lost", "suppressed.count": 1, "session.id": session, "thread.id": thread, "first_seen": logged[0]["time"], "last_seen": logged[0]["time"]})
+		}, "Agent Controller held back 1 internal errors runtime_lost between"},
 	}
 	for _, doctored := range logs {
 		_, _, problems := judged(copied(events), doctored.doctor(copied(records)))
