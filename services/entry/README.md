@@ -96,8 +96,13 @@ the journal's and, when PostgreSQL runs here, its data folder)
   that a machine's upload of a file's content
   (`PUT /v1/client/drives/{drive_id}/content/{sha256}`) is answered
   `429 rate_limited` with `Retry-After: 60` before any of its bytes are read
-  or staged, which the CLI already waits out and retries. A machine's commit
-  still lands, since it names only content the server already holds;
+  or staged, which the CLI already waits out and retries, and that a
+  machine's commit (`POST /v1/client/drives/{drive_id}/commits`) that writes
+  any file, also one that only names content the server already holds, is
+  answered `503 api_error` with `Retry-After: 60` before it is decided and
+  stores nothing, which the CLI retries as it retries every `503` (the
+  protocol gives a commit no `429`). A machine's commit that only deletes
+  still lands, as a delete does;
 - a folder that cannot be measured keeps its last standing and writes
   `disk.measure_failed` once for each time it starts to fail.
 

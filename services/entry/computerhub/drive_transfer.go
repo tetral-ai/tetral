@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/tetral-ai/tetral/internal/hubstore"
@@ -271,6 +272,10 @@ func (h *clientHandler) commitDriveChanges(w http.ResponseWriter, r *http.Reques
 		writeClientFailure(w, r, err)
 		return
 	}
+	if _, stopped := httpapi.GrowthStopped(ctx); stopped && slices.ContainsFunc(request.Changes, writesAFile) {
+		httpapi.RefuseGrowth(w)
+		return
+	}
 	result, err := h.Drives.Commit(ctx, id.Workspace, params.DriveID, drive.Writer{Kind: drive.WriterSession, ID: binding.SessionID, ComputerID: binding.ComputerID},
 		drive.ModeMachine, commitChanges(request.Changes))
 	var missing *drive.ContentMissingError
@@ -284,6 +289,11 @@ func (h *clientHandler) commitDriveChanges(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(commitResponse(result))})
+}
+
+func writesAFile(change protocol.CommitChange) bool {
+	_, write := change.(protocol.WriteChange)
+	return write
 }
 
 func commitChanges(changes []protocol.CommitChange) []drive.Change {

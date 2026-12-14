@@ -301,6 +301,67 @@ func TestADriveKeepsEveryVersionItsDeveloperAndAMachineCommitAndItsChangeStreamG
 	if listed := data("list the Skills", c.call(http.MethodGet, drivePath+"/skills", header, nil)); len(listed) != 0 {
 		t.Fatalf("after its deletion the drive lists the Skills %v", listed)
 	}
+
+	type driveState struct {
+		files, versions, changes, seq int
+		listed                        []string
+	}
+	stateOfTheDrive := func() driveState {
+		t.Helper()
+		state := driveState{
+			files:    c.count(`SELECT count(*) FROM drive_files WHERE drive_id=$1`, drive),
+			versions: c.count(`SELECT count(*) FROM drive_versions WHERE drive_id=$1`, drive),
+			changes:  c.count(`SELECT count(*) FROM drive_changes WHERE drive_id=$1`, drive),
+			seq:      c.count(`SELECT last_seq FROM drives WHERE drive_id=$1`, drive),
+		}
+		for _, path := range field(decoded(transfer("list of files", http.MethodGet, transferPath+"/files?"+query.Encode(), nil, nil))["files"].([]any), "path") {
+			state.listed = append(state.listed, path.(string))
+		}
+		return state
+	}
+	commitOf := func(changes ...protocol.CommitChange) []byte {
+		return protocol.Encode(protocol.CommitRequest{ConnectionID: laptop.machine.ConnectionID, BindingID: binding, Changes: changes})
+	}
+	asJSON := http.Header{"Content-Type": {"application/json"}}
+	var copies []protocol.CommitChange
+	var copied []string
+	for i := range 100 {
+		copied = append(copied, fmt.Sprintf("copies/%03d.txt", i))
+		copies = append(copies, protocol.WriteChange{Path: copied[i], BaseSHA256: protocol.Null[string](), ContentSHA256: sha256Of(machineWords)})
+	}
+	c.expectsErrors(full.name, "http.request.failed").naming("/v1/client/drives/{drive_id}/commits")
+	atTheFloor := stateOfTheDrive()
+	refusedCommit, err := throughTheFullDisk.Request(laptop.ctx, http.MethodPost, transferPath+"/commits", asJSON, commitOf(copies...))
+	if err != nil || refusedCommit.Status != http.StatusServiceUnavailable || refusedCommit.Header.Get("Retry-After") != "60" {
+		t.Fatalf("the laptop's commit of %d new paths of content the drive holds through the entry whose disk is full = %d %s with Retry-After %q: %v; want 503 with Retry-After 60",
+			len(copies), refusedCommit.Status, refusedCommit.Body, refusedCommit.Header.Get("Retry-After"), err)
+	}
+	if after := stateOfTheDrive(); !reflect.DeepEqual(after, atTheFloor) {
+		t.Fatalf("the commit the entry whose disk is full refused took the drive from %+v to %+v; want it unchanged", atTheFloor, after)
+	}
+	settled, err := throughTheFullDisk.Request(laptop.ctx, http.MethodPost, transferPath+"/commits", asJSON, commitOf(protocol.DeleteChange{Path: "from-the-machine.txt", BaseSHA256: sha256Of(machineWords)}))
+	afterTheDeletion, want := stateOfTheDrive(), atTheFloor
+	want.files, want.versions, want.changes, want.seq = want.files-1, want.versions+1, want.changes+1, want.seq+1
+	want.listed = slices.DeleteFunc(slices.Clone(want.listed), func(path string) bool { return path == "from-the-machine.txt" })
+	if err != nil || settled.Status != http.StatusOK || decoded(settled)["seq"] != float64(want.seq) || !reflect.DeepEqual(afterTheDeletion, want) {
+		t.Fatalf("the laptop's commit of a deletion through the entry whose disk is full = %d %s: %v, and took the drive from %+v to %+v; want it to land as seq %d with %+v",
+			settled.Status, settled.Body, err, atTheFloor, afterTheDeletion, want.seq, want)
+	}
+	landed := decoded(transfer("commit of the same new paths with room again", http.MethodPost, transferPath+"/commits", asJSON, commitOf(copies...)))
+	accepted := 0
+	for _, result := range landed["results"].([]any) {
+		if result.(map[string]any)["status"] == "accepted" {
+			accepted++
+		}
+	}
+	afterTheCopies, want := stateOfTheDrive(), afterTheDeletion
+	want.files, want.versions, want.changes, want.seq = want.files+len(copies), want.versions+len(copies), want.changes+len(copies), want.seq+1
+	want.listed = slices.Sorted(slices.Values(append(slices.Clone(want.listed), copied...)))
+	if landed["seq"] != float64(want.seq) || accepted != len(copies) || !reflect.DeepEqual(afterTheCopies, want) {
+		t.Fatalf("the same commit with room again answered seq %v with %d of %d changes accepted and took the drive from %+v to %+v; want it to land once, as seq %d with %+v",
+			landed["seq"], accepted, len(copies), afterTheDeletion, afterTheCopies, want.seq, want)
+	}
+
 	done("take the drive from the Session", c.call(http.MethodDelete, "/v1/sessions/"+session+"/drives/"+drive, header, nil), http.StatusNoContent)
 	if drives := object("read the Session", c.call(http.MethodGet, "/v1/sessions/"+session, header, nil), http.StatusOK)["drives"]; !reflect.DeepEqual(drives, []any{}) {
 		t.Fatalf("the Session holds the drives %v after the drive was taken from it", drives)
