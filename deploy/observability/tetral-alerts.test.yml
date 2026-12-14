@@ -89,6 +89,25 @@ tests:
         alertname: TetralMemoryLow
         exp_alerts: []
 
+  - interval: 1m
+    input_series:
+      - series: 'tetral_disk_growth_stopped{job="tetral", process="entry", instance="127.0.0.1:7701"}'
+        values: "0x2 1x3 0x3"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TetralDiskGrowthStopped
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TetralDiskGrowthStopped
+        exp_alerts:
+          - exp_labels: {job: tetral, process: entry, instance: "127.0.0.1:7701"}
+            exp_annotations:
+              summary: "the entry refuses what would store: a disk it watches has less free space than TETRAL_DISK_STOP_FREE_BYTES"
+              handbook: "bootstrap.md, Alerts: journalctl -u tetral-entry -o cat | grep disk.growth"
+      - eval_time: 7m
+        alertname: TetralDiskGrowthStopped
+        exp_alerts: []
+
   - interval: 1h
     input_series:
       - series: 'tetral_backup_last_run_succeeded{job="node"}'

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -214,9 +215,41 @@ func TestAnEntryWhoseDiskIsBelowItsFloorRefusesWhatGrowsWithoutStoringItAndStill
 
 	const allOfIt = "4611686018427387904"
 	full := *c
-	separate := c.startSeparateEntry("TETRAL_DISK_WARN_FREE_BYTES="+allOfIt, "TETRAL_DISK_STOP_FREE_BYTES="+allOfIt)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	separateMetrics := listener.Addr().String()
+	_ = listener.Close()
+	separate := c.startSeparateEntry("TETRAL_DISK_WARN_FREE_BYTES="+allOfIt, "TETRAL_DISK_STOP_FREE_BYTES="+allOfIt, "TETRAL_ENTRY_METRICS_ADDR="+separateMetrics)
 	growth.in(separate.name)
 	full.entry = "http://" + separate.address
+	growthStopped := func(metrics string) (string, bool) {
+		answer, err := http.Get("http://" + metrics + "/metrics") //nolint:noctx
+		if err != nil {
+			return err.Error(), false
+		}
+		defer func() { _ = answer.Body.Close() }()
+		text, err := io.ReadAll(answer.Body)
+		if err != nil {
+			return err.Error(), false
+		}
+		for _, line := range strings.Split(string(text), "\n") {
+			if value, found := strings.CutPrefix(line, "tetral_disk_growth_stopped "); found {
+				return value, true
+			}
+		}
+		return fmt.Sprintf("%d with no tetral_disk_growth_stopped", answer.StatusCode), false
+	}
+	var atTheFloor string
+	c.eventually("tetral_disk_growth_stopped of the entry whose disk is full", 10*time.Second, func() (bool, string) {
+		var read bool
+		atTheFloor, read = growthStopped(separateMetrics)
+		return read, atTheFloor
+	})
+	if withRoom, _ := growthStopped(c.address(1)); atTheFloor != "1" || withRoom != "0" {
+		t.Fatalf("tetral_disk_growth_stopped reads %s on the entry whose disk is full and %s on the entry with room; want 1 and 0", atTheFloor, withRoom)
+	}
 	stored := func() int {
 		return c.count(`SELECT (SELECT count(*) FROM agents) + (SELECT count(*) FROM sessions) + (SELECT count(*) FROM vaults) + (SELECT count(*) FROM api_keys) + (SELECT count(*) FROM session_events) + (SELECT count(*) FROM session_runtime_inbox)`)
 	}

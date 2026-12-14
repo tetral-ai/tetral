@@ -1648,6 +1648,11 @@
           "cancelled"
         ]
       }
+    },
+    "tetral_disk_growth_stopped": {
+      "type": "gauge",
+      "audience": "operators",
+      "labels": {}
     }
   },
   "spans": {

@@ -105,8 +105,12 @@ the journal's and, when PostgreSQL runs here, its data folder)
   30 seconds, each wait up to a fifth longer, and does not read
   `Retry-After`. A machine's commit that only deletes still lands, as a
   delete does. A refusal at the floor is no failure: it writes no
-  `http.request.failed` and counts no internal error;
-  `disk.growth_stopped` is the operator's record;
+  `http.request.failed` and counts no internal error. The operator learns of
+  it from `disk.growth_stopped` and from the gauge
+  `tetral_disk_growth_stopped`, 1 from that record until
+  `disk.growth_resumed` and 0 otherwise, on which the alert
+  `TetralDiskGrowthStopped` fires whatever the disk's size or the floor
+  ([`docs/bootstrap.md`](../../docs/bootstrap.md#alerts));
 - a folder that cannot be measured keeps its last standing and writes
   `disk.measure_failed` once for each time it starts to fail.
 

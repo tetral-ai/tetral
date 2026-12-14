@@ -113,6 +113,7 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	everyMinute := math.MaxInt
 	disk := diskguard.New(cfg.Disk, nil, logger)
 	disk.Check(ctx)
+	collectors = append(collectors, workload.WithMetricsCollector("disk", disk.Metrics))
 	public := NewHandler(Parts{Auth: authApp.Handler, API: apiRouter, EventStream: streamApp.Handler, ComputerHub: hubApp.Handler, Disk: disk, Quotas: cfg.Quotas,
 		Streams: ratelimit.New(ratelimit.Budget{PerMinute: everyMinute, Concurrent: cfg.MaxStreams}, ratelimit.Budget{PerMinute: everyMinute, Concurrent: cfg.MaxWorkspaceStreams})})
 	publicListener, err := workload.ListenTCP(net.Listen, cfg.HTTPAddress)

@@ -111,6 +111,14 @@ func New(cfg Config, measure Measure, logger *slog.Logger) *Guard {
 
 func (g *Guard) GrowthStopped() bool { return g != nil && g.stop.Load() }
 
+func (g *Guard) Metrics(context.Context) ([]workload.Metric, error) {
+	var stopped float64
+	if g.GrowthStopped() {
+		stopped = 1
+	}
+	return []workload.Metric{{Name: "tetral_disk_growth_stopped", Help: "Whether a watched disk is below its floor, so that requests that store are refused.", Type: "gauge", Value: stopped}}, nil
+}
+
 func (g *Guard) Run(ctx context.Context) {
 	if g == nil || len(g.cfg.Paths) == 0 {
 		return

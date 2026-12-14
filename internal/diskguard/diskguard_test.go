@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -85,6 +86,18 @@ func TestADiskWarnsOnlyWhenBothChecksFailAndStopsGrowthBelowItsFloorUntilTheSpac
 		guard.Check(context.Background())
 		if events := out.take(t); guard.GrowthStopped() != step.stopped || !reflect.DeepEqual(events, step.events) {
 			t.Fatalf("with %d of %d bytes free growth is stopped %t and the records are %q; want %t and %q", step.free, step.total, guard.GrowthStopped(), events, step.stopped, step.events)
+		}
+		want := "tetral_disk_growth_stopped gauge 0"
+		if step.stopped {
+			want = "tetral_disk_growth_stopped gauge 1"
+		}
+		var read []string
+		metrics, err := guard.Metrics(context.Background())
+		for _, metric := range metrics {
+			read = append(read, fmt.Sprintf("%s %s %g", metric.Name, metric.Type, metric.Value))
+		}
+		if err != nil || !reflect.DeepEqual(read, []string{want}) {
+			t.Fatalf("with %d of %d bytes free the guard's metrics read %q, %v; want %q", step.free, step.total, read, err, want)
 		}
 	}
 }

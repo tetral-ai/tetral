@@ -35,6 +35,12 @@ groups:
           summary: "{{ $labels.mountpoint }} is more than 80% full"
           handbook: "bootstrap.md, Alerts"
 
+      - alert: TetralDiskGrowthStopped
+        expr: tetral_disk_growth_stopped{job="tetral"} == 1
+        annotations:
+          summary: "the {{ $labels.process }} refuses what would store: a disk it watches has less free space than TETRAL_DISK_STOP_FREE_BYTES"
+          handbook: "bootstrap.md, Alerts: journalctl -u tetral-{{ $labels.process }} -o cat | grep disk.growth"
+
       - alert: TetralMemoryLow
         expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.1
         for: 10m
