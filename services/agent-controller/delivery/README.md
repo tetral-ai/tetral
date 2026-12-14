@@ -102,12 +102,16 @@ the next scan at once. Such a Session whose worker ended with every piece of
 work it read paused (below) rests until the earliest of those pauses ends: a
 scan starts it only after every interrupt that can go, when a worker is to
 spare, and only if a wake or the scan interval started that scan, which finds
-any new work it was given. A scan that a worker's end alone started starts
-only work that can go. So interrupts that keep failing at the head of the
-order take no worker from a later Workspace's interrupt and are not read
-again while they pause, and no worker that ends without progress starts
-another scan. A worker takes a place when it has something to send and gives
-it up when none of its calls is out (`places`):
+any new work it was given: a wake was heard since the scan before it began,
+or a scan interval has passed since the last such scan ended. Any other scan
+was started by a worker's end alone and starts only work that can go. The
+periodic scan comes a scan interval after the last scan a wake or the
+interval started, however many a worker's end started in between. So
+interrupts that keep failing at the head of the order take no worker from a
+later Workspace's interrupt and are not read again while they pause, and no
+worker that ends without progress starts another scan. A worker takes a place
+when it has something to send and gives it up when none of its calls is out
+(`places`):
 
 - a freed place goes to a worker with an interrupt to send first, then to
   the Workspaces in turn, one Session each, and within a Workspace in the

@@ -183,12 +183,15 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 		}()
 	}
 	defer c.workers.Wait()
-	onlyFreed := false
+	var heard dbnotify.WakeSnapshot
+	var due time.Time
 	for {
 		var snapshot dbnotify.WakeSnapshot
 		if wake != nil {
 			snapshot = wake.Snapshot()
 		}
+		onlyFreed := snapshot.Ready() == heard.Ready() && time.Now().Before(due)
+		heard = snapshot
 		if err := c.scan(ctx, onlyFreed); err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -198,11 +201,10 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 			}
 			c.fail(ctx, "delivery.scan.failed", "delivery_scan_failed", err)
 		}
-		timer := time.NewTimer(interval)
-		var woken <-chan struct{}
-		if wake != nil {
-			woken = snapshot.Ready()
+		if !onlyFreed {
+			due = time.Now().Add(interval)
 		}
+		timer := time.NewTimer(time.Until(due))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -210,19 +212,11 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 		case err := <-c.failed:
 			timer.Stop()
 			return err
-		case <-woken:
-			timer.Stop()
-			onlyFreed = false
+		case <-snapshot.Ready():
 		case <-c.freed:
-			onlyFreed = timer.Stop()
-			select {
-			case <-woken:
-				onlyFreed = false
-			default:
-			}
 		case <-timer.C:
-			onlyFreed = false
 		}
+		timer.Stop()
 	}
 }
 
