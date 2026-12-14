@@ -624,21 +624,24 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	}
 
 	groups, _, _ := groupTheAttempts(r.asked, r.arrived)
-	groupOf := func(attempt arrivedAttempt) *attemptGroup {
-		if at := joinedTo(r.asked, attempt); attempt.answered && at >= 0 {
-			return groups[inputGroup(r.asked[at])]
+	candidates := joinOrder(r.asked)
+	owed := make([]*attemptGroup, len(r.arrived))
+	for at, attempt := range r.arrived {
+		if joined := joinedTo(r.asked, candidates[attempt.session], attempt); attempt.answered && joined >= 0 {
+			owed[at] = groups[inputGroup(r.asked[joined])]
 		}
-		return nil
 	}
 	first, second := -1, -1
 	for at, attempt := range r.arrived {
-		if full := groupOf(attempt); full == nil || full.answered != full.requests {
+		if full := owed[at]; full == nil || full.answered != full.requests {
 			continue
 		}
-		second = slices.IndexFunc(r.arrived, func(other arrivedAttempt) bool {
-			owed := groupOf(other)
-			return other.session == attempt.session && owed != nil && owed != groupOf(attempt) && owed.finished == owed.answered+owed.cut
-		})
+		for other := range r.arrived {
+			if group := owed[other]; r.arrived[other].session == attempt.session && group != nil && group != owed[at] && group.finished == group.answered+group.cut {
+				second = other
+				break
+			}
+		}
 		if second >= 0 {
 			first = at
 			break
@@ -717,14 +720,24 @@ func theReconciliationCatches(t *testing.T, r reconciliation) {
 	catches("a call a machine ran with another input than its Session stores", doctored, "stores no such call")
 }
 
-func joinedTo(asked []askedRequest, attempt arrivedAttempt) int {
-	best := -1
+func joinOrder(asked []askedRequest) map[string][]int {
+	order := map[string][]int{}
 	for at, request := range asked {
-		if request.session == attempt.session && attempt.holds(request) && (best < 0 || len(request.inputs) > len(asked[best].inputs)) {
-			best = at
+		order[request.session] = append(order[request.session], at)
+	}
+	for _, candidates := range order {
+		slices.SortStableFunc(candidates, func(a, b int) int { return len(asked[b].inputs) - len(asked[a].inputs) })
+	}
+	return order
+}
+
+func joinedTo(asked []askedRequest, candidates []int, attempt arrivedAttempt) int {
+	for _, at := range candidates {
+		if attempt.holds(asked[at]) {
+			return at
 		}
 	}
-	return best
+	return -1
 }
 
 type attemptGroup struct {
@@ -757,8 +770,9 @@ func groupTheAttempts(asked []askedRequest, arrived []arrivedAttempt) (map[strin
 		}
 	}
 	var unjoined []arrivedAttempt
+	candidates := joinOrder(asked)
 	for _, attempt := range arrived {
-		at := joinedTo(asked, attempt)
+		at := joinedTo(asked, candidates[attempt.session], attempt)
 		if at < 0 {
 			unjoined = append(unjoined, attempt)
 			continue
