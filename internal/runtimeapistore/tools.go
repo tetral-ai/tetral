@@ -38,6 +38,8 @@ func lockSandboxExecutionThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *
 	return nil
 }
 
+var errToolRouteHoldsItsResult = status.Error(codes.FailedPrecondition, "durable Tool route already holds its result")
+
 func lockExecutableToolRouteTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
@@ -63,8 +65,10 @@ func lockExecutableToolRouteTx(
 	if err != nil {
 		return err
 	}
-	if statusValue != "resolving" || !decision.Valid || decision.String != "allow" ||
-		resultEventID.Valid {
+	if resultEventID.Valid {
+		return errToolRouteHoldsItsResult
+	}
+	if statusValue != "resolving" || !decision.Valid || decision.String != "allow" {
 		return status.Error(codes.FailedPrecondition, "durable Tool route is not executable")
 	}
 	if len(expectedCapabilities) > 0 {

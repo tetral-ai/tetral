@@ -975,17 +975,24 @@ Image-store attachment GC logs INFO `runtimeapi.attachment.gc_completed` with
 an empty one. Deletion failures log WARN `runtimeapi.attachment.gc_partial`; a failed
 scan logs ERROR `runtimeapi.attachment.gc_failed`.
 
-An admission of a child's interrupt or close (`AdmitChildInterrupt`) that the
-service refuses with `FailedPrecondition` is recorded as the other writes of a
-sub-agent call record theirs: WARN `actor_boundary_rejected` with `operation`
-`admit_child_interrupt`, the call as `operation.id`, `phase` `admission` and
-the status as `reason`. Such a refusal is expected: the Runtime does not cut an
-admission it began, so it can reach the service after an interrupt of its
-thread committed, and that interrupt already gave the call its one result
-(nothing written, the call takes no effect). Any other failure of the
-admission, a broken invariant among them, and a failure of the wait
-(`AwaitChildInterrupt`), is recorded ERROR `thread_control_failed` with its
-`stage`.
+A child's interrupt or close whose call already holds its result is refused
+and recorded as the other writes of a sub-agent call record theirs: WARN
+`actor_boundary_rejected` with the status as `reason`. Its admission
+(`AdmitChildInterrupt`) is answered `FailedPrecondition` "durable Tool route
+already holds its result", writes nothing, and is recorded with `operation`
+`admit_child_interrupt`, the call as `operation.id` and `phase` `admission`;
+its wait (`AwaitChildInterrupt`) is answered `FailedPrecondition`
+`child_control_source_terminal` and recorded with `operation`
+`await_child_interrupt`, the control operation as `operation.id` and `phase`
+`delivery`. Both are expected: the Runtime does not cut an admission it began,
+and its cancel of a wait can arrive after the wait's next read, so either can
+reach the service after an interrupt of its thread committed and gave the call
+its one result; the call takes no effect. A request with missing fields is
+recorded WARN at `phase` `validate`; one with malformed identities or action,
+and a wait from a caller that is not the Session's Runtime, are refused with no
+record. Any other failure of the admission or the wait, a missing route, a
+route of another capability and a missing census among them, is recorded ERROR
+`thread_control_failed` with its `stage`.
 
 ## Testing
 

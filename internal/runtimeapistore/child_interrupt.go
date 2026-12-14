@@ -113,7 +113,7 @@ func (s *PostgreSQLStore) AdmitChildInterrupt(ctx context.Context, request *agen
 		}
 		return nil
 	})
-	if status.Code(err) == codes.FailedPrecondition {
+	if errors.Is(err, errToolRouteHoldsItsResult) {
 		logActorBoundaryRejected(s.Logger, request.GetScope(), "admit_child_interrupt", request.GetSourceToolUseEventId(), "admission", err)
 		return nil, err
 	}
@@ -174,12 +174,18 @@ func (s *PostgreSQLStore) AwaitChildInterrupt(ctx context.Context, request *agen
 	}); err != nil {
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
+	if errors.Is(readErr, errChildControlSourceHoldsItsResult) {
+		logActorBoundaryRejected(s.Logger, scope, "await_child_interrupt", request.GetControlOperationId(), "delivery", readErr)
+		return nil, readErr
+	}
 	if readErr != nil {
 		logThreadControlFailure(ctx, s.Logger, scope, request.GetControlOperationId(), "delivery", readErr)
 		return nil, readErr
 	}
 	return &agentcontrollerv1.AwaitChildInterruptResponse{Outcome: &agentcontrollerv1.AwaitChildInterruptResponse_Completed{Completed: &agentcontrollerv1.AwaitChildInterruptCompleted{Targets: outcomes}}}, nil
 }
+
+var errChildControlSourceHoldsItsResult = status.Error(codes.FailedPrecondition, "child_control_source_terminal")
 
 func childCommandOutcomesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, command childControlCommand) ([]*agentcontrollerv1.ChildInterruptTargetOutcome, bool, error) {
 	stored, ok, err := readChildInterruptCensusTx(ctx, tx, scope, command.controlOperationID, "")
@@ -192,7 +198,7 @@ func childCommandOutcomesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 	if terminal, err := childControlSourceTerminalTx(ctx, tx, scope, command.sourceToolUseEventID); err != nil {
 		return nil, false, err
 	} else if terminal {
-		return nil, false, status.Error(codes.FailedPrecondition, "child_control_source_terminal")
+		return nil, false, errChildControlSourceHoldsItsResult
 	}
 	outcomes := make([]*agentcontrollerv1.ChildInterruptTargetOutcome, 0, len(stored))
 	pending := false

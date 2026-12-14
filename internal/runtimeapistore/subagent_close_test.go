@@ -3,6 +3,7 @@ package runtimeapistore
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -204,6 +205,62 @@ func TestAWaitForAChildCommandWhoseRuntimeLeftIsAnsweredCancelledAndRecordsNoFai
 	waited, err := h.store.AwaitChildInterrupt(left, &agentcontrollerv1.AwaitChildInterruptRequest{Scope: h.scope, ControlOperationId: operation})
 	if status.Code(err) != codes.Canceled || strings.Contains(logged.String(), `"thread_control_failed"`) {
 		t.Fatalf("the wait of a Runtime that left answered %v, %v and recorded %s; want Canceled and no failure record", waited, err, logged.String())
+	}
+}
+
+func TestAChildCommandWhoseCallAnInterruptGaveItsResultIsRecordedAsARefusalAndOneOfACallNeverDeclaredAsAFailure(t *testing.T) {
+	t.Parallel()
+	for i, step := range []struct {
+		name  string
+		takes func(h, child *heldThread) error
+		want  string
+	}{
+		{"an admission that reaches the service after the interrupt", func(h, child *heldThread) error {
+			late := h.calls("interrupt_agent", "child_interrupt", "toolu_late_interrupt")
+			h.interrupt()
+			_, err := h.commands(late, child, interruptOf)
+			return err
+		}, "WARN actor_boundary_rejected admit_child_interrupt admission FailedPrecondition"},
+		{"a wait that reaches the service after the interrupt", func(h, child *heldThread) error {
+			_, operation := h.accepted("interrupt_agent", "child_interrupt", child, interruptOf)
+			h.interrupt()
+			bounded, cancel := context.WithTimeout(h.caller, 10*time.Second)
+			defer cancel()
+			_, err := h.store.AwaitChildInterrupt(bounded, &agentcontrollerv1.AwaitChildInterruptRequest{Scope: h.scope, ControlOperationId: operation})
+			return err
+		}, "WARN actor_boundary_rejected await_child_interrupt delivery FailedPrecondition"},
+		{"an admission of a call never declared", func(h, child *heldThread) error {
+			_, err := h.commands("toolu_never_declared", child, interruptOf)
+			return err
+		}, "ERROR thread_control_failed thread_control admission failed_precondition"},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			t.Parallel()
+			h := newEngineBench(t).threadOf(fmt.Sprintf("held_result_%d", i))
+			child := h.parentOf("worker")[0]
+			var logged bytes.Buffer
+			h.store.Logger = slog.New(slog.NewJSONHandler(&logged, nil))
+			err := step.takes(h, child)
+			var records []string
+			for _, line := range strings.Split(strings.TrimSpace(logged.String()), "\n") {
+				var record map[string]any
+				if json.Unmarshal([]byte(line), &record) != nil || record["level"] == "INFO" {
+					continue
+				}
+				field := func(keys ...string) string {
+					for _, key := range keys {
+						if value, ok := record[key]; ok {
+							return fmt.Sprint(value)
+						}
+					}
+					return "-"
+				}
+				records = append(records, strings.Join([]string{field("level"), field("event.kind"), field("operation"), field("phase", "stage"), field("reason", "error.code")}, " "))
+			}
+			if status.Code(err) != codes.FailedPrecondition || !reflect.DeepEqual(records, []string{step.want}) {
+				t.Fatalf("the command answered %v and recorded %q; want FailedPrecondition and %q", err, records, step.want)
+			}
+		})
 	}
 }
 
