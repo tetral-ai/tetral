@@ -27,6 +27,7 @@ const (
 	stormReschedules = 3
 	stormChildren    = 3
 	stormPokes       = 40
+	stormPokeTime    = time.Minute
 )
 
 type stormProvider struct {
@@ -1363,7 +1364,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	quiet := time.Now()
 	s.until("every Session of the storm rests with nothing left", 3*time.Minute, settles)
 	rested := time.Since(quiet)
-	for left := book.unstruck(); len(left) != 0 && s.poked < stormPokes; left = book.unstruck() {
+	for left := book.unstruck(); len(left) != 0 && s.poked < stormPokes && time.Since(quiet)-rested < stormPokeTime; left = book.unstruck() {
 		s.pokes()
 		s.until(fmt.Sprintf("every Session of the storm rests with nothing left after poke %d for the losses held at %s", s.poked, strings.Join(left, ", ")), 3*time.Minute, settles)
 	}
