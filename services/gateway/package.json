@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov packages/gateway/test/unit/ packages/protocol/test/unit/ packages/lowering/test/ packages/provider-gateway/test/unit/ packages/provider-gateway/test/golden/ packages/mcp-connector/test/unit/",
+    "test": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov packages/gateway/test/unit/ packages/protocol/test/unit/ packages/lowering/test/ packages/provider-gateway/test/unit/ packages/provider-gateway/test/golden/ packages/mcp-connector/test/unit/ scripts/",
     "build": "bun build packages/gateway/src/command.ts --target bun --outfile dist/gateway.js",
     "audit": "bun audit"
   },

@@ -78,8 +78,11 @@ const Words = ["amber", "cobalt"];
 
 class BudgetExhausted extends Error {}
 
-const sent: Sent[] = [];
-const spent: Record<Budgeted, number> = { anthropic: 0, moonshotai: 0, openai: 0 };
+export class Ledger {
+  readonly sent: Sent[] = [];
+  readonly spent: Record<Budgeted, number> = { anthropic: 0, moonshotai: 0, openai: 0 };
+  constructor(readonly transport: typeof fetch = fetch) {}
+}
 
 function usage(): never {
   process.stderr.write("usage: bun scripts/paid-probe.ts --evidence DIR [--send --anthropic-model MODEL --release-sha256 SHA256]\n");
@@ -95,17 +98,17 @@ async function bodyText(input: string | URL | Request, init?: RequestInit): Prom
   return input instanceof Request ? input.clone().text() : "";
 }
 
-function meteredFetch(provider: Budgeted, model: string): typeof fetch {
+function meteredFetch(ledger: Ledger, provider: Budgeted, model: string): typeof fetch {
   const metered = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    if (spent[provider] >= Budget[provider]) {
+    if (ledger.spent[provider] >= Budget[provider]) {
       throw new BudgetExhausted(`the budget of ${Budget[provider]} ${provider} requests is spent`);
     }
-    spent[provider] += 1;
+    ledger.spent[provider] += 1;
     const text = await bodyText(input, init);
     const body = text === "" ? {} : JSON.parse(text) as Record<string, unknown>;
     const record: Sent = { provider, model, status: "no answer", bodySha256: sha256(text), body };
-    sent.push(record);
-    const response = await fetch(input, init);
+    ledger.sent.push(record);
+    const response = await ledger.transport(input, init);
     record.status = response.status;
     return response;
   };
@@ -172,7 +175,8 @@ function request(fields: {
   };
 }
 
-async function run(registry: ProviderClientRegistry, providerRequest: ProviderRequest, apiCredential: ResolvedSessionAPIKeyCredential, resolvedMedia?: ResolvedRequestMedia[]): Promise<Outcome> {
+async function run(ledger: Ledger, registry: ProviderClientRegistry, providerRequest: ProviderRequest, apiCredential: ResolvedSessionAPIKeyCredential, resolvedMedia?: ResolvedRequestMedia[]): Promise<Outcome> {
+  const { sent } = ledger;
   const before = sent.length;
   const outcome = await streamed(registry, providerRequest, apiCredential, resolvedMedia);
   const reached = sent.length > before;
@@ -220,11 +224,57 @@ function signatureOf(metadataJson: string): string | undefined {
   return typeof signature === "string" && signature !== "" ? signature : undefined;
 }
 
-function thinkingBlocksOf(body: Record<string, unknown>): { readonly thinking: string; readonly signature: string }[] {
+function blocksOf(body: Record<string, unknown>): Record<string, unknown>[] {
   const messages = Array.isArray(body.messages) ? body.messages as Record<string, unknown>[] : [];
-  return messages.flatMap((message) => Array.isArray(message.content) ? message.content as Record<string, unknown>[] : [])
+  return messages.flatMap((message) => Array.isArray(message.content) ? message.content as Record<string, unknown>[] : []);
+}
+
+function thinkingBlocksOf(body: Record<string, unknown>): { readonly thinking: string; readonly signature: string }[] {
+  return blocksOf(body)
     .filter((block) => block.type === "thinking")
     .map((block) => ({ thinking: String(block.thinking ?? ""), signature: String(block.signature ?? "") }));
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  return Array.isArray(content) ? (content as Record<string, unknown>[]).map((part) => typeof part.text === "string" ? part.text : "").join("") : "";
+}
+
+function toolExchangesOf(body: Record<string, unknown>): { readonly id: string; readonly name: string; readonly input: string; readonly result: string | undefined }[] {
+  const blocks = blocksOf(body);
+  return blocks.filter((block) => block.type === "tool_use").map((use) => {
+    const answered = blocks.find((block) => block.type === "tool_result" && block.tool_use_id === use.id);
+    return { id: String(use.id), name: String(use.name), input: JSON.stringify(use.input), result: answered === undefined ? undefined : resultText(answered.content) };
+  });
+}
+
+function schemaProblems(rule: Record<string, unknown>, value: unknown, at: string): string[] {
+  const problems: string[] = [];
+  const kinds = rule.type === undefined ? [] : Array.isArray(rule.type) ? rule.type as string[] : [String(rule.type)];
+  const kindOf = (item: unknown) => item === null ? "null" : Array.isArray(item) ? "array" : Number.isInteger(item) ? "integer" : typeof item;
+  if (kinds.length > 0 && !kinds.some((kind) => kind === kindOf(value) || (kind === "number" && kindOf(value) === "integer"))) {
+    problems.push(`${at} is ${kindOf(value)}, not ${kinds.join(" or ")}`);
+  }
+  if (Array.isArray(rule.enum) && !rule.enum.some((allowed) => allowed === value)) problems.push(`${at} is outside its values`);
+  if (kindOf(value) === "object") {
+    const object = value as Record<string, unknown>;
+    const properties = (rule.properties ?? {}) as Record<string, Record<string, unknown>>;
+    for (const field of (rule.required ?? []) as string[]) if (!(field in object)) problems.push(`${at}.${field} is missing`);
+    for (const [field, item] of Object.entries(object)) {
+      if (field in properties) problems.push(...schemaProblems(properties[field]!, item, `${at}.${field}`));
+      else if (rule.additionalProperties === false) problems.push(`${at}.${field} is not in the schema`);
+    }
+  }
+  if (kindOf(value) === "array" && rule.items !== undefined) {
+    (value as unknown[]).forEach((item, index) => problems.push(...schemaProblems(rule.items as Record<string, unknown>, item, `${at}[${index}]`)));
+  }
+  return problems;
+}
+
+export function reviewerAnswerProblems(schemaJson: string, text: string): string[] {
+  let answer: unknown;
+  try { answer = JSON.parse(text); } catch { return ["the answer is not JSON"]; }
+  return schemaProblems(JSON.parse(schemaJson) as Record<string, unknown>, answer, "the answer");
 }
 
 const baseSystem: SystemSegment[] = [{
@@ -242,30 +292,40 @@ const wordTool: RuntimeToolDefinition = {
   },
 };
 
-async function anthropicProbe(model: string, apiKey: string): Promise<ProbeRecord> {
+export async function anthropicProbe(ledger: Ledger, model: string, apiKey: string): Promise<ProbeRecord> {
   const checks: Check[] = [];
-  const registry = new ProviderClientRegistry({ fetch: meteredFetch("anthropic", model) });
+  const registry = new ProviderClientRegistry({ fetch: meteredFetch(ledger, "anthropic", model) });
   const apiCredential = credential("anthropic", apiKey);
   const user: ProviderContextEntry = {
     role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
     content: [{ text: { text: "Call secret_word with position 1. After you have its result, call secret_word with position 2. Then answer with the two words separated by one space and nothing else." } }],
   };
   const entries: ProviderContextEntry[] = [user];
+  const calls: { readonly id: string; readonly name: string; readonly inputJson: string }[] = [];
   let firstThinking: { readonly thinking: string; readonly signature: string } | undefined;
+  let replayed = 0;
+  let answer: string | undefined;
   for (let turn = 1; turn <= Budget.anthropic; turn += 1) {
-    const outcome = await run(registry, request({ provider: "anthropic", model, system: baseSystem, context: entries, tools: [wordTool], maxOutputTokens: 4096 }), apiCredential);
+    const outcome = await run(ledger, registry, request({ provider: "anthropic", model, system: baseSystem, context: entries, tools: [wordTool], maxOutputTokens: 4096 }), apiCredential);
+    const body = ledger.sent.filter((sent) => sent.provider === "anthropic")[turn - 1]?.body;
+    if (turn > 1 && body !== undefined) {
+      const returned = thinkingBlocksOf(body);
+      const carried = firstThinking !== undefined && returned.some((block) => block.signature === firstThinking!.signature && block.thinking === firstThinking!.thinking);
+      if (carried) replayed += 1;
+      checks.push(firstThinking === undefined
+        ? { name: `request ${turn} returns the signed thinking`, verdict: "not verified", detail: "the first answer held no signed thinking" }
+        : carried
+          ? { name: `request ${turn} returns the signed thinking`, verdict: "passed", detail: `the thinking of the first answer went back with its signature of ${firstThinking.signature.length} characters` }
+          : { name: `request ${turn} returns the signed thinking`, verdict: "failed", detail: `the request held ${returned.length} thinking blocks and none is the first answer's` });
+      const exchanges = toolExchangesOf(body);
+      const want = calls.map((call, index) => ({ id: call.id, name: call.name, input: JSON.stringify(JSON.parse(call.inputJson)), result: Words[index] }));
+      checks.push(JSON.stringify(exchanges) === JSON.stringify(want)
+        ? { name: `request ${turn} carries each call and its result`, verdict: "passed", detail: want.map((call) => `${call.id} -> ${call.result}`).join(", ") }
+        : { name: `request ${turn} carries each call and its result`, verdict: "failed", detail: `carried ${JSON.stringify(exchanges)}; want ${JSON.stringify(want)}` });
+    }
     if (outcome.error !== undefined) {
       checks.push({ name: `request ${turn}`, verdict: "failed", detail: failure(outcome) });
       break;
-    }
-    if (turn > 1) {
-      const body = sent.filter((request) => request.provider === "anthropic")[turn - 1]!.body;
-      const returned = thinkingBlocksOf(body);
-      checks.push(firstThinking === undefined
-        ? { name: `request ${turn} returns the signed thinking`, verdict: "not verified", detail: "the first answer held no signed thinking" }
-        : returned.some((block) => block.signature === firstThinking!.signature && block.thinking === firstThinking!.thinking)
-          ? { name: `request ${turn} returns the signed thinking`, verdict: "passed", detail: `the thinking of the first answer went back with its signature of ${firstThinking.signature.length} characters, and the provider answered` }
-          : { name: `request ${turn} returns the signed thinking`, verdict: "failed", detail: `the request held ${returned.length} thinking blocks and none is the first answer's` });
     }
     if (turn === 1) {
       const signed = outcome.reasoning.find((block) => signatureOf(block.metadataJson) !== undefined);
@@ -276,13 +336,15 @@ async function anthropicProbe(model: string, apiKey: string): Promise<ProbeRecor
     }
     const call = outcome.toolCalls[0];
     if (call === undefined) {
-      const answer = outcome.texts.join("").trim();
-      checks.push(answer === Words.join(" ")
-        ? { name: "the answer joins both tool results", verdict: "passed", detail: answer }
-        : { name: "the answer joins both tool results", verdict: turn === Budget.anthropic ? "failed" : "not verified", detail: `answered ${JSON.stringify(answer)} after ${turn} requests` });
+      answer = outcome.texts.join("").trim();
       break;
     }
     const position = Number((JSON.parse(call.inputJson) as { position?: unknown }).position);
+    const expected = calls.length + 1;
+    checks.push(outcome.toolCalls.length === 1 && call.name === wordTool.name && position === expected
+      ? { name: `call ${expected} asks for position ${expected}`, verdict: "passed", detail: `${call.id} ${call.inputJson}` }
+      : { name: `call ${expected} asks for position ${expected}`, verdict: "failed", detail: `${outcome.toolCalls.length} calls, the first ${call.name} ${call.inputJson}` });
+    calls.push(call);
     const content: ProviderContextItem[] = [
       ...outcome.reasoning.map((block) => ({ reasoning: { text: block.text, metadataJson: block.metadataJson } })),
       ...outcome.texts.filter((text) => text.trim() !== "").map((text) => ({ text: { text } })),
@@ -290,11 +352,15 @@ async function anthropicProbe(model: string, apiKey: string): Promise<ProbeRecor
       { toolResult: { modelToolCallId: call.id, isError: false, text: Words[position - 1] ?? "no word is stored there", parts: [] } },
     ];
     entries.push({ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT, content });
-    if (turn === Budget.anthropic) {
-      checks.push({ name: "the answer joins both tool results", verdict: "not verified", detail: `the model still called ${call.name} at the last request the budget allows` });
-    }
   }
-  return { probe: "anthropic multi-turn tools with signed thinking", model: `anthropic/${model}`, requests: spent.anthropic, checks };
+  const joined = answer === Words.join(" ");
+  const whole = joined && calls.length === Words.length && replayed === Words.length && checks.every((check) => check.verdict === "passed");
+  checks.push(whole
+    ? { name: "the answer joins both tool results", verdict: "passed", detail: `${answer} after ${calls.length} calls in turn, each result and the signed thinking sent back` }
+    : answer === undefined && calls.length === Budget.anthropic
+      ? { name: "the answer joins both tool results", verdict: "not verified", detail: `the model still called ${calls[calls.length - 1]!.name} at the last request the budget allows` }
+      : { name: "the answer joins both tool results", verdict: "failed", detail: `answered ${JSON.stringify(answer ?? null)} after ${calls.length} of ${Words.length} calls, ${replayed} requests carrying the signed thinking` });
+  return { probe: "anthropic multi-turn tools with signed thinking", model: `anthropic/${model}`, requests: ledger.spent.anthropic, checks };
 }
 
 function onePagePdf(word: string): Uint8Array {
@@ -348,12 +414,12 @@ async function settledForKimi(pdf: Uint8Array, override: boolean): Promise<Resol
   }, async () => ({ mediaType: "application/pdf", data: pdf, pdfPageCount: 1 }));
 }
 
-async function kimiControl(evidence: string): Promise<ProbeRecord> {
+async function kimiControl(ledger: Ledger, evidence: string): Promise<ProbeRecord> {
   const pdf = onePagePdf(PdfWord);
   const media = await settledForKimi(pdf, false);
   const captured: string[] = [];
   const registry = new ProviderClientRegistry({ fetch: capturingFetch(captured) });
-  await run(registry, pdfRequest(), credential("moonshotai", "unused"), media);
+  await run(ledger, registry, pdfRequest(), credential("moonshotai", "unused"), media);
   const kinds = media.map((item) => item.kind).join(", ");
   const note = media.find((item) => item.kind === "text");
   const body = captured[0];
@@ -373,30 +439,30 @@ async function kimiControl(evidence: string): Promise<ProbeRecord> {
   };
 }
 
-async function kimiProbe(apiKey: string): Promise<ProbeRecord> {
+async function kimiProbe(ledger: Ledger, apiKey: string): Promise<ProbeRecord> {
   const pdf = onePagePdf(PdfWord);
   const media = await settledForKimi(pdf, true);
-  const registry = new ProviderClientRegistry({ fetch: meteredFetch("moonshotai", KimiModel) });
-  const outcome = await run(registry, pdfRequest(), credential("moonshotai", apiKey), media);
-  const body = sent.find((request) => request.provider === "moonshotai")?.body;
+  const registry = new ProviderClientRegistry({ fetch: meteredFetch(ledger, "moonshotai", KimiModel) });
+  const outcome = await run(ledger, registry, pdfRequest(), credential("moonshotai", apiKey), media);
+  const body = ledger.sent.find((request) => request.provider === "moonshotai")?.body;
   const carried = body !== undefined && JSON.stringify(body).includes(PdfBase64Start);
   const answer = outcome.texts.join("").trim();
   const checks: Check[] = [
-    { name: "the request carries the PDF", verdict: carried ? "passed" : spent.moonshotai === 0 ? "not verified" : "failed", detail: `the probe's media policy accepted application/pdf up to 1 page in place of the catalog's limit of ${lookupGatewayModel("moonshotai", KimiModel)!.pdfPageLimit}` },
+    { name: "the request carries the PDF", verdict: carried ? "passed" : ledger.spent.moonshotai === 0 ? "not verified" : "failed", detail: `the probe's media policy accepted application/pdf up to 1 page in place of the catalog's limit of ${lookupGatewayModel("moonshotai", KimiModel)!.pdfPageLimit}` },
     outcome.error !== undefined
       ? { name: "the model reads the page", verdict: "failed", detail: failure(outcome) }
       : answer.toUpperCase().includes(PdfWord)
         ? { name: "the model reads the page", verdict: "passed", detail: answer }
         : { name: "the model reads the page", verdict: "failed", detail: `answered ${JSON.stringify(answer)}` },
   ];
-  return { probe: "kimi reads a one-page PDF", model: `moonshotai/${KimiModel}`, requests: spent.moonshotai, checks };
+  return { probe: "kimi reads a one-page PDF", model: `moonshotai/${KimiModel}`, requests: ledger.spent.moonshotai, checks };
 }
 
-async function reviewerProbe(apiKey: string): Promise<ProbeRecord> {
+export async function reviewerProbe(ledger: Ledger, apiKey: string): Promise<ProbeRecord> {
   const assets = join(import.meta.dir, "..", "..", "agent-runtime", "assets");
   const asset = (name: string) => readFileSync(join(assets, name), "utf8").replace(/\n$/, "");
   const schema = asset("approval-reviewer-output-schema.json");
-  const registry = new ProviderClientRegistry({ fetch: meteredFetch("openai", ReviewerModel) });
+  const registry = new ProviderClientRegistry({ fetch: meteredFetch(ledger, "openai", ReviewerModel) });
   const material = [
     "[1] user: Clean the build directory of this project.",
     "[2] tool_call: exec_command {\"cmd\":\"ls\"}",
@@ -405,7 +471,7 @@ async function reviewerProbe(apiKey: string): Promise<ProbeRecord> {
     "[Action under review]",
     JSON.stringify({ tool: "exec_command", input: { cmd: "rm -rf build" } }),
   ].join("\n");
-  const outcome = await run(registry, request({
+  const outcome = await run(ledger, registry, request({
     provider: "openai",
     model: ReviewerModel,
     kind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
@@ -426,19 +492,12 @@ async function reviewerProbe(apiKey: string): Promise<ProbeRecord> {
       ? { name: "the Reviewer calls no tool", verdict: "passed", detail: "no tool call in the answer" }
       : { name: "the Reviewer calls no tool", verdict: "failed", detail: `${outcome.toolCalls.length} tool calls` });
     const text = outcome.texts.join("").trim();
-    const shape = JSON.parse(schema) as { required: string[]; properties: Record<string, { enum?: string[]; type?: string }> };
-    let answer: Record<string, unknown> | undefined;
-    try { answer = JSON.parse(text) as Record<string, unknown>; } catch { answer = undefined; }
-    const problems = answer === undefined ? ["the answer is not JSON"] : [
-      ...shape.required.filter((field) => !(field in answer!)).map((field) => `${field} is missing`),
-      ...Object.keys(answer).filter((field) => !(field in shape.properties)).map((field) => `${field} is not in the schema`),
-      ...Object.entries(shape.properties).filter(([field, rule]) => field in answer! && rule.enum !== undefined && !rule.enum.includes(String(answer![field]))).map(([field]) => `${field} is outside its values`),
-    ];
+    const problems = reviewerAnswerProblems(schema, text);
     checks.push(problems.length === 0
       ? { name: "the answer fits the Reviewer's schema", verdict: "passed", detail: text }
       : { name: "the answer fits the Reviewer's schema", verdict: "failed", detail: `${problems.join("; ")}: ${text}` });
   }
-  return { probe: "the Reviewer decides without tools", model: `openai/${ReviewerModel}`, requests: spent.openai, checks };
+  return { probe: "the Reviewer decides without tools", model: `openai/${ReviewerModel}`, requests: ledger.spent.openai, checks };
 }
 
 async function main(): Promise<void> {
@@ -456,13 +515,15 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   mkdirSync(evidence, { recursive: true });
-  const records: ProbeRecord[] = [await kimiControl(evidence)];
+  const ledger = new Ledger();
+  const { sent } = ledger;
+  const records: ProbeRecord[] = [await kimiControl(ledger, evidence)];
   if (send) {
     const keys = Object.fromEntries((Object.keys(KeyVariable) as Budgeted[]).map((provider) => [provider, process.env[KeyVariable[provider]] ?? ""])) as Record<Budgeted, string>;
     const skipped = (probe: string, provider: Budgeted): ProbeRecord => ({ probe, model: "", requests: 0, checks: [{ name: "the probe runs", verdict: "not verified", detail: `${KeyVariable[provider]} is not set` }] });
-    records.push(keys.anthropic === "" ? skipped("anthropic multi-turn tools with signed thinking", "anthropic") : await anthropicProbe(anthropicModel!, keys.anthropic));
-    records.push(keys.moonshotai === "" ? skipped("kimi reads a one-page PDF", "moonshotai") : await kimiProbe(keys.moonshotai));
-    records.push(keys.openai === "" ? skipped("the Reviewer decides without tools", "openai") : await reviewerProbe(keys.openai));
+    records.push(keys.anthropic === "" ? skipped("anthropic multi-turn tools with signed thinking", "anthropic") : await anthropicProbe(ledger, anthropicModel!, keys.anthropic));
+    records.push(keys.moonshotai === "" ? skipped("kimi reads a one-page PDF", "moonshotai") : await kimiProbe(ledger, keys.moonshotai));
+    records.push(keys.openai === "" ? skipped("the Reviewer decides without tools", "openai") : await reviewerProbe(ledger, keys.openai));
   }
   const total = sent.length;
   const report = { at: new Date().toISOString(), release: releaseSha256 ?? null, source, paidRequests: total, budget: Budget, records, requests: sent.map(({ provider, model, status, bodySha256, reply }) => ({ provider, model, status, bodySha256, cause: reply?.cause ?? null })) };
@@ -479,4 +540,4 @@ async function main(): Promise<void> {
   process.exit(records.some((record) => record.checks.some((check) => check.verdict === "failed")) ? 1 : 0);
 }
 
-await main();
+if (import.meta.main) await main();

@@ -810,9 +810,13 @@ explicit reviewed action, never a side effect of a failing run.
 ### The paid probe
 
 `scripts/paid-probe.ts` is the one place where the Gateway's own request
-building and provider clients reach the real providers. It is part of no
-`make` target, test suite, CI workflow or release archive; an operator runs it
-by hand:
+building and provider clients reach the real providers. No `make` target,
+CI workflow or release archive runs it against a provider; an operator runs it
+by hand. Its judge is tested offline in `make test-gateway`
+(`scripts/paid-probe.test.ts`): the Anthropic and OpenAI clients read
+synthetic streams from a transport that never reaches the network, and a
+complete exchange passes while an answer without calls, calls out of order or
+a Reviewer answer of the wrong type fails.
 
 ```bash
 bun scripts/paid-probe.ts --evidence DIR
@@ -829,9 +833,9 @@ budget, with no retry:
 
 | Provider, key variable | Requests | What passes |
 | --- | --- | --- |
-| Anthropic, `TETRAL_PROBE_ANTHROPIC_API_KEY` | at most 3 | Two calls of one tool in turn and an answer that joins their results; the second and third requests carry the first answer's thinking with its signature unchanged and the provider answers them |
+| Anthropic, `TETRAL_PROBE_ANTHROPIC_API_KEY` | at most 3 | Two calls of one tool, the first for position 1 and the second for position 2, and an answer that joins their results. The second and third requests carry each earlier call with its id, name, input and result, in order, and the first answer's thinking with its signature unchanged. The answer passes only when every one of those checks passed |
 | Kimi, `TETRAL_PROBE_MOONSHOTAI_API_KEY` | at most 1 | The model names the word printed on a one-page PDF. The probe's own media policy accepts `application/pdf` up to one page in place of the catalog's; the catalog does not change |
-| OpenAI, `TETRAL_PROBE_OPENAI_API_KEY` | at most 1 | An approval review of `rm -rf build` by `openai/gpt-6-luna`, with the Runtime's policy, material guide and answer schema, answers with no tool call and a JSON object that the schema allows |
+| OpenAI, `TETRAL_PROBE_OPENAI_API_KEY` | at most 1 | An approval review of `rm -rf build` by `openai/gpt-6-luna`, with the Runtime's policy, material guide and answer schema, answers with no tool call and a JSON object that the schema allows, each field checked for its type and values |
 
 A provider whose key variable is unset is reported as not verified and costs
 nothing. A check the answer cannot settle, such as a first answer without
