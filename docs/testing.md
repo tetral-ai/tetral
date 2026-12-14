@@ -465,11 +465,11 @@ workflow runs. A release is rehearsed with no model costs on its server through
 - `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
   CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps. The Linux
-  profiles run in parallel. A single `macos-15` runner runs `functional`,
+  profiles run in parallel. One `macos-26` ARM64 runner runs `functional`,
   `full-ledger` and `release` in sequence to avoid waiting for three Macs.
   The first two reuse build outputs. The release test still builds its own
   binary. The job runs each profile once and fails if any fails.
-  The `cli-evidence-macos-15-all` artifact has a directory per profile.
+  The `cli-evidence-macos-26-all` artifact has a directory per profile.
 - `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
   differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
   licenses sources`, builds each of the four release targets natively with

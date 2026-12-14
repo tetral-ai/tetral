@@ -43,7 +43,7 @@ jobs:
           - { os: ubuntu-24.04, profile: release }
           - { os: ubuntu-24.04, profile: task-capacity }
           - { os: ubuntu-24.04, profile: reference }
-          - { os: macos-15, profile: all }
+          - { os: macos-26, profile: all }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
