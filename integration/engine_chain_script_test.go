@@ -959,6 +959,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 		}
 		if left.linkLostFirst {
 			asked := len(v.controller.callsOf("SettleLostScript"))
+			lostItsHost := c.cutsTheScriptHostLinkOf(v.runtime.name)
 			if cut := link.cut(); cut != 1 {
 				t.Fatalf("the Runtime held %d links to the Script Host to cut; want 1", cut)
 			}
@@ -966,6 +967,7 @@ func TestAScriptThatWaitsForItsClientIsSettledBeforeItsRuntimeHandsTheSessionOve
 				settlements := v.controller.callsOf("SettleLostScript")
 				return len(settlements) == asked+1 && settlements[asked].ended, fmt.Sprint(len(settlements) - asked)
 			})
+			lostItsHost.end()
 			leftToTheInterrupt("after the Runtime lost its Script Host with an interrupt on its way")
 		}
 		drains(left.what, 3+at)
