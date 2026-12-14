@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/deliverystore"
 	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/services/agent-controller/delivery"
@@ -19,15 +20,23 @@ import (
 type owedSessions struct {
 	mu         sync.Mutex
 	owed       []deliverystore.OwedSession
-	work       map[string]deliverystore.OwedWork
+	work       map[string][]deliverystore.OwedWork
 	unanswered string
+	pageFails  bool
 	reading    int
 	most       int
 	scans      int
 	tries      int
+	reads      map[string]int
 	read       chan string
+	scanned    chan time.Time
 	let        map[string]chan struct{}
 	delivered  chan string
+}
+
+func newOwedSessions() *owedSessions {
+	return &owedSessions{work: map[string][]deliverystore.OwedWork{}, reads: map[string]int{}, read: make(chan string, 32),
+		scanned: make(chan time.Time, 64), let: map[string]chan struct{}{}, delivered: make(chan string, 8)}
 }
 
 func (s *owedSessions) DiscoverOwedSessions(_ context.Context, afterWorkspaceID, afterSessionID string, limit int) ([]deliverystore.OwedSession, error) {
@@ -35,6 +44,13 @@ func (s *owedSessions) DiscoverOwedSessions(_ context.Context, afterWorkspaceID,
 	defer s.mu.Unlock()
 	if afterSessionID == "" {
 		s.scans++
+		select {
+		case s.scanned <- time.Now():
+		default:
+		}
+	} else if s.pageFails {
+		s.pageFails = false
+		return nil, errors.New("the database went away before the next page")
 	}
 	var page []deliverystore.OwedSession
 	for _, owed := range s.owed {
@@ -47,6 +63,7 @@ func (s *owedSessions) DiscoverOwedSessions(_ context.Context, afterWorkspaceID,
 
 func (s *owedSessions) ReadOwedWork(ctx context.Context, _, sessionID string) ([]deliverystore.OwedWork, error) {
 	s.mu.Lock()
+	s.reads[sessionID]++
 	select {
 	case <-s.let[sessionID]:
 		defer s.mu.Unlock()
@@ -74,10 +91,7 @@ func (s *owedSessions) ReadOwedWork(ctx context.Context, _, sessionID string) ([
 }
 
 func (s *owedSessions) owes(sessionID string) []deliverystore.OwedWork {
-	if work, owes := s.work[sessionID]; owes {
-		return []deliverystore.OwedWork{work}
-	}
-	return nil
+	return slices.Clone(s.work[sessionID])
 }
 
 func (s *owedSessions) SettleOwedWork(context.Context, deliverystore.OwedWork) error {
@@ -86,15 +100,19 @@ func (s *owedSessions) SettleOwedWork(context.Context, deliverystore.OwedWork) e
 
 func (s *owedSessions) Deliver(_ context.Context, owed deliverystore.OwedWork) (deliverystore.RuntimeDeliveryResult, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.tries++
 	if owed.WorkspaceID == s.unanswered {
-		s.mu.Unlock()
 		return deliverystore.RuntimeDeliveryResult{}, errors.New("no Runtime of this workspace answers")
 	}
-	delete(s.work, owed.SessionID)
-	s.owed = slices.DeleteFunc(s.owed, func(other deliverystore.OwedSession) bool { return other.SessionID == owed.SessionID })
-	s.mu.Unlock()
-	s.delivered <- owed.SessionID
+	s.work[owed.SessionID] = slices.DeleteFunc(s.work[owed.SessionID], func(work deliverystore.OwedWork) bool { return work.Key() == owed.Key() })
+	if len(s.work[owed.SessionID]) == 0 {
+		s.withdrawLocked(owed.SessionID)
+	}
+	select {
+	case s.delivered <- owed.SessionID:
+	default:
+	}
 	return deliverystore.RuntimeDeliveryResult{Status: deliverystore.RuntimeDeliveryAccepted, Settled: true}, nil
 }
 
@@ -109,6 +127,14 @@ func (s *owedSessions) ReplayRuntimeDeliveryFinalization(context.Context, delive
 func (s *owedSessions) owe(workspaceID, sessionID string, urgent bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.oweLocked(workspaceID, sessionID, urgent)
+}
+
+func (s *owedSessions) oweLocked(workspaceID, sessionID string, urgent bool) {
+	if at := slices.IndexFunc(s.owed, func(owed deliverystore.OwedSession) bool { return owed.SessionID == sessionID }); at >= 0 {
+		s.owed[at].Urgent = s.owed[at].Urgent || urgent
+		return
+	}
 	s.let[sessionID] = make(chan struct{})
 	s.owed = append(s.owed, deliverystore.OwedSession{WorkspaceID: workspaceID, SessionID: sessionID, Urgent: urgent})
 	slices.SortFunc(s.owed, func(a, b deliverystore.OwedSession) int {
@@ -116,20 +142,41 @@ func (s *owedSessions) owe(workspaceID, sessionID string, urgent bool) {
 	})
 }
 
-func (s *owedSessions) oweInterrupt(workspaceID, sessionID string, tries int32) {
-	s.owe(workspaceID, sessionID, true)
+func (s *owedSessions) oweInput(workspaceID, sessionID, threadID, inputKind string, tries int32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.work[sessionID] = deliverystore.OwedWork{Kind: deliverystore.KindRuntimeInput, WorkspaceID: workspaceID, SessionID: sessionID, SessionThreadID: "thread_main",
-		RuntimeInputID: "rin_interrupt_" + sessionID, InputKind: "interrupt_control", Tries: tries, MaxTries: runtimeinput.MaxDeliveryTries}
+	s.oweLocked(workspaceID, sessionID, inputKind == "interrupt_control")
+	s.work[sessionID] = append(s.work[sessionID], deliverystore.OwedWork{Kind: deliverystore.KindRuntimeInput, WorkspaceID: workspaceID, SessionID: sessionID,
+		SessionThreadID: threadID, RuntimeInputID: "rin_" + threadID + "_" + sessionID, InputKind: inputKind, Tries: tries, MaxTries: runtimeinput.MaxDeliveryTries})
 }
 
-func (s *owedSessions) run(t *testing.T, config delivery.Config) (stop func()) {
+func (s *owedSessions) oweInterrupt(workspaceID, sessionID string, tries int32) {
+	s.oweInput(workspaceID, sessionID, "thread_main", "interrupt_control", tries)
+}
+
+func (s *owedSessions) withdraw(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.withdrawLocked(sessionID)
+}
+
+func (s *owedSessions) withdrawLocked(sessionID string) {
+	delete(s.work, sessionID)
+	s.owed = slices.DeleteFunc(s.owed, func(owed deliverystore.OwedSession) bool { return owed.SessionID == sessionID })
+}
+
+func (s *owedSessions) hold(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.let[sessionID] = make(chan struct{})
+}
+
+func (s *owedSessions) run(t *testing.T, config delivery.Config, wake *dbnotify.WakeSignal) (stop func()) {
 	t.Helper()
 	controller := &delivery.Controller{Store: s, Deliverer: s, Config: config}
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- controller.Run(ctx, nil) }()
+	go func() { ended <- controller.Run(ctx, wake) }()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -169,6 +216,21 @@ func (s *owedSessions) noneStarted(t *testing.T) func(string) {
 	}
 }
 
+func (s *owedSessions) scanBegunAfter(t *testing.T, after time.Time) {
+	t.Helper()
+	deadline := time.After(20 * time.Second)
+	for {
+		select {
+		case began := <-s.scanned:
+			if began.After(after) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no scan began after %s", after.Format(time.StampMicro))
+		}
+	}
+}
+
 func (s *owedSessions) letGo(sessions ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,7 +241,7 @@ func (s *owedSessions) letGo(sessions ...string) {
 
 func TestWithItsWorkersAtTheirLimitTheControllerStartsTheWorkspaceWithTheFewestAtWorkFirstAndAnInterruptAtOnce(t *testing.T) {
 	t.Parallel()
-	store := &owedSessions{read: make(chan string, 32), let: map[string]chan struct{}{}}
+	store := newOwedSessions()
 	for _, session := range []string{"a1", "a2", "a3", "a4", "a5", "a6"} {
 		store.owe("ws_a", session, false)
 	}
@@ -187,7 +249,7 @@ func TestWithItsWorkersAtTheirLimitTheControllerStartsTheWorkspaceWithTheFewestA
 	store.owe("ws_b", "b2", false)
 	store.owe("ws_c", "c1", true)
 	store.owe("ws_c", "c2", false)
-	stop := store.run(t, delivery.Config{MaxSessions: 2, MaxWorkers: 4, ScanInterval: 10 * time.Millisecond})
+	stop := store.run(t, delivery.Config{MaxSessions: 2, MaxWorkers: 4, ScanInterval: 10 * time.Millisecond}, nil)
 	t.Cleanup(stop)
 	started, noneStarted, let := store.started(t), store.noneStarted(t), store.letGo
 	if first, want := started(4), []string{"a1", "a2", "b1", "c1"}; !reflect.DeepEqual(first, want) {
@@ -226,7 +288,7 @@ func TestWithItsWorkersAtTheirLimitTheControllerStartsTheWorkspaceWithTheFewestA
 
 func TestInterruptsOwedByMoreSessionsThanTheWorkersAndPlacesHoldTakeNoMoreThanBothAndEachStartsAsAnotherEndsWithoutWaitingForAScan(t *testing.T) {
 	t.Parallel()
-	store := &owedSessions{read: make(chan string, 32), let: map[string]chan struct{}{}}
+	store := newOwedSessions()
 	for _, session := range []string{"a1", "a2", "a3", "a4"} {
 		store.owe("ws_a", session, false)
 	}
@@ -236,7 +298,7 @@ func TestInterruptsOwedByMoreSessionsThanTheWorkersAndPlacesHoldTakeNoMoreThanBo
 		store.owe("ws_i", burst[i], true)
 	}
 	store.owe("ws_z", "z1", true)
-	stop := store.run(t, delivery.Config{MaxSessions: 2, MaxWorkers: 4, ScanInterval: time.Hour})
+	stop := store.run(t, delivery.Config{MaxSessions: 2, MaxWorkers: 4, ScanInterval: time.Hour}, nil)
 	t.Cleanup(stop)
 	started, noneStarted := store.started(t), store.noneStarted(t)
 	if first := started(6); !reflect.DeepEqual(first, burst[:6]) {
@@ -263,14 +325,14 @@ func TestInterruptsOwedByMoreSessionsThanTheWorkersAndPlacesHoldTakeNoMoreThanBo
 
 func TestInterruptsThatKeepFindingNoRuntimePauseWithoutTakingTheWorkersOfALaterWorkspaceWhoseInterruptIsDeliveredWhileTheyStillOwe(t *testing.T) {
 	t.Parallel()
-	store := &owedSessions{read: make(chan string, 32), let: map[string]chan struct{}{}, work: map[string]deliverystore.OwedWork{},
-		unanswered: "ws_a", delivered: make(chan string, 1)}
+	store := newOwedSessions()
+	store.unanswered = "ws_a"
 	front := []string{"a1", "a2", "a3", "a4"}
 	for _, session := range front {
 		store.oweInterrupt("ws_a", session, runtimeinput.MaxDeliveryTries-2)
 	}
 	store.oweInterrupt("ws_z", "z1", 0)
-	stop := store.run(t, delivery.Config{MaxSessions: 1, MaxWorkers: 1, ScanInterval: time.Hour})
+	stop := store.run(t, delivery.Config{MaxSessions: 1, MaxWorkers: 1, ScanInterval: time.Hour}, nil)
 	t.Cleanup(stop)
 	started := store.started(t)
 	first := started(2)
@@ -293,5 +355,85 @@ func TestInterruptsThatKeepFindingNoRuntimePauseWithoutTakingTheWorkersOfALaterW
 	store.mu.Unlock()
 	if scans > tries+1 {
 		t.Fatalf("the controller scanned %d times for %d tries; want a scan at its start and at most one more for each try, since a worker that ends starts a scan only for an interrupt that can go", scans, tries)
+	}
+}
+
+func TestASessionWhoseWorkAllPausedRestsOnlyUntilTheEarliestOfItsPausesEndsAndThenTakesTheNextWorkerToEndAheadOfAnInterruptBehindIt(t *testing.T) {
+	t.Parallel()
+	store := newOwedSessions()
+	store.unanswered = "ws_a"
+	store.oweInterrupt("ws_a", "a1", 0)
+	store.oweInput("ws_a", "a1", "thread_side", "messages", 0)
+	for thread := range 5 {
+		store.oweInput("ws_a", "a1", fmt.Sprintf("thread_%d", thread), "messages", runtimeinput.MaxDeliveryTries-2)
+	}
+	store.oweInterrupt("ws_b", "b1", 0)
+	store.oweInterrupt("ws_c", "c1", 0)
+	store.oweInterrupt("ws_c", "c2", 0)
+	stop := store.run(t, delivery.Config{MaxSessions: 1, MaxWorkers: 1, ScanInterval: 100 * time.Millisecond}, nil)
+	t.Cleanup(stop)
+	started := store.started(t)
+	first := started(2)
+	store.letGo("a1")
+	behind := started(1)
+	rested := time.Now()
+	store.hold("a1")
+	store.scanBegunAfter(t, rested.Add(delivery.PauseBaseForTest))
+	store.letGo("b1")
+	next := started(1)
+	if got, want := slices.Concat(first, behind, next), []string{"a1", "b1", "c1", "a1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with one worker and one place the controller started %q as workers ended; want %q, a1 rests only until the earliest of its pauses ends, at most %v after a first failed try, so the worker b1 left goes to it ahead of c2", got, want, delivery.PauseBaseForTest)
+	}
+}
+
+func TestASessionWhoseInterruptPausedIsReadOnlyForItsTryAndNotByTheScanItsEndStartedThoughAWorkerIsToSpare(t *testing.T) {
+	t.Parallel()
+	store := newOwedSessions()
+	store.unanswered = "ws_a"
+	store.oweInterrupt("ws_a", "a1", runtimeinput.MaxDeliveryTries-2)
+	store.oweInterrupt("ws_b", "b1", 0)
+	store.oweInterrupt("ws_c", "c1", 0)
+	wake := dbnotify.NewWakeSignal()
+	stop := store.run(t, delivery.Config{MaxSessions: 1, MaxWorkers: 1, ScanInterval: time.Hour}, wake)
+	t.Cleanup(stop)
+	started := store.started(t)
+	started(2)
+	store.withdraw("c1")
+	released := time.Now()
+	store.letGo("a1")
+	store.scanBegunAfter(t, released)
+	store.oweInterrupt("ws_d", "d1", 0)
+	wake.Broadcast()
+	started(1)
+	stop()
+	store.mu.Lock()
+	reads, tries := store.reads["a1"], store.tries
+	store.mu.Unlock()
+	if tries == 1 && reads != 3 {
+		t.Fatalf("a1, whose one try found no Runtime, was read %d times; want three, to find its interrupt, once its place was taken and after the try, and none while it paused though the scan its end started had a worker to spare once c1 was withdrawn", reads)
+	}
+}
+
+func TestAnInterruptAScanLeftWaitingTakesTheWorkerOfASessionThatScanStartedWhenItEndsThoughALaterPageOfTheScanFailed(t *testing.T) {
+	t.Parallel()
+	store := newOwedSessions()
+	store.oweInterrupt("ws_a", "a1", 0)
+	store.oweInterrupt("ws_b", "b1", 0)
+	store.oweInterrupt("ws_c", "c1", 0)
+	for session := range delivery.DiscoveryPageSizeForTest {
+		store.owe("ws_d", fmt.Sprintf("d%03d", session), false)
+	}
+	store.pageFails = true
+	stop := store.run(t, delivery.Config{MaxSessions: 1, MaxWorkers: 1, ScanInterval: time.Hour}, nil)
+	t.Cleanup(stop)
+	store.started(t)(2)
+	store.letGo("a1")
+	next := ""
+	select {
+	case next = <-store.read:
+	case <-time.After(20 * time.Second):
+	}
+	if next != "c1" {
+		t.Fatalf("when a1 ended the controller started %q; want c1, the interrupt left waiting by the scan that started a1 before a later page of that scan failed, with no scan due for an hour", next)
 	}
 }

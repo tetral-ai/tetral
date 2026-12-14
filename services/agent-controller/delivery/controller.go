@@ -251,7 +251,7 @@ func (c *Controller) scan(ctx context.Context, onlyFreed bool) error {
 			case owed.Urgent && c.rests(session, now):
 				whenSpare = append(whenSpare, session)
 			case owed.Urgent:
-				if urgentLeft || !c.start(ctx, session, maxUrgentWorkers) {
+				if urgentLeft || !c.start(ctx, session, maxUrgentWorkers, true) {
 					urgentLeft = true
 				}
 			default:
@@ -273,21 +273,21 @@ func (c *Controller) scan(ctx context.Context, onlyFreed bool) error {
 	c.mu.Unlock()
 	c.noteOwed(ctx, seen)
 	working := c.working()
-	for {
+	for !urgentLeft {
 		next := ""
 		for _, workspaceID := range waiting.order {
 			if len(waiting.sessions[workspaceID]) > 0 && (next == "" || working[workspaceID] < working[next]) {
 				next = workspaceID
 			}
 		}
-		if next == "" || !c.start(ctx, waiting.sessions[next][0], maxWorkers) {
+		if next == "" || !c.start(ctx, waiting.sessions[next][0], maxWorkers, false) {
 			break
 		}
 		waiting.sessions[next] = waiting.sessions[next][1:]
 		working[next]++
 	}
 	for _, session := range whenSpare {
-		if onlyFreed || urgentLeft || !c.start(ctx, session, maxUrgentWorkers) {
+		if onlyFreed || urgentLeft || !c.start(ctx, session, maxUrgentWorkers, false) {
 			break
 		}
 	}
@@ -378,13 +378,14 @@ func (c *Controller) wake(session [2]string) bool {
 	return working
 }
 
-func (c *Controller) start(ctx context.Context, session [2]string, maxWorkers int) bool {
+func (c *Controller) start(ctx context.Context, session [2]string, maxWorkers int, waits bool) bool {
 	c.mu.Lock()
 	if _, working := c.active[session]; working {
 		c.mu.Unlock()
 		return true
 	}
 	if len(c.active) >= maxWorkers {
+		c.urgentLeft = c.urgentLeft || waits
 		c.mu.Unlock()
 		return false
 	}

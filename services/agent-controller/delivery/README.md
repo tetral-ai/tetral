@@ -98,7 +98,9 @@ Workspace with thousands owed leaves the others their share. A Session that
 owes an interrupt (`urgent` in the discovery's answer) is started past that
 number, by as many as there are places and no further, in the scan's order;
 one left past that starts as soon as any worker ends, since that end starts
-the next scan at once. Such a Session whose worker ended with every piece of
+the next scan at once, even an end before the scan that left it is done or
+after that scan failed, and while it waits no Session without an interrupt is
+started. Such a Session whose worker ended with every piece of
 work it read paused (below) rests until the earliest of those pauses ends: a
 scan starts it only after every interrupt that can go, when a worker is to
 spare, and only if a wake or the scan interval started that scan, which finds
@@ -108,8 +110,8 @@ was started by a worker's end alone and starts only work that can go. The
 periodic scan comes a scan interval after the last scan a wake or the
 interval started, however many a worker's end started in between. So
 interrupts that keep failing at the head of the order take no worker from a
-later Workspace's interrupt and are not read again while they pause, and no
-worker that ends without progress starts another scan. A worker takes a place
+later Workspace's interrupt, and no scan a worker's end started reads them
+again while they pause. A worker takes a place
 when it has something to send and gives it up when none of its calls is out
 (`places`):
 
