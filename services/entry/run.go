@@ -113,7 +113,6 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	everyMinute := math.MaxInt
 	disk := diskguard.New(cfg.Disk, nil, logger)
 	disk.Check(ctx)
-	collectors = append(collectors, workload.WithMetricsCollector("disk", disk.Metrics))
 	public := NewHandler(Parts{Auth: authApp.Handler, API: apiRouter, EventStream: streamApp.Handler, ComputerHub: hubApp.Handler, Disk: disk, Quotas: cfg.Quotas,
 		Streams: ratelimit.New(ratelimit.Budget{PerMinute: everyMinute, Concurrent: cfg.MaxStreams}, ratelimit.Budget{PerMinute: everyMinute, Concurrent: cfg.MaxWorkspaceStreams})})
 	publicListener, err := workload.ListenTCP(net.Listen, cfg.HTTPAddress)
@@ -128,7 +127,11 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	readiness.MarkReady()
 	return serve(ctx, cfg, logger, readiness, hubApp, disk, httpMetrics.Operations,
 		listening{publicListener, cfg.HTTPAddress, EnvHTTPAddress, public, cfg.MaxConnections},
-		listening{metricsListener, cfg.MetricsAddress, EnvMetricsAddress, workload.HealthRouter(readiness, collectors...), 0})
+		listening{metricsListener, cfg.MetricsAddress, EnvMetricsAddress, metricsRouter(readiness, disk, collectors...), 0})
+}
+
+func metricsRouter(readiness *workload.Readiness, disk *diskguard.Guard, collectors ...workload.HealthRouterOption) http.Handler {
+	return workload.HealthRouter(readiness, append(collectors, workload.WithMetricsCollector("disk", disk.Metrics))...)
 }
 
 type listening struct {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/diskguard"
+	"github.com/tetral-ai/tetral/internal/workload"
 )
 
 func recordingPart(name string) http.Handler {
@@ -143,7 +144,7 @@ func TestTheEntryNormalizesAPathBeforeItChoosesThePartThatServesIt(t *testing.T)
 	}
 }
 
-func TestWhileADiskIsBelowItsFloorTheEntryRefusesWhatGrowsAndServesTheRestAndServesAllAgainOnceTheSpaceIsWellBack(t *testing.T) {
+func TestWhileADiskIsBelowItsFloorTheEntryRefusesWhatGrowsServesTheRestAndSaysSoInItsMetricsUntilTheSpaceIsWellBack(t *testing.T) {
 	t.Parallel()
 	var free atomic.Uint64
 	free.Store(500)
@@ -153,6 +154,8 @@ func TestWhileADiskIsBelowItsFloorTheEntryRefusesWhatGrowsAndServesTheRestAndSer
 	server := httptest.NewServer(NewHandler(Parts{Auth: recordingPart("auth"), API: recordingPart("api"), EventStream: recordingPart("stream"), ComputerHub: recordingPart("hub"), Disk: guard}))
 	t.Cleanup(server.Close)
 	address := server.Listener.Addr().String()
+	metrics := httptest.NewServer(metricsRouter(workload.NewReadiness(), guard))
+	t.Cleanup(metrics.Close)
 	rows := []struct {
 		method, target string
 		grows          bool
@@ -187,6 +190,21 @@ func TestWhileADiskIsBelowItsFloorTheEntryRefusesWhatGrowsAndServesTheRestAndSer
 	}{{500, false}, {19, true}, {29, true}, {30, false}} {
 		free.Store(step.free)
 		guard.Check(context.Background())
+		response, err := http.Get(metrics.URL + "/metrics") //nolint:noctx
+		if err != nil {
+			t.Fatal(err)
+		}
+		exported, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		var gauge string
+		for _, line := range strings.Split(string(exported), "\n") {
+			if strings.HasPrefix(line, "tetral_disk_growth_stopped ") {
+				gauge = line
+			}
+		}
+		if want := map[bool]string{false: "tetral_disk_growth_stopped 0", true: "tetral_disk_growth_stopped 1"}[step.stopped]; gauge != want {
+			t.Errorf("with %d bytes free the Entry's /metrics export %q; want %q", step.free, gauge, want)
+		}
 		for _, row := range rows {
 			answer := overTheWire(t, address, row.method, row.target)
 			if step.stopped && row.grows {

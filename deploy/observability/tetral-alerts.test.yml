@@ -93,6 +93,8 @@ tests:
     input_series:
       - series: 'tetral_disk_growth_stopped{job="tetral", process="entry", instance="127.0.0.1:7701"}'
         values: "0x2 1x3 0x3"
+      - series: 'tetral_disk_growth_stopped{job="node", instance="127.0.0.1:9100"}'
+        values: "1x10"
     alert_rule_test:
       - eval_time: 1m
         alertname: TetralDiskGrowthStopped
