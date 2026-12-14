@@ -5096,6 +5096,7 @@ name = "tetral-script-host"
 version = "0.1.0"
 dependencies = [
  "codex-code-mode-protocol",
+ "h2",
  "http",
  "http-body-util",
  "hyper",

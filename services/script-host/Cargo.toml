@@ -26,6 +26,7 @@ tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 landlock = { version = "=0.4.4" }
 
 [dev-dependencies]
+h2 = { version = "=0.4.19", default-features = false }
 opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic", "trace"] }
 serde_json = { version = "=1.0.157" }
 tokio = { version = "=1.54.1", default-features = false, features = ["test-util"] }

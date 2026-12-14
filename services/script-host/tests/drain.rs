@@ -171,9 +171,10 @@ async fn an_open_session_that_meets_sigterm_is_either_refused_or_held_until_it_c
         tokio::time::sleep(Duration::from_millis(round)).await;
         supervisor.signal(libc::SIGTERM);
         match opening.await.unwrap() {
+            Err(status) if status.code() == Code::Unavailable => outcomes.push("refused"),
             Err(status) => {
-                assert_eq!(status.code(), Code::Unavailable, "{status:?}");
-                outcomes.push("refused");
+                assert!(never_taken(&status), "{status:?}");
+                outcomes.push("never taken");
             }
             Ok(response) => {
                 let mut events = response.into_inner();
@@ -205,9 +206,34 @@ async fn an_open_session_that_meets_sigterm_is_either_refused_or_held_until_it_c
         assert!(
             supervisor
                 .records
+                .events("scripthost.host_started")
+                .is_empty()
+        );
+        assert!(
+            supervisor
+                .records
                 .events("scripthost.host_exited")
                 .is_empty()
         );
     }
     eprintln!("open sessions meeting SIGTERM: {outcomes:?}");
+}
+
+fn never_taken(status: &tonic::Status) -> bool {
+    let mut cause = std::error::Error::source(status);
+    while let Some(error) = cause {
+        if error
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(hyper::Error::is_canceled)
+        {
+            return true;
+        }
+        if let Some(stream) = error.downcast_ref::<h2::Error>() {
+            return stream.is_go_away()
+                && stream.is_remote()
+                && stream.reason() == Some(h2::Reason::NO_ERROR);
+        }
+        cause = error.source();
+    }
+    false
 }
