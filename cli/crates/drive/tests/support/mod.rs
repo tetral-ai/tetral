@@ -340,7 +340,13 @@ impl DriveTransfer for SessionStub {
                 answer,
             });
             match answered.await {
-                Ok(answer) => answer,
+                Ok(answer) => {
+                    timeline::note(
+                        "stub",
+                        format!("{} received the commit answer", self.session),
+                    );
+                    answer
+                }
                 Err(_) => std::future::pending().await,
             }
         })

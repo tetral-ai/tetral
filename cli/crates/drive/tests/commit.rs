@@ -7,7 +7,6 @@ use drive::state::Write;
 use drive::transfer::Ended;
 use protocol::drive_transfer::CommitChange;
 use protocol::drive_transfer::limits::{COMMIT_MAX_CHANGES, COMMIT_REQUEST_MAX_JSON_BYTES};
-use protocol::field::{Nullable, Sha256};
 use protocol::id::Id;
 use protocol::tool::{ChangeKind, RejectionReason};
 use rustix::io::Errno;
@@ -87,25 +86,36 @@ async fn an_accepted_write_takes_the_size_of_its_own_content() {
 #[tokio::test]
 async fn a_commit_ends_where_its_body_would_pass_sixteen_mebibytes() {
     let mut env = Env::new();
-    let writes: Vec<String> = (0..300)
-        .map(|index| format!("{index:03}{}", "p".repeat(59_997)))
+    // Escaped quotes reach the JSON byte limit before the change count limit.
+    let segment = "\"".repeat(250);
+    let paths: Vec<_> = (0..8_000)
+        .map(|index| format!("{index:04}{segment}/{segment}/{segment}/{segment}"))
         .collect();
-    let _session = env.session("sess_a", seed(&writes, &[]), false).await;
+    let (deletes, writes) = paths.split_at(7_850);
+    let _session = env.session("sess_a", seed(writes, deletes), false).await;
+
     let first = env.call().await;
-    let held = first.changes().to_vec();
-    assert!(held.len() < 300);
-    assert!(body_bytes(&held) <= COMMIT_REQUEST_MAX_JSON_BYTES);
-    let path = writes[held.len()].clone();
-    let mut one_more = held.clone();
-    one_more.push(CommitChange::Write {
-        content_sha256: Sha256::new(sha256(path.as_bytes())).unwrap(),
-        path,
-        base_sha256: Nullable(None),
-        executable: false,
-    });
-    assert!(body_bytes(&one_more) > COMMIT_REQUEST_MAX_JSON_BYTES);
+    let mut batch = first.changes().to_vec();
+    let count = batch.len();
+    assert!(count > deletes.len() && count < paths.len());
+    let bytes = body_bytes(&batch);
+    assert!(bytes <= COMMIT_REQUEST_MAX_JSON_BYTES);
+    support::timeline::note(
+        "test",
+        format!("first batch holds {count} changes in {bytes} bytes"),
+    );
     first.accepted();
-    assert_eq!(env.call().await.changes().len(), 300 - held.len());
+
+    let second = env.call().await;
+    assert!(
+        batch
+            .iter()
+            .chain(second.changes())
+            .map(CommitChange::path)
+            .eq(paths.iter().map(String::as_str))
+    );
+    batch.push(second.changes()[0].clone());
+    assert!(body_bytes(&batch) > COMMIT_REQUEST_MAX_JSON_BYTES);
 }
 
 #[tokio::test]

@@ -222,7 +222,9 @@ The script builds the programs the tests start, lists the tests with
 cargo-nextest and checks the profile's selection against the listing, then
 runs each test in a process of its own. A test still running at its limit in
 `cli/.config/nextest.toml`, five minutes or fifteen for the tests listed
-there, is terminated and reported by name.
+there, is terminated and reported by name. The `drive-bulk` group runs the
+two large commit cases and the thousand-file enrollment case one at a time.
+Other tests can run alongside them.
 
 `--evidence-dir` is required by every profile, `reference` included. The
 script creates the directory, with its parents, when it is missing, and

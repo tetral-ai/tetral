@@ -1,3 +1,5 @@
+[test-groups]
+drive-bulk = { max-threads = 1 }
 
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -21,3 +23,11 @@ binary(=tool_admission)
   | test(=a_release_build_holds_no_test_seam)
 '''
 slow-timeout = { period = "60s", terminate-after = 15 }
+
+[[profile.default.overrides]]
+filter = '''
+test(=a_commit_ends_where_its_body_would_pass_sixteen_mebibytes)
+  | test(=due_changes_split_at_ten_thousand_deletions_first_and_the_next_commit_follows_the_answer)
+  | test(=a_thousand_enrolled_files_share_bounded_uploads_with_another_session)
+'''
+test-group = "drive-bulk"
