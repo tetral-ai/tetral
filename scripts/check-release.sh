@@ -21,6 +21,25 @@ tar -xzf "$archive" -C "$dir"
 root="$dir/$name"
 
 (cd "$root" && sha256sum --quiet --strict -c checksums.txt)
+
+builder=$(cd "$(dirname "$0")/.." && pwd -P)
+build_paths=("$builder" /home/runner/ /Users/runner/ /github/workspace /__w/)
+for setting in HOME CARGO_HOME GOPATH GITHUB_WORKSPACE RUNNER_TEMP RUNNER_WORKSPACE; do
+  value=${!setting:-}
+  if [ -n "$value" ] && [ "$value" != / ]; then
+    build_paths+=("${value%/}/")
+  fi
+done
+held=$(grep -rlaF -f <(printf '%s\n' "${build_paths[@]}") "$root" || true)
+if [ -n "$held" ]; then
+  echo "these files of the archive hold a path of the machine that built it:" >&2
+  while IFS= read -r file; do
+    found=$(grep -oaF -f <(printf '%s\n' "${build_paths[@]}") "$file" | sort -u | tr '\n' ' ')
+    echo "  ${file#"$root"/}: $found" >&2
+  done <<<"$held"
+  exit 1
+fi
+
 stated=$("$root/bin/tetral-server" --version)
 if [ "$stated" != "$version" ]; then
   echo "bin/tetral-server --version says \"$stated\"; the release is $version" >&2

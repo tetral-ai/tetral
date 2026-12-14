@@ -19,6 +19,8 @@ PROTO = "codex-rs/code-mode-protocol/src/grpc/codex.code_mode.v1.proto"
 PROTO_COPY = SERVICE / "proto/codex/code_mode/v1/codex.code_mode.v1.proto"
 PROTOCOL_CRATE = "codex-code-mode-protocol"
 HOST = "codex-code-mode-host"
+CARGO_HOME_AS = "/cargo"
+CACHE_AS = "/tetral-script-host"
 
 
 class Refused(Exception):
@@ -166,12 +168,18 @@ def build(tree, commit, cache, channel, files, entry):
     git(tree, "clean", "-q", "-ffdx")
     git(tree, "apply", str(SERVICE / "codex.patch"))
     target_dir = cache / "target"
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    remaps = [(cargo_home, CARGO_HOME_AS), (cache, CACHE_AS)]
+    c_flags = " ".join(f"-ffile-prefix-map={path}={name}" for path, name in remaps)
     subprocess.run(
         ["cargo", "build", "--locked", "--release", "-p", HOST],
         check=True,
         cwd=tree / "codex-rs",
         env={
             **os.environ,
+            "RUSTFLAGS": " ".join(f"--remap-path-prefix={path}={name}" for path, name in remaps),
+            "CFLAGS": c_flags,
+            "CXXFLAGS": c_flags,
             "RUSTUP_TOOLCHAIN": channel,
             "CARGO_TARGET_DIR": str(target_dir),
             "RUSTY_V8_ARCHIVE": str(files["archive"][0]),
@@ -208,7 +216,7 @@ def main():
         check_pinned_copies(tree, commit)
         files = v8_inputs(cache, tree, commit, triple, options.verify_only)
         key = hashlib.sha256(
-            "\n".join([commit, digest(SERVICE / "codex.patch"), channel, triple, *(want for _, want in files.values())]).encode()
+            "\n".join([commit, digest(SERVICE / "codex.patch"), channel, triple, CARGO_HOME_AS, CACHE_AS, *(want for _, want in files.values())]).encode()
         ).hexdigest()
         entry = cache / "host" / key
         if not entry.is_dir():

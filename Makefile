@@ -1,4 +1,4 @@
-.PHONY: build release engine-programs code-mode-host test test-go test-runtime test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-test api-breaking run-agent-controller
+.PHONY: build release engine-programs code-mode-host test test-go test-go-unraced test-runtime test-gateway test-fakeprovider test-db test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -13,13 +13,17 @@ CLI_MINIMUM ?=
 CLI_RECOMMENDED ?=
 VERSION_LDFLAGS = $(if $(GIT_VERSION),-ldflags "-X github.com/tetral-ai/tetral/internal/buildinfo.Version=$(GIT_VERSION)")
 VERSION_DEFINE = $(if $(GIT_VERSION),--define TETRAL_BUILD_VERSION='"$(GIT_VERSION)"')
+CARGO_HOME_DIR := $(or $(CARGO_HOME),$(HOME)/.cargo)
+REMAP_RUSTFLAGS := --remap-path-prefix=$(CURDIR)=/tetral --remap-path-prefix=$(CARGO_HOME_DIR)=/cargo
+REMAP_CFLAGS := -ffile-prefix-map=$(CURDIR)=/tetral -ffile-prefix-map=$(CARGO_HOME_DIR)=/cargo
+REMAPPED = RUSTFLAGS="$(REMAP_RUSTFLAGS)" CFLAGS="$(REMAP_CFLAGS)" CXXFLAGS="$(REMAP_CFLAGS)"
 export TETRAL_BUILD_VERSION := $(GIT_VERSION)
 
 build: engine-programs
-	cd services/agent-runtime && cargo build --locked --release --bin tetral-agent-runtime
+	cd services/agent-runtime && $(REMAPPED) cargo build --locked --release --bin tetral-agent-runtime
 	cp services/agent-runtime/target/release/tetral-agent-runtime $(BIN)/
 	python3 services/script-host/scripts/build_codex_host.py --out $(abspath $(BIN))/codex-code-mode-host
-	cd services/script-host && cargo build --locked --release --bin tetral-script-host
+	cd services/script-host && $(REMAPPED) cargo build --locked --release --bin tetral-script-host
 	cp services/script-host/target/release/tetral-script-host $(BIN)/
 
 release:
@@ -38,13 +42,14 @@ code-mode-host:
 
 engine-programs:
 	@mkdir -p $(BIN)
-	@for program in $(GO_PROGRAMS); do go build $(VERSION_LDFLAGS) -o $(BIN)/$${program%%:*} $${program#*:} || exit 1; done
+	@for program in $(GO_PROGRAMS); do go build -trimpath $(VERSION_LDFLAGS) -o $(BIN)/$${program%%:*} $${program#*:} || exit 1; done
 	cd services/gateway && bun install --frozen-lockfile && \
-		bun build packages/gateway/src/command.ts --target bun $(VERSION_DEFINE) --outfile $(abspath $(BIN))/gateway.js
+		bun build packages/gateway/src/command.ts --target bun $(VERSION_DEFINE) --define __dirname='"."' --define __filename='"gateway.js"' --outfile $(abspath $(BIN))/gateway.js
 	cd integration/fakeprovider && bun install --frozen-lockfile
 
 GO_UNIT_PACKAGES = go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... | \
 	awk '$$1 ~ /\.test$$/ && $$1 !~ /\/integration\/transporttest\.test$$/ && !/\/internal\/storage\/storagetest( |$$)/ { sub(/\.test$$/, "", $$1); print $$1 }'
+GO_UNRACED_UNIT_PACKAGES = $(GO_UNIT_PACKAGES) | awk '$$1 !~ /^github\.com\/tetral-ai\/tetral\/(internal|services|cmd)\//'
 GO_OBJECT_STORE_TESTS = ^(TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey|TestTheS3StoreBehavesAsTheFolderStore)$$
 
 test: test-go test-runtime test-gateway
@@ -52,6 +57,10 @@ test: test-go test-runtime test-gateway
 test-go:
 	cd services/gateway && bun install --frozen-lockfile
 	go test -count=1 -skip '$(GO_OBJECT_STORE_TESTS)' $$($(GO_UNIT_PACKAGES))
+
+test-go-unraced:
+	cd services/gateway && bun install --frozen-lockfile
+	go test -count=1 $$($(GO_UNRACED_UNIT_PACKAGES))
 
 test-runtime: code-mode-host
 	cd services/agent-runtime && cargo nextest run --locked
@@ -107,4 +116,4 @@ api-breaking:
 	go run ./api/breaking -base-commit "$(BASE)"
 
 test-full: build
-	TETRAL_TEST_ENGINE_BIN="$(abspath $(BIN))" $(MAKE) test test-fakeprovider test-db test-gateway-db integration-test
+	TETRAL_TEST_ENGINE_BIN="$(abspath $(BIN))" $(MAKE) test-go-unraced test-runtime test-gateway test-fakeprovider test-db test-gateway-db integration-test
