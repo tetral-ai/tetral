@@ -983,9 +983,33 @@ func (s *storm) losesAProcess(action string) {
 	}
 }
 
+func (s *storm) requestsArrivedWhileHeld(held string) int {
+	s.t.Helper()
+	state, err := s.v.provider.stateWithoutBodies()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	since := -1
+	for _, arrival := range state.Arrivals {
+		if arrival.Expectation == held {
+			since = arrival.Sequence
+		}
+	}
+	if since < 0 {
+		s.t.Fatalf("the provider holds no arrival of %q", held)
+	}
+	var on int
+	for _, arrival := range state.Arrivals {
+		if arrival.Sequence > since && !strings.HasPrefix(arrival.Expectation, "beside the storm ") {
+			on++
+		}
+	}
+	return on
+}
+
 func (s *storm) requestsOnTheirWay() int {
 	s.t.Helper()
-	state, err := s.v.provider.state()
+	state, err := s.v.provider.stateWithoutBodies()
 	if err != nil {
 		s.t.Fatal(err)
 	}

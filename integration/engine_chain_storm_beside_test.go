@@ -22,9 +22,9 @@ const (
 )
 
 const (
-	besideRotated   = "keys of a second workspace rotated while its request on the old key and a request of the storm were on their way"
-	besideRenewed   = "sign-ins of a second workspace renewed while a request of the storm was on its way"
-	besideCooled    = "platform keys cooled while a request of the storm was on its way"
+	besideRotated   = "keys of a second workspace rotated while its request on the old key was held and a request of the storm reached the provider"
+	besideRenewed   = "sign-ins of a second workspace renewed while their renewal was held and a request of the storm reached the provider"
+	besideCooled    = "platform keys cooled by a limit that was held while a request of the storm reached the provider"
 	besideAfterLoss = "turns of a second workspace on its own key right after a lost gateway or Agent Controller"
 )
 
@@ -140,17 +140,33 @@ func (b *besideTheStorm) stormOnItsWayBeside(held string) int {
 	s := b.s
 	s.t.Helper()
 	s.v.provider.reached(held, "arrived", time.Minute)
-	state, err := s.v.provider.state()
-	if err != nil {
-		s.t.Fatal(err)
+	deadline, stirs, stirred := time.Now().Add(10*time.Second), time.Time{}, map[*stormSession]bool{}
+	for {
+		s.theMachinesWork(false)
+		on := s.requestsArrivedWhileHeld(held)
+		if on > 0 || time.Now().After(deadline) {
+			return on
+		}
+		if time.Now().After(stirs) {
+			stirs = time.Now().Add(700 * time.Millisecond)
+			b.stirsTheStorm(stirred)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	on := 0
-	for _, arrival := range state.Arrivals {
-		if arrival.Expectation != held && !arrival.Finished && !arrival.Disconnected {
-			on++
+}
+
+func (b *besideTheStorm) stirsTheStorm(stirred map[*stormSession]bool) {
+	s := b.s
+	s.t.Helper()
+	for _, session := range s.sessions {
+		if session.silent || stirred[session] || !s.atRest(session) {
+			continue
+		}
+		stirred[session] = true
+		if s.sends(session, 0) {
+			return
 		}
 	}
-	return on
 }
 
 func (b *besideTheStorm) rotates(action string) {
@@ -175,7 +191,7 @@ func (b *besideTheStorm) rotates(action string) {
 	if on > 0 {
 		s.reached[besideRotated]++
 	}
-	s.note(action, "the key of the second workspace was rotated while its request on the old key was held at the provider beside %d requests of the storm", on)
+	s.note(action, "the key of the second workspace was rotated with its request on the old key held at the provider, and %d requests of the storm reached the provider meanwhile", on)
 }
 
 func (b *besideTheStorm) renews(action string) {
@@ -198,7 +214,7 @@ func (b *besideTheStorm) renews(action string) {
 	if on > 0 {
 		s.reached[besideRenewed]++
 	}
-	s.note(action, "the sign-in of the second workspace was renewed while its renewal was held at the issuer beside %d requests of the storm", on)
+	s.note(action, "the sign-in of the second workspace was renewed with its renewal held at the issuer, and %d requests of the storm reached the provider meanwhile", on)
 }
 
 func (b *besideTheStorm) cools(action string) {
@@ -218,7 +234,7 @@ func (b *besideTheStorm) cools(action string) {
 	if on > 0 {
 		s.reached[besideCooled]++
 	}
-	s.note(action, "a platform key of the pool cooled while its limit was held at the provider beside %d requests of the storm", on)
+	s.note(action, "a platform key of the pool cooled by a limit held at the provider while %d requests of the storm reached the provider", on)
 }
 
 func (b *besideTheStorm) goesOnAfter(loss string) {
