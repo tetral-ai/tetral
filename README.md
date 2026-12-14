@@ -166,5 +166,5 @@ Tetral learned from and builds with:
 
 ## License
 
-[MIT](LICENSE). Commercial use is welcome; if Tetral or its design shows up
+[Apache-2.0](LICENSE). Commercial use is welcome; if Tetral or its design shows up
 in your work, a credit is appreciated.
