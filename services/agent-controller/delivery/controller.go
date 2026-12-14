@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -44,6 +45,7 @@ type Controller struct {
 	active     map[[2]string]chan struct{}
 	urgentLeft bool
 	pauses     map[string]pause
+	resting    map[[2]string]time.Time
 	workers    sync.WaitGroup
 	places     *places
 	failed     chan error
@@ -166,6 +168,7 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 	}
 	c.active = map[[2]string]chan struct{}{}
 	c.pauses = map[string]pause{}
+	c.resting = map[[2]string]time.Time{}
 	c.places = &places{free: maxSessions}
 	c.failed = make(chan error, 1)
 	c.freed = make(chan struct{}, 1)
@@ -180,12 +183,13 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 		}()
 	}
 	defer c.workers.Wait()
+	onlyFreed := false
 	for {
 		var snapshot dbnotify.WakeSnapshot
 		if wake != nil {
 			snapshot = wake.Snapshot()
 		}
-		if err := c.scan(ctx); err != nil {
+		if err := c.scan(ctx, onlyFreed); err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -208,9 +212,16 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 			return err
 		case <-woken:
 			timer.Stop()
+			onlyFreed = false
 		case <-c.freed:
-			timer.Stop()
+			onlyFreed = timer.Stop()
+			select {
+			case <-woken:
+				onlyFreed = false
+			default:
+			}
 		case <-timer.C:
+			onlyFreed = false
 		}
 	}
 }
@@ -226,22 +237,25 @@ func (c *Controller) limits() (maxWorkers, maxUrgentWorkers int) {
 	return maxWorkers, maxWorkers + maxSessions
 }
 
-func (c *Controller) scan(ctx context.Context) error {
+func (c *Controller) scan(ctx context.Context, onlyFreed bool) error {
 	maxWorkers, maxUrgentWorkers := c.limits()
 	afterWorkspaceID, afterSessionID := "", ""
 	waiting := candidates{limit: maxWorkers, working: c.working(), sessions: map[string][][2]string{}}
 	urgentLeft := false
-	var seen [][2]string
+	var seen, whenSpare [][2]string
 	for {
 		page, err := c.Store.DiscoverOwedSessions(ctx, afterWorkspaceID, afterSessionID, discoveryPageSize)
 		if err != nil {
 			return err
 		}
+		now := time.Now()
 		for _, owed := range page {
 			session := [2]string{owed.WorkspaceID, owed.SessionID}
 			seen = append(seen, session)
 			switch {
 			case c.wake(session):
+			case owed.Urgent && c.rests(session, now):
+				whenSpare = append(whenSpare, session)
 			case owed.Urgent:
 				if urgentLeft || !c.start(ctx, session, maxUrgentWorkers) {
 					urgentLeft = true
@@ -258,8 +272,10 @@ func (c *Controller) scan(ctx context.Context) error {
 		}
 		afterWorkspaceID, afterSessionID = page[len(page)-1].WorkspaceID, page[len(page)-1].SessionID
 	}
+	now := time.Now()
 	c.mu.Lock()
 	c.urgentLeft = urgentLeft
+	maps.DeleteFunc(c.resting, func(_ [2]string, until time.Time) bool { return !until.After(now) })
 	c.mu.Unlock()
 	c.noteOwed(ctx, seen)
 	working := c.working()
@@ -271,11 +287,23 @@ func (c *Controller) scan(ctx context.Context) error {
 			}
 		}
 		if next == "" || !c.start(ctx, waiting.sessions[next][0], maxWorkers) {
-			return nil
+			break
 		}
 		waiting.sessions[next] = waiting.sessions[next][1:]
 		working[next]++
 	}
+	for _, session := range whenSpare {
+		if onlyFreed || urgentLeft || !c.start(ctx, session, maxUrgentWorkers) {
+			break
+		}
+	}
+	return nil
+}
+
+func (c *Controller) rests(session [2]string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resting[session].After(now)
 }
 
 func (c *Controller) working() map[string]int {
@@ -368,13 +396,18 @@ func (c *Controller) start(ctx context.Context, session [2]string, maxWorkers in
 	}
 	again := make(chan struct{}, 1)
 	c.active[session] = again
+	delete(c.resting, session)
 	c.mu.Unlock()
 	c.workers.Add(1)
 	go func() {
 		defer c.workers.Done()
+		var pausedUntil time.Time
 		defer func() {
 			c.mu.Lock()
 			delete(c.active, session)
+			if !pausedUntil.IsZero() {
+				c.resting[session] = pausedUntil
+			}
 			rescan := c.urgentLeft
 			c.mu.Unlock()
 			if rescan {
@@ -384,7 +417,8 @@ func (c *Controller) start(ctx context.Context, session [2]string, maxWorkers in
 				}
 			}
 		}()
-		if err := c.work(ctx, session[0], session[1], again); err != nil && ctx.Err() == nil {
+		var err error
+		if pausedUntil, err = c.work(ctx, session[0], session[1], again); err != nil && ctx.Err() == nil {
 			if errors.Is(err, incharge.ErrReplaced) {
 				select {
 				case c.failed <- err:
@@ -399,7 +433,7 @@ func (c *Controller) start(ctx context.Context, session [2]string, maxWorkers in
 	return true
 }
 
-func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, again <-chan struct{}) error {
+func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, again <-chan struct{}) (time.Time, error) {
 	type finished struct {
 		owed    deliverystore.OwedWork
 		lane    string
@@ -418,6 +452,7 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 		}
 	}()
 	for {
+		var pausedUntil time.Time
 		if failure == nil && ctx.Err() == nil {
 			owedWork, err := c.Store.ReadOwedWork(ctx, workspaceID, sessionID)
 			if err != nil {
@@ -446,7 +481,10 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 						continue
 					}
 				}
-				if c.pausedUntil(key).After(now) {
+				if until := c.pausedUntil(key); until.After(now) {
+					if pausedUntil.IsZero() || until.Before(pausedUntil) {
+						pausedUntil = until
+					}
 					continue
 				}
 				next = append(next, startable{owed: owed, lane: lane})
@@ -457,7 +495,7 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 			if len(next) > 0 && !holding {
 				urgent := slices.ContainsFunc(next, func(start startable) bool { return start.owed.InputKind == "interrupt_control" })
 				if !c.places.take(ctx, workspaceID, urgent) {
-					return failure
+					return time.Time{}, failure
 				}
 				holding = true
 				continue
@@ -478,7 +516,7 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 			}
 		}
 		if len(inFlight) == 0 {
-			return failure
+			return pausedUntil, failure
 		}
 		select {
 		case <-again:

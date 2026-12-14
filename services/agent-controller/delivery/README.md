@@ -95,9 +95,19 @@ places); the scan never waits, so it goes on waking the Sessions already at
 work. Past that number a Session waits for a later scan, and each scan starts
 the waiting Session of the Workspace with the fewest at work first, so a
 Workspace with thousands owed leaves the others their share. A Session that
-owes an interrupt (`urgent` in the discovery's answer) is started whatever
-the number. A worker takes a place when it has something to send and gives it
-up when none of its calls is out (`places`):
+owes an interrupt (`urgent` in the discovery's answer) is started past that
+number, by as many as there are places and no further, in the scan's order;
+one left past that starts as soon as any worker ends, since that end starts
+the next scan at once. Such a Session whose worker ended with every piece of
+work it read paused (below) rests until the earliest of those pauses ends: a
+scan starts it only after every interrupt that can go, when a worker is to
+spare, and only if a wake or the scan interval started that scan, which finds
+any new work it was given. A scan that a worker's end alone started starts
+only work that can go. So interrupts that keep failing at the head of the
+order take no worker from a later Workspace's interrupt and are not read
+again while they pause, and no worker that ends without progress starts
+another scan. A worker takes a place when it has something to send and gives
+it up when none of its calls is out (`places`):
 
 - a freed place goes to a worker with an interrupt to send first, then to
   the Workspaces in turn, one Session each, and within a Workspace in the
