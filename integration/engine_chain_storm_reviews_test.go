@@ -363,13 +363,13 @@ func (s *storm) actsOnReviews(action string) bool {
 		}
 		switch action {
 		case "interrupt beside a review":
-			c.interrupt(key, found.session.id)
+			s.interrupts(key, found.session.id)
 			s.reached["interrupts"]++
 			s.note(action, "%s", found.session.marker)
 			s.sends(found.session, 0)
 		case "withdraw beside a review":
 			sent := s.sends(found.session, 0)
-			c.interrupt(key, found.session.id)
+			s.interrupts(key, found.session.id)
 			s.reached["interrupts"]++
 			s.note(action, "%s, after a message it took: %t", found.session.marker, sent)
 			if s.sends(found.session, 0) {

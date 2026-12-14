@@ -902,8 +902,14 @@ call it held past that time, is named with `c.expectsErrors` and its `.end()`.
 Agent Controller refuses a run's start of a model request while an interrupt
 of its thread is delivered and not committed, answers it `refused_by_interrupt`
 and records the refusal as an error; a test whose interrupts reach runs at no
-fixed point, as the storms' do, names that refusal alone from its first
-interrupt on with `c.expectsAStartToCrossAnInterrupt()`.
+fixed point, as the storms' do, names that refusal once per interrupt it sends,
+from the send on, with `c.expectsAStartToCrossTheInterruptOf(session, thread)`:
+of that Session, and of that child alone when the interrupt is a child's.
+Between its steps the test calls `c.followsTheInterruptCrossings()`, which
+names the same refusal of the child of each interrupt or close a model asked
+for, from the time that call's interrupt row was stored, and ends what each
+Session names once that Session holds no interrupt row that is neither
+committed nor cancelled.
 
 ## Add a test
 

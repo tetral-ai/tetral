@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	everyProcess           = ""
-	processRecordTimeWidth = time.Millisecond
-	aControllerCallEnded   = "an Agent Controller call ended with the gRPC status "
+	everyProcess             = ""
+	processRecordTimeWidth   = time.Millisecond
+	aControllerCallEnded     = "an Agent Controller call ended with the gRPC status "
+	aStartCrossedAnInterrupt = "a model request cannot start while the thread's interrupt is delivered and not committed"
 )
 
 var (
@@ -42,6 +43,8 @@ type faultLedger struct {
 	births      map[life]int
 	unserved    map[life]bool
 	paused      map[string][]*expectedFault
+	crossings   map[string][]*expectedFault
+	crossed     map[string]bool
 }
 
 type expectedFault struct {
@@ -63,7 +66,8 @@ type expectedFault struct {
 }
 
 func newFaultLedger() *faultLedger {
-	return &faultLedger{generations: map[string][]int{}, births: map[life]int{}, unserved: map[life]bool{}, paused: map[string][]*expectedFault{}}
+	return &faultLedger{generations: map[string][]int{}, births: map[life]int{}, unserved: map[life]bool{}, paused: map[string][]*expectedFault{},
+		crossings: map[string][]*expectedFault{}, crossed: map[string]bool{}}
 }
 
 func (l *faultLedger) expect(process string, events []string) *expectedFault {
@@ -227,8 +231,75 @@ func (c *engineChain) cutsTheScriptHostLinkOf(process string) *expectedFault {
 	return c.expectsErrors(process, "script.session_ended").ofItsLatestGeneration()
 }
 
-func (c *engineChain) expectsAStartToCrossAnInterrupt() *expectedFault {
-	return c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming("a model request cannot start while the thread's interrupt is delivered and not committed")
+func (c *engineChain) expectsAStartToCrossTheInterruptOf(session, thread string) *expectedFault {
+	texts := []string{aStartCrossedAnInterrupt, `"session.id":"` + session + `"`}
+	if thread != "" {
+		texts = append(texts, `"thread.id":"`+thread+`"`)
+	}
+	fault := c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming(texts...)
+	c.faults.mu.Lock()
+	defer c.faults.mu.Unlock()
+	c.faults.crossings[session] = append(c.faults.crossings[session], fault)
+	return fault
+}
+
+func (l *faultLedger) openCrossings() map[string]int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	open := map[string]int{}
+	for session, faults := range l.crossings {
+		open[session] = len(faults)
+	}
+	return open
+}
+
+func (l *faultLedger) settles(session string, crossings int, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, fault := range l.crossings[session][:crossings] {
+		fault.until = at
+	}
+	if l.crossings[session] = l.crossings[session][crossings:]; len(l.crossings[session]) == 0 {
+		delete(l.crossings, session)
+	}
+}
+
+func (c *engineChain) followsTheInterruptCrossings() {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT runtime_input_id, session_id, session_thread_id, created_at FROM session_runtime_inbox
+		WHERE input_kind = 'interrupt_control' AND control_source_tool_use_event_id IS NOT NULL AND committed_at IS DISTINCT FROM created_at`)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	type call struct {
+		session, thread string
+		at              time.Time
+	}
+	var calls []call
+	for rows.Next() {
+		var input string
+		var made call
+		if err := rows.Scan(&input, &made.session, &made.thread, &made.at); err != nil {
+			c.t.Fatal(err)
+		}
+		c.faults.mu.Lock()
+		if !c.faults.crossed[input] {
+			c.faults.crossed[input] = true
+			calls = append(calls, made)
+		}
+		c.faults.mu.Unlock()
+	}
+	if err := rows.Close(); err != nil {
+		c.t.Fatal(err)
+	}
+	for _, made := range calls {
+		c.faults.since(made.at, []*expectedFault{c.expectsAStartToCrossTheInterruptOf(made.session, made.thread)})
+	}
+	for session, crossings := range c.faults.openCrossings() {
+		if c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND input_kind = 'interrupt_control' AND status NOT IN ('committed', 'cancelled')`, session) == 0 {
+			c.faults.settles(session, crossings, time.Now().Add(time.Second))
+		}
+	}
 }
 
 func (c *engineChain) loses(processes ...string) []*expectedFault {
@@ -439,6 +510,16 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGe
 	reported := func(status string) string {
 		return `,"error.message":"an Agent Controller call ended with the gRPC status ` + status + `"`
 	}
+	interruptedAt := func(c *engineChain, session, thread string, offset time.Duration) {
+		c.faults.since(at.Add(offset), []*expectedFault{c.expectsAStartToCrossTheInterruptOf(session, thread)})
+	}
+	crossed := func(cause, session, thread string) string {
+		return `,"error.message":"rpc error: code = FailedPrecondition desc = ` + cause + `","rejection.kind":"lineage","rpc.grpc.status_name":"FailedPrecondition","session.id":"` + session + `","thread.id":"` + thread + `"`
+	}
+	refused := func(session, thread string) string {
+		return `agent-controller.log: {"error.message":"rpc error: code = FailedPrecondition desc = ` + aStartCrossedAnInterrupt +
+			`","event":"runtime_declaration_rejected","process.pid":40,"rejection.kind":"lineage","rpc.grpc.status_name":"FailedPrecondition","session.id":"` + session + `","thread.id":"` + thread + `"}`
+	}
 	for _, test := range []struct {
 		name   string
 		change func(c *engineChain, logs map[string][]string)
@@ -551,15 +632,36 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGe
 			pausedBetween(c, "runtime-2", 30*time.Second, 45*time.Second)
 			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 600*time.Second, stale))
 		}, `agent-controller.log: {"error.message":"rpc error: code = FailedPrecondition desc = runtime binding is stale","event":"runtime_declaration_rejected","process.pid":40`},
-		{"a refused start that crossed an interrupt, of a test that names that crossing", func(c *engineChain, logs map[string][]string) {
-			c.faults.since(at, []*expectedFault{c.expectsAStartToCrossAnInterrupt()})
-			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 600*time.Second,
-				`,"error.message":"rpc error: code = FailedPrecondition desc = a model request cannot start while the thread's interrupt is delivered and not committed","rejection.kind":"lineage","rpc.grpc.status_name":"FailedPrecondition"`))
+		{"a refused start of a thread of an interrupted Session, while its interrupt is open", func(c *engineChain, logs map[string][]string) {
+			interruptedAt(c, "sesn_a", "", 30*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 35*time.Second, crossed(aStartCrossedAnInterrupt, "sesn_a", "thread_main")))
 		}, ""},
-		{"a write refused by an interrupt for another cause, of a test that names a start that crossed an interrupt", func(c *engineChain, logs map[string][]string) {
-			c.faults.since(at, []*expectedFault{c.expectsAStartToCrossAnInterrupt()})
-			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 600*time.Second,
-				`,"error.message":"rpc error: code = FailedPrecondition desc = thread interrupt barrier is active","rejection.kind":"lineage","rpc.grpc.status_name":"FailedPrecondition"`))
+		{"a refused start of an interrupted child, while its interrupt is open", func(c *engineChain, logs map[string][]string) {
+			interruptedAt(c, "sesn_a", "thread_child", 30*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 35*time.Second, crossed(aStartCrossedAnInterrupt, "sesn_a", "thread_child")))
+		}, ""},
+		{"a refused start of another Session than the interrupted one", func(c *engineChain, logs map[string][]string) {
+			interruptedAt(c, "sesn_a", "", 30*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 35*time.Second, crossed(aStartCrossedAnInterrupt, "sesn_b", "thread_main")))
+		}, refused("sesn_b", "thread_main")},
+		{"a refused start of the main thread of a Session whose child was interrupted", func(c *engineChain, logs map[string][]string) {
+			interruptedAt(c, "sesn_a", "thread_child", 30*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 35*time.Second, crossed(aStartCrossedAnInterrupt, "sesn_a", "thread_main")))
+		}, refused("sesn_a", "thread_main")},
+		{"a refused start of an interrupted Session after its interrupts committed", func(c *engineChain, logs map[string][]string) {
+			interruptedAt(c, "sesn_a", "", 30*time.Second)
+			c.faults.settles("sesn_a", 1, at.Add(32*time.Second))
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 35*time.Second, crossed(aStartCrossedAnInterrupt, "sesn_a", "thread_main")))
+		}, refused("sesn_a", "thread_main")},
+		{"a refused start of a Session whose interrupt is open, after another Session's interrupts committed", func(c *engineChain, logs map[string][]string) {
+			interruptedAt(c, "sesn_a", "", 30*time.Second)
+			interruptedAt(c, "sesn_b", "", 30*time.Second)
+			c.faults.settles("sesn_a", 1, at.Add(32*time.Second))
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 35*time.Second, crossed(aStartCrossedAnInterrupt, "sesn_b", "thread_main")))
+		}, ""},
+		{"a write of an interrupted Session refused by an interrupt for another cause", func(c *engineChain, logs map[string][]string) {
+			interruptedAt(c, "sesn_a", "", 30*time.Second)
+			logs["agent-controller"] = append(logs["agent-controller"], record(40, "ERROR", "runtime_declaration_rejected", 35*time.Second, crossed("thread interrupt barrier is active", "sesn_a", "thread_main")))
 		}, `agent-controller.log: {"error.message":"rpc error: code = FailedPrecondition desc = thread interrupt barrier is active","event":"runtime_declaration_rejected","process.pid":40`},
 		{"a script whose session ended, of a life started before a loss of the script host, once that loss settled", func(c *engineChain, logs map[string][]string) {
 			lossAt(c, "script-host", 30*time.Second)

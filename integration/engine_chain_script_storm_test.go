@@ -397,7 +397,6 @@ type scriptStorm struct {
 	awaited    []string
 	link       *hostLink
 	linkCut    *expectedFault
-	crossing   *expectedFault
 	spare      bool
 	reports    []*scriptStormCall
 	unreported []*scriptStormCall
@@ -1232,9 +1231,6 @@ func (s *scriptStorm) interrupts(session *scriptStormSession) int {
 
 func (s *scriptStorm) interruptsTheThread(session *scriptStormSession, child string) int {
 	s.t.Helper()
-	if s.crossing == nil {
-		s.crossing = s.c.expectsAStartToCrossAnInterrupt()
-	}
 	interrupt := map[string]any{"type": "user.interrupt"}
 	if child != "" {
 		interrupt["session_thread_id"] = child
@@ -1256,6 +1252,7 @@ func (s *scriptStorm) interruptsTheThread(session *scriptStormSession, child str
 			s.t.Fatal(err)
 		}
 	}
+	s.c.expectsAStartToCrossTheInterruptOf(session.id, child)
 	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{interrupt}})
 	if answer.status >= http.StatusInternalServerError {
 		s.breaks("the interrupt of %s was answered %d %s", session.marker, answer.status, answer.body)
@@ -1473,6 +1470,7 @@ func (s *scriptStorm) leftOf(session *scriptStormSession) string {
 
 func (s *scriptStorm) rests() (bool, string) {
 	s.t.Helper()
+	s.c.followsTheInterruptCrossings()
 	s.arrived()
 	if s.theMachineWorks(true)+s.theClientAnswers(true)+s.theServerAnswers(true) > 0 {
 		return false, "the machine, the client and the server had work"
@@ -2170,6 +2168,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		s.acts(action)
 		s.pauses()
 		s.firesWhatItAwaited()
+		c.followsTheInterruptCrossings()
 	}
 	for round := 0; round < scriptStormStirs; round++ {
 		wanted := s.wanted()
@@ -2188,6 +2187,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		}
 		s.pauses()
 		s.firesWhatItAwaited()
+		c.followsTheInterruptCrossings()
 	}
 	if len(s.awaited) != 0 {
 		s.note("missed", "no script came to stand as these faults need it: %v", s.awaited)
@@ -2201,6 +2201,7 @@ func aStormOfScripts(t *testing.T, seed uint64, outcome *scriptStormOutcome) {
 		}
 	}
 	c.eventually("every Session of the storm rests after its last message", 2*time.Minute, s.rests)
+	c.followsTheInterruptCrossings()
 	s.verifies()
 }
 

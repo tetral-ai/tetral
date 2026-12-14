@@ -830,6 +830,12 @@ func (s *storm) sessionWith(id string) *stormSession {
 	return nil
 }
 
+func (s *storm) interrupts(key, session string) {
+	s.t.Helper()
+	s.c.expectsAStartToCrossTheInterruptOf(session, "")
+	s.c.interrupt(key, session)
+}
+
 func (s *storm) pokes() {
 	s.t.Helper()
 	var speaking []*stormSession
@@ -1088,20 +1094,20 @@ func (s *storm) acts(action string) {
 		}
 		s.answers(session, wait, result, words, times)
 	case "interrupt":
-		c.interrupt(key, session.id)
+		s.interrupts(key, session.id)
 		s.reached["interrupts"]++
 		s.note(action, "%s", session.marker)
 	case "interrupt and message":
 		session = s.spoken()
-		c.interrupt(key, session.id)
+		s.interrupts(key, session.id)
 		s.reached["interrupts"]++
 		s.note(action, "%s", session.marker)
 		if s.sends(session, 0) {
 			s.reached["messages sent right after an interrupt"]++
 		}
 	case "two interrupts":
-		c.interrupt(key, session.id)
-		c.interrupt(key, session.id)
+		s.interrupts(key, session.id)
+		s.interrupts(key, session.id)
 		s.reached["interrupts"] += 2
 		s.reached["pairs of interrupts"]++
 		s.note(action, "%s", session.marker)
@@ -1332,7 +1338,6 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	}
 	slices.Sort(plan)
 	s.random.Shuffle(len(plan), func(i, j int) { plan[i], plan[j] = plan[j], plan[i] })
-	c.expectsAStartToCrossAnInterrupt()
 	for _, session := range s.sessions {
 		if !session.silent {
 			s.sends(session, 0)
@@ -1343,6 +1348,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		s.acts(action)
 		s.watchesTheSubAgents()
 		s.pauses()
+		c.followsTheInterruptCrossings()
 	}
 
 	s.note("quiet", "the storm ends; what waits is answered, the machines asked for connect and what runs is ended")
@@ -1359,6 +1365,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		s.releases(100)
 		s.watchesTheSubAgents()
 		s.strikes()
+		c.followsTheInterruptCrossings()
 		return s.rests()
 	}
 	quiet := time.Now()
@@ -1370,6 +1377,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	}
 	s.note("rest", "the storm rested %s after it went quiet, then %d pokes for the losses held at a call took %s", rested.Round(time.Second), s.poked, (time.Since(quiet) - rested).Round(time.Second))
 	s.targets.disarmsBut(nil)
+	c.followsTheInterruptCrossings()
 	outcome.reviews = s.verifiesTheReviews()
 	s.verifies()
 	outcome.feeds = s.feeds
