@@ -96,14 +96,19 @@ transaction, handing back its Sessions (`runtimecontrol.RetireProcessTx`). An
 unseen or abandoned candidate cannot write, receive placement, or displace the
 current incarnation.
 
-`ReportRuntimeProcess` locks the identity row, then the incarnation row, then
-its liveness row, and reads the database clock after those locks. A missing or
-retired incarnation is stale and a different receipt is denied. A current
-incarnation whose last report is older than the freshness limit is retired in
-that transaction, which commits, and the report is answered stale: a late
-report never renews it. Otherwise the report records the time on the liveness
-row and applies the promotion and drain rules; all of it commits together. A
-missing liveness row fails the transaction as an invariant error. No report
+`ReportRuntimeProcess` locks the identity row and reads the database clock.
+When the incarnation's last report is older than the freshness limit, it next
+locks the Sessions bound to that incarnation, in `(workspace, Session)` order,
+because retiring it hands them back. Then it locks the incarnation row and its
+liveness row. A missing or retired incarnation is stale and a different
+receipt is denied. A current incarnation whose last report is older than the
+freshness limit is retired in that transaction, which commits, and the report
+is answered stale: a late report never renews it. Otherwise the report records
+the time on the liveness row and applies the promotion and drain rules; all of
+it commits together. A missing liveness row fails the transaction as an
+invariant error. The accepting report that promotes a candidate locks the
+Sessions bound to the Runtime's current incarnations before it locks those
+incarnations, since their retirement hands those Sessions back. No other report
 locks a Session.
 
 `CheckRuntimeBindings` answers a Runtime's question about the bindings it

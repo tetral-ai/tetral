@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"runtime"
 	"slices"
@@ -109,4 +110,29 @@ func TestAPlaceGivenToAWaiterAtTheMomentItsCallerLeavesIsNeverLost(t *testing.T)
 		}
 	}
 	t.Logf("the waiter took the place %d times and left without it %d times", outcomes[true], outcomes[false])
+}
+
+func TestAScanHoldsNoMoreWaitingSessionsThanItsWorkersAndKeepsThoseWithTheFewestAheadOfThemInTheirWorkspace(t *testing.T) {
+	t.Parallel()
+	held := candidates{limit: 4, working: map[string]int{"busy": 3}, sessions: map[string][][2]string{}}
+	kept := func() []string {
+		var sessions []string
+		for _, workspace := range held.order {
+			for _, session := range held.sessions[workspace] {
+				sessions = append(sessions, session[1])
+			}
+		}
+		return sessions
+	}
+	offered := map[string]int{}
+	for _, workspace := range []string{"busy", "busy", "big", "big", "big", "big", "big", "big", "quiet", "busy", "other"} {
+		held.add([2]string{workspace, fmt.Sprintf("%s-%d", workspace, offered[workspace])})
+		offered[workspace]++
+		if now := kept(); len(now) > held.limit {
+			t.Fatalf("the scan holds %q for its %d workers; want no more than they take", now, held.limit)
+		}
+	}
+	if got, want := kept(), []string{"big-0", "big-1", "quiet-0", "other-0"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with three Sessions of busy at work the scan holds %q; want %q, the four with the fewest of their workspace at work or held before them", got, want)
+	}
 }

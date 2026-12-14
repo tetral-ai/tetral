@@ -277,7 +277,11 @@ it owed. A Session waits stalled while no Runtime takes it, while its calls
 keep failing or pausing, or while it waits for a place. A Session that waits
 for its developer's answer (`requires_action`), or whose Runtime holds its
 inputs while a long call runs, owes nothing and is never counted. The times
-are this process's: a restarted controller counts from its first scan.
+are this process's: a restarted controller counts from its first scan. The
+count follows the Session, not one input: a Session given new work faster than
+it finishes owes work at every scan and is counted while it moves, so the
+signal is a persistent backlog and the operator confirms in
+[bootstrap](../../../docs/bootstrap.md) whether the Session still moves.
 
 Each step of an input whose row holds a `trace_context` is the span
 `delivery.deliver`, a child of that trace context, with the input's id and

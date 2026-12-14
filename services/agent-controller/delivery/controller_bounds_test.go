@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -74,6 +75,59 @@ func (s *owedSessions) owe(workspaceID, sessionID string, urgent bool) {
 	})
 }
 
+func (s *owedSessions) run(t *testing.T, config delivery.Config) (stop func()) {
+	t.Helper()
+	controller := &delivery.Controller{Store: s, Deliverer: noDelivery{}, Config: config}
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- controller.Run(ctx, nil) }()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			if err := <-ended; err != nil {
+				t.Errorf("Run: %v", err)
+			}
+		})
+	}
+}
+
+func (s *owedSessions) started(t *testing.T) func(int) []string {
+	return func(n int) []string {
+		t.Helper()
+		var sessions []string
+		for range n {
+			select {
+			case session := <-s.read:
+				sessions = append(sessions, session)
+			case <-time.After(20 * time.Second):
+				t.Fatalf("only %q were started; want %d Sessions", sessions, n)
+			}
+		}
+		slices.Sort(sessions)
+		return sessions
+	}
+}
+
+func (s *owedSessions) noneStarted(t *testing.T) func(string) {
+	return func(when string) {
+		t.Helper()
+		select {
+		case session := <-s.read:
+			t.Fatalf("%s the controller started %s; want it to wait for a worker", when, session)
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+func (s *owedSessions) letGo(sessions ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, session := range sessions {
+		close(s.let[session])
+	}
+}
+
 type noDelivery struct{}
 
 func (noDelivery) Deliver(context.Context, deliverystore.OwedWork) (deliverystore.RuntimeDeliveryResult, error) {
@@ -98,43 +152,9 @@ func TestWithItsWorkersAtTheirLimitTheControllerStartsTheWorkspaceWithTheFewestA
 	store.owe("ws_b", "b2", false)
 	store.owe("ws_c", "c1", true)
 	store.owe("ws_c", "c2", false)
-	controller := &delivery.Controller{Store: store, Deliverer: noDelivery{}, Config: delivery.Config{MaxSessions: 2, MaxWorkers: 4, ScanInterval: 10 * time.Millisecond}}
-	ctx, stop := context.WithCancel(context.Background())
-	ended := make(chan error, 1)
-	go func() { ended <- controller.Run(ctx, nil) }()
-	t.Cleanup(func() {
-		stop()
-		if err := <-ended; err != nil {
-			t.Errorf("Run: %v", err)
-		}
-	})
-	started := func(n int) []string {
-		t.Helper()
-		var sessions []string
-		for range n {
-			select {
-			case session := <-store.read:
-				sessions = append(sessions, session)
-			case <-time.After(20 * time.Second):
-				t.Fatalf("only %q were started; want %d Sessions", sessions, n)
-			}
-		}
-		slices.Sort(sessions)
-		return sessions
-	}
-	noneStarted := func(when string) {
-		t.Helper()
-		select {
-		case session := <-store.read:
-			t.Fatalf("%s the controller started %s; want it to wait for a worker", when, session)
-		case <-time.After(150 * time.Millisecond):
-		}
-	}
-	let := func(session string) {
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		close(store.let[session])
-	}
+	stop := store.run(t, delivery.Config{MaxSessions: 2, MaxWorkers: 4, ScanInterval: 10 * time.Millisecond})
+	t.Cleanup(stop)
+	started, noneStarted, let := store.started(t), store.noneStarted(t), store.letGo
 	if first, want := started(4), []string{"a1", "a2", "b1", "c1"}; !reflect.DeepEqual(first, want) {
 		t.Fatalf("with four workers and ten Sessions owed the controller started %q; want %q, the interrupt and the first of each workspace before a second of any", first, want)
 	}
@@ -166,5 +186,42 @@ func TestWithItsWorkersAtTheirLimitTheControllerStartsTheWorkspaceWithTheFewestA
 	store.mu.Unlock()
 	if most != 5 {
 		t.Fatalf("at most %d Sessions were at work at once; want the four of the limit and the one interrupt beside them", most)
+	}
+}
+
+func TestInterruptsOwedByMoreSessionsThanTheWorkersAndPlacesHoldTakeNoMoreThanBothAndEachStartsAsAnotherEndsWithoutWaitingForAScan(t *testing.T) {
+	t.Parallel()
+	store := &owedSessions{read: make(chan string, 32), let: map[string]chan struct{}{}}
+	for _, session := range []string{"a1", "a2", "a3", "a4"} {
+		store.owe("ws_a", session, false)
+	}
+	var burst []string
+	for i := range 17 {
+		burst = append(burst, fmt.Sprintf("i%02d", i+1))
+		store.owe("ws_i", burst[i], true)
+	}
+	store.owe("ws_z", "z1", true)
+	stop := store.run(t, delivery.Config{MaxSessions: 2, MaxWorkers: 4, ScanInterval: time.Hour})
+	t.Cleanup(stop)
+	started, noneStarted := store.started(t), store.noneStarted(t)
+	if first := started(6); !reflect.DeepEqual(first, burst[:6]) {
+		t.Fatalf("with four workers, two places and 17 interrupts owed the controller started %q; want the first six interrupts", first)
+	}
+	noneStarted("with four workers and two places at work")
+	store.letGo(burst[:6]...)
+	if next := started(6); !reflect.DeepEqual(next, burst[6:12]) {
+		t.Fatalf("when six interrupts ended the controller started %q; want the next six at once, with no scan due for an hour", next)
+	}
+	store.letGo(burst[6:12]...)
+	if rest, want := started(6), append(slices.Clone(burst[12:]), "z1"); !reflect.DeepEqual(rest, want) {
+		t.Fatalf("when six more ended the controller started %q; want %q, the rest of the burst and the other workspace's interrupt", rest, want)
+	}
+	noneStarted("with the burst and the other workspace's interrupt at work")
+	stop()
+	store.mu.Lock()
+	most, reading := store.most, store.reading
+	store.mu.Unlock()
+	if most != 6 || reading != 0 {
+		t.Fatalf("at most %d Sessions read their work at once and %d still read when the controller stopped; want six, the four workers and the two places, and none", most, reading)
 	}
 }

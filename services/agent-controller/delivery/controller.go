@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -41,12 +40,14 @@ type Controller struct {
 	Logger    *slog.Logger
 	Metrics   *Metrics
 
-	mu      sync.Mutex
-	active  map[[2]string]chan struct{}
-	pauses  map[string]pause
-	workers sync.WaitGroup
-	places  *places
-	failed  chan error
+	mu         sync.Mutex
+	active     map[[2]string]chan struct{}
+	urgentLeft bool
+	pauses     map[string]pause
+	workers    sync.WaitGroup
+	places     *places
+	failed     chan error
+	freed      chan struct{}
 }
 
 type places struct {
@@ -167,6 +168,7 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 	c.pauses = map[string]pause{}
 	c.places = &places{free: maxSessions}
 	c.failed = make(chan error, 1)
+	c.freed = make(chan struct{}, 1)
 	if c.Observer != nil {
 		go func() {
 			if err := c.Observer.Run(ctx); err != nil {
@@ -206,19 +208,29 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 			return err
 		case <-woken:
 			timer.Stop()
+		case <-c.freed:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}
 }
 
-func (c *Controller) scan(ctx context.Context) error {
-	maxWorkers := c.Config.MaxWorkers
+func (c *Controller) limits() (maxWorkers, maxUrgentWorkers int) {
+	maxWorkers, maxSessions := c.Config.MaxWorkers, c.Config.MaxSessions
 	if maxWorkers <= 0 {
 		maxWorkers = defaultMaxWorkers
 	}
+	if maxSessions <= 0 {
+		maxSessions = defaultMaxSessions
+	}
+	return maxWorkers, maxWorkers + maxSessions
+}
+
+func (c *Controller) scan(ctx context.Context) error {
+	maxWorkers, maxUrgentWorkers := c.limits()
 	afterWorkspaceID, afterSessionID := "", ""
-	waiting := map[string][][2]string{}
-	var order []string
+	waiting := candidates{limit: maxWorkers, working: c.working(), sessions: map[string][][2]string{}}
+	urgentLeft := false
 	var seen [][2]string
 	for {
 		page, err := c.Store.DiscoverOwedSessions(ctx, afterWorkspaceID, afterSessionID, discoveryPageSize)
@@ -231,12 +243,11 @@ func (c *Controller) scan(ctx context.Context) error {
 			switch {
 			case c.wake(session):
 			case owed.Urgent:
-				c.start(ctx, session, math.MaxInt)
-			case len(waiting[owed.WorkspaceID]) < maxWorkers:
-				if len(waiting[owed.WorkspaceID]) == 0 {
-					order = append(order, owed.WorkspaceID)
+				if urgentLeft || !c.start(ctx, session, maxUrgentWorkers) {
+					urgentLeft = true
 				}
-				waiting[owed.WorkspaceID] = append(waiting[owed.WorkspaceID], session)
+			default:
+				waiting.add(session)
 			}
 		}
 		if ctx.Err() != nil {
@@ -247,26 +258,73 @@ func (c *Controller) scan(ctx context.Context) error {
 		}
 		afterWorkspaceID, afterSessionID = page[len(page)-1].WorkspaceID, page[len(page)-1].SessionID
 	}
-	c.noteOwed(ctx, seen)
-	working := map[string]int{}
 	c.mu.Lock()
-	for session := range c.active {
-		working[session[0]]++
-	}
+	c.urgentLeft = urgentLeft
 	c.mu.Unlock()
+	c.noteOwed(ctx, seen)
+	working := c.working()
 	for {
 		next := ""
-		for _, workspaceID := range order {
-			if len(waiting[workspaceID]) > 0 && (next == "" || working[workspaceID] < working[next]) {
+		for _, workspaceID := range waiting.order {
+			if len(waiting.sessions[workspaceID]) > 0 && (next == "" || working[workspaceID] < working[next]) {
 				next = workspaceID
 			}
 		}
-		if next == "" || !c.start(ctx, waiting[next][0], maxWorkers) {
+		if next == "" || !c.start(ctx, waiting.sessions[next][0], maxWorkers) {
 			return nil
 		}
-		waiting[next] = waiting[next][1:]
+		waiting.sessions[next] = waiting.sessions[next][1:]
 		working[next]++
 	}
+}
+
+func (c *Controller) working() map[string]int {
+	working := map[string]int{}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for session := range c.active {
+		working[session[0]]++
+	}
+	return working
+}
+
+type candidates struct {
+	limit    int
+	working  map[string]int
+	order    []string
+	sessions map[string][][2]string
+	held     int
+}
+
+func (w *candidates) add(session [2]string) {
+	workspaceID := session[0]
+	if w.held == w.limit {
+		last := -1
+		for i, other := range w.order {
+			if last < 0 || w.rank(other) >= w.rank(w.order[last]) {
+				last = i
+			}
+		}
+		if last < 0 || w.working[workspaceID]+len(w.sessions[workspaceID]) >= w.rank(w.order[last]) {
+			return
+		}
+		dropped := w.order[last]
+		w.sessions[dropped] = w.sessions[dropped][:len(w.sessions[dropped])-1]
+		w.held--
+		if len(w.sessions[dropped]) == 0 {
+			delete(w.sessions, dropped)
+			w.order = slices.Delete(w.order, last, last+1)
+		}
+	}
+	if _, held := w.sessions[workspaceID]; !held {
+		w.order = append(w.order, workspaceID)
+	}
+	w.sessions[workspaceID] = append(w.sessions[workspaceID], session)
+	w.held++
+}
+
+func (w *candidates) rank(workspaceID string) int {
+	return w.working[workspaceID] + len(w.sessions[workspaceID]) - 1
 }
 
 func (c *Controller) noteOwed(ctx context.Context, sessions [][2]string) {
@@ -317,7 +375,14 @@ func (c *Controller) start(ctx context.Context, session [2]string, maxWorkers in
 		defer func() {
 			c.mu.Lock()
 			delete(c.active, session)
+			rescan := c.urgentLeft
 			c.mu.Unlock()
+			if rescan {
+				select {
+				case c.freed <- struct{}{}:
+				default:
+				}
+			}
 		}()
 		if err := c.work(ctx, session[0], session[1], again); err != nil && ctx.Err() == nil {
 			if errors.Is(err, incharge.ErrReplaced) {
