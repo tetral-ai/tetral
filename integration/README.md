@@ -784,7 +784,29 @@ the write, where its answer says it went: none, then in flight under the
 call's claim; that claim, then `stored` holding the result answered; that
 claim, then none. So does a `ReleaseRuntimeBinding` or a main thread's
 `CommitRuntimeTermination` whose answer finds the Session still bound as the
-call named. A call let go
+call named. A write that moves a row it does not create is held to that move:
+its row is read by the call's IDs before the call goes on and again at its
+answer, and when the row stood where the write starts, an answer that says it
+wrote must find it where it says it went, or the hold is let go and the test
+fails naming both states. These are a lost script `running`, then `lost` or
+`ended` by its cause; a summary voided, or swapped at the message answered; a
+reviewer's thread closed for the Runtime; a closed child `idle` when its
+answer says it was resumed; a cancelled machine call `pending`, then
+`terminal_unconsumed`; a call's result linked to an event stored
+(`SettleToolResult`, `SettleMachineCallResult`, `CloseOutApprovalReviewerCall`,
+`SettleSubAgentCall`); an input committed (`CommitInputs`,
+`CommitTaskNotificationResult`); a model request ended; a thread out of the
+run `FinishIdle` named; a prompt one past the version a notice expected; and
+the thread of a `CommitRuntimeTermination` failed, of a main thread in a
+terminated Session. The census test fails when a key such a row is read by is
+not in the method's request. What the answers of the other writes say they
+wrote are rows they insert, which hold the call's IDs, so that one that wrote
+nothing leaves no such row and is let go; the Runtime stores a thread's prompt
+only when none is stored, so `StoreThreadPrompt` is one of them.
+`ReportRuntimeProcess` is held to no row of its own: its answer names the
+process current only as its row reads in the same transaction, the database
+refuses a current process still `starting`, and the Runtime refuses to start
+on an answer that is not current. A call let go
 is answered and the next call is held. A struck call is lost
 with its Runtime, and a new Runtime is started. A held-loss test then waits
 until the Session rests `end_turn` with no model request, call, input or

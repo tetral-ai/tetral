@@ -28,6 +28,7 @@ type targetedSight struct {
 	rows    map[string]bool
 	running []string
 	claim   mcpClaim
+	row     string
 	binding sessionBinding
 	failed  error
 	session string
@@ -488,6 +489,9 @@ func (l *targetedLosses) armsOnly(target *targetedLoss) {
 			if seen.failed == nil && target.method == "LoadContext" {
 				seen.running, seen.failed = l.runningScriptsOf(seen.session, message)
 			}
+			if row, held := heldRows[target.method]; held && seen.failed == nil {
+				seen.row, seen.failed = l.rowOf(row, message)
+			}
 		}
 	}
 	target.hold = l.relay.holdAround(target.method, target.point, func(request []byte) bool { return l.takes(target.method, request) }, ahead)
@@ -630,6 +634,19 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 			return false, fmt.Sprintf("the held %s answered %s while its claim is %s; want %s before the answer", target, written.Descriptor().Name(), now, to)
 		}
 	default:
+		if row, held := heldRows[target.method]; held {
+			if want, moves := row.moves(target.seen.row, message, written); moves {
+				now, err := l.rowOf(row, message)
+				if err != nil {
+					return false, fmt.Sprintf("%s after the held %s could not be read: %v", row.what, target, err)
+				}
+				if now != want {
+					delete(l.armed, target.method)
+					target.hold.release()
+					return false, fmt.Sprintf("the held %s answered %s while %s went from %s to %s; want %s before the answer", target, written.Descriptor().Name(), row.what, target.seen.row, now, want)
+				}
+			}
+		}
 		marks := append(identitiesIn(message, target.seen.session), identitiesIn(written, target.seen.session)...)
 		if len(marks) == 0 {
 			scope, _ := fieldOf(message, "scope")
@@ -672,6 +689,139 @@ func (l *targetedLosses) unbinds(method string, request protoreflect.Message) bo
 		return role == "main"
 	}
 	return false
+}
+
+type heldRow struct {
+	what  string
+	read  string
+	keys  []string
+	moves func(before string, request, written protoreflect.Message) (string, bool)
+}
+
+func valueAt(message protoreflect.Message, path string) protoreflect.Value {
+	names := strings.Split(path, ".")
+	for _, name := range names[:len(names)-1] {
+		field, _ := fieldOf(message, name)
+		message = field.Message()
+	}
+	value, _ := fieldOf(message, names[len(names)-1])
+	return value
+}
+
+func hasPath(message protoreflect.MessageDescriptor, path string) bool {
+	names := strings.Split(path, ".")
+	for at, name := range names {
+		field := message.Fields().ByName(protoreflect.Name(name))
+		if field == nil || (at < len(names)-1 && field.Message() == nil) {
+			return false
+		}
+		message = field.Message()
+	}
+	return true
+}
+
+func enumAt(message protoreflect.Message, name string) string {
+	field := message.Descriptor().Fields().ByName(protoreflect.Name(name))
+	return string(field.Enum().Values().ByNumber(message.Get(field).Enum()).Name())
+}
+
+func (l *targetedLosses) rowOf(row heldRow, request protoreflect.Message) (string, error) {
+	var keys []any
+	for _, key := range row.keys {
+		keys = append(keys, valueAt(request, key).String())
+	}
+	var state string
+	err := l.c.admin.QueryRow(row.read, keys...).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "none", nil
+	}
+	return state, err
+}
+
+func movesFrom(sources []string, to string) func(string, protoreflect.Message, protoreflect.Message) (string, bool) {
+	return func(before string, _, _ protoreflect.Message) (string, bool) {
+		return to, slices.Contains(sources, before)
+	}
+}
+
+func movesOutOf(kept []string, to string) func(string, protoreflect.Message, protoreflect.Message) (string, bool) {
+	return func(before string, _, _ protoreflect.Message) (string, bool) {
+		return to, before != "none" && !slices.Contains(kept, before)
+	}
+}
+
+const (
+	threadStatusRead = `SELECT status FROM session_threads WHERE session_id = $1 AND id = $2`
+	inputStatusRead  = `SELECT status FROM session_runtime_inbox WHERE session_id = $1 AND runtime_input_id = $2`
+	callResultRead   = `SELECT CASE WHEN c.result_event_id IS NULL THEN 'open'
+		WHEN EXISTS (SELECT 1 FROM session_events e WHERE e.session_id = c.session_id AND e.event_id = c.result_event_id) THEN 'settled'
+		ELSE 'linked to no event' END
+		FROM session_tool_calls c WHERE c.session_id = $1 AND c.session_thread_id = $2 AND c.tool_use_event_id = $3`
+)
+
+var (
+	settledCall    = movesFrom([]string{"open"}, "settled")
+	committedInput = movesFrom([]string{"queued", "delivering", "accepted"}, "committed")
+)
+
+var heldRows = map[string]heldRow{
+	"SettleLostScript": {what: "its script", keys: []string{"scope.session_id", "execution_id"},
+		read: `SELECT status FROM session_scripts WHERE session_id = $1 AND execution_id = $2`,
+		moves: func(before string, request, _ protoreflect.Message) (string, bool) {
+			if enumAt(request, "cause") == "SCRIPT_LOSS_CAUSE_LOST" {
+				return "lost", before == "running"
+			}
+			return "ended", before == "running"
+		}},
+	"CommitRuntimeTermination": {what: "its thread", keys: []string{"scope.session_id", "scope.session_thread_id"},
+		read: `SELECT t.role || ' thread ' || t.status || CASE WHEN t.role = 'main' THEN ' in a ' || s.status || ' Session' ELSE '' END
+			FROM session_threads t JOIN sessions s ON s.workspace_id = t.workspace_id AND s.id = t.session_id WHERE t.session_id = $1 AND t.id = $2`,
+		moves: func(before string, _, _ protoreflect.Message) (string, bool) {
+			was := strings.Fields(before)
+			if len(was) < 3 || was[2] == "failed" || was[2] == "terminated" {
+				return "", false
+			}
+			if was[0] == "main" {
+				return "main thread failed in a terminated Session", true
+			}
+			return was[0] + " thread failed", true
+		}},
+	"VoidSummary": {what: "its summary", keys: []string{"scope.session_id", "model_request_id"},
+		read:  `SELECT state FROM session_thread_summaries WHERE session_id = $1 AND model_request_id = $2`,
+		moves: movesOutOf([]string{"voided", "swapped"}, "voided")},
+	"CommitCompaction": {what: "its summary", keys: []string{"scope.session_id", "model_request_id"},
+		read: `SELECT state || coalesce(' at ' || checkpoint_message_sequence, '') FROM session_thread_summaries WHERE session_id = $1 AND model_request_id = $2`,
+		moves: func(before string, _, written protoreflect.Message) (string, bool) {
+			state, _, _ := strings.Cut(before, " ")
+			return fmt.Sprintf("swapped at %d", valueAt(written, "message_sequence").Int()), before != "none" && state != "swapped" && state != "voided"
+		}},
+	"CloseApprovalReviewer": {what: "its reviewer thread", keys: []string{"scope.session_id", "reviewer_thread_id"}, read: threadStatusRead,
+		moves: movesOutOf([]string{"closed_for_runtime", "failed", "terminated"}, "closed_for_runtime")},
+	"MarkChildThreadActive": {what: "its child", keys: []string{"scope.session_id", "target_child_thread_id"}, read: threadStatusRead,
+		moves: func(before string, _, written protoreflect.Message) (string, bool) {
+			return "idle", before == "closed_for_runtime" && enumAt(written, "disposition") == "CHILD_LIFECYCLE_DISPOSITION_RESUMED"
+		}},
+	"CancelToolCall": {what: "its call", keys: []string{"scope.session_id", "scope.session_thread_id", "tool_use_event_id"},
+		read:  `SELECT execution_state FROM session_runtime_tool_results WHERE session_id = $1 AND session_thread_id = $2 AND tool_use_event_id = $3`,
+		moves: movesFrom([]string{"pending"}, "terminal_unconsumed")},
+	"SettleToolResult":             {what: "its call", keys: []string{"scope.session_id", "scope.session_thread_id", "settlement.tool_use_event_id"}, read: callResultRead, moves: settledCall},
+	"SettleMachineCallResult":      {what: "its call", keys: []string{"scope.session_id", "scope.session_thread_id", "tool_use_event_id"}, read: callResultRead, moves: settledCall},
+	"CloseOutApprovalReviewerCall": {what: "its call", keys: []string{"scope.session_id", "scope.session_thread_id", "tool_use_event_id"}, read: callResultRead, moves: settledCall},
+	"SettleSubAgentCall":           {what: "its call", keys: []string{"scope.session_id", "scope.session_thread_id", "tool_use_event_id"}, read: callResultRead, moves: settledCall},
+	"CommitInputs":                 {what: "its input", keys: []string{"scope.session_id", "runtime_input_id"}, read: inputStatusRead, moves: committedInput},
+	"CommitTaskNotificationResult": {what: "its input", keys: []string{"scope.session_id", "runtime_input_id"}, read: inputStatusRead, moves: committedInput},
+	"WriteRequestEnd": {what: "its model request", keys: []string{"scope.session_id", "model_request_id"},
+		read:  `SELECT CASE WHEN state = 'open' THEN 'open' ELSE 'ended' END FROM session_model_requests WHERE session_id = $1 AND model_request_id = $2`,
+		moves: movesFrom([]string{"open"}, "ended")},
+	"FinishIdle": {what: "its thread", keys: []string{"scope.session_id", "scope.session_thread_id", "run_id"},
+		read:  `SELECT CASE WHEN run_id = $3 THEN 'in its run' ELSE 'out of its run' END FROM session_threads WHERE session_id = $1 AND id = $2`,
+		moves: movesFrom([]string{"in its run"}, "out of its run")},
+	"AppendRuntimeNotification": {what: "its prompt", keys: []string{"scope.session_id", "scope.session_thread_id"},
+		read: `SELECT prompt_version::text FROM session_thread_prompts WHERE session_id = $1 AND session_thread_id = $2`,
+		moves: func(before string, request, _ protoreflect.Message) (string, bool) {
+			expected := valueAt(request, "expected_prompt_version").Int()
+			return fmt.Sprint(expected + 1), before == fmt.Sprint(expected)
+		}},
 }
 
 func (l *targetedLosses) closedAsLost(target *targetedLoss) (bool, error) {

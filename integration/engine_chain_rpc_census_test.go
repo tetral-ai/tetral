@@ -131,6 +131,18 @@ func TestEveryAgentControllerMethodIsCountedOnceWithWhatItWritesAndWhereTheLossO
 			t.Errorf("%s writes %s and is not stopped anywhere: %q", entry.method, entry.writes, entry.stopped)
 		}
 	}
+	for method, row := range heldRows {
+		described := methods.ByName(protoreflect.Name(method))
+		if described == nil {
+			t.Errorf("the row held by %s is read for a method the Agent Controller does not serve", method)
+			continue
+		}
+		for _, key := range row.keys {
+			if !hasPath(described.Input(), key) {
+				t.Errorf("the row held by %s is read by %s, which its request %s does not have", method, key, described.Input().FullName())
+			}
+		}
+	}
 	slices.Sort(served)
 	slices.Sort(counted)
 	if !slices.Equal(served, counted) {
