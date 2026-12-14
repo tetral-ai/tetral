@@ -84,6 +84,7 @@ func Start(ctx context.Context, home Home, binDir string, out io.Writer) error {
 			return fail(fmt.Errorf("%s did not start: %w", prog.name, err))
 		}
 		children = append(children, started)
+		_, _ = fmt.Fprintf(out, "%s started as process %d\n", prog.name, started.cmd.Process.Pid)
 	}
 	deadline := time.Now().Add(readyDeadline)
 	for _, c := range children {

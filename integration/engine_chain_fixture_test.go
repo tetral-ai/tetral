@@ -160,9 +160,8 @@ func (c *engineChain) command(ctx context.Context, stdin io.Reader, env []string
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	c.notesTheGenerations()
 	err := cmd.Run()
-	c.notesTheGenerations()
+	c.notesTheStarts(output.String())
 	c.outputs = append(c.outputs, output.String())
 	return output.String(), err
 }

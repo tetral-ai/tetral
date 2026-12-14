@@ -821,17 +821,24 @@ When a launcher command fails, the failure prints the command's output and the
 last lines of each process's log. When a test fails, it prints the last
 warnings and errors each process recorded. When a test ends, a record that a
 process wrote and its table does not declare (`diagnostic.invalid_event`)
-fails it, and so does an `ERROR` record in the log of any life of any of its
-processes that the test does not expect. A test names the errors it causes on
+fails it, and so does a life of a process whose log is missing or holds no
+record of its PID, and an `ERROR` record in the log of any life of any of its
+processes that the test does not expect. The lives are the ones the test
+started and the ones each launcher command printed as `NAME started as process
+PID`, a start that failed included. A test names the errors it causes on
 purpose with `c.expectsErrors(event, …)`. A failure of the model backend
 (`provider_request_streamed_failed`) is always expected: the fake provider
 returns one only when a test asks for it, and a request that met no
-expectation fails its test. A test that kills or signals a process (`c.kill`,
-`c.signal`, `c.replaces`, a Runtime's `signal`), or starts a Runtime under the
-id of one that is still current (`c.startRuntime`), expects what a lost peer
-leaves: a process that ended with a failure, a release refused or left
-incomplete, a write of a Runtime refused, a report that failed, a drain that
-ran out and a script whose session ended.
+expectation fails its test. `c.expectsTheServerAway(server)` expects the
+Gateway life of that moment to fail its discovery of that server as
+unreachable (`mcp.failure.kind` `server_unavailable`), until `.end()`. A test
+that kills or signals a process (`c.kill`, `c.signal`, `c.replaces`, a
+Runtime's `signal`), or starts a Runtime under the id of one that is still
+current (`c.startRuntime`), expects what a lost peer leaves: of the life it
+lost, that one alone and not the life started in its place, an end with a
+failure and a drain that ran out; of any process, a release refused or left
+incomplete, a write of a Runtime refused, a report that failed and a script
+whose session ended.
 
 ## Add a test
 

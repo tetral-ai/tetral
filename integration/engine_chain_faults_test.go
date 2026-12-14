@@ -34,12 +34,14 @@ type faultLedger struct {
 }
 
 type expectedFault struct {
-	ledger  *faultLedger
-	process string
-	events  []string
-	texts   []string
-	from    time.Time
-	until   time.Time
+	ledger     *faultLedger
+	process    string
+	bound      bool
+	generation int
+	events     []string
+	texts      []string
+	from       time.Time
+	until      time.Time
 }
 
 func newFaultLedger() *faultLedger {
@@ -69,6 +71,16 @@ func (f *expectedFault) naming(texts ...string) *expectedFault {
 	return f
 }
 
+func (f *expectedFault) ofItsLatestGeneration() *expectedFault {
+	f.ledger.mu.Lock()
+	defer f.ledger.mu.Unlock()
+	f.bound = true
+	if generations := f.ledger.generations[f.process]; len(generations) > 0 {
+		f.generation = generations[len(generations)-1]
+	}
+	return f
+}
+
 func (f *expectedFault) in(process string) *expectedFault {
 	f.ledger.mu.Lock()
 	defer f.ledger.mu.Unlock()
@@ -94,8 +106,9 @@ func (f *expectedFault) end() {
 	f.until = time.Now()
 }
 
-func (f *expectedFault) allows(process, event, line string, at, last time.Time) bool {
-	if !slices.Contains(f.events, event) || (f.process != everyProcess && f.process != process) || at.Before(f.from) || (!f.until.IsZero() && last.After(f.until)) {
+func (f *expectedFault) allows(process string, pid int, event, line string, at, last time.Time) bool {
+	if !slices.Contains(f.events, event) || (f.process != everyProcess && f.process != process) || (f.bound && (f.generation == 0 || pid != f.generation)) ||
+		at.Before(f.from) || (!f.until.IsZero() && last.After(f.until)) {
 		return false
 	}
 	for _, text := range f.texts {
@@ -110,9 +123,13 @@ func (c *engineChain) expectsErrors(process string, events ...string) *expectedF
 	return c.faults.expect(process, events)
 }
 
+func (c *engineChain) expectsTheServerAway(server string) *expectedFault {
+	return c.expectsErrors("gateway", "mcp_manifest_discovery_failed").naming(`"mcp.server.name":"`+server+`"`, `"mcp.failure.kind":"server_unavailable"`).ofItsLatestGeneration()
+}
+
 func (c *engineChain) loses(processes ...string) {
 	for _, process := range processes {
-		c.faults.expect(process, failuresOfTheLostOne)
+		c.faults.expect(process, failuresOfTheLostOne).ofItsLatestGeneration()
 		if strings.HasPrefix(process, "agent-controller") {
 			c.faults.expect(everyProcess, []string{"workload.command_failed"}).naming("an Agent Controller call ended with the gRPC status Unavailable")
 		}
@@ -132,22 +149,11 @@ func (l *faultLedger) processesOf(runtimeID string) []string {
 	return names
 }
 
-func (c *engineChain) notesTheGenerations() {
-	entries, _ := os.ReadDir(filepath.Join(c.home, "run"))
-	for _, entry := range entries {
-		name, ok := strings.CutSuffix(entry.Name(), ".pid")
-		if !ok {
-			continue
-		}
-		record, err := os.ReadFile(filepath.Join(c.home, "run", entry.Name())) //nolint:gosec
-		if err != nil {
-			continue
-		}
-		fields := strings.Fields(string(record))
-		if len(fields) == 0 {
-			continue
-		}
-		if pid, err := strconv.Atoi(fields[0]); err == nil {
+func (c *engineChain) notesTheStarts(output string) {
+	for _, line := range strings.Split(output, "\n") {
+		var name string
+		var pid int
+		if read, _ := fmt.Sscanf(line, "%s started as process %d", &name, &pid); read == 2 {
 			c.faults.started(name, pid)
 		}
 	}
@@ -200,6 +206,7 @@ func (c *engineChain) unexpectedErrors() string {
 	}
 	type errorRecord struct {
 		Event     string `json:"event"`
+		PID       int    `json:"process.pid"`
 		Original  string `json:"event.original"`
 		Time      string `json:"time"`
 		FirstSeen string `json:"first_seen"`
@@ -229,7 +236,7 @@ func (c *engineChain) unexpectedErrors() string {
 				until, lastErr := time.Parse(time.RFC3339Nano, last)
 				allowed := slices.Contains(failuresOutside, event)
 				for i := 0; err == nil && lastErr == nil && first != "" && !allowed && i < len(expected); i++ {
-					allowed = expected[i].allows(process, event, first, from, until)
+					allowed = expected[i].allows(process, record.PID, event, first, from, until)
 				}
 				if allowed {
 					continue
@@ -247,7 +254,7 @@ func (c *engineChain) unexpectedErrors() string {
 	return found.String()
 }
 
-func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheProcessTextAndTimeOfAFaultItExpects(t *testing.T) {
+func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideTheGenerationCauseAndTimeOfAFaultItExpects(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 14, 3, 0, 0, 0, time.UTC)
 	record := func(pid int, level, event string, offset time.Duration, fields string) string {
@@ -257,7 +264,8 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideThePr
 		return record(pid, "ERROR", "diagnostic.suppressed", last+time.Second, fmt.Sprintf(`,"event.original":%q,"first_seen":%q,"last_seen":%q`,
 			original, at.Add(first).Format(time.RFC3339Nano), at.Add(last).Format(time.RFC3339Nano)))
 	}
-	const github, slack = `,"mcp.server.name":"github"`, `,"mcp.server.name":"slack"`
+	const github, slack = `,"mcp.server.name":"` + remoteMcpGitHub + `"`, `,"mcp.server.name":"` + remoteMcpSlack + `"`
+	const unavailable, internal = `,"mcp.failure.kind":"server_unavailable"`, `,"mcp.failure.kind":"internal"`
 	for _, test := range []struct {
 		name   string
 		change func(c *engineChain, logs map[string][]string)
@@ -269,15 +277,22 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideThePr
 		{"the log of a generation that is gone", func(_ *engineChain, logs map[string][]string) { delete(logs, "gateway") },
 			"gateway.log, the log of the generation 41 of gateway, is missing"},
 		{"a discovery failure of another server in the outage", func(_ *engineChain, logs map[string][]string) {
-			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, slack))
-		}, `gateway.log: {"event":"mcp_manifest_discovery_failed","mcp.server.name":"slack","process.pid":41}`},
+			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, slack+unavailable))
+		}, `gateway.log: {"event":"mcp_manifest_discovery_failed","mcp.failure.kind":"server_unavailable","mcp.server.name":"slack","process.pid":41}`},
+		{"a discovery failure of the server in the outage for another cause", func(_ *engineChain, logs map[string][]string) {
+			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, github+internal))
+		}, `gateway.log: {"event":"mcp_manifest_discovery_failed","mcp.failure.kind":"internal","mcp.server.name":"github","process.pid":41}`},
+		{"a discovery failure of the server in the outage from a gateway started after it began", func(c *engineChain, logs map[string][]string) {
+			c.notesTheStarts("gateway started as process 46\n")
+			logs["gateway"] = append(logs["gateway"], record(46, "INFO", "cold_start.phase_completed", 1500*time.Millisecond, ""), record(46, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, github+unavailable))
+		}, `gateway.log: {"event":"mcp_manifest_discovery_failed","mcp.failure.kind":"server_unavailable","mcp.server.name":"github","process.pid":46}`},
 		{"a discovery failure of the server after the outage", func(_ *engineChain, logs map[string][]string) {
-			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "mcp_manifest_discovery_failed", 4*time.Second, github))
-		}, `gateway.log: {"event":"mcp_manifest_discovery_failed","mcp.server.name":"github","process.pid":41}`},
+			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "mcp_manifest_discovery_failed", 4*time.Second, github+unavailable))
+		}, `gateway.log: {"event":"mcp_manifest_discovery_failed","mcp.failure.kind":"server_unavailable","mcp.server.name":"github","process.pid":41}`},
 		{"a discovery failure of the server in another process", func(c *engineChain, logs map[string][]string) {
 			c.faults.started("entry", 45)
-			logs["entry"] = []string{record(45, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, github)}
-		}, `entry.log: {"event":"mcp_manifest_discovery_failed","mcp.server.name":"github","process.pid":45}`},
+			logs["entry"] = []string{record(45, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, github+unavailable)}
+		}, `entry.log: {"event":"mcp_manifest_discovery_failed","mcp.failure.kind":"server_unavailable","mcp.server.name":"github","process.pid":45}`},
 		{"a drain failure of a process that was not lost", func(_ *engineChain, logs map[string][]string) {
 			logs["gateway"] = append(logs["gateway"], record(41, "ERROR", "shutdown_drain_timeout", 4*time.Second, ""))
 		}, `gateway.log: {"event":"shutdown_drain_timeout","process.pid":41}`},
@@ -293,6 +308,9 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideThePr
 		{"a drain failure of the lost process before its loss", func(_ *engineChain, logs map[string][]string) {
 			logs["runtime-1"] = append(logs["runtime-1"], record(42, "ERROR", "shutdown_drain_timeout", 2*time.Second, ""))
 		}, `runtime-1.log: {"event":"shutdown_drain_timeout","process.pid":42}`},
+		{"a drain failure of the process that replaced the lost one", func(_ *engineChain, logs map[string][]string) {
+			logs["runtime-1"] = append(logs["runtime-1"], record(43, "ERROR", "shutdown_drain_timeout", 6*time.Second, ""))
+		}, `runtime-1.log: {"event":"shutdown_drain_timeout","process.pid":43}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -301,17 +319,16 @@ func TestAChainsRecordsPassOnlyWithARecordOfEachGenerationAndNoErrorOutsideThePr
 				t.Fatal(err)
 			}
 			c := &engineChain{t: t, home: home, faults: newFaultLedger()}
-			c.faults.started("gateway", 41)
-			c.faults.started("runtime-1", 42)
-			c.faults.started("runtime-1", 43)
-			outage := c.expectsErrors("gateway", "mcp_manifest_discovery_failed").naming(`"mcp.server.name":"github"`)
+			c.notesTheStarts("gateway started as process 41\nruntime-1 started as process 42\nruntime-1 ready\n")
+			outage := c.expectsTheServerAway(remoteMcpGitHub)
 			outage.from, outage.until = at.Add(time.Second), at.Add(3*time.Second)
 			c.loses("runtime-1")
 			for _, fault := range c.faults.expected[1:] {
 				fault.from = at.Add(3 * time.Second)
 			}
+			c.notesTheStarts("runtime-1 started as process 43\n")
 			logs := map[string][]string{
-				"gateway": {record(41, "INFO", "cold_start.phase_completed", 0, ""), record(41, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, github)},
+				"gateway": {record(41, "INFO", "cold_start.phase_completed", 0, ""), record(41, "ERROR", "mcp_manifest_discovery_failed", 2*time.Second, github+unavailable)},
 				"runtime-1": {record(42, "INFO", "cold_start.phase_completed", 0, ""), record(42, "ERROR", "shutdown_drain_timeout", 4*time.Second, ""),
 					record(43, "INFO", "cold_start.phase_completed", 5*time.Second, "")},
 			}

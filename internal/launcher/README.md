@@ -128,9 +128,12 @@ secrets stay valid.
   `TETRAL_RUNTIME_CODE_MODE_MAX_HEAP_BYTES`,
   `TETRAL_RUNTIME_CODE_MODE_MAX_YIELD_TIME_MS` and
   `TETRAL_RUNTIME_MCP_CALL_TIMEOUT_MS`. It starts every program
-  detached, in its own session, with its log and PID file, and waits up to
-  120 s for each readiness address (the entry: its port accepting); if one
-  fails it stops the ones it started and fails. Ports are the settings' base
+  detached, in its own session, with its log and PID file, and prints
+  `NAME started as process PID` for each once its PID file is written, so
+  that a start that fails still names every process it began. It then waits
+  up to 120 s for each readiness address (the entry: its port accepting)
+  and prints `NAME ready`; if one fails it stops the ones it started and
+  fails. Ports are the settings' base
   plus a fixed offset per service (0 the entry, the public API; 15 and 16 the
   script host's gRPC and HTTP); a Runtime listens where its file says and
   gets the script host's address as `TETRAL_RUNTIME_SCRIPT_HOST_ADDR` and

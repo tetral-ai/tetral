@@ -277,7 +277,7 @@ func TestARemoteMCPServerThatCannotBeReachedHoldsNoInputAndFailsOnlyTheSearchesA
 	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
-	c.expectsErrors("gateway", "mcp_manifest_discovery_failed").naming(`"mcp.server.name":"` + remoteMcpSlack + `"`)
+	c.expectsTheServerAway(remoteMcpSlack)
 	mcp, session := v.remoteMcpSession("with an unreachable server", []any{
 		mcpToolset(remoteMcpSlack, "always_allow"), mcpToolset(remoteMcpGitHub, "always_allow"),
 	}, remoteMcpSlack, remoteMcpGitHub)
