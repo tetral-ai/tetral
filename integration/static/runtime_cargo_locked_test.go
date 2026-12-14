@@ -50,10 +50,10 @@ func TestEngineCargoCommandsRunWithTheLockedLockfile(t *testing.T) {
 }
 
 func TestCargoCommandScanFindsEachCommandWithoutTheLockedLockfile(t *testing.T) {
-	shell := "cd services/agent-runtime && cargo fmt --check && cargo clippy --all-targets\nRUN cargo build \\\n    --locked --release\ncargo -V\n- name: Restore the Runtime cargo cache\ncargo install protoc-gen-prost@0.5.0; cargo nextest run --locked\n"
+	shell := "cd services/agent-runtime && cargo fmt --check && cargo clippy --all-targets\nRUN cargo build \\\n    --locked --release\ncargo -V\n- name: Restore the Runtime cargo cache\ncargo install protoc-gen-prost@0.5.0; cargo nextest run --locked\ncd services/agent-runtime && $(REMAPPED) cargo build --release --bin tetral-agent-runtime\n"
 	found, unlocked := shellCargoCommands(shell)
-	if want := []string{"cargo clippy --all-targets", "cargo install protoc-gen-prost@0.5.0"}; len(found) != 5 || !slices.Equal(unlocked, want) {
-		t.Fatalf("shell scan found %q and unlocked %q; want 5 commands and %q", found, unlocked, want)
+	if want := []string{"cargo clippy --all-targets", "cargo install protoc-gen-prost@0.5.0", "cargo build --release --bin tetral-agent-runtime"}; len(found) != 6 || !slices.Equal(unlocked, want) {
+		t.Fatalf("shell scan found %q and unlocked %q; want 6 commands and %q", found, unlocked, want)
 	}
 	pythonSource := "subprocess.run(\n    [\"cargo\", \"build\", \"--locked\", \"--release\"],\n    check=True,\n)\nsubprocess.run([\"cargo\", \"fetch\"], cwd=tree)\n"
 	found, unlocked = pythonCargoCommands(pythonSource)
@@ -68,6 +68,8 @@ func TestCargoCommandScanFindsEachCommandWithoutTheLockedLockfile(t *testing.T) 
 }
 
 var cargoCommandSeparator = regexp.MustCompile(`&&|\|\||;|\|`)
+
+var makeVariable = regexp.MustCompile(`^\$\([A-Z_]+\)$`)
 
 func shellCargoCommands(body string) (found, unlocked []string) {
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\\\n", " "), "\n") {
@@ -91,7 +93,7 @@ func shellCargoCommands(body string) (found, unlocked []string) {
 
 func commandPosition(before []string) bool {
 	for _, field := range before {
-		if !strings.Contains(field, "=") && !slices.Contains([]string{"run:", "RUN", "-", "env", "exec", "phase"}, field) {
+		if !strings.Contains(field, "=") && !makeVariable.MatchString(field) && !slices.Contains([]string{"run:", "RUN", "-", "env", "exec", "phase"}, field) {
 			return false
 		}
 	}
