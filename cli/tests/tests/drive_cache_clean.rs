@@ -17,7 +17,12 @@ fn cache_clean_deletes_every_cached_content_with_and_without_an_app_server() {
     let machine = DriveMachine::start_seeded(&mut case, &[(DRIVE, READ_WRITE)], |engine| {
         let changes: Vec<_> = files
             .iter()
-            .map(|(name, content)| write(name, content))
+            .flat_map(|(name, content)| {
+                [
+                    write(name, content),
+                    write(&format!("other-{name}"), content),
+                ]
+            })
             .collect();
         commit(engine, DRIVE, &changes);
     });
@@ -38,12 +43,13 @@ fn cache_clean_deletes_every_cached_content_with_and_without_an_app_server() {
     sums.sort();
     let downloads =
         |engine: &ReferenceServer| drives::requests(engine, "download_content", DRIVE).len();
-    let read_all = || {
+    let read_all = |prefix: &str| {
         for (name, content) in files {
-            assert_eq!(std::fs::read_to_string(mount.join(name)).unwrap(), content);
+            let path = mount.join(format!("{prefix}{name}"));
+            assert_eq!(std::fs::read_to_string(path).unwrap(), content);
         }
     };
-    read_all();
+    read_all("");
     assert_eq!(cached(), sums);
     assert_eq!(downloads(&machine.engine), 2);
     let bytes = files
@@ -62,11 +68,17 @@ fn cache_clean_deletes_every_cached_content_with_and_without_an_app_server() {
         "the App Server's answer"
     );
     assert_eq!(cached(), Vec::<String>::new());
-    read_all();
-    assert_eq!(downloads(&machine.engine), 4, "each read downloads again");
+    read_all("");
+    // The Mac NFS client can serve an already opened file from its own page cache.
+    read_all("other-");
+    assert_eq!(
+        downloads(&machine.engine),
+        4,
+        "each blob downloads once more"
+    );
     assert_eq!(cached(), sums);
     case.observe(format!(
-        "with both files read within the last second, `cache clean` printed {cleaned}, left cache/blobs/ empty and each next read downloaded its file again"
+        "with both files read within the last second, `cache clean` printed {cleaned}, left cache/blobs/ empty and reads of the original and fresh paths downloaded both blobs once more"
     ));
     case.pass();
 
@@ -91,7 +103,7 @@ fn cache_clean_deletes_every_cached_content_with_and_without_an_app_server() {
         "the command's own deletion"
     );
     assert_eq!(left, Vec::<String>::new());
-    read_all();
+    read_all("");
     assert_eq!(downloads(&machine.engine), 6);
     case.observe(format!(
         "with no App Server, `cache clean` printed {cleaned} and left cache/blobs/ empty; after the restart each read downloaded its file again"

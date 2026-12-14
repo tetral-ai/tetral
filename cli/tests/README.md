@@ -33,7 +33,9 @@ the isolated harness tests without starting the CLI.
   and four version-component variables. `ring` tracks these incoming values;
   removing them preserves reuse of direct builds while Cargo supplies each
   package's own metadata. Toolchain selection and user build settings remain
-  inherited.
+  inherited. The Linux executable with the bubblewrap digest shares this
+  build directory too. Cargo tracks the digest as a build input and puts the
+  executable in its own `target/test-seams-bwrap-digest` directory.
 - A test starts `tetral` as a child process whose environment holds only what
   the test sets (`run::Tetral`), its state on a temporary directory, and wires
   it to the test's `Seams` socket when the test drives its clock or barriers.
@@ -319,7 +321,9 @@ the isolated harness tests without starting the CLI.
   from the given states to the case's end, so no message is passed over. A
   case ends with no further message from `tetral`, with its call ended and
   with its command started once, also when the instruction was delivered
-  again. A case, state, event or matcher it does not implement fails it. A connection given with `mount: false` or
+  again. Before sending a cancel the test waits for the shell to write the
+  start marker it will count at the end. A case, state, event or matcher it
+  does not implement fails it. A connection given with `mount: false` or
   without `tools` runs on a machine that may advertise either; the file's
   orientation says why that proves the same.
 - `tests/drive_downloads.rs`: what a command's read gets when its file's
@@ -422,8 +426,10 @@ the isolated harness tests without starting the CLI.
   The test sets the files' last read times itself.
 - `tests/drive_cache_clean.rs`: `cache clean` with the App Server running
   deletes both cached files, read within the last second, and prints their
-  count and bytes; after a kill it deletes them itself with no App Server;
-  each next read downloads its file again.
+  count and bytes. Reads through the original paths and previously unopened
+  paths to the same content download each blob once more, even when the Mac
+  NFS client still has the first reads in memory. After a kill the command
+  deletes both blobs itself and reads after restart download them again.
 - `tests/drive_no_mount.rs`: on a machine that cannot mount (a Mac without
   `tetral drives enable`, Linux whose `fusermount3` fails as it does without
   `/dev/fuse`) ready says so, a preparation succeeds with each drive as a
@@ -528,7 +534,9 @@ the isolated harness tests without starting the CLI.
   the initial wait under `kill` and `detach`, its clamp and a start that
   never comes within it, a detached command's lifetime, the working
   directory, also one given as a link retargeted after the preparation, and
-  its errors, the environment, the descriptor limit the App
+  its errors. On macOS the link as a writable root must be refused, and the
+  same working directory with its actual target granted must work. The tests
+  also cover the environment, the descriptor limit the App
   Server raised, the exit facts, the end of a task's processes, the metrics
   and the trace context.
 - `tests/stdin_cancel.rs`: `tool.stdin` and `tool.cancel`: writes recorded

@@ -165,14 +165,25 @@ fn a_command_sent_with_a_link_retargeted_after_the_preparation_starts_in_the_lin
 
     fs::remove_file(&link).unwrap();
     symlink(&second, &link).unwrap();
-    tasks.execute_with(
-        "sess_link",
-        "bind_link",
-        "task_link",
-        json!({"cmd": "pwd -P; cat marker", "cwd": link}),
-        policy(&link, "disabled"),
-        None,
-    );
+    let run = |task, writable: &std::path::Path| {
+        tasks.execute_with(
+            "sess_link",
+            "bind_link",
+            task,
+            json!({"cmd": "pwd -P; cat marker", "cwd": link}),
+            policy(writable, "disabled"),
+            None,
+        )
+    };
+    if cfg!(target_os = "macos") {
+        let refused = tasks.answer_to(&run("task_link_grant", &link));
+        assert_eq!(refused["phase"], "rejected", "{refused:#}");
+        assert_eq!(refused["error"]["code"], "unsupported_policy");
+        case.observe("Seatbelt rejected the link as a writable root");
+        run("task_link", &second);
+    } else {
+        run("task_link", &link);
+    }
     let terminal = tasks.terminal("task_link");
 
     assert_eq!(saved, json!(first));

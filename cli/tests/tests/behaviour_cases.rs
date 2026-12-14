@@ -554,6 +554,10 @@ impl Run {
                 if !self.plan.reports_running {
                     tasks.wait_for_start(self.wait_checks);
                 }
+                let runs = tasks.project.join("runs");
+                wait_until("the command wrote its start marker", || {
+                    std::fs::read_to_string(&runs).is_ok_and(|text| !text.is_empty())
+                });
                 tasks.cancel(TASK, json!({}));
             }
             _ => panic!("the event {kind} in this state is not implemented"),
