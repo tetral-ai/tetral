@@ -11,6 +11,10 @@ use tetral_tests::tasks::{BINDING, SESSION};
 const SECOND: Duration = Duration::from_secs(1);
 
 fn prepared_again(machine: &DriveMachine, binding: &str) {
+    // This is the first instruction on the new connection. A killed process
+    // may never have consumed the previous connection's last report answer.
+    let seams = &machine.machine().seams;
+    let acked = seams.count("connection.final_acked");
     let issued = machine.prepare_with(
         SESSION,
         binding,
@@ -20,7 +24,7 @@ fn prepared_again(machine: &DriveMachine, binding: &str) {
     );
     let report = machine.session_report(&issued);
     assert_eq!(report["status"], "prepared", "{report}");
-    machine.answers_settled();
+    seams.wait_for_count("connection.final_acked", acked + 1);
 }
 
 fn sent(machine: &DriveMachine, endpoint: &str) -> Vec<Value> {
@@ -31,7 +35,7 @@ fn sent(machine: &DriveMachine, endpoint: &str) -> Vec<Value> {
 fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until_its_close() {
     let record = tetral_tests::record!();
     let mut case = record.case(
-        "a Session that read a file, left idle for a minute, across a kill of the App Server, a stop by SIGTERM and the end of its connection",
+        "a Session that read a file, left idle for a minute, across a kill before the next read's terminal report was acknowledged, a stop by SIGTERM and the end of its connection",
     );
     let mut machine = DriveMachine::start_seeded(&mut case, &[(DRIVE, READ_WRITE)], |engine| {
         commit(engine, DRIVE, &[write("f.txt", "first")]);
@@ -47,8 +51,12 @@ fn a_sessions_data_stays_through_idle_time_a_restart_and_a_connections_end_until
     };
     machine.advance(Duration::from_secs(60));
     std::thread::sleep(PAUSE);
+    answer_fault(
+        &machine.engine,
+        json!({"endpoint": "tool-status", "action": "withhold"}),
+    );
     stays(&machine, BINDING, "after_idle");
-    machine.kill_and_restart(|_| {});
+    machine.kill_and_restart(|tasks| tasks.release_answers());
     assert!(
         data.exists(),
         "the Session's data is gone after the restart"
