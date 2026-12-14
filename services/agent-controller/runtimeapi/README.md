@@ -987,10 +987,12 @@ its wait (`AwaitChildInterrupt`) is answered `FailedPrecondition`
 `delivery`. Both are expected: the Runtime does not cut an admission it began,
 and its cancel of a wait can arrive after the wait's next read, so either can
 reach the service after an interrupt of its thread committed and gave the call
-its one result; the call takes no effect. A request with missing fields is
-recorded WARN at `phase` `validate`; one with malformed identities or action,
-and a wait from a caller that is not the Session's Runtime, are refused with no
-record. Any other failure of the admission or the wait, a missing route, a
+its one result. A refused admission takes no effect; a refused wait follows an
+admission whose command was written, and the call's result says it was
+accepted. A request missing a field, or naming a malformed target or an unknown
+action, is recorded WARN at `phase` `validate`; an admission whose source
+identity is malformed, and a wait from a caller that is not the Session's
+Runtime, are refused with no record. Any other failure of the admission or the wait, a missing route, a
 route of another capability and a missing census among them, is recorded ERROR
 `thread_control_failed` with its `stage`.
 

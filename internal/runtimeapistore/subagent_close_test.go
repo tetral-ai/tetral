@@ -208,7 +208,7 @@ func TestAWaitForAChildCommandWhoseRuntimeLeftIsAnsweredCancelledAndRecordsNoFai
 	}
 }
 
-func TestAChildCommandWhoseCallAnInterruptGaveItsResultIsRecordedAsARefusalAndOneOfACallNeverDeclaredAsAFailure(t *testing.T) {
+func TestAChildCommandWhoseCallAnInterruptGaveItsResultIsRecordedAsARefusalAndOneWhoseRouteCannotRunAsAFailure(t *testing.T) {
 	t.Parallel()
 	for i, step := range []struct {
 		name  string
@@ -231,6 +231,11 @@ func TestAChildCommandWhoseCallAnInterruptGaveItsResultIsRecordedAsARefusalAndOn
 		}, "WARN actor_boundary_rejected await_child_interrupt delivery FailedPrecondition"},
 		{"an admission of a call never declared", func(h, child *heldThread) error {
 			_, err := h.commands("toolu_never_declared", child, interruptOf)
+			return err
+		}, "ERROR thread_control_failed thread_control admission failed_precondition"},
+		{"an admission of a call that waits for the developer's answer", func(h, child *heldThread) error {
+			waiting := h.askedWith(declared{Model: "toolu_asks_to_interrupt", Tool: "interrupt_agent", Input: `{"task_name":"worker"}`, Permission: "ask", Route: "child_interrupt"})[0]
+			_, err := h.commands(waiting, child, interruptOf)
 			return err
 		}, "ERROR thread_control_failed thread_control admission failed_precondition"},
 	} {
