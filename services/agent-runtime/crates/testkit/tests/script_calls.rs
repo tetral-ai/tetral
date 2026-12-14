@@ -25,7 +25,9 @@ use tetral_runtime_testkit::fake_gateway::OpenStream;
 use tetral_runtime_testkit::fake_script_host::{FakeScriptHost, Feed, HostCall};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::sized_messages::padded;
-use tetral_runtime_testkit::stored_thread::{CLIENT_DENIAL_TEXT, LOST_SCRIPT_TEXT, StoredThread};
+use tetral_runtime_testkit::stored_thread::{
+    CLIENT_DENIAL_TEXT, LOST_SCRIPT_TEXT, StoredChildren, StoredThread,
+};
 use tetral_runtime_testkit::{TestClock, agent_controller_adapter, registry_settings, run};
 
 use runtime_commands::{
@@ -1301,6 +1303,26 @@ fn a_turn_whose_script_call_waits_for_its_client_rests_only_once_a_direct_call_s
 #[test]
 fn a_scripts_call_whose_admission_fails_while_its_script_holds_it_records_one_fault_of_its_dispatch()
  {
+    assert_eq!(
+        faults_of_a_call_its_script_holds(GrpcCode::Internal),
+        vec![json!(
+            "an Agent Controller call ended with the gRPC status Internal"
+        )]
+    );
+}
+
+#[test]
+fn a_scripts_call_whose_admission_is_refused_while_its_script_holds_it_records_one_fault_of_its_dispatch()
+ {
+    assert_eq!(
+        faults_of_a_call_its_script_holds(GrpcCode::FailedPrecondition),
+        vec![json!(
+            "an Agent Controller call ended with the gRPC status FailedPrecondition"
+        )]
+    );
+}
+
+fn faults_of_a_call_its_script_holds(code: GrpcCode) -> Vec<Value> {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
@@ -1312,19 +1334,110 @@ fn a_scripts_call_whose_admission_fails_while_its_script_holds_it_records_one_fa
         script.started();
         script.calls_a_tool("inv_edit", None, "edit", edit(SANDBOX, "/workspace/a"));
         let admission = turns.until("AdmitToolCall").await;
-        admission.fail(GrpcCode::Internal);
+        admission.fail(code);
         turns.rest().await;
 
-        let faults: Vec<Value> = fault_records(&recorded)
+        let faults = fault_records(&recorded)
             .iter()
             .map(|record| record["error.message"].clone())
             .collect();
-        assert_eq!(
-            faults,
-            vec![json!(
-                "an Agent Controller call ended with the gRPC status Internal"
-            )]
-        );
         turns.harness.root.close().await;
-    });
+        faults
+    })
+}
+
+fn faults_of_a_call_its_ended_script_left(
+    tool: &str,
+    input: Value,
+    admission: &str,
+    code: GrpcCode,
+) -> Vec<Value> {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut fake = FakeScriptHost::start_in_memory();
+        let harness =
+            start_with_a_script_host(&recorded, registry_settings(), fake.script_host(HEARTBEAT));
+        let agents = json!([{"name": "Lead", "self": true, "description": "Leads."}]);
+        let config = offering_sub_agents(scripted_config(), agents, true);
+        let mut turns = ToolTurns::over(&recorded, harness, config);
+        turns.stored.children = StoredChildren::default().with(CHILD, "worker", "running");
+        let script = running_script(&mut turns, &mut fake).await;
+        script.started();
+        script.calls_a_tool("inv_left", None, tool, input);
+        let held = turns.until(admission).await;
+        script.ends(completed(), "ended");
+        turns
+            .until_stored(|stored| stored.call("run").is_some_and(|call| call.result.is_some()))
+            .await;
+        closes_with_text(&mut turns, "done").await;
+        held.fail(code);
+        turns.rest().await;
+        let faults = fault_records(&recorded)
+            .iter()
+            .map(|record| record["error.message"].clone())
+            .collect();
+        turns.harness.root.close().await;
+        faults
+    })
+}
+
+#[test]
+fn a_scripts_call_whose_admission_fails_after_its_script_ended_records_one_fault_of_its_dispatch() {
+    let faults = faults_of_a_call_its_ended_script_left(
+        "edit",
+        edit(SANDBOX, "/workspace/a"),
+        "AdmitToolCall",
+        GrpcCode::Internal,
+    );
+
+    assert_eq!(
+        faults,
+        vec![json!(
+            "an Agent Controller call ended with the gRPC status Internal"
+        )]
+    );
+}
+
+#[test]
+fn a_scripts_call_whose_late_admission_is_refused_after_its_script_ended_records_no_fault() {
+    let faults = faults_of_a_call_its_ended_script_left(
+        "edit",
+        edit(SANDBOX, "/workspace/a"),
+        "AdmitToolCall",
+        GrpcCode::FailedPrecondition,
+    );
+
+    assert_eq!(faults, Vec::<Value>::new());
+}
+
+#[test]
+fn a_scripts_command_to_a_child_whose_admission_fails_after_its_script_ended_records_one_fault_of_its_dispatch()
+ {
+    let faults = faults_of_a_call_its_ended_script_left(
+        "interrupt_agent",
+        json!({"task_name": "worker"}),
+        "AdmitChildInterrupt",
+        GrpcCode::Internal,
+    );
+
+    assert_eq!(
+        faults,
+        vec![json!(
+            "an Agent Controller call ended with the gRPC status Internal"
+        )]
+    );
+}
+
+#[test]
+fn a_scripts_command_to_a_child_whose_late_admission_is_refused_after_its_script_ended_records_no_fault()
+ {
+    let faults = faults_of_a_call_its_ended_script_left(
+        "interrupt_agent",
+        json!({"task_name": "worker"}),
+        "AdmitChildInterrupt",
+        GrpcCode::FailedPrecondition,
+    );
+
+    assert_eq!(faults, Vec::<Value>::new());
 }

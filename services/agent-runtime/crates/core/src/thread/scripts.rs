@@ -11,6 +11,7 @@ use tetral_runtime_kernel::{
 
 use crate::context::ContextPart;
 use crate::failures::RuntimeFailure;
+use crate::grpc_code::GrpcCode;
 use crate::ids::{
     ByteCount, CellId, ComputerId, EventId, HostCellId, InvocationId, Milliseconds, ModelRequestId,
     ModelToolCallId, NoticeKey, ScriptExecutionId, ScriptSessionId, TokenCount, WaitId,
@@ -2076,6 +2077,21 @@ where
     returned(desk, thread, commands, event, outcome, run).await
 }
 
+fn record_unless_late(scope: &ThreadScope, end: &CallEnd) {
+    if let CallEnd::Unproven(Some(failure)) = end
+        && !a_late_refusal(failure)
+    {
+        record_unless_retried_out(scope, failure);
+    }
+}
+
+fn a_late_refusal(failure: &RuntimeFailure) -> bool {
+    matches!(
+        failure,
+        RuntimeFailure::AgentControllerCall(GrpcCode::FailedPrecondition)
+    )
+}
+
 async fn ended<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
@@ -2154,7 +2170,9 @@ where
         }
         CallEnd::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
         CallEnd::Unproven(failure) => {
-            if let Some(failure) = &failure {
+            if let Some(failure) = &failure
+                && a_late_refusal(failure)
+            {
                 record_unless_retried_out(&desk.scope, failure);
             }
             Err(Halt::Leaves(ThreadExit::Reload))
@@ -2362,6 +2380,7 @@ where
     };
     thread.scripts.spawn(async move {
         let end = child_call_end(&desk, &call, launch).await;
+        record_unless_late(&desk.scope, &end);
         News::CallEnded { call, end }
     });
 }
@@ -2377,6 +2396,7 @@ where
     let scope = desk.scope.clone();
     thread.scripts.spawn(async move {
         let end = run_call(&calls, &owner, &scope, &call, launch).await;
+        record_unless_late(&scope, &end);
         News::CallEnded { call, end }
     });
 }

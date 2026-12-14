@@ -152,13 +152,12 @@ impl Work {
             let end = match launch {
                 Launch::SubAgent(launch) => child_call_end(&desk, &call, launch).await,
                 Launch::Execute(_) | Launch::Control(_) | Launch::Await(_) => {
-                    let end = run_call(&desk.calls, &desk.owner, &desk.scope, &call, launch).await;
-                    if let CallEnd::Unproven(Some(failure)) = &end {
-                        record_unless_retried_out(&desk.scope, failure);
-                    }
-                    end
+                    run_call(&desk.calls, &desk.owner, &desk.scope, &call, launch).await
                 }
             };
+            if let CallEnd::Unproven(Some(failure)) = &end {
+                record_unless_retried_out(&desk.scope, failure);
+            }
             drop(reporter.send(Report { call, end }, &signal, None).await);
         })));
     }
@@ -364,7 +363,7 @@ pub(super) async fn child_call_end<B: SubAgentPort>(
         ChildCallEnd::Answered(answer) => CallEnd::Answered(answer),
         ChildCallEnd::Refused(text) => CallEnd::NotExecuted(text),
         ChildCallEnd::CustodyLost => CallEnd::CustodyLost,
-        ChildCallEnd::Unproven => CallEnd::Unproven(None),
+        ChildCallEnd::Unproven(failure) => CallEnd::Unproven(failure),
     }
 }
 

@@ -46,7 +46,7 @@ pub(super) enum ChildCallEnd {
     Answered(Answer),
     Refused(Arc<str>),
     CustodyLost,
-    Unproven,
+    Unproven(Option<RuntimeFailure>),
 }
 
 pub(super) enum ChildWritten {
@@ -91,7 +91,7 @@ pub(super) async fn run_child_call<B: SubAgentPort>(
         Err(failure) => match failed(&desk.scope, &failure) {
             Failed::CustodyLost => ChildCallEnd::CustodyLost,
             Failed::Refused => ChildCallEnd::Refused(NOT_EXECUTED.into()),
-            Failed::Unproven => ChildCallEnd::Unproven,
+            Failed::Unproven => ChildCallEnd::Unproven(Some(failure)),
         },
     }
 }
@@ -111,10 +111,7 @@ fn failed(scope: &ThreadScope, failure: &RuntimeFailure) -> Failed {
             record_fault(scope, failure);
             Failed::Refused
         }
-        _ => {
-            record_unless_retried_out(scope, failure);
-            Failed::Unproven
-        }
+        _ => Failed::Unproven,
     }
 }
 
@@ -159,7 +156,10 @@ pub(super) async fn write_about_a_child<B: SubAgentPort>(
         Err(failure) => match failed(scope, &failure) {
             Failed::CustodyLost => ChildWritten::CustodyLost,
             Failed::Refused => ChildWritten::Refused(NOT_EXECUTED.into()),
-            Failed::Unproven => ChildWritten::Unproven,
+            Failed::Unproven => {
+                record_unless_retried_out(scope, &failure);
+                ChildWritten::Unproven
+            }
         },
     }
 }
@@ -281,7 +281,7 @@ async fn wait<B: SubAgentPort>(
     let deadline = timeout.map(|timeout| now() + Duration::from_millis(timeout.0));
     loop {
         let Ok(watch) = desk.statuses.watch(&signal).await else {
-            return Ok(ChildCallEnd::Unproven);
+            return Ok(ChildCallEnd::Unproven(None));
         };
         let children = calls.children(owner, scope).await?;
         let Some(child) = children.iter().find(|child| child.task_name == *task_name) else {
@@ -308,7 +308,7 @@ async fn wait<B: SubAgentPort>(
         let Some(deadline) = deadline else {
             match race(&signal, watch.passed()).await {
                 Ok(()) => continue,
-                Err(Stopped) => return Ok(ChildCallEnd::Unproven),
+                Err(Stopped) => return Ok(ChildCallEnd::Unproven(None)),
             }
         };
         if now() >= deadline {
