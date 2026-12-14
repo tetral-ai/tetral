@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,9 +27,65 @@ type targetedLoss struct {
 type targetedSight struct {
 	rows    map[string]bool
 	running []string
+	claim   mcpClaim
 	binding sessionBinding
 	failed  error
 	session string
+}
+
+type mcpClaim struct {
+	status, claim, result string
+}
+
+func (m mcpClaim) String() string {
+	switch {
+	case m.status == "":
+		return "no claim"
+	case m.claim != "":
+		return m.status + " under " + m.claim
+	}
+	return m.status + " holding " + m.result
+}
+
+func (t *targetedLoss) movesAClaim() bool {
+	return slices.Contains(stoppedIn(inTheCallOfAnMcpTool), t.method)
+}
+
+func claimsAround(method string, request, written protoreflect.Message) (mcpClaim, mcpClaim) {
+	id, _ := fieldOf(request, "claim_id")
+	held := mcpClaim{status: "in_flight", claim: id.String()}
+	switch method {
+	case "ClaimMcpToolResult":
+		return mcpClaim{}, held
+	case "CommitMcpToolResult":
+		stored := mcpClaim{status: "stored"}
+		if written != nil {
+			result, _ := fieldOf(written, "result_json")
+			stored.result = result.String()
+		}
+		return held, stored
+	}
+	return held, mcpClaim{}
+}
+
+func (l *targetedLosses) claimOf(request protoreflect.Message) (mcpClaim, error) {
+	scope, _ := fieldOf(request, "scope")
+	workspace, _ := fieldOf(scope.Message(), "workspace_id")
+	session, _ := fieldOf(scope.Message(), "session_id")
+	thread, _ := fieldOf(scope.Message(), "session_thread_id")
+	tool, _ := fieldOf(request, "tool_use_event_id")
+	var status string
+	var claim, result sql.NullString
+	err := l.c.admin.QueryRow(`SELECT mcp_claim_status, mcp_claim_id, result_json FROM session_runtime_tool_results
+		WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4 AND tool_kind = 'mcp'`,
+		workspace.String(), session.String(), thread.String(), tool.String()).Scan(&status, &claim, &result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mcpClaim{}, nil
+	}
+	if status == "in_flight" {
+		return mcpClaim{status: status, claim: claim.String}, err
+	}
+	return mcpClaim{status: status, claim: claim.String, result: result.String}, err
 }
 
 func (l *targetedLoss) String() string {
@@ -421,6 +479,10 @@ func (l *targetedLosses) armsOnly(target *targetedLoss) {
 		}
 		seen.session, _ = scopeOf(message)
 		seen.binding = l.bindingOf(seen.session)
+		if target.movesAClaim() {
+			seen.claim, seen.failed = l.claimOf(message)
+			return
+		}
 		if target.point == beforeItsAnswer {
 			seen.rows, seen.failed = l.rowsOf(seen.session)
 			if seen.failed == nil && target.method == "LoadContext" {
@@ -516,6 +578,15 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 		if forwarded {
 			return false, fmt.Sprintf("the held %s reached the Agent Controller before its hold was decided", target)
 		}
+		if target.movesAClaim() {
+			message, err := requestOf(target.method, target.hold.request())
+			if err != nil {
+				return false, err.Error()
+			}
+			if from, _ := claimsAround(target.method, message, nil); target.seen.claim != from {
+				return false, fmt.Sprintf("the claim of the held %s is %s before the call; want %s", target, target.seen.claim, from)
+			}
+		}
 		if !l.book.claims(target) {
 			return decline()
 		}
@@ -537,7 +608,8 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 	if err != nil {
 		return false, err.Error()
 	}
-	if target.method == "LoadContext" {
+	switch {
+	case target.method == "LoadContext":
 		closed, err := l.closedAsLost(target)
 		if err != nil {
 			return false, fmt.Sprintf("the scripts after the held %s could not be read: %v", target, err)
@@ -545,7 +617,19 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 		if !closed {
 			return decline()
 		}
-	} else {
+	case target.movesAClaim():
+		from, to := claimsAround(target.method, message, written)
+		if target.seen.claim != from {
+			return false, fmt.Sprintf("the claim of the held %s was %s before the call was forwarded; want %s", target, target.seen.claim, from)
+		}
+		now, err := l.claimOf(message)
+		if err != nil {
+			return false, fmt.Sprintf("the claim after the held %s could not be read: %v", target, err)
+		}
+		if now != to {
+			return false, fmt.Sprintf("the held %s answered %s while its claim is %s; want %s before the answer", target, written.Descriptor().Name(), now, to)
+		}
+	default:
 		marks := append(identitiesIn(message, target.seen.session), identitiesIn(written, target.seen.session)...)
 		if len(marks) == 0 {
 			scope, _ := fieldOf(message, "scope")
@@ -560,13 +644,34 @@ func (l *targetedLosses) judges(target *targetedLoss) (bool, string) {
 			return decline()
 		}
 	}
-	if _, asked := scopeOf(message); asked.bindingID != "" && (asked.bindingID != target.seen.binding.bindingID || asked.generation != target.seen.binding.generation) {
+	_, asked := scopeOf(message)
+	if asked.bindingID != "" && (asked.bindingID != target.seen.binding.bindingID || asked.generation != target.seen.binding.generation) {
 		return false, fmt.Sprintf("the held %s wrote under the binding %s/%d while the Session was bound as %s/%d", target, asked.bindingID, asked.generation, target.seen.binding.bindingID, target.seen.binding.generation)
+	}
+	if asked.bindingID != "" && l.unbinds(target.method, message) {
+		if still := l.bindingOf(target.seen.session); still.bindingID == asked.bindingID && still.generation == asked.generation {
+			return false, fmt.Sprintf("the held %s answered %s while the Session is still bound as %s/%d; want that binding released before the answer", target, written.Descriptor().Name(), still.bindingID, still.generation)
+		}
 	}
 	if !l.book.claims(target) {
 		return decline()
 	}
 	return true, ""
+}
+
+func (l *targetedLosses) unbinds(method string, request protoreflect.Message) bool {
+	switch method {
+	case "ReleaseRuntimeBinding":
+		return true
+	case "CommitRuntimeTermination":
+		scope, _ := fieldOf(request, "scope")
+		session, _ := fieldOf(scope.Message(), "session_id")
+		thread, _ := fieldOf(scope.Message(), "session_thread_id")
+		var role string
+		_ = l.c.admin.QueryRow(`SELECT role FROM session_threads WHERE session_id = $1 AND id = $2`, session.String(), thread.String()).Scan(&role)
+		return role == "main"
+	}
+	return false
 }
 
 func (l *targetedLosses) closedAsLost(target *targetedLoss) (bool, error) {
