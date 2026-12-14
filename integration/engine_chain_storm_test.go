@@ -1345,7 +1345,7 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 	}
 
 	s.note("quiet", "the storm ends; what waits is answered, the machines asked for connect and what runs is ended")
-	s.until("every Session of the storm rests with nothing left", 3*time.Minute, func() (bool, string) {
+	settles := func() (bool, string) {
 		for _, session := range s.sessions {
 			events := s.eventsSoFar(session)
 			for _, wait := range s.waitingIn(session, events) {
@@ -1358,13 +1358,16 @@ func aStormOf(t *testing.T, seed uint64, book *targetedLossBook, outcome *stormO
 		s.releases(100)
 		s.watchesTheSubAgents()
 		s.strikes()
-		rests, state := s.rests()
-		if left := book.unstruck(); rests && len(left) != 0 && s.poked < stormPokes {
-			s.pokes()
-			return false, fmt.Sprintf("the losses held at %s have not come about", strings.Join(left, ", "))
-		}
-		return rests, state
-	})
+		return s.rests()
+	}
+	quiet := time.Now()
+	s.until("every Session of the storm rests with nothing left", 3*time.Minute, settles)
+	rested := time.Since(quiet)
+	for left := book.unstruck(); len(left) != 0 && s.poked < stormPokes; left = book.unstruck() {
+		s.pokes()
+		s.until(fmt.Sprintf("every Session of the storm rests with nothing left after poke %d for the losses held at %s", s.poked, strings.Join(left, ", ")), 3*time.Minute, settles)
+	}
+	s.note("rest", "the storm rested %s after it went quiet, then %d pokes for the losses held at a call took %s", rested.Round(time.Second), s.poked, (time.Since(quiet) - rested).Round(time.Second))
 	s.targets.disarmsBut(nil)
 	outcome.reviews = s.verifiesTheReviews()
 	s.verifies()
