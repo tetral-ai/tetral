@@ -89,7 +89,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/selected"
           (cd bin && sha256sum *) > "$RUNNER_TEMP/selected/programs.sha256"
           TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -race -count="$COUNT" -timeout 280m -v -run "$RUN" "$PACKAGE" 2>&1 | tee "$RUNNER_TEMP/selected/test.log"
-          grep -qE '^--- (PASS|FAIL|SKIP): ' "$RUNNER_TEMP/selected/test.log" || { echo "the pattern $RUN selected no test in $PACKAGE" >&2; exit 1; }
+          ! grep -q 'no tests to run' "$RUNNER_TEMP/selected/test.log" || { echo "the pattern $RUN matched no test to run in $PACKAGE" >&2; exit 1; }
+          awk '/^ *--- (PASS|FAIL|SKIP): / { result[$3] = result[$3] " " $2; names[$3] = 1 } END { for (name in names) { leaf = 1; for (other in names) if (index(other, name "/") == 1) leaf = 0; if (leaf && result[name] ~ /PASS|FAIL/) ran++ } exit (ran ? 0 : 1) }' "$RUNNER_TEMP/selected/test.log" || { echo "the pattern $RUN ran no test in $PACKAGE: nothing it selected passed or failed" >&2; exit 1; }
       - name: Report every run
         if: always()
         run: |
