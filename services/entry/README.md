@@ -88,7 +88,9 @@ the journal's and, when PostgreSQL runs here, its data folder)
   longer;
 - a disk with fewer than `TETRAL_DISK_STOP_FREE_BYTES` (2 GiB) free writes
   `disk.growth_stopped`. Until it has one and a half times that floor free
-  again (`disk.growth_resumed`), a `POST`, `PUT` or `PATCH` outside
+  again (`disk.growth_resumed`; the Entry keeps that margin in memory, so
+  after a restart it takes writes once the floor itself is free), a `POST`,
+  `PUT` or `PATCH` outside
   `/v1/client` is answered `503 api_error` with `Retry-After: 60` and stores
   nothing. Still served: every read and delete, `POST /v1/oauth/token`, a path
   ending `/archive`, `/claim`, `/fail`, `/release` or `/redact`, a Session's
@@ -108,7 +110,7 @@ the journal's and, when PostgreSQL runs here, its data folder)
   `http.request.failed` and counts no internal error. The operator learns of
   it from `disk.growth_stopped` and from the gauge
   `tetral_disk_growth_stopped`, 1 from that record until
-  `disk.growth_resumed` and 0 otherwise, on which the alert
+  `disk.growth_resumed` or a restart with the floor free and 0 otherwise, on which the alert
   `TetralDiskGrowthStopped` fires whatever the disk's size or the floor
   ([`docs/bootstrap.md`](../../docs/bootstrap.md#alerts));
 - a folder that cannot be measured keeps its last standing and writes

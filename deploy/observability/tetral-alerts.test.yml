@@ -104,7 +104,7 @@ tests:
         exp_alerts:
           - exp_labels: {job: tetral, process: entry, instance: "127.0.0.1:7701"}
             exp_annotations:
-              summary: "the entry refuses what would store: a disk it watches has less free space than TETRAL_DISK_STOP_FREE_BYTES"
+              summary: "the entry refuses what would store: a disk it watches fell below TETRAL_DISK_STOP_FREE_BYTES and does not yet have one and a half times it free"
               handbook: "bootstrap.md, Alerts: journalctl -u tetral-entry -o cat | grep disk.growth"
       - eval_time: 7m
         alertname: TetralDiskGrowthStopped
