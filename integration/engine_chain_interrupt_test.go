@@ -796,45 +796,103 @@ func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOf
 	}
 }
 
-func TestAnInterruptThatEndsTheWaitOfATurnALostRuntimeLeftOutOfRetriesLeavesTheNextMessageAnsweredAndTheSessionAtRest(t *testing.T) {
+func (c *engineChain) createAgentThatAsksBeforeAnEdit(key string, window int) string {
+	c.t.Helper()
+	return c.createAgentAs(key, map[string]any{"name": "asks before an edit", "model": modelOf(anthropicModel, window),
+		"tools": []any{toolset("always_allow", map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}})}})
+}
+
+func (c *engineChain) awaitTheTurnAfter(key, session string, shownBefore int) []string {
+	c.t.Helper()
+	var shown []string
+	c.eventually("the turn of the next message rests or its Session ends", 60*time.Second, func() (bool, string) {
+		shown = transcript(c.sessionEvents(key, session))
+		return len(shown) > shownBefore && slices.ContainsFunc(shown[shownBefore:], func(line string) bool {
+			return strings.HasPrefix(line, "session.status_idle ") || line == "session.status_terminated"
+		}), strings.Join(shown, "\n")
+	})
+	return shown
+}
+
+func TestAnInterruptThatEndsTheWaitOfATurnALostRuntimeLeftOutOfRetriesGivesTheNextMessageItsOwnRetriesAndLeavesTheSessionAtRest(t *testing.T) {
 	besideOtherTests(t)
-	v := newRelayedConversation(t, "TETRAL_PROVIDER_RESCHEDULE_BUDGET=0")
+	v := newRelayedConversation(t, "TETRAL_PROVIDER_RESCHEDULE_BUDGET=1")
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
-	agent := c.createAgentWithToolset(v.key, "asks before an edit", toolset("always_allow", map[string]map[string]any{
-		"edit": {"permission_policy": map[string]any{"type": "always_ask"}},
-	}))
-	session, computers := c.createSessionOn(v.key, agent, map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	session, computers := c.createSessionOn(v.key, c.createAgentThatAsksBeforeAnEdit(v.key, 0), map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
 	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
-	v.provider.expect(providerExpectation{ID: "lost", Route: "anthropic-messages", Contains: "fix it", Answer: providerAnswer{
+	v.provider.holds("lost once", "fix it", "a reply nobody reads")
+	c.sendMessage(v.key, session, "fix it")
+	v.provider.reached("lost once", "arrived", 30*time.Second)
+	v.killRuntime()
+	v.provider.expect(providerExpectation{ID: "lost again", Route: "anthropic-messages", Contains: "fix it", Answer: providerAnswer{
 		Kind: "reply", PauseAfterToolCalls: 1, Events: []providerReplyEvent{callOf("edit", edit), {Type: "text", Text: "never sent"}},
 	}})
-	c.sendMessage(v.key, session, "fix it")
-	c.eventually("the edit is declared while its reply is held", 30*time.Second, func() (bool, string) {
+	v.startRuntime()
+	c.eventually("the edit is declared while the reply asked again is held", 60*time.Second, func() (bool, string) {
 		uses := c.toolUses(v.key, session)
 		return len(uses) == 1, fmt.Sprint(uses)
 	})
 	v.killRuntime()
 	v.startRuntime()
-	waits := []string{"session.thread_created", "user.message fix it", "session.status_running", "span.model_request_start",
-		"agent.tool_use edit ask", "span.model_request_end is_error=true", "session.status_idle requires_action"}
+	waits := []string{"session.thread_created", "user.message fix it", "session.status_running",
+		"span.model_request_start", "span.model_request_end is_error=true", "session.status_rescheduled",
+		"span.model_request_start", "agent.tool_use edit ask", "span.model_request_end is_error=true", "session.status_idle requires_action"}
 	c.awaitTranscript(v.key, session, 60*time.Second, waits...)
 
 	c.interrupt(v.key, session)
 	rests := append(slices.Clone(waits), "user.interrupt", "agent.tool_result error "+noEffect, "session.status_idle end_turn")
 	c.awaitTranscript(v.key, session, 30*time.Second, rests...)
 
+	v.provider.expect(providerExpectation{ID: "broken", Contains: "the next message", Answer: providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"}})
 	v.provider.answers("next", "the next message", "the next reply")
 	c.sendMessage(v.key, session, "the next message")
-	v.provider.reached("next", "finished", 30*time.Second)
-	want := append(slices.Clone(rests), answered("the next message", "the next reply")...)
-	var shown []string
-	c.eventually("the next message's turn rests or its Session ends", 30*time.Second, func() (bool, string) {
-		shown = transcript(c.sessionEvents(v.key, session))
-		last := lastStatusOf(shown)
-		return last == "session.status_terminated" || (len(shown) >= len(want) && last == "session.status_idle end_turn"), strings.Join(shown, "\n")
-	})
+	shown := c.awaitTheTurnAfter(v.key, session, len(rests))
+	want := append(append(append(slices.Clone(rests), "user.message the next message", "session.status_running"), failedRequest()...),
+		"session.status_rescheduled", "span.model_request_start", "agent.message the next reply", "span.model_request_end is_error=false", "session.status_idle end_turn")
 	if !reflect.DeepEqual(shown, want) {
-		t.Fatalf("after an interrupt ended the wait of the turn a lost Runtime left out of retries, the next message shows\n%s\nwant it answered and the Session at rest\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
+		t.Fatalf("after an interrupt ended the wait of the turn a lost Runtime left out of retries, the next message shows\n%s\nwant its failed request asked again and answered, and the Session at rest\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestAnInterruptThatEndsTheWaitOfATurnWhoseSummaryWasAskedAgainGivesTheNextSummaryItsOwnRetries(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t, "TETRAL_COMPACTION_RESCHEDULE_BUDGET=1")
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	session, computers := c.createSessionOn(v.key, c.createAgentThatAsksBeforeAnEdit(v.key, 32_000), map[string]any{"instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "opens", Route: "anthropic-messages", Contains: "first words", Answer: reportedReply("opened "+strings.Repeat("o", 20_000), 2_000)})
+	c.sendMessage(v.key, session, "first words")
+	v.provider.reached("opens", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+
+	v.provider.expect(providerExpectation{ID: "too long", Route: "anthropic-messages", Contains: "second words", Answer: tooLong()})
+	v.provider.expect(providerExpectation{ID: "summary limited", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: limited("1")})
+	v.provider.expect(providerExpectation{ID: "summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nEdit a.txt.")})
+	v.provider.expect(providerExpectation{ID: "asks", Route: "anthropic-messages", Contains: "second words", Answer: calls(callOf("edit", edit))})
+	c.sendMessage(v.key, session, "second words")
+	c.awaitIdleStops(v.key, session, "end_turn", "requires_action")
+	c.interrupt(v.key, session)
+	c.awaitIdleStops(v.key, session, "end_turn", "requires_action", "end_turn")
+
+	v.provider.expect(providerExpectation{ID: "too long again", Route: "anthropic-messages", Contains: "third words", Answer: tooLong()})
+	v.provider.expect(providerExpectation{ID: "summary limited again", Route: "anthropic-messages", Contains: laterSummaryPrompt, Answer: limited("1")})
+	v.provider.expect(providerExpectation{ID: "summary again", Route: "anthropic-messages", Contains: laterSummaryPrompt, Answer: textReply("## Objective\nGo on.")})
+	v.provider.expect(providerExpectation{ID: "third", Route: "anthropic-messages", Contains: "third words", Answer: textReply("went on")})
+	before := len(transcript(c.sessionEvents(v.key, session)))
+	c.sendMessage(v.key, session, "third words")
+	shown := c.awaitTheTurnAfter(v.key, session, before)
+	var stops, errors []string
+	for _, line := range shown[before:] {
+		if stop, found := strings.CutPrefix(line, "session.status_idle "); found {
+			stops = append(stops, stop)
+		}
+		if strings.HasPrefix(line, "session.error") {
+			errors = append(errors, line)
+		}
+	}
+	if !slices.Equal(stops, []string{"end_turn"}) || len(errors) != 0 {
+		t.Fatalf("after an interrupt ended the wait of a turn whose summary was asked again, the next message's turn rests as %q with the errors %q; want it compacted, its summary asked again and answered, and at rest with end_turn and no error:\n%s", stops, errors, strings.Join(shown[before:], "\n"))
 	}
 }
