@@ -1261,7 +1261,7 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 		got := strings.TrimSpace(record.kind + " " + record.outcome + record.failure)
 		cut := false
 		for _, signal := range f.signals {
-			if signal.kind == "gateway" && last.stored.started.Before(signal.before) && last.stored.ended.After(signal.after) {
+			if signal.kind == "gateway" && last.stored.state != "completed" && last.stored.started.Before(signal.before) && last.stored.ended.After(signal.after) {
 				cut = true
 			}
 		}
@@ -1271,7 +1271,7 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 				unstored = true
 			}
 		}
-		if got != wants && (got != "failure timeout" || (!held && arrival.finished)) && (got != "failure runtime_failure" || ((!cut || arrival.finished) && !unstored)) {
+		if got != wants && (got != "failure timeout" || (!held && arrival.finished)) && (got != "failure runtime_failure" || (!cut && !unstored)) {
 			wrong("the review %s of %s was answered %q by the provider and is recorded as %q; want %q; its last request is stored as %s %s from %s to %s", r.id, marker, arrival.label, got, wants,
 				last.stored.state, last.stored.failure, last.stored.started.Format(time.RFC3339Nano), last.stored.ended.Format(time.RFC3339Nano))
 			continue
@@ -1372,6 +1372,39 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 			if problems := judgeTheReviews(doctored).problems; slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, failedClosed) }) {
 				t.Errorf("with every judged review recorded as a Runtime failure and an Agent Controller lost while each of its requests failed to persist the verifier reported %q; want no review named as recorded against its answer", problems)
 			}
+			doctored.controllers = nil
+			var broken []runtimeSignal
+			var begun, ended time.Time
+			for i := range doctored.requests {
+				request := &doctored.requests[i]
+				request.failure = "gateway_stream_error"
+				within := request.started.Add(request.ended.Sub(request.started) / 2)
+				broken = append(broken, runtimeSignal{kind: "gateway", before: within, after: within})
+				if begun.IsZero() || request.started.Before(begun) {
+					begun = request.started
+				}
+				if request.ended.After(ended) {
+					ended = request.ended
+				}
+			}
+			for i := range doctored.arrivals {
+				if arrival := &doctored.arrivals[i]; arrival.role == "reviewer" {
+					arrival.finished, arrival.disconnected = true, false
+				}
+			}
+			doctored.signals = []runtimeSignal{
+				{kind: "gateway", before: begun.Add(-time.Millisecond), after: begun.Add(-time.Second)},
+				{kind: "gateway", before: ended.Add(time.Second), after: ended.Add(time.Millisecond)},
+			}
+			catches("every judged review recorded as a Runtime failure, the provider done with each of its requests, each stored as a broken gateway stream and a gateway lost only before the first of them began and after the last of them ended", doctored, failedClosed)
+			doctored.signals = append(slices.Clone(of.signals), broken...)
+			if problems := judgeTheReviews(doctored).problems; slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, failedClosed) }) {
+				t.Errorf("with every judged review recorded as a Runtime failure, the provider done with each of its requests, each stored as a broken gateway stream and a gateway lost while each was on its way the verifier reported %q; want no review named as recorded against its answer", problems)
+			}
+			for i := range doctored.requests {
+				doctored.requests[i].state, doctored.requests[i].failure = "completed", ""
+			}
+			catches("every judged review recorded as a Runtime failure, each of its requests stored as completed and a gateway lost while each was on its way", doctored, failedClosed)
 			const providerFailed = "met a failing provider"
 			cutAway := of.copied()
 			var cuts []runtimeSignal
