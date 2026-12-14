@@ -93,6 +93,7 @@ describe("the paid probe judged offline, with no request leaving the machine", (
     ["a boolean position", 1, { position: true }, "the input.position is boolean, not integer"],
     ["a quoted position", 2, { position: "2" }, "the input.position is string, not integer"],
     ["a property the schema does not name", 1, { position: 1, extra: 7 }, "the input.extra is not in the schema"],
+    ["an inherited object property name", 1, { position: 1, constructor: 7 }, "the input.constructor is not in the schema"],
     ["no position", 2, {}, "the input.position is missing"],
   ] as const)("a call with %s fails, goes back refused instead of answered, and the joined answer cannot pass", async (_, at, input, problem) => {
     const ids = ["toolu_first", "toolu_second"];

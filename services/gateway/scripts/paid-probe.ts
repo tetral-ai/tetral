@@ -259,9 +259,9 @@ function schemaProblems(rule: Record<string, unknown>, value: unknown, at: strin
   if (kindOf(value) === "object") {
     const object = value as Record<string, unknown>;
     const properties = (rule.properties ?? {}) as Record<string, Record<string, unknown>>;
-    for (const field of (rule.required ?? []) as string[]) if (!(field in object)) problems.push(`${at}.${field} is missing`);
+    for (const field of (rule.required ?? []) as string[]) if (!Object.hasOwn(object, field)) problems.push(`${at}.${field} is missing`);
     for (const [field, item] of Object.entries(object)) {
-      if (field in properties) problems.push(...schemaProblems(properties[field]!, item, `${at}.${field}`));
+      if (Object.hasOwn(properties, field)) problems.push(...schemaProblems(properties[field]!, item, `${at}.${field}`));
       else if (rule.additionalProperties === false) problems.push(`${at}.${field} is not in the schema`);
     }
   }
