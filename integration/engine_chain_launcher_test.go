@@ -417,11 +417,16 @@ func TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess(t *testing.T) {
 	if err == nil {
 		t.Fatalf("start reported success over a child that could not listen: %s", output)
 	}
-	entries, _ := os.ReadDir(filepath.Join(c.home, "run"))
-	for _, entry := range entries {
-		data, _ := os.ReadFile(filepath.Join(c.home, "run", entry.Name()))
-		if pid, _ := strconv.Atoi(strings.Fields(string(data) + " 0")[0]); pid > 0 && processAlive(pid) {
-			t.Errorf("after the failed start %s still runs", entry.Name())
+	began := map[string]int{}
+	for _, started := range startsIn(output) {
+		began[started.process] = started.pid
+	}
+	for _, name := range []string{"agent-controller", "gateway", "script-host", "runtime-1", "entry"} {
+		switch pid, named := began[name]; {
+		case !named:
+			t.Errorf("the failed start's output names no process it began for %s: %s", name, output)
+		case anyThreadRuns(pid):
+			t.Errorf("after the failed start %s, the process %d it began, still runs", name, pid)
 		}
 	}
 	t.Logf("start failed: %v; output: %s", err, strings.ReplaceAll(strings.TrimSpace(output), "\n", " | "))

@@ -71,6 +71,7 @@ func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...st
 		_ = answer.Body.Close()
 		return answer.StatusCode == http.StatusOK, answer.Status
 	})
+	c.faults.serves(name, cmd.Process.Pid, time.Now())
 	return cmd.Process.Pid
 }
 
@@ -157,6 +158,7 @@ func TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings(t *testin
 		}
 		return phases >= 2, fmt.Sprint(phases, " retention phases of its upkeep ended")
 	})
+	c.loses("agent-controller-10")
 	c.startController(46, 47, "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS=4500")
 	last := reportedAt()
 	runtimeAPI, asRuntime := c.runtimeAPIAs("runtime-1")

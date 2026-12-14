@@ -829,7 +829,9 @@ fails it, and so does a life of a process whose log is missing or holds no
 record of its PID, and an `ERROR` record in the log of any life of any of its
 processes that the test does not expect. The lives are the ones the test
 started and the ones each launcher command printed as `NAME started as process
-PID`, a start that failed included. A test names the errors it causes on
+PID`, a start that failed included; a life that a failed start stopped before
+it printed `NAME ready` may have been stopped before it wrote anything, so its
+log must be there but need hold no record. A test names the errors it causes on
 purpose with `c.expectsErrors(event, …)`. A failure of the model backend
 (`provider_request_streamed_failed`) is always expected: the fake provider
 returns one only when a test asks for it, and a request that met no
@@ -838,11 +840,21 @@ Gateway life of that moment to fail its discovery of that server as
 unreachable (`mcp.failure.kind` `server_unavailable`), until `.end()`. A test
 that kills or signals a process (`c.kill`, `c.signal`, `c.replaces`, a
 Runtime's `signal`), or starts a Runtime under the id of one that is still
-current (`c.startRuntime`), expects what a lost peer leaves: of the life it
-lost, that one alone and not the life started in its place, an end with a
-failure and a drain that ran out; of any process, a release refused or left
+current (`c.startRuntime`), or `c.loses(process)` for a process it replaces
+otherwise, expects what a lost peer leaves. A release refused or left
 incomplete, a write of a Runtime refused, a report that failed and a script
-whose session ended.
+whose session ended are expected of the life it lost for as long as that life
+runs, with an end with a failure and a drain that ran out; the life started in
+its place gets none of them. Of the other lives that were started before the
+loss, the same failures but the end and the drain (and, after a loss of Agent
+Controller, a command that ended on its `Unavailable`) are expected until the
+loss settles: one default Runtime process freshness (10 s, the time within
+which Agent Controller retires a Runtime the loss left behind) after the test
+sees a life started after the loss serve, or after the loss if none does. A
+life serves once a start printed it `ready`, or once `c.replaces`, a Runtime's
+`awaitReady`, `c.startController` or `c.startScriptHost` returns. A later
+failure of such a life that the test causes on purpose, such as a refusal of a
+call it held past that time, is named with `c.expectsErrors` and its `.end()`.
 
 ## Add a test
 

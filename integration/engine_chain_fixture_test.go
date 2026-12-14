@@ -161,7 +161,7 @@ func (c *engineChain) command(ctx context.Context, stdin io.Reader, env []string
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	err := cmd.Run()
-	c.notesTheStarts(output.String())
+	c.notesTheStarts(output.String(), err != nil)
 	c.outputs = append(c.outputs, output.String())
 	return output.String(), err
 }
@@ -424,6 +424,7 @@ func (c *engineChain) replaces(name string, signal syscall.Signal) int {
 		c.t.Fatal(err)
 	}
 	c.run("status", "--wait", "60", "--pid", strconv.Itoa(cmd.Process.Pid), name)
+	c.faults.serves(name, cmd.Process.Pid, time.Now())
 	if name != "script-host" && !c.startedIn(logged, cmd.Process.Pid) {
 		c.t.Errorf("the log of %s holds no start record of the process %d that replaced the process %d", name, cmd.Process.Pid, pid)
 	}

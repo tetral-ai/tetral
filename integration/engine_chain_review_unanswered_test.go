@@ -241,6 +241,7 @@ func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFi
 	if got, want := r.requestsOfReviewers(), "failed runtime_lost"; got != want {
 		t.Fatalf("after the Session went to a new process the reviewer's request is stored as %q; want it closed by the repair, %q", got, want)
 	}
+	refused := c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming(`"operation":"write_request_end"`, "runtime binding is stale")
 	end.release()
 	c.eventually("the end of the reviewer's request by the process that lost the Session is answered that the Session is another's", 30*time.Second, func() (bool, string) {
 		ends := v.controller.callsOf("WriteRequestEnd")
@@ -251,6 +252,7 @@ func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFi
 		}
 		return false, "unanswered"
 	})
+	refused.end()
 	report.release()
 	if failed := firstProcess.awaitExit(30 * time.Second); !failed {
 		t.Fatal("the process told that it is no longer its Runtime's current one ended clean; want it to end with a failure")

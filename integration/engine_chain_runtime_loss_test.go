@@ -267,7 +267,9 @@ func TestEngineChainASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack(t *
 		t.Fatalf("A's replayed report: %v; want stale", err)
 	}
 	before := c.rowsOf(twoMessages) + c.inputs(twoMessages)
+	refused := c.expectsErrors("agent-controller", "runtime_declaration_rejected").naming(`"operation.id":"rwrite_after_retirement"`, "runtime binding is stale")
 	write, err := runtimeAPI.WriteEvent(asA, &agentcontrollerv1.WriteEventRequest{Scope: c.scopeOf(twoMessages, onA), RuntimeWriteId: "rwrite_after_retirement", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
+	refused.end()
 	if err != nil || write.GetStale() == nil || c.rowsOf(twoMessages)+c.inputs(twoMessages) != before {
 		t.Fatalf("A's write of a new operation: %v, %v; want stale with no row changed", write, err)
 	}

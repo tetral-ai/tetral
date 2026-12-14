@@ -167,6 +167,7 @@ func (c *engineChain) startScriptHost() *scriptHost {
 		_ = answer.Body.Close()
 		return answer.StatusCode == http.StatusOK, answer.Status
 	})
+	c.faults.serves("script-host", cmd.Process.Pid, time.Now())
 	return host
 }
 

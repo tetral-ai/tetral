@@ -64,6 +64,7 @@ func (p *runtimeProcess) awaitReady() {
 		_ = answer.Body.Close()
 		return answer.StatusCode == http.StatusOK, answer.Status
 	})
+	p.c.faults.serves(p.name, p.cmd.Process.Pid, time.Now())
 }
 
 func (c *engineChain) launchRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
