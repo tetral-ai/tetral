@@ -3,7 +3,7 @@ set -eu
 
 LIBCAP_VERSION=2.75
 LIBCAP_SHA256=de4e7e064c9ba451d5234dd46e897d7c71c96a9ebf9a0c445bc04f4742d83632
-LIBCAP_ORIGIN=https://mirrors.edge.kernel.org/pub/linux/libs/security/linux-privs/libcap2
+LIBCAP_ORIGIN=https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2
 
 OPENSSL_VERSION=3.6.4
 OPENSSL_SHA256=9bffaa1ad1e07b354c21bd3324ec02fa15579f45a7d0494b3e74bc449b7333ef
