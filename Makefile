@@ -89,7 +89,7 @@ test-fakeprovider: gateway-deps
 test-db: gateway-deps
 	go test -race -count=1 $(GO_RACE_PACKAGES)
 
-# Only the launcher needs engine-bin. Its race run lives with the PR smoke.
+# Only the launcher needs engine-bin. Its PR job waits for the Engine build.
 test-db-pr: gateway-deps
 	@packages=$$(go list -f '{{if ne .ImportPath "github.com/tetral-ai/tetral/internal/launcher"}}{{.ImportPath}}{{end}}' $(GO_RACE_PACKAGES)) && \
 		test -n "$$packages" && go test -race -count=1 $$packages

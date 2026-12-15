@@ -131,83 +131,9 @@ jobs:
             dist/tetral-engine-${{ github.ref_name }}-linux-amd64.tar.gz.sha256
           retention-days: 90
 
-  cli-build:
-    name: Build the release tetral and the CLI's test MCP server
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: cli
-      - working-directory: cli
-        run: |
-          cargo build --locked --release -p tetral
-          cargo build --locked -p tetral-tests --bin mcp-test-server
-          tar -cf "$RUNNER_TEMP/cli-bin.tar" target/release/tetral target/debug/mcp-test-server
-      - uses: actions/upload-artifact@v7
-        with:
-          name: cli-bin
-          path: ${{ runner.temp }}/cli-bin.tar
-          retention-days: 3
-
-  cli-smoke:
-    name: The real Linux tetral against the archive's programs
-    needs: [archive, cli-build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      TETRAL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
-    services:
-      postgres:
-        image: ghcr.io/tetral-ai/mirror/postgres:18-alpine@sha256:a9179d97e3070f520dcf323675c7d34598066ff242ebd0105d9dfbee1b797d17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/bun
-      - uses: actions/download-artifact@v8
-        with:
-          name: release
-          path: ${{ runner.temp }}/release
-      - name: Check the archive against its SHA-256 and unpack it
-        run: |
-          (cd "$RUNNER_TEMP/release" && sha256sum --strict -c "tetral-engine-$GIT_VERSION-linux-amd64.tar.gz.sha256")
-          ./scripts/check-release.sh "$RUNNER_TEMP/release/tetral-engine-$GIT_VERSION-linux-amd64.tar.gz" "$GIT_VERSION" "$RUNNER_TEMP/unpacked"
-      - name: Install bubblewrap and allow unprivileged user namespaces
-        run: |
-          ./scripts/install-bubblewrap.sh
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: docker pull ubuntu:24.04
-      - uses: actions/download-artifact@v8
-        with:
-          name: cli-bin
-          path: ${{ runner.temp }}
-      - run: tar -xf "$RUNNER_TEMP/cli-bin.tar" -C cli
-      - run: |
-          (cd services/gateway && bun install --frozen-lockfile)
-          (cd integration/fakeprovider && bun install --frozen-lockfile)
-      - run: >-
-          python3 scripts/smoke-engine-cli.py
-          --engine-bin "$RUNNER_TEMP/unpacked/tetral-engine-$GIT_VERSION-linux-amd64/bin"
-          --tetral "$PWD/cli/target/release/tetral"
-          --mcp-server "$PWD/cli/target/debug/mcp-test-server"
-          --evidence-dir "$RUNNER_TEMP/cli-smoke"
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: cli-smoke-evidence
-          path: ${{ runner.temp }}/cli-smoke
-          retention-days: 30
-
   publish:
     name: Publish the checked archive
-    needs: [full-check, archive, cli-build, cli-smoke]
+    needs: [full-check, archive]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: verification-${{ github.ref }}
+  group: verification-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -17,9 +17,14 @@ jobs:
     name: Select products
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
       engine: ${{ steps.products.outputs.engine }}
       cli: ${{ steps.products.outputs.cli }}
+      verified_run: ${{ steps.products.outputs.verified_run }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,16 +33,18 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - id: products
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-gate.py select >> "$GITHUB_OUTPUT"
 
   engine:
     needs: changes
-    if: needs.changes.outputs.engine == 'true'
+    if: needs.changes.outputs.engine == 'true' && !needs.changes.outputs.verified_run
     uses: ./.github/workflows/engine-pr.yml
 
   cli:
     needs: changes
-    if: needs.changes.outputs.cli == 'true'
+    if: needs.changes.outputs.cli == 'true' && !needs.changes.outputs.verified_run
     uses: ./.github/workflows/cli-pr.yml
 
   merge-gate:
@@ -75,10 +82,11 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           OUTCOME: ${{ steps.verify.outcome }}
         run: |
-          jq -n --argjson needs "$NEEDS" '{
+          jq --arg tree "$(git rev-parse 'HEAD^{tree}')" --argjson needs "$NEEDS" '{
+            pr: .number, base: .pull_request.base.sha, tree: $tree,
             revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT,
             status: env.OUTCOME, products: $needs.changes.outputs, results: ($needs | map_values(.result))
-          }' > "$RUNNER_TEMP/merge-gate.json"
+          }' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/merge-gate.json"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -3,7 +3,7 @@
 The repository holds two products, Engine and the Tetral CLI, and each is
 verified by its own commands:
 
-- Engine, every path outside `cli/`: `make build`, `make lint`, `make test`
+- Engine: `make build`, `make lint`, `make test`
   and the `go test` commands below, at the repository root. Engine is four
   processes ([architecture](architecture.md)): `tetral-entry`,
   `tetral-agent-controller`, the Runtime and the Gateway, started by
@@ -12,12 +12,10 @@ verified by its own commands:
   at the repository root, described in
   [`cli/README.md`](../cli/README.md#build-and-test).
 
-A change under `cli/` runs the CLI's command only. A change under `protocol/`,
-the contract between the two, runs both. Any other change runs Engine's.
-Before a push its author runs the check of [Before a push](#before-a-push),
-which coding agents reach as the `verify` skill, and on GitHub the three
-workflows of [CI](#ci) run the commands again; none of them calls a paid
-model.
+Each product tests its side of the public protocol and releases independently.
+[Before a push](#before-a-push) describes the local checks, also available to
+coding agents as the `verify` skill. [CI](#ci) describes how GitHub selects
+the products and when it can reuse a verified result.
 
 ## Test layers
 
@@ -359,15 +357,12 @@ root can drop its tasks to another user, which a user namespace allows only
 with `newuidmap`. It needs Docker. A run killed with SIGKILL can leave that
 container running; `docker rm --force` of its name ends it.
 
-## The release smoke of Engine and the CLI
+## Manual compatibility check
 
-The two test graphs above meet only through `protocol/`: Engine's tests use
-a simulated CLI and the CLI's tests use the reference control server. One
-more proof stands outside both: `scripts/smoke-engine-cli.py` starts the real
-Engine and runs the real Linux `tetral` against it. `engine-pr` runs it on
-the programs the pull request built, and `release` on the programs of the
-archive it publishes ([CI](#ci)). It is part of no make target and no profile
-of `scripts/verify-cli.py`.
+Engine tests use a simulated client. The CLI tests use their own
+[reference control server](../cli/reference/README.md) over HTTP and SSE.
+For an optional check of two real binaries, run `scripts/smoke-engine-cli.py`
+by hand on Linux. Both products can merge and release independently of it.
 
 It checks, in this order, and stops at the first check that fails:
 
@@ -418,7 +413,7 @@ scripts with each model reply. No request reaches a real model provider.
 
 It needs Linux with Docker and the image `ubuntu:24.04`, a working `bwrap`
 on the host, `psql`, Bun on `PATH` with the fake provider's packages
-installed (`make build` installs them), and `TETRAL_TEST_DATABASE_URL`, the
+installed (`make integration-deps` installs them), and `TETRAL_TEST_DATABASE_URL`, the
 variable of [the database tests](#go-tests-that-need-a-database), naming an
 account that creates databases and roles and reads past row-level security,
 as a superuser does: the compose file's `postgres` account is one. Its
@@ -509,16 +504,24 @@ workflow runs. A release is rehearsed with no model costs on its server through
 - `pull-request-verification` starts on every pull request and push to
   `main`. A newer revision cancels the previous run on that pull request.
   [The selector](../scripts/ci-gate.py) reads the full Git diff, including
-  both paths of a move. Paths under `cli/` select the CLI. Other paths
-  select Engine. The shared protocol, the CLI's CI workflows and helpers,
-  and the selector and its workflow select both. An empty or unavailable
-  diff also selects both. Each selected workflow runs once.
+  both paths of a move. The CLI owns `cli/`, its `cli-*.yml` workflows,
+  `scripts/verify-cli.py` and `scripts/install-bubblewrap.sh`. Both products
+  use `protocol/`, `scripts/install-cargo-nextest.sh`, the selector and its
+  workflow. Other paths select Engine. An empty or unavailable diff selects
+  both. A PR runs each selected product's complete regular suite once.
 
-  `Merge Gate` is the only required check. It accepts a skipped workflow
-  only when explicitly excluded. It verifies the Engine conclusion and
-  all seven CLI profile reports for the selected products against the
-  tested commit. On a pull request it also verifies the current head,
+  `Merge Gate` is the only required check. A selected product that fails,
+  is cancelled or gets skipped blocks the PR. For each selected product
+  the gate checks its evidence against the tested commit. Engine supplies
+  a conclusion and the CLI supplies seven profile reports.
+  On a pull request the gate also verifies the current head,
   base and GitHub Actions check identity. It retains a verdict for 14 days.
+
+  On `main`, the selector looks up the merged PR and its successful workflow
+  run. It reuses that run only when the recorded PR, base commit, complete
+  Git tree and selected products match the push. A squash can change the
+  commit ID while preserving the tree. If the evidence is missing, expired
+  or different, the selected suites run on the pushed commit.
 - `engine-pr` is the reusable Engine workflow. The first job refuses
   a change of the API file that may break a client against the pull
   request's base, or the commit before the push, fetched when the checkout
@@ -528,34 +531,28 @@ workflow runs. A release is rehearsed with no model costs on its server through
   lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
   audit`. The Go database job starts alongside the build. `make test-db-pr`
   runs the race suite with MinIO and Docker except for `internal/launcher`,
-  the one package that needs the built programs. The
-  [release smoke](#the-release-smoke-of-engine-and-the-cli) job runs that
+  the one package that needs the built programs. The launcher job runs that
   package with `-race -count=1` against the same `bin/` artifact as the
   four [whole-system shards](#whole-system-tests). Local and release
   `make test-db` runs still include the launcher. The Gateway
   runs `make test-gateway-db` separately. Each database job gets its own
   PostgreSQL 18. The long-running `Storm` suites run in `nightly-chaos` and
-  `release`. The smoke also takes the release `tetral` and the CLI's test MCP
-  server from `cli-build`, which uses `--locked` in `cli/` with its own toolchain
-  and cache. The Runtime's and the script host's cargo builds, the code-mode
+  `release`. The Runtime's and the script host's cargo builds, the code-mode
   host's checkout, Bun's downloads (by Bun's version and
   both lockfiles, `.github/actions/bun`) and golangci-lint, Buf and the Rust
   generators (by their versions, the architecture and the toolchains,
-  `.github/actions/static-tools`) are cached. The smoke always keeps its
-  evidence. The job `conclusion` passes only
+  `.github/actions/static-tools`) are cached. The job `conclusion` passes only
   when every other job passed: a job that failed, was skipped or was
   cancelled fails it, and so does a job of the workflow that it does not
-  name. Engine's Linux smoke runs even when the CLI suite is out of scope.
+  name.
 - `cli-pr` is the reusable CLI workflow. It runs
   `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps. The Linux
   profiles run in parallel. The Go reference job skips Rust setup.
   Linux `functional` populates the dependency cache that `task-capacity`
   also reads. The two variants of the test CLI reuse dependency objects
-  and have separate executable paths, as they do locally. The Linux
-  `release` profile and the Engine smoke build share the `release-verify`
-  cache and use `target/release-seams` for the optimized CLI. Both still
-  run their own locked builds. Dev builds in these jobs omit debug symbols.
+  and have separate executable paths, as they do locally.
+  Dev builds in these jobs omit debug symbols.
   One `macos-26` ARM64 runner runs `functional`, `full-ledger` and
   `release` in sequence. It uses four nextest slots, keeps the
   `drive-bulk` limit and saves its own Rust dependency cache even when a
@@ -596,10 +593,9 @@ workflow runs. A release is rehearsed with no model costs on its server through
   that built it (the checkout, `HOME`, the Go and cargo homes, a runner's
   workspace), `tetral-server --version` against the tag and the release with
   `verify-install`; writes the archive's SHA-256 beside it; and runs the
-  test of the next version's database on the unpacked programs. A third job
-  checks that SHA-256 and runs the release smoke on the archive's programs
-  with the CLI that `cli-build` built beside them. When they pass, the
-  archive and its SHA-256 are published as the tag's release.
+  test of the next version's database on the unpacked programs. Once both
+  jobs pass, the publishing job verifies the downloaded archive's SHA-256
+  and publishes the archive and checksum as the tag's release.
 - `promote` runs by hand on the environment `dev` or `prod`, each with the
   secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`;
   `dev`, whose server is reachable only on the tailnet, also with

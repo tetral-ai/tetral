@@ -43,9 +43,11 @@ is restated here.
 
 ## Build and test
 
-Two products share one required check, `Merge Gate`. Changes confined to
-`cli/` run the CLI suite. Changes to `protocol/`, CLI CI or the shared gate
-run both suites. Other paths run Engine. A mixed change runs the union once.
+Engine and the CLI build, test and release independently. Changes to `cli/`
+or CLI-only CI run the CLI suite. Changes to `protocol/`, shared tooling or
+the gate run both suites. Other paths run Engine. The only required check,
+`Merge Gate`, verifies each selected product once. A push to `main` can
+reuse a passing PR verdict for the same base, Git tree and products.
 Before a push, run the check of
 [Before a push](docs/testing.md#before-a-push), which coding agents reach as
 the `verify` skill; on GitHub, the workflows of `.github/workflows/` run

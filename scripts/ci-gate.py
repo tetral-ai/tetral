@@ -6,16 +6,18 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 
 WORKFLOW = ".github/workflows/pull-request-verification.yml"
 SHARED = {
     WORKFLOW,
     "scripts/ci-gate.py",
+    "scripts/install-cargo-nextest.sh",
+}
+CLI_ONLY = {
     "scripts/verify-cli.py",
     "scripts/install-bubblewrap.sh",
-    "scripts/install-cargo-nextest.sh",
-    "scripts/cli-build-cache.sh",
 }
 ACTIONS_APP = 15368
 
@@ -35,13 +37,15 @@ def select(event):
     if diff.returncode or not paths:
         print("Unknown or empty diff, running both products", file=sys.stderr)
         return True, True
-    engine = any(not p.startswith("cli/") for p in paths)
-    cli = any(
-        p.startswith(("cli/", "protocol/", ".github/actions/cli-build-cache/"))
-        or p in SHARED
-        or fnmatch.fnmatchcase(p, ".github/workflows/cli-*.yml")
-        for p in paths
-    )
+    engine = cli = False
+    for path in paths:
+        if path.startswith("protocol/") or path in SHARED:
+            return True, True
+        if (path.startswith("cli/") or path in CLI_ONLY
+                or fnmatch.fnmatchcase(path, ".github/workflows/cli-*.yml")):
+            cli = True
+        else:
+            engine = True
     return engine, cli
 
 
@@ -70,7 +74,40 @@ def check_cli(revision):
 
 def api(path):
     repo = os.environ["GITHUB_REPOSITORY"]
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"]))
+    return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"], timeout=20))
+
+
+def verified_run(event, products):
+    """A squash can change the commit ID while preserving the entire tested tree."""
+    if event.get("ref") != "refs/heads/main" or event["after"] != os.environ["GITHUB_SHA"]:
+        return None
+    try:
+        pulls = api(f'commits/{event["after"]}/pulls')
+        pr = next((p for p in pulls if p["merged_at"] and p["base"]["ref"] == "main"
+                   and p["merge_commit_sha"] == event["after"]), None)
+        if not pr:
+            return None
+        head = pr["head"]["sha"]
+        runs = api(f"actions/workflows/{Path(WORKFLOW).name}/runs?event=pull_request&head_sha={head}&per_page=1")
+        run = runs["workflow_runs"][0]
+        if run["conclusion"] != "success" or run["path"] != WORKFLOW:
+            return None
+        run_id, attempt = str(run["id"]), str(run["run_attempt"])
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run([
+                "gh", "run", "download", run_id, "--repo", os.environ["GITHUB_REPOSITORY"],
+                "--name", f"pr-merge-gate-{run_id}-{attempt}", "--dir", directory,
+            ], check=True, timeout=30, stdout=subprocess.DEVNULL)
+            verdict = json.loads((Path(directory) / "merge-gate.json").read_text())
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        if (verdict["status"] == "success" and verdict["run"] == run_id
+                and verdict["attempt"] == attempt and verdict["pr"] == pr["number"]
+                and verdict["base"] == event["before"] and verdict["tree"] == tree
+                and all(verdict["products"][k] == v for k, v in products.items())):
+            return run_id
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError) as error:
+        print(f"Cannot verify the PR result, running the selected suites ({error})", file=sys.stderr)
+    return None
 
 
 def check_pull_request(event):
@@ -108,11 +145,18 @@ def check(event):
             "Missing or failed product selection")
     selected = needs["changes"]["outputs"]
     require("true" in (selected["engine"], selected["cli"]), "No product selected")
+    reused = selected.get("verified_run")
+    if reused:
+        require("pull_request" not in event and event.get("ref") == "refs/heads/main"
+                and reused.isdigit(), "Only main can reuse a PR result")
     for product in ("engine", "cli"):
         require(selected[product] in ("true", "false"), f"Invalid selection for {product}")
-        expected = "success" if selected[product] == "true" else "skipped"
+        expected = "success" if selected[product] == "true" and not reused else "skipped"
         result = needs[product]["result"]
         require(result == expected, f"{product} was {result}, expected {expected}")
+    if reused:
+        print(f"Identical tree and base verified by PR run {reused}")
+        return
     revision = os.environ["GITHUB_SHA"]
     if selected["engine"] == "true":
         require(needs["engine"]["outputs"]["revision"] == revision, "Missing or stale Engine result")
@@ -127,7 +171,11 @@ if __name__ == "__main__":
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     if sys.argv[1:] == ["select"]:
         engine, cli = select(payload)
-        print(f"engine={str(engine).lower()}\ncli={str(cli).lower()}")
+        products = {"engine": str(engine).lower(), "cli": str(cli).lower()}
+        for name, value in products.items():
+            print(f"{name}={value}")
+        if "pull_request" not in payload:
+            print(f"verified_run={verified_run(payload, products) or ''}")
     elif sys.argv[1:] == ["check"]:
         check(payload)
     else:

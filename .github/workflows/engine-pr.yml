@@ -114,30 +114,6 @@ jobs:
           path: engine-bin.tar
           retention-days: 3
 
-  cli-build:
-    name: Build the release tetral and the CLI's test MCP server
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: cli
-          # Match cli-pr's release profile and its separate Cargo target.
-          shared-key: release-verify
-      - working-directory: cli
-        run: |
-          cargo build --locked --release -p tetral --target-dir target/release-seams
-          cargo build --locked -p tetral-tests --bin mcp-test-server
-          tar -cf "$RUNNER_TEMP/cli-bin.tar" target/release-seams/release/tetral target/debug/mcp-test-server
-      - uses: actions/upload-artifact@v7
-        with:
-          name: cli-bin
-          path: ${{ runner.temp }}/cli-bin.tar
-          retention-days: 3
-
   go-db:
     name: Go tests with a database
     runs-on: ubuntu-24.04
@@ -286,9 +262,9 @@ jobs:
           chmod +x "$RUNNER_TEMP"/integration-tools/*
           python3 scripts/integration-shards.py check
 
-  cli-smoke:
-    name: The real Linux tetral against the real Engine
-    needs: [build, cli-build]
+  launcher:
+    name: Launcher tests against the built Engine
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -315,37 +291,13 @@ jobs:
           go-version-file: go.mod
       - name: Test the launcher against the built Engine
         run: TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -race -count=1 -v ./internal/launcher
-      - name: Install bubblewrap and allow unprivileged user namespaces
-        run: |
-          ./scripts/install-bubblewrap.sh
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: docker pull ubuntu:24.04
-      - uses: actions/download-artifact@v8
-        with:
-          name: cli-bin
-          path: ${{ runner.temp }}
-      - run: tar -xf "$RUNNER_TEMP/cli-bin.tar" -C cli
-      - run: |
-          (cd services/gateway && bun install --frozen-lockfile)
-          (cd integration/fakeprovider && bun install --frozen-lockfile)
-      - run: >-
-          python3 scripts/smoke-engine-cli.py --engine-bin "$PWD/bin"
-          --tetral "$PWD/cli/target/release-seams/release/tetral"
-          --mcp-server "$PWD/cli/target/debug/mcp-test-server"
-          --evidence-dir "$RUNNER_TEMP/cli-smoke"
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: cli-smoke-evidence
-          path: ${{ runner.temp }}/cli-smoke
-          retention-days: 14
 
   conclusion:
     name: Check all Engine jobs
     outputs:
       revision: ${{ steps.checkout.outputs.commit }}
     if: always()
-    needs: [go-fast, runtime-fast, gateway-fast, fakeprovider, audit, build, cli-build, go-db, gateway-db, integration-build, integration-shard, integration, cli-smoke]
+    needs: [go-fast, runtime-fast, gateway-fast, fakeprovider, audit, build, go-db, gateway-db, integration-build, integration-shard, integration, launcher]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

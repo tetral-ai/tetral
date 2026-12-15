@@ -313,8 +313,10 @@ Every `cargo` command runs with `cli/` as its working directory, so that
 ## Continuous integration
 
 [Pull request verification](../docs/testing.md#ci) calls `cli-pr.yml` for
-the Linux and macOS profiles when a change touches `cli/`, `protocol/`,
-CLI CI or the shared gate. `.github/workflows/cli-release.yml` runs on a pushed tag
+the Linux and macOS profiles when a change touches the CLI, its CI,
+the protocol or shared tooling. The CLI uses its [reference control
+server](reference/README.md) independently of Engine builds and tests.
+`.github/workflows/cli-release.yml` runs on a pushed tag
 `cli-v<version>`, checks the tag against `cli/Cargo.toml` and `cargo deny`,
 builds and verifies all four native release archives, and publishes them with
 `SHA256SUMS` to GitHub Releases. The rules and commands are in
