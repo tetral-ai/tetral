@@ -13,8 +13,11 @@ WORK = Path(os.environ.get("RUNNER_TEMP", ROOT / ".test-results")).resolve()
 TOOLS = WORK / "integration-tools"
 SUITE = TOOLS / "integration.test"
 SHARDS = range(1, 5)
+STORMS = range(5, 7)
 WEIGHTS = Path(__file__).with_name("integration-weights.json")
 PROBE = "TestTransportProbeGatewayClientStreamsFromTheGatewaysOwnServer"
+UPGRADE = ("TestTheBuiltProgramsServeTheirDatabaseAgainAfterTheNextVersionUpgradedIt"
+           "AndWroteAndTheUpgradeRunsAgainAfterThem")
 
 
 def tests():
@@ -23,19 +26,20 @@ def tests():
         [SUITE, "-test.list=^(Test|Example|Fuzz)", "-test.run=^$"],
         cwd=ROOT / "integration", text=True,
     ).splitlines()
-    selected = [name for name in names if "Storm" not in name]
-    if len(selected) < len(SHARDS) or len(selected) != len(set(selected)):
-        sys.exit("expected at least one distinct top-level test per shard")
-    return selected
+    if len(names) != len(set(names)) or UPGRADE not in names:
+        sys.exit("expected distinct top-level tests including the upgrade rehearsal")
+    return names
 
 
-def split(names):
+def split(names, shards):
+    if len(names) < len(shards):
+        sys.exit("expected at least one test per shard")
     weights = json.loads(WEIGHTS.read_text())
     cost = {name: weights["slow"].get(name, weights["median"]) for name in names}
-    groups = {i: [] for i in SHARDS}
-    loads = dict.fromkeys(SHARDS, 0)
+    groups = {i: [] for i in shards}
+    loads = dict.fromkeys(shards, 0)
     for name in sorted(names, key=lambda n: (-cost[n], n)):
-        index = min(SHARDS, key=loads.get)
+        index = min(shards, key=loads.get)
         groups[index].append(name)
         loads[index] += cost[name]
     return groups
@@ -56,7 +60,9 @@ def build():
 
 
 def run(index):
-    expected = split(tests())[index]
+    storm = index in STORMS
+    names = [name for name in tests() if ("Storm" in name) == storm]
+    expected = split(names, STORMS if storm else SHARDS)[index]
     folder = WORK / f"integration-shard-{index}"
     folder.mkdir(exist_ok=True)
     report = folder / "tests.json"
@@ -66,7 +72,8 @@ def run(index):
     pattern = "^(" + "|".join(expected) + ")$"
     command = [
         TOOLS / "test2json", "-t", SUITE, "-test.v=test2json", "-test.count=1",
-        "-test.paniconexit0", "-test.timeout=25m", "-test.skip=Storm", "-test.run=" + pattern,
+        "-test.paniconexit0", "-test.timeout=40m" if storm else "-test.timeout=25m",
+        "-test.run=" + pattern,
     ]
     print(f"Shard {index} running {len(expected)} tests", flush=True)
     completed = []
@@ -102,10 +109,11 @@ def run(index):
     report.write_text(json.dumps(completed, indent=2) + "\n")
 
 
-def check():
+def check(release):
+    shards = [*SHARDS, *STORMS] if release else SHARDS
     completed = []
     records = set()
-    for index in SHARDS:
+    for index in shards:
         folder = WORK / f"integration-shard-{index}"
         results = json.loads((folder / "tests.json").read_text())
         lines = (folder / "api.jsonl").read_bytes().splitlines()
@@ -113,12 +121,13 @@ def check():
             sys.exit(f"missing results or API evidence for shard {index}")
         completed.extend(results)
         records.update(lines)
-    verify(tests(), completed)
+    # Compare with the binary's inventory independently of the assignment.
+    verify([name for name in tests() if release or "Storm" not in name], completed)
     skipped = [name for name, weight in completed if weight is None]
     if skipped and skipped != [PROBE]:
         sys.exit(f"unexpected skipped tests {skipped}")
     print(f"{len(completed) - len(skipped)} passed, {len(skipped)} skipped "
-          f"across {len(SHARDS)} shards", flush=True)
+          f"across {len(shards)} shards", flush=True)
     combined = WORK / "integration-api.jsonl"
     combined.write_bytes(b"\n".join(sorted(records)) + b"\n")
     subprocess.run([TOOLS / "unreached", combined], check=True)
@@ -127,9 +136,9 @@ def check():
 if __name__ == "__main__":
     if sys.argv[1:] == ["build"]:
         build()
-    elif sys.argv[1:] == ["check"]:
-        check()
-    elif len(sys.argv) == 2 and sys.argv[1] in map(str, SHARDS):
+    elif sys.argv[1:] in (["check"], ["check", "--release"]):
+        check("--release" in sys.argv)
+    elif len(sys.argv) == 2 and sys.argv[1] in map(str, [*SHARDS, *STORMS]):
         run(int(sys.argv[1]))
     else:
-        sys.exit("usage: integration-shards.py build|1|2|3|4|check")
+        sys.exit("usage: integration-shards.py build|1|2|3|4|5|6|check [--release]")

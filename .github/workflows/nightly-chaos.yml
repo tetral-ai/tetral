@@ -69,10 +69,7 @@ jobs:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/tetral-script-host
-          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
+      - uses: ./.github/actions/code-mode-cache
       - run: make build
       - name: Record the seed and the digest of every program the storms run
         run: |
@@ -157,10 +154,7 @@ jobs:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/tetral-script-host
-          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
+      - uses: ./.github/actions/code-mode-cache
       - run: make build
       - working-directory: services/agent-runtime
         run: cargo build --locked -p tetral-runtime-testkit --bin transport-probe

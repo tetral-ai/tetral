@@ -1,0 +1,12 @@
+name: Code Mode host cache
+description: Share the pinned source, V8 inputs and checked host without the intermediate Cargo build
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cache/tetral-script-host/codex
+          ~/.cache/tetral-script-host/v8
+          ~/.cache/tetral-script-host/host
+        key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}

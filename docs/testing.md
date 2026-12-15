@@ -146,9 +146,9 @@ changing them. Missing programs fail the check in CI.
 
 `make integration-pr` runs the deterministic suite and its API gate locally.
 CI compiles the same suite once with `-race` alongside the Engine build and
-runs four shards. Each runner has its own PostgreSQL 18 and starts with an
-empty API record. With the Engine and database ready, reproduce shard 2 with
-these commands.
+runs four shards for a PR. A tag adds two shards for the storms. Each
+runner has its own PostgreSQL 18 and starts with an empty API record.
+With the Engine and database ready, reproduce shard 2 with these commands.
 
 ```sh
 make integration-deps
@@ -156,7 +156,8 @@ python3 scripts/integration-shards.py build
 python3 scripts/integration-shards.py 2
 ```
 
-The script lists top-level tests from the built suite, excluding `Storm`.
+The script lists top-level tests from the built suite. Names containing
+`Storm` go to shards 5 and 6. All other tests go to shards 1 through 4.
 It assigns the longest tests first to the shard with the lowest estimated
 total time. Ties use the test name and then the shard number. Subtests stay
 with their parent. [The timing estimates](../scripts/integration-weights.json)
@@ -166,14 +167,18 @@ Each shard's `tests.json` pairs each test name with a scheduling weight in
 seconds or `null` for a skip. At each level the weight is the larger of the
 test's elapsed time and its children's combined weights. This includes work
 that Go omits from a parent while parallel children run. If shards drift apart,
-refresh the estimates from the four files of a successful run. Ignore skips,
-round to tenths of a second and commit the updated table with the change.
+refresh the estimates from the corresponding files of a successful run.
+Ignore skips, round to tenths of a second and commit the updated table
+with the change.
 The scheduler reads the table from the checkout, so replays use the same inputs.
 
 After running all four shards, `python3 scripts/integration-shards.py check`
 compares actual results with the suite's test list, then checks the union of
-the four API records with `api/unreached`. Missing or duplicate results fail
-the check. Only the transport probe test may skip when its separate binary
+the four API records with `api/unreached`. For a tag, run all six shards
+and use `python3 scripts/integration-shards.py check --release`. That check
+requires the entire binary's test list, including the storms and the database
+upgrade rehearsal, exactly once. Missing or duplicate results fail either
+check. Only the transport probe test may skip when its separate binary
 is absent. Each shard keeps its results in `.test-results/integration-shard-N/`
 locally and in the matching artifact on GitHub. A failed shard keeps its log.
 
@@ -525,29 +530,27 @@ workflow runs. A release is rehearsed with no model costs on its server through
   Git tree and selected products match the push. A squash can change the
   commit ID while preserving the tree. If the evidence is missing, expired
   or different, the selected suites run on the pushed commit.
-- `engine-pr` is the reusable Engine workflow. The first job refuses
-  a change of the API file that may break a client against the pull
-  request's base, or the commit before the push, fetched when the checkout
-  lacks it (`make api-breaking`), then runs `make lint-go` and `make
-  test-go`, with Bun, Buf and the Rust generators the static rules run.
-  Beside it run `make lint-runtime` and `make test-runtime`, `make
-  lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
-  audit`. The Go database job starts alongside the build. `make test-db-pr`
-  runs the race suite with MinIO and Docker except for `internal/launcher`,
-  the one package that needs the built programs. The launcher job runs that
-  package with `-race -count=1` against the same `bin/` artifact as the
-  four [whole-system shards](#whole-system-tests). Local and release
-  `make test-db` runs still include the launcher. The Gateway
-  runs `make test-gateway-db` separately. Each database job gets its own
-  PostgreSQL 18. The long-running `Storm` suites run in `nightly-chaos` and
-  `release`. The Runtime's and the script host's cargo builds, the code-mode
-  host's checkout, Bun's downloads (by Bun's version and
-  both lockfiles, `.github/actions/bun`) and golangci-lint, Buf and the Rust
-  generators (by their versions, the architecture and the toolchains,
-  `.github/actions/static-tools`) are cached. The job `conclusion` passes only
-  when every other job passed: a job that failed, was skipped or was
-  cancelled fails it, and so does a job of the workflow that it does not
-  name.
+- `engine-pr` verifies the Engine for PRs and releases. On a PR or push it
+  checks API compatibility with the PR base or the commit before the push
+  (`make api-breaking`) and runs the Go, Rust and Gateway linters. In both
+  modes the Go job runs `make test-go-unraced`, including the static checks
+  with Bun, Buf and the Rust generators. Packages under `internal/`,
+  `services/` and `cmd/` run once with the race detector. Two `make test-db-pr`
+  jobs split the live package list at `internal/runtimeapistore`, so that
+  package and `internal/httpapi` run on different machines. Both have MinIO
+  and Docker. The launcher runs separately with `-race -count=1` against
+  the same programs as the [whole-system shards](#whole-system-tests).
+  Each database job has its own PostgreSQL 18.
+
+  Go and Gateway programs, the Runtime, the script host and the pinned
+  code-mode host build in parallel. The script host tests use that same
+  code-mode host. The Runtime tests, Gateway suites with and without a
+  database, fake provider tests and `make audit` have separate jobs.
+  A PR runs four whole-system shards. Both `nightly-chaos` and `release`
+  also run the storms. CI caches Rust dependencies, the code-mode host and
+  its inputs, Bun downloads keyed by version and lockfiles, and static tools
+  keyed by toolchain and version. The conclusion checks every declared job.
+  A missing, failed, skipped or cancelled job fails the workflow.
 - `cli-pr` is the reusable CLI workflow. It runs
   `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps. The Linux
@@ -584,21 +587,18 @@ workflow runs. A release is rehearsed with no model costs on its server through
   programs it builds, and fails when the pattern selects no test. Its summary
   names each test with how many of its runs passed, failed and were skipped,
   and the run keeps the log and the SHA-256 of each program.
-- `release` runs on a pushed tag `v…`. One job runs `make test-full`, with
-  the Buf and the Rust generators of the static rules, and `make audit`.
-  `make test-full` runs each Go package once: the packages under
-  `internal/`, `services/` and `cmd/` in `make test-db` with `-race`, the
-  others in `make test-go-unraced`. Another job builds the archive once with
-  `make release`, the tag as `GIT_VERSION` and the repository variables
-  `TETRAL_CLI_MINIMUM` and `TETRAL_CLI_RECOMMENDED` as the CLI versions;
-  unpacks it with `scripts/check-release.sh`, which checks `checksums.txt`
-  with `sha256sum`, that no file of the archive holds a path of the machine
-  that built it (the checkout, `HOME`, the Go and cargo homes, a runner's
-  workspace), `tetral-server --version` against the tag and the release with
-  `verify-install`; writes the archive's SHA-256 beside it; and runs the
-  test of the next version's database on the unpacked programs. Once both
-  jobs pass, the publishing job verifies the downloaded archive's SHA-256
-  and publishes the archive and checksum as the tag's release.
+- `release` runs on a pushed tag `v…`. It calls `engine-pr` in release mode
+  to run the suites of `make test-full` and `make audit`. Each program is
+  built once with the tag as `GIT_VERSION`. `make pack-release` assembles
+  the production archive with `TETRAL_CLI_MINIMUM` and
+  `TETRAL_CLI_RECOMMENDED` from the repository variables. Locally,
+  `make release` builds the programs and calls this same packaging step.
+  `scripts/check-release.sh` checks file digests, build paths,
+  `tetral-server --version` and `verify-install`. Each of the six shards
+  and the launcher checks the archive digest before using the extracted
+  programs. The database upgrade rehearsal runs in that suite. Once every
+  job passes, the publisher downloads the same archive, verifies its
+  SHA-256 again and publishes it with the checksum.
 - `promote` runs by hand on the environment `dev` or `prod`, each with the
   secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`;
   `dev`, whose server is reachable only on the tailnet, also with

@@ -65,10 +65,7 @@ jobs:
           workspaces: |
             services/agent-runtime
             services/script-host
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/tetral-script-host
-          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
+      - uses: ./.github/actions/code-mode-cache
       - name: Start MinIO
         run: |
           docker run -d --name minio -p 127.0.0.1:9000:9000 \
