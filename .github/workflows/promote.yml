@@ -49,9 +49,11 @@ jobs:
           [[ "$VERSION" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]] || { echo "a promotion names the release tag" >&2; exit 1; }
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "a promotion names the archive's SHA-256" >&2; exit 1; }
       - name: Refuse to start without the secrets of the server and of its route
+        id: secrets
         env:
           KNOWN_HOSTS: ${{ secrets.TETRAL_HOST_KNOWN_HOSTS }}
           SSH_KEY: ${{ secrets.TETRAL_HOST_SSH_KEY }}
+          TAILNET_AUTHKEY: ${{ secrets.TETRAL_TAILNET_AUTHKEY }}
           TAILNET_CLIENT_ID: ${{ secrets.TETRAL_TAILNET_OAUTH_CLIENT_ID }}
           TAILNET_SECRET: ${{ secrets.TETRAL_TAILNET_OAUTH_SECRET }}
         run: |
@@ -60,15 +62,26 @@ jobs:
           [ -n "$KNOWN_HOSTS" ] || missing+=(TETRAL_HOST_KNOWN_HOSTS)
           [ -n "$SSH_KEY" ] || missing+=(TETRAL_HOST_SSH_KEY)
           if [ "$TARGET" = dev ]; then
-            [ -n "$TAILNET_CLIENT_ID" ] || missing+=(TETRAL_TAILNET_OAUTH_CLIENT_ID)
-            [ -n "$TAILNET_SECRET" ] || missing+=(TETRAL_TAILNET_OAUTH_SECRET)
+            if [ -n "$TAILNET_AUTHKEY" ]; then
+              echo "tailnet_mode=authkey" >> "$GITHUB_OUTPUT"
+            else
+              echo "tailnet_mode=oauth" >> "$GITHUB_OUTPUT"
+              [ -n "$TAILNET_CLIENT_ID" ] || missing+=(TETRAL_TAILNET_OAUTH_CLIENT_ID)
+              [ -n "$TAILNET_SECRET" ] || missing+=(TETRAL_TAILNET_OAUTH_SECRET)
+            fi
           fi
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "the environment $TARGET lacks the secrets ${missing[*]}; nothing was changed" >&2
             exit 1
           fi
+      - name: Join the tailnet of the dev server with a pre-signed auth key
+        if: inputs.target == 'dev' && steps.secrets.outputs.tailnet_mode == 'authkey'
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TETRAL_TAILNET_AUTHKEY }}
+          statedir: /tmp/tailscale-state
       - name: Join the tailnet of the dev server as the CI's own tagged node
-        if: inputs.target == 'dev'
+        if: inputs.target == 'dev' && steps.secrets.outputs.tailnet_mode == 'oauth'
         uses: tailscale/github-action@v3
         with:
           oauth-client-id: ${{ secrets.TETRAL_TAILNET_OAUTH_CLIENT_ID }}
