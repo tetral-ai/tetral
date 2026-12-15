@@ -11,8 +11,7 @@ curl -fsSL -o "$work/$tarball" \
   "https://github.com/containers/bubblewrap/releases/download/v$version/$tarball"
 (cd "$work" && printf '%s  %s\n' "$sha256" "$tarball" | sha256sum -c -)
 
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config libcap-dev
+"$(dirname "$0")/../cli/ci/install-ubuntu-packages.sh" meson ninja-build pkg-config libcap-dev
 tar -xJf "$work/$tarball" -C "$work"
 meson setup --buildtype=release -Dman=disabled -Dtests=false \
   "$work/build" "$work/bubblewrap-$version"

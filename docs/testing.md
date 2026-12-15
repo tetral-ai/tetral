@@ -579,7 +579,9 @@ workflow runs. A release is rehearsed with no model costs on its server through
   Each job saves its own evidence. The Go reference job skips Rust setup.
   `functional` populates the dependency cache that `task-capacity` also
   reads. Dev builds omit debug symbols. The release check uses a separate
-  nextest report directory.
+  nextest report directory. Both CLI verification and packaging use the
+  runner's Ubuntu package sources only. Local installs keep the host's
+  configured sources.
 - To time a release before tagging, open **Actions**, select **release**
   (Engine) or **cli-release**, choose **Run workflow** and select the branch.
   Each uses its regular release build, tests and final download checks.
