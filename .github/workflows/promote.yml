@@ -115,9 +115,9 @@ jobs:
           place=$($SSH "$HOST" mktemp -d)
           trap '$SSH "$HOST" rm -rf "$place"' EXIT
           scp -o BatchMode=yes -o StrictHostKeyChecking=yes "$RUNNER_TEMP/release/$name.tar.gz" "$HOST:$place/"
-          $SSH "$HOST" "cd '$place' && printf '%s  %s\n' '$SHA256' '$name.tar.gz' | sha256sum --strict -c - && tar -xzf '$name.tar.gz' '$name/deploy/promote.sh' && sudo -n bash '$name/deploy/promote.sh' '$place/$name.tar.gz' '$SHA256'"
+          $SSH "$HOST" "cd '$place' && printf '%s  %s\n' '$SHA256' '$name.tar.gz' | sha256sum --strict -c - && tar -xzf '$name.tar.gz' '$name/deploy/promote.sh' && cd / && sudo -n bash '$place/$name/deploy/promote.sh' '$place/$name.tar.gz' '$SHA256'"
       - name: Swap back to the release before the current one
         if: inputs.action == 'rollback'
-        run: $SSH "$HOST" sudo -n /opt/tetral/current/deploy/rollback.sh
+        run: $SSH "$HOST" "cd / && sudo -n /opt/tetral/current/deploy/rollback.sh"
       - if: always()
         run: rm -f ~/.ssh/id_ed25519

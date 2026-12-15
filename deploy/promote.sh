@@ -20,7 +20,7 @@ server() {
   local program=$1
   shift
   if [ "$(id -u)" -eq 0 ] && [ -n "$run_as" ]; then
-    runuser -u "$run_as" -- "$program" "$@"
+    (cd / && runuser -u "$run_as" -- "$program" "$@")
   else
     "$program" "$@"
   fi
