@@ -11,6 +11,10 @@ on:
         description: Archive version for a release or rehearsal
         type: string
         default: ''
+      reuse:
+        description: Independent checks verified on the preceding head of this PR
+        type: string
+        default: '[]'
     outputs:
       revision:
         description: Merge or push commit that passed every Engine job
@@ -65,6 +69,7 @@ jobs:
           retention-days: 1
 
   runtime-fast:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'runtime-fast') }}
     name: Runtime checks
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -80,6 +85,7 @@ jobs:
       - run: make test-agent-runtime
 
   script-host:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'script-host') }}
     name: Script Host checks
     needs: code-host
     runs-on: ubuntu-24.04
@@ -106,6 +112,7 @@ jobs:
       - run: make test-script-host
 
   gateway-fast:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'gateway-fast') }}
     name: Gateway typecheck and tests without a database
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -117,6 +124,7 @@ jobs:
       - run: make test-gateway
 
   fakeprovider:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'fakeprovider') }}
     name: The fake provider's typecheck and tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -211,6 +219,7 @@ jobs:
           compression-level: ${{ inputs.release && '0' || '6' }}
 
   go-db:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'go-db') }}
     name: Go tests with a database (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -254,6 +263,7 @@ jobs:
       - run: make test-db-pr DB_SHARD=${{ matrix.shard }}
 
   gateway-db:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'gateway-db') }}
     name: Gateway tests with a database
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -402,21 +412,26 @@ jobs:
         with:
           sparse-checkout: .github/workflows/engine-pr.yml
           sparse-checkout-cone-mode: false
-      - name: Refuse a job that failed, was skipped or cancelled, or is missing here
+      - name: Check every job against the verification plan
         env:
           NEEDS: ${{ toJSON(needs) }}
+          REUSE: ${{ inputs.reuse }}
         run: |
           python3 - <<'EOF'
           import json, os, re
           needs = json.loads(os.environ["NEEDS"])
+          reuse = set(json.loads(os.environ["REUSE"]))
           jobs = open(".github/workflows/engine-pr.yml").read().split("\njobs:\n", 1)[1]
           declared = sorted(set(re.findall(r"^  ([a-z0-9-]+):$", jobs, re.M)) - {"conclusion"})
           problems = []
           if sorted(needs) != declared:
               problems.append(f"the conclusion needs {sorted(needs)} and the workflow runs {declared}")
+          if reuse and (os.environ["GITHUB_EVENT_NAME"] != "pull_request" or not reuse <= needs.keys()):
+              problems.append("invalid reused checks")
           for job, outcome in sorted(needs.items()):
-              if outcome["result"] != "success":
-                  problems.append(f"{job} ended as {outcome['result']}")
-          print("\n".join(problems) or f"all {len(needs)} jobs passed")
+              expected = "skipped" if job in reuse else "success"
+              if outcome["result"] != expected:
+                  problems.append(f"{job} ended as {outcome['result']}, expected {expected}")
+          print("\n".join(problems) or f"{len(needs)-len(reuse)} jobs passed here, reused {sorted(reuse)}")
           raise SystemExit(1 if problems else 0)
           EOF

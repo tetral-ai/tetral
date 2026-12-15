@@ -516,11 +516,28 @@ workflow runs. A release is rehearsed with no model costs on its server through
   `scripts/verify-cli.py` and `scripts/install-bubblewrap.sh`. Both products
   use `protocol/`, `scripts/install-cargo-nextest.sh`, the selector and its
   workflow. Other paths select Engine. An empty or unavailable diff selects
-  both. A PR runs each selected product's complete regular suite once.
+  both. A PR requires the complete regular suite of each selected product.
+
+  If the runner failed and the commit is unchanged, use **Re-run failed
+  jobs** after diagnosing the failure. GitHub reruns those jobs and their
+  dependants. A code fix needs a new push. The selector checks the preceding
+  head of the same PR against its recorded base, tested tree and run attempt.
+  It can retain a complete Engine result on a CLI-only update. When the
+  CLI's regular test inputs are unchanged it can verify the previous seven
+  CLI reports against their original revision. The release workflows and
+  their native dependency setup are separate from CLI PR verification.
+
+  For CI-only fixes, the selector also compares the definitions and GitHub
+  results of the Runtime, Script Host, Gateway, fake provider and Go database
+  checks. Both database shards must have passed. Changes to Engine code,
+  shared protocol or shared test tools invalidate this reuse. The build,
+  launcher, whole-system shards, static checks and audit run together on a
+  new Engine verification. The summary links the direct source of reused
+  results. If the evidence is unavailable, CI runs the checks.
 
   `Merge Gate` is the only required check. A selected product that fails,
-  is cancelled or gets skipped blocks the PR. For each selected product
-  the gate checks its evidence against the tested commit. Engine supplies
+  is cancelled or gets skipped without verified evidence blocks the PR.
+  The gate checks evidence against the revision that produced it. Engine supplies
   a conclusion and the CLI supplies seven profile reports.
   On a pull request the gate also verifies the current head,
   base and GitHub Actions check identity. It retains a verdict for 14 days.
@@ -547,13 +564,13 @@ workflow runs. A release is rehearsed with no model costs on its server through
   code-mode host. The test runner restores the source, V8 inputs and host
   manifest for the tamper checks, rebuilding on a cold cache, and compares
   the verified host with the one from the build job. The Runtime tests,
-  Gateway suites with and without a
-  database, fake provider tests and `make audit` have separate jobs.
+  Gateway suites with and without a database, fake provider tests and
+  `make audit` have separate jobs.
   A PR runs four whole-system shards. Both `nightly-chaos` and `release`
   also run the storms. CI caches Rust dependencies, the code-mode host and
   its inputs, Bun downloads keyed by version and lockfiles, and static tools
   keyed by toolchain and version. The conclusion checks every declared job.
-  A missing, failed, skipped or cancelled job fails the workflow.
+  A missing, failed, unexpectedly skipped or cancelled job fails the workflow.
 - `cli-pr` is the reusable CLI workflow. It runs
   `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps. The Linux
