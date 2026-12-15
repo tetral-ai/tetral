@@ -24,6 +24,14 @@ fail() {
     exit 1
 }
 
+download() {
+    # Limit retries to the transfer. Verify the completed file once.
+    curl -fsSL --retry 2 --retry-all-errors --connect-timeout 15 --max-time 120 \
+        --retry-max-time 90 -o "$work/$1" "$2/$1" || fail "download of $1 failed"
+    (cd "$work" && printf '%s  %s\n' "$3" "$1" | sha256sum -c -) >&2 ||
+        fail "$1 does not match its pinned SHA-256"
+}
+
 [ "$#" -eq 1 ] || fail "usage: package.sh <target>"
 target=$1
 cli=$(cd "$(dirname "$0")/.." && pwd)
@@ -68,15 +76,9 @@ if [ "$linux" = 1 ]; then
     fi
 
     tarball=libcap-$LIBCAP_VERSION.tar.xz
-    curl -fsSL -o "$work/$tarball" "$LIBCAP_ORIGIN/$tarball" ||
-        fail "download of $tarball failed"
-    (cd "$work" && printf '%s  %s\n' "$LIBCAP_SHA256" "$tarball" | sha256sum -c -) >&2 ||
-        fail "$tarball does not match LIBCAP_SHA256"
+    download "$tarball" "$LIBCAP_ORIGIN" "$LIBCAP_SHA256"
     openssl_tarball=openssl-$OPENSSL_VERSION.tar.gz
-    curl -fsSL -o "$work/$openssl_tarball" "$OPENSSL_ORIGIN/openssl-$OPENSSL_VERSION/$openssl_tarball" ||
-        fail "download of $openssl_tarball failed"
-    (cd "$work" && printf '%s  %s\n' "$OPENSSL_SHA256" "$openssl_tarball" | sha256sum -c -) >&2 ||
-        fail "$openssl_tarball does not match OPENSSL_SHA256"
+    download "$openssl_tarball" "$OPENSSL_ORIGIN/openssl-$OPENSSL_VERSION" "$OPENSSL_SHA256"
 
     git clone -q --depth 1 --branch "$tag" "$origin" "$work/codex" >&2
     cloned=$(git -C "$work/codex" rev-parse HEAD)

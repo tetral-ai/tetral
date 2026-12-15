@@ -11,6 +11,10 @@ final-status-level = "slow"
 [profile.default.junit]
 path = "junit.xml"
 
+# The release and ledger checks can run alongside each other on the same Mac.
+[profile.seams.junit]
+path = "junit.xml"
+
 # Start the long replay cases while other binaries can still fill free slots.
 [[profile.default.overrides]]
 filter = '''

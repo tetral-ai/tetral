@@ -39,6 +39,8 @@ jobs:
   package:
     name: Package and verify ${{ matrix.target }}
     needs: check
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -54,40 +56,28 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: cli/reference/go.mod
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: cli
+          cache-dependency-path: cli/reference/go.sum
       - name: Install Linux musl build tools and allow unprivileged user namespaces
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools pkg-config make perl curl xz-utils git
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - id: cargo-about-version
-        shell: bash
-        run: |
-          version=$(sed -n 's/^CARGO_ABOUT_VERSION=\(.*\)$/\1/p' cli/scripts/package.sh)
-          [ -n "$version" ] || { echo "CARGO_ABOUT_VERSION not found in cli/scripts/package.sh" >&2; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "$HOME/.cache/tetral-cli-tools/bin" >> "$GITHUB_PATH"
-      - id: cargo-about-cache
-        uses: actions/cache@v6
+      - uses: ./cli/ci/archive-dependencies
         with:
-          path: ~/.cache/tetral-cli-tools
-          key: cli-cargo-about-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo-about-version.outputs.version }}-${{ hashFiles('cli/rust-toolchain.toml') }}
-      - name: Install cargo-about
-        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
-        working-directory: cli
-        run: cargo install --locked --root "$HOME/.cache/tetral-cli-tools" --features cli cargo-about --version "${{ steps.cargo-about-version.outputs.version }}"
-      - name: Add target toolchain component
-        working-directory: cli
-        run: rustup target add "${{ matrix.target }}"
-      - name: Build the CLI archive and write its SHA-256
+          target: ${{ matrix.target }}
+      - name: Build the archive and prepare its native verification harness
         id: build
         shell: bash
         run: |
           set -euo pipefail
+          # Build the test binary only. Its test still waits for the final archive.
+          (cd cli && exec cargo test --locked --test release_archive --no-run -j 2) &
+          harness=$!
+          trap 'kill "$harness" 2>/dev/null || true' EXIT
           digest=$(./cli/scripts/package.sh "${{ matrix.target }}")
+          wait "$harness"
+          trap - EXIT
           name="tetral-${{ matrix.target }}.tar.gz"
           printf '%s  %s\n' "$digest" "$name" > "cli/target/dist/$name.sha256"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
@@ -106,6 +96,8 @@ jobs:
           path: |
             cli/target/dist/tetral-${{ matrix.target }}.tar.gz
             cli/target/dist/tetral-${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 90
       - if: always()
         uses: actions/upload-artifact@v7

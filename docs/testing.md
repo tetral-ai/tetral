@@ -559,20 +559,26 @@ workflow runs. A release is rehearsed with no model costs on its server through
   also reads. The two variants of the test CLI reuse dependency objects
   and have separate executable paths, as they do locally.
   Dev builds in these jobs omit debug symbols.
-  One `macos-26` ARM64 runner runs `functional`, `full-ledger` and
-  `release` in sequence. It uses four nextest slots, keeps the
-  `drive-bulk` limit and saves its own Rust dependency cache even when a
-  test fails. The release test builds the optimized CLI after the other
-  profiles finish to avoid contention between two cold builds. A failed
-  profile fails the job. The `cli-evidence-macos-26-all` artifact has a
-  directory per profile.
+  One `macos-26` ARM64 runner runs `functional` with four nextest slots
+  and the `drive-bulk` limit. It then runs `full-ledger` alongside `release`,
+  limiting the latter to two Cargo build jobs. The release check uses a
+  separate nextest report directory. All three results are required and
+  the `cli-evidence-macos-26-all` artifact keeps a directory per profile.
+- `cli-macos-cache` prepares dependencies on both native Macs when CLI
+  manifests, the lockfile, toolchain or packaging inputs change on `main`.
+  On a cache miss it compiles the native release and the archive test
+  with `--no-run`. It runs no tests and publishes no archive. A release
+  can build cold if this job has not completed or the cache has expired.
 - `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
   differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
   licenses sources`, builds each of the four release targets natively with
   `cli/scripts/package.sh <target>`, verifies each archive with
   `cargo test --locked --test release_archive -- --ignored`, and publishes all
   four archives, their `.sha256` files and `SHA256SUMS` as the tag's GitHub
-  Release (marking prerelease tags with `--prerelease`).
+  Release (marking prerelease tags with `--prerelease`). Each runner
+  compiles the verification binary alongside packaging and runs its
+  test once against the completed archive. Tag jobs restore Rust
+  dependencies without uploading another copy under that tag.
 - `nightly-chaos` runs each night, and by hand with one seed of one's choice:
   the storms of `integration/`, whose log, seed and the SHA-256 of each
   program they ran the run keeps, and the five state machines of the Runtime's

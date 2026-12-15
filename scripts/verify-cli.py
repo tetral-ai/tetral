@@ -523,10 +523,13 @@ def main():
         if args.profile == "functional" and "bwrap" in report:
             digest = hashlib.sha256(Path(report["bwrap"]["path"]).read_bytes()).hexdigest()
             run("digest", SEAMS + ["target/test-seams-bwrap-digest"], extra={**seam_build, "CODEX_BWRAP_SHA256": digest})
+        # Keep Nextest's live report distinct from a concurrent ledger run.
+        profile = "seams" if args.profile == "release" else "default"
+        environment["NEXTEST_PROFILE"] = profile
         listing, test = commands(args.profile)
         report["selected_tests"] = validate_selection(args.profile, run("list", listing, capture=True))
         save()
-        results = workspace / "target" / "nextest" / "default" / "junit.xml"
+        results = workspace / "target" / "nextest" / profile / "junit.xml"
         results.unlink(missing_ok=True)
         try:
             run("test", test, session=True)

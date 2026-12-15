@@ -316,6 +316,13 @@ Every `cargo` command runs with `cli/` as its working directory, so that
 the Linux and macOS profiles when a change touches the CLI, its CI,
 the protocol or shared tooling. The CLI uses its [reference control
 server](reference/README.md) independently of Engine builds and tests.
+On `main`, `cli-macos-cache.yml` warms native Cargo dependencies for Intel
+and Apple Silicon when CLI dependency or packaging inputs change. The
+[archive action](ci/archive-dependencies/action.yml) shares the cache with
+the tag build. A cache miss still builds from the tag. The licence tool
+comes from a SHA-256-checked upstream binary when available and from the
+locked source on Intel macOS.
+
 `.github/workflows/cli-release.yml` runs on a pushed tag
 `cli-v<version>`, checks the tag against `cli/Cargo.toml` and `cargo deny`,
 builds and verifies all four native release archives, and publishes them with
