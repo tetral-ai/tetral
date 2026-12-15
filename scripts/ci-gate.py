@@ -85,16 +85,25 @@ def cli_matrix(done):
     return runners
 
 
-def cli_reports(revision, root):
+def cli_reports(revision, root, runners=()):
     passed = set()
+    # download-artifact extracts a single match directly into the output
+    # directory. gh run download --pattern preserves artifact directories.
+    single = runners[0] if len(runners) == 1 else None
     for runner, profiles in CLI_PROFILES.items():
         for profile in profiles:
-            suffix = f"all/{profile}" if runner == "macos-26" else profile
-            path = root / f"cli-evidence-{runner}-{suffix}" / "verification.json"
+            mac = runner == "macos-26"
+            job = "all" if mac else profile
+            directory = root / f"cli-evidence-{runner}-{job}"
+            if single and (single["os"], single["profile"]) == (runner, job) and not directory.exists():
+                directory = root
+            path = (directory / profile if mac else directory) / "verification.json"
             try:
                 report = json.loads(path.read_text())
                 tests = "tests" if profile == "reference" else "selected_tests"
                 if (report["profile"] == profile and report["success"] is True
+                        and report["architecture"] == ("arm64" if mac else "x86_64")
+                        and str(report["platform"]).startswith("macOS-" if mac else "Linux-")
                         and report["revision"] == revision and report[tests]):
                     passed.add(f"{runner}/{profile}")
             except (OSError, ValueError, TypeError, KeyError):
@@ -215,6 +224,53 @@ def prior_profiles(before, run_id, verdict, changed):
     return passed
 
 
+def source(pr, run, before):
+    # GitHub can drop pull_requests from an older run after a push.
+    # The attempt's verdict records the PR, base and actual tested tree.
+    if (run["path"] != WORKFLOW or run["head_sha"] != before or run["event"] != "pull_request"
+            or run["head_branch"] != pr["head"]["ref"]
+            or run["head_repository"]["full_name"] != os.environ["GITHUB_REPOSITORY"]
+            or run["conclusion"] not in ("success", "failure")):
+        return
+    run_id, attempt = str(run["id"]), str(run["run_attempt"])
+    verdict = read_verdict(run_id, attempt)
+    tree = subprocess.check_output(["git", "rev-parse", before + "^{tree}"], text=True).strip()
+    if (verdict["pr"], verdict["base"], verdict["tree"], verdict["run"], verdict["attempt"]) != (
+            pr["number"], pr["base"]["sha"], tree, run_id, attempt):
+        return
+    diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", before, "HEAD", "--"])
+    paths = set(os.fsdecode(diff).split("\0")[:-1])
+    if WORKFLOW in paths and not calls_unchanged(before):
+        return
+    changed = paths - GATE - RELEASE_ONLY - {"docs/testing.md"}
+    if any(p.startswith("protocol/") or p in SHARED for p in changed):
+        return
+    return verdict, paths, changed
+
+
+def profile_sources(pr, before, verdict, changed):
+    """Recheck original reports by run ID, never treat a previous skip as a pass."""
+    if any(map(cli_path, changed - {CLI})) or verdict["products"]["cli"] != "true":
+        return {}
+    run_id = verdict["run"]
+    sources = dict.fromkeys(prior_profiles(before, run_id, verdict, changed), run_id)
+    prior = json.loads(verdict["products"].get("cli_passed") or "{}")
+    if isinstance(prior, list):
+        prior = dict.fromkeys(prior, verdict["products"].get("cli_run"))
+    for origin in {prior[p] for p in ALL_PROFILES - sources.keys() if p in prior}:
+        if not isinstance(origin, str) or not origin.isdigit() or origin == run_id:
+            continue
+        run = api(f"actions/runs/{origin}")
+        revision = run["head_sha"]
+        evidence = source(pr, run, revision)
+        if evidence:
+            original, _, changes = evidence
+            for profile in prior_profiles(revision, origin, original, changes):
+                if prior.get(profile) == origin:
+                    sources[profile] = origin
+    return sources
+
+
 def previous_checks(event, engine, cli, passed):
     """A new push can keep direct evidence from the previous head of this PR."""
     if event.get("action") != "synchronize" or "pull_request" not in event:
@@ -222,41 +278,27 @@ def previous_checks(event, engine, cli, passed):
     pr = event["pull_request"]
     if pr["head"]["repo"]["full_name"] != os.environ["GITHUB_REPOSITORY"]:
         return
-    before, base = event["before"], pr["base"]["sha"]
+    before = event["before"]
     try:
         runs = api(f"actions/workflows/{Path(WORKFLOW).name}/runs?event=pull_request&head_sha={before}&per_page=1")
         run = runs["workflow_runs"][0]
-        # GitHub can drop pull_requests from an older run after a push.
-        # The attempt's verdict records the PR, base and actual tested tree.
-        if (run["path"] != WORKFLOW or run["head_sha"] != before or run["event"] != "pull_request"
-                or run["head_branch"] != pr["head"]["ref"]
-                or run["head_repository"]["full_name"] != os.environ["GITHUB_REPOSITORY"]
-                or run["conclusion"] not in ("success", "failure")):
+        evidence = source(pr, run, before)
+        if not evidence:
             return
-        run_id, attempt = str(run["id"]), str(run["run_attempt"])
-        verdict = read_verdict(run_id, attempt)
-        tree = subprocess.check_output(["git", "rev-parse", before + "^{tree}"], text=True).strip()
-        if (verdict["pr"], verdict["base"], verdict["tree"], verdict["run"], verdict["attempt"]) != (
-                pr["number"], base, tree, run_id, attempt):
-            return
-        diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", before, "HEAD", "--"])
-        paths = set(os.fsdecode(diff).split("\0")[:-1])
-        if WORKFLOW in paths and not calls_unchanged(before):
-            return
-        changed = paths - GATE - RELEASE_ONLY - {"docs/testing.md"}
-        if any(p.startswith("protocol/") or p in SHARED for p in changed):
-            return
+        verdict, paths, changed = evidence
+        run_id = verdict["run"]
         carried = []
         if cli:
             try:
-                passed.update(prior_profiles(before, run_id, verdict, changed))
+                passed.update(profile_sources(pr, before, verdict, changed))
                 if passed:
                     print(f"cli_run={run_id}")
-                    carried.extend(sorted(passed))
+                    carried.extend(f"{p} ({passed[p]})" for p in sorted(passed))
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
                 print(f"Running the CLI again ({error})", file=sys.stderr)
         if engine and verdict["products"]["engine"] == "true":
-            if (paths and all(map(cli_path, paths)) and verdict["results"]["engine"] == "success"
+            if (paths and all(cli_path(p) or p in {"scripts/ci-gate.py", "docs/testing.md"} for p in paths)
+                    and verdict["results"]["engine"] == "success"
                     and verdict.get("engine_revision") == verdict["revision"]):
                 print(f"engine_run={run_id}")
                 carried.append("Engine")
@@ -365,7 +407,7 @@ def check(event):
     if selected["engine"] == "true" and not selected.get("engine_run"):
         require(needs["engine"]["outputs"]["revision"] == revision, "Missing or stale Engine result")
     if selected["cli"] == "true":
-        fresh = cli_reports(revision, Path(os.environ["RUNNER_TEMP"]) / "cli-reports")
+        fresh = cli_reports(revision, Path(os.environ["RUNNER_TEMP"]) / "cli-reports", cli_matrix(passed))
         require(fresh == ALL_PROFILES - passed,
                 f"CLI profiles expected {sorted(ALL_PROFILES - passed)}, received {sorted(fresh)}")
     if "pull_request" in event:
@@ -380,13 +422,13 @@ if __name__ == "__main__":
         products = {"engine": str(engine).lower(), "cli": str(cli).lower()}
         for name, value in products.items():
             print(f"{name}={value}")
-        passed = set()
+        passed = {}
         if "pull_request" in payload:
             previous_checks(payload, engine, cli, passed)
         else:
             print(f"verified_run={verified_run(payload, products) or ''}")
         if cli:
-            print("cli_passed=" + json.dumps(sorted(passed)))
+            print("cli_passed=" + json.dumps(passed, sort_keys=True))
             print("cli_matrix=" + json.dumps(cli_matrix(passed)))
     elif sys.argv[1:] == ["check"]:
         check(payload)

@@ -524,9 +524,12 @@ workflow runs. A release is rehearsed with no model costs on its server through
   head of the same PR against its recorded base, tested tree and run attempt.
   It can retain a complete Engine result on a CLI-only update. When the
   CLI's regular test inputs are unchanged it verifies previous CLI reports
-  against their original revision, one profile at a time. A failed Mac
-  profile can run alone. The gate still requires the exact set of seven
-  profiles across the two runs. The release workflows and
+  against their original revision, one profile at a time. It keeps the run ID
+  of each report and reopens the original evidence across successive fixes.
+  A failed Mac profile can run alone. The gate still requires the exact set
+  of seven profiles, including the platform and architecture. A change only
+  to the selector or this guide can retain a verified Engine result.
+  The release workflows and
   their native dependency setup are separate from CLI PR verification.
 
   For CI-only fixes, the selector also compares the definitions and GitHub
