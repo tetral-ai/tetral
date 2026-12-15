@@ -19,6 +19,14 @@ test(=a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_
 '''
 priority = 10
 
+# These tests flush SQLite files under a three-second watchdog. Run them
+# one at a time after the initial Linux build I/O burst.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=appserver) & (test(idle::drive_tests::) | test(local_api::transfer_tests::))'
+priority = -10
+test-group = "drive-bulk"
+
 [[profile.default.overrides]]
 filter = '''
 binary(=tool_admission)

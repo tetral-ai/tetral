@@ -286,7 +286,10 @@ runs each test in a process of its own. A test still running at its limit in
 `cli/.config/nextest.toml`, five minutes or fifteen for the tests listed
 there, is terminated and reported by name. The `drive-bulk` group runs the
 two large commit cases and the thousand-file enrollment case one at a time.
-Other tests can run alongside them.
+On Linux, the App Server's Drive idle and transfer cases share this group
+and run at low priority to avoid competing for disk flushes after the build.
+Their three-second watchdog remains in force. Other tests can run alongside
+the group.
 
 Nextest starts the long ledger replay and late-ACK cases early so shorter
 tests can fill the remaining slots. Each dedicated profile selects its
