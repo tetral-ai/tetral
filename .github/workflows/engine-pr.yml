@@ -82,6 +82,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/code-mode-cache
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ !inputs.release }}
@@ -90,7 +91,11 @@ jobs:
         with:
           name: program-code-host
           path: bin
-      - run: chmod +x bin/codex-code-mode-host
+      - name: Prepare the source, V8 and manifest used by the tamper checks
+        run: |
+          python3 services/script-host/scripts/build_codex_host.py --out "$RUNNER_TEMP/verified-host"
+          cmp "$RUNNER_TEMP/verified-host" bin/codex-code-mode-host
+          chmod +x bin/codex-code-mode-host
       - run: ./scripts/install-cargo-nextest.sh
       - if: ${{ !inputs.release }}
         run: make lint-script-host
