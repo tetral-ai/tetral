@@ -1,27 +1,7 @@
 name: cli-pr
 
 on:
-  pull_request:
-    paths:
-      - "cli/**"
-      - "protocol/**"
-      - "scripts/verify-cli.py"
-      - "scripts/install-bubblewrap.sh"
-      - "scripts/install-cargo-nextest.sh"
-      - ".github/workflows/cli-pr.yml"
-  push:
-    branches: [main]
-    paths:
-      - "cli/**"
-      - "protocol/**"
-      - "scripts/verify-cli.py"
-      - "scripts/install-bubblewrap.sh"
-      - "scripts/install-cargo-nextest.sh"
-      - ".github/workflows/cli-pr.yml"
-
-concurrency:
-  group: cli-pr-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_call:
 
 permissions:
   contents: read
@@ -92,4 +72,5 @@ jobs:
         with:
           name: cli-evidence-${{ matrix.os }}-${{ matrix.profile }}
           path: ${{ runner.temp }}/cli-evidence
+          if-no-files-found: error
           retention-days: 14

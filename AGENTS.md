@@ -43,10 +43,10 @@ is restated here.
 
 ## Build and test
 
-Two products, each verified by its own commands; `docs/testing.md` holds the
-test layers and what each command runs and needs. A change under `cli/` runs
-the CLI's command only; a change under `protocol/` runs both; any other change
-runs Engine's. Before a push, run the check of
+Two products share one required check, `Merge Gate`. Changes confined to
+`cli/` run the CLI suite. Changes to `protocol/`, CLI CI or the shared gate
+run both suites. Other paths run Engine. A mixed change runs the union once.
+Before a push, run the check of
 [Before a push](docs/testing.md#before-a-push), which coding agents reach as
 the `verify` skill; on GitHub, the workflows of `.github/workflows/` run
 the commands again ([CI](docs/testing.md#ci)).

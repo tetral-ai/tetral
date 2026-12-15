@@ -1,25 +1,11 @@
 name: engine-pr
 
 on:
-  pull_request:
-    paths-ignore:
-      - "cli/**"
-      - "scripts/verify-cli.py"
-      - "scripts/install-bubblewrap.sh"
-      - ".github/workflows/cli-pr.yml"
-      - ".github/workflows/cli-release.yml"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "cli/**"
-      - "scripts/verify-cli.py"
-      - "scripts/install-bubblewrap.sh"
-      - ".github/workflows/cli-pr.yml"
-      - ".github/workflows/cli-release.yml"
-
-concurrency:
-  group: engine-pr-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
+    outputs:
+      revision:
+        description: Merge or push commit that passed every Engine job
+        value: ${{ jobs.conclusion.outputs.revision }}
 
 permissions:
   contents: read
@@ -355,13 +341,16 @@ jobs:
           retention-days: 14
 
   conclusion:
-    name: Every required job passed
+    name: Check all Engine jobs
+    outputs:
+      revision: ${{ steps.checkout.outputs.commit }}
     if: always()
     needs: [go-fast, runtime-fast, gateway-fast, fakeprovider, audit, build, cli-build, go-db, gateway-db, integration-build, integration-shard, integration, cli-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        id: checkout
         with:
           sparse-checkout: .github/workflows/engine-pr.yml
           sparse-checkout-cone-mode: false

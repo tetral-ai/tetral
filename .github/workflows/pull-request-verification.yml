@@ -1,0 +1,88 @@
+name: Pull Request Verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Select products
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      engine: ${{ steps.products.outputs.engine }}
+      cli: ${{ steps.products.outputs.cli }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          sparse-checkout: scripts/ci-gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: products
+        run: python3 scripts/ci-gate.py select >> "$GITHUB_OUTPUT"
+
+  engine:
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    uses: ./.github/workflows/engine-pr.yml
+
+  cli:
+    needs: changes
+    if: needs.changes.outputs.cli == 'true'
+    uses: ./.github/workflows/cli-pr.yml
+
+  merge-gate:
+    name: Merge Gate
+    needs: [changes, engine, cli]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci-gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Collect the CLI reports from this run
+        if: needs.changes.outputs.cli == 'true' && needs.cli.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: cli-evidence-*
+          path: ${{ runner.temp }}/cli-reports
+      - name: Check the selected jobs and their revision
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci-gate.py check
+      - name: Record the verdict
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          OUTCOME: ${{ steps.verify.outcome }}
+        run: |
+          jq -n --argjson needs "$NEEDS" '{
+            revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT,
+            status: env.OUTCOME, products: $needs.changes.outputs, results: ($needs | map_values(.result))
+          }' > "$RUNNER_TEMP/merge-gate.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pr-merge-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/merge-gate.json
+          if-no-files-found: error
+          retention-days: 14

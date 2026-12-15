@@ -499,16 +499,27 @@ that ran, with its counts and its time, or `none` and the reason.
 
 ## CI
 
-Seven workflows of `.github/workflows/` run the commands above on GitHub.
+The workflows in `.github/workflows/` run the commands above on GitHub.
 None calls a paid model, and none runs a failed step again; the one place
 that does call paid models is
 [the paid probe](../services/gateway/README.md#the-paid-probe), which no
 workflow runs. A release is rehearsed with no model costs on its server through
 [the free endpoint](../integration/fakeprovider/README.md#the-free-endpoint-of-a-releases-rehearsal).
 
-- `engine-pr` runs on each pull request that changes anything outside
-  `cli/`, and on each push to `main`. A newer push to a pull request cancels
-  the run before it; a push to `main` cancels nothing. The first job refuses
+- `pull-request-verification` starts on every pull request and push to
+  `main`. A newer revision cancels the previous run on that pull request.
+  [The selector](../scripts/ci-gate.py) reads the full Git diff, including
+  both paths of a move. Paths under `cli/` select the CLI. Other paths
+  select Engine. The shared protocol, the CLI's CI workflows and helpers,
+  and the selector and its workflow select both. An empty or unavailable
+  diff also selects both. Each selected workflow runs once.
+
+  `Merge Gate` is the only required check. It accepts a skipped workflow
+  only when explicitly excluded. It verifies the Engine conclusion and
+  all seven CLI profile reports for the selected products against the
+  tested commit. On a pull request it also verifies the current head,
+  base and GitHub Actions check identity. It retains a verdict for 14 days.
+- `engine-pr` is the reusable Engine workflow. The first job refuses
   a change of the API file that may break a client against the pull
   request's base, or the commit before the push, fetched when the checkout
   lacks it (`make api-breaking`), then runs `make lint-go` and `make
@@ -534,9 +545,9 @@ workflow runs. A release is rehearsed with no model costs on its server through
   evidence. The job `conclusion` passes only
   when every other job passed: a job that failed, was skipped or was
   cancelled fails it, and so does a job of the workflow that it does not
-  name. It is the one check a branch rule requires.
-- `cli-pr` runs on each pull request that changes `cli/`, `protocol/` or the
-  CLI's scripts: `scripts/verify-cli.py` with each profile of Linux and of
+  name. Engine's Linux smoke runs even when the CLI suite is out of scope.
+- `cli-pr` is the reusable CLI workflow. It runs
+  `scripts/verify-cli.py` with each profile of Linux and of
   macOS, each with an evidence directory that the run keeps. The Linux
   profiles run in parallel. The Go reference job skips Rust setup.
   Linux `functional` populates the dependency cache that `task-capacity`
