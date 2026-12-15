@@ -122,7 +122,8 @@ Run the suites once PostgreSQL accepts connections. This example allows up
 to six concurrent Engine stacks. With spare CPU and memory, set
 `max_connections=400` at initialization for up to eight. The harness budgets
 50 connections per stack and also respects the CPU and Go test parallelism
-limits. Each CI shard runs up to two with a 100-connection database.
+limits. Each CI shard caps concurrent stacks at two with `-max-engine-stacks=2`.
+Its 300-connection database leaves room for bursts during restarts.
 Stop the disposable database with `docker stop tetral-test-pg` when finished.
 
 Without the variable a test that asks for a database fails, and a few tests

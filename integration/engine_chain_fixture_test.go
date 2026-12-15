@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -102,17 +103,21 @@ func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, init
 }
 
 const (
-	// A busy five-process stack can hold over 40 connections. Include
-	// headroom for its control connections and the next process starting.
+	// A scheduling estimate, not a hard limit on connections during restarts.
 	connectionsOfOneChain   = 50
 	chainTestsAtOncePerCore = 2
 	secondsToAskForTheLimit = 15
 )
 
+var maxEngineStacks = flag.Int("max-engine-stacks", 0, "additional limit on concurrent Engine stacks (0 for automatic)")
+
 var chainTestsRunning = sync.OnceValue(func() chan struct{} {
 	ctx, cancel := context.WithTimeout(context.Background(), secondsToAskForTheLimit*time.Second)
 	defer cancel()
 	atOnce := chainTestsAtOncePerCore * runtime.NumCPU()
+	if *maxEngineStacks > 0 {
+		atOnce = min(atOnce, *maxEngineStacks)
+	}
 	if limit, err := storagetest.ConnectionLimit(ctx); err == nil {
 		atOnce = min(atOnce, limit/connectionsOfOneChain)
 	}

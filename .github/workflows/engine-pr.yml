@@ -318,8 +318,8 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          # Two concurrent stacks per shard leave room for large payloads.
-          POSTGRES_INITDB_ARGS: "-c max_connections=100"
+          # Leave room for bursts and reconnects within the shard's two stacks.
+          POSTGRES_INITDB_ARGS: "-c max_connections=300"
         ports:
           - 5432:5432
         options: >-
