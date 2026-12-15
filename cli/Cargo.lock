@@ -147,7 +147,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "appserver"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "axum",
  "connection",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "connection"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bytes",
  "drive",
@@ -1865,7 +1865,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "drive"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "execution"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "codex-linux-sandbox",
@@ -3725,7 +3725,7 @@ checksum = "8863b587001c1b9a8a4e36008cebc6b3612cb1226fe2de94858e06092687b608"
 
 [[package]]
 name = "mcp"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -4319,7 +4319,7 @@ dependencies = [
 
 [[package]]
 name = "observe"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "rustix",
  "serde",
@@ -4840,7 +4840,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "caseless",
  "jsonschema",
@@ -5952,7 +5952,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sdk"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "hyper",
  "hyper-util",
@@ -6179,7 +6179,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "drive",
  "execution",
@@ -6559,7 +6559,7 @@ dependencies = [
 
 [[package]]
 name = "state"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "rustix",
  "serde",
@@ -6804,7 +6804,7 @@ dependencies = [
 
 [[package]]
 name = "tetral"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "appserver",
  "clap",
@@ -6826,7 +6826,7 @@ dependencies = [
 
 [[package]]
 name = "tetral-tests"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
