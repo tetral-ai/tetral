@@ -202,17 +202,19 @@ fn memory_only_credentials_run_every_tool_renew_in_memory_and_keep_the_app_serve
     let mut case = record.case(
         "a command that lists its TETRAL_ variables and descriptors, asking for TETRAL_REQUESTED and PLAIN",
     );
+    // A pipeline can expose its own transient pipes. Keep the shell alive
+    // while ls reads its descriptors, so ls cannot replace it via exec.
     let (code, listed) = ran(
         &tasks,
         "task_environment",
         json!({
-            "cmd": "env | cut -d= -f1 | grep '^TETRAL_' | sort | tr '\\n' ' '; echo \"plain=$PLAIN\"; ls /proc/$$/fd | sort -n | tr '\\n' ' '",
+            "cmd": "env | cut -d= -f1 | grep '^TETRAL_' | sort | tr '\\n' ' '; echo \"plain=$PLAIN\"; ls -1 /proc/$$/fd; exit $?",
             "env": {"TETRAL_REQUESTED": "asked", "PLAIN": "kept"},
         }),
     );
     assert_eq!(code, 0, "{listed}");
     let lines: Vec<&str> = listed.lines().collect();
-    assert_eq!(lines, ["plain=kept", "0 1 2 "], "{listed}");
+    assert_eq!(lines, ["plain=kept", "0", "1", "2"], "{listed}");
     case.observe(format!(
         "the command saw no TETRAL_ variable, PLAIN as asked, and only descriptors 0, 1 and 2, not {INHERITED_DESCRIPTOR}"
     ));
