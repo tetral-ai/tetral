@@ -183,12 +183,16 @@ func TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCam
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
+	toRuntime := v.reachTheRuntimeThroughARelay()
 	session := c.createSession(v.key, v.agent)
 	v.provider.holds("interrupted", "the interrupted message", "a reply nobody reads")
 	c.sendMessage(v.key, session, "the interrupted message")
 	v.provider.reached("interrupted", "arrived", 30*time.Second)
+	// Keep the first delivery current while the two inputs cross its barrier.
+	delivery := toRuntime.hold("Interrupt", beforeItsAnswer, nil)
 	settlement := v.controller.hold("WriteRequestEnd", beforeTheCall, settlesAnInterrupt)
 	c.interrupt(v.key, session)
+	delivery.await(30 * time.Second)
 	settlement.await(30 * time.Second)
 	v.provider.answers("after", "the message after the interrupt", "the reply after")
 	c.sendMessage(v.key, session, "the message after the interrupt")
@@ -224,6 +228,8 @@ func TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCam
 	}
 
 	settlement.release()
+	c.awaitCommitted(session, inbox[1].id, "the original interrupt has committed")
+	delivery.release()
 	v.provider.reached("interrupted", "disconnected", 30*time.Second)
 	after := v.provider.reached("after", "finished", 30*time.Second).asked(t)
 	if history := []string{"user: the interrupted message", "user: the message after the interrupt"}; !reflect.DeepEqual(after.history, history) {

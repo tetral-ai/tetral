@@ -73,7 +73,7 @@ def run(index):
     command = [
         TOOLS / "test2json", "-t", SUITE, "-test.v=test2json", "-test.count=1",
         "-test.paniconexit0", "-test.timeout=40m" if storm else "-test.timeout=25m",
-        "-test.run=" + pattern,
+        "-max-engine-stacks=2", "-test.run=" + pattern,
     ]
     print(f"Shard {index} running {len(expected)} tests", flush=True)
     completed = []

@@ -8,7 +8,9 @@ use codex_code_mode_protocol::grpc as proto;
 use serde_json::json;
 use support::*;
 use tonic::Code;
+use tonic_health::pb::HealthCheckRequest;
 use tonic_health::pb::health_check_response::ServingStatus;
+use tonic_health::pb::health_client::HealthClient;
 
 const DRAIN_LIMIT: Duration = Duration::from_millis(1_500);
 const SHORT_DRAIN_LIMIT: Duration = Duration::from_millis(900);
@@ -159,10 +161,16 @@ async fn an_open_session_that_meets_sigterm_is_either_refused_or_held_until_it_c
     let mut outcomes = Vec::new();
     for round in 0..6_u64 {
         let mut supervisor = Supervisor::start().await;
-        let tenant = supervisor.tenant("tenant-racing").await;
-        let mut client = tenant.client.clone();
+        // Race OpenSession, not a socket still waiting in the listener's accept queue.
+        let channel = supervisor.channel().await;
+        let mut health = HealthClient::new(channel.clone());
+        let check = health.check(HealthCheckRequest::default());
+        let ready = within("gRPC readiness", check).await.unwrap();
+        assert_eq!(ready.into_inner().status(), ServingStatus::Serving);
+        let mut client = client(channel, supervisor.credentials("tenant-racing"));
+        let mut opener = client.clone();
         let opening = tokio::spawn(async move {
-            client
+            opener
                 .open_session(proto::OpenSessionRequest {
                     cell_execution_limits: None,
                 })
@@ -188,9 +196,7 @@ async fn an_open_session_that_meets_sigterm_is_either_refused_or_held_until_it_c
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 assert!(supervisor.child.try_wait().unwrap().is_none());
                 let host = supervisor.only_child();
-                tenant
-                    .client
-                    .clone()
+                client
                     .close_session(proto::CloseSessionRequest {
                         session_id: opened.session_id,
                     })
