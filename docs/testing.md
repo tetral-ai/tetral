@@ -631,10 +631,12 @@ workflow runs. A release is rehearsed with no model costs on its server through
   SHA-256 again and publishes it with the checksum.
 - `promote` runs by hand on the environment `dev` or `prod`, each with the
   secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`;
-  `dev`, whose server is reachable only on the tailnet, also with
-  `TETRAL_TAILNET_OAUTH_CLIENT_ID` and `TETRAL_TAILNET_OAUTH_SECRET`, an
-  OAuth client that may add nodes with the tag `tag:ci` only, with which the
-  job joins the tailnet before it connects. A missing secret, a host key
+  `dev`, whose server is reachable only on the tailnet, also with either
+  `TETRAL_TAILNET_AUTHKEY` (a reusable, ephemeral `tag:ci` auth key pre-signed
+  with `tailscale lock sign` when Tailnet Lock is enabled, using
+  `statedir: /tmp/tailscale-state`) or `TETRAL_TAILNET_OAUTH_CLIENT_ID` and
+  `TETRAL_TAILNET_OAUTH_SECRET`, an OAuth client that may add nodes with the
+  tag `tag:ci` only, with which the job joins the tailnet before it connects. A missing secret, a host key
   other than the pinned one, a server it cannot reach or an account that
   needs a password for `sudo` fails the job before anything changes. To
   promote, it fetches the release that a tag names, refuses it unless it has
