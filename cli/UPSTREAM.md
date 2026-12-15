@@ -52,12 +52,10 @@ One change:
    enforced pins together as [Supplemental release notices](notices/README.md)
    describes. A target or link-configuration change also rechecks that provenance.
 
-Gate, on Linux and on macOS: `cargo build`, `cargo test -p execution` (the
-policy translation table and the isolation launch), and `cargo test -p
-tetral-tests --test isolation_linux` on Linux or `--test isolation_macos` on
-macOS, whose restricted processes show every `sandbox_policy` rule still
-enforced; on macOS also `cargo build --target x86_64-apple-darwin`; on a
-machine of each supported target, `scripts/package.sh <target>` and the archive
+On Linux, run `cargo build`, `cargo test -p execution` (policy translation
+and isolation launch) and `cargo test -p tetral-tests --test isolation_linux`
+to verify the `sandbox_policy` rules. On each Linux architecture, run
+`scripts/package.sh <target>` and the archive
 test that [Releases](README.md#releases) describes. The pull request's CLI
 Verification then runs the whole suite. When the gate fails, the old tag
 stays, and a change that sets only the `Last checked` date of the Codex,
@@ -76,7 +74,7 @@ as [Supplemental release notices](notices/README.md) describes.
 ### crates.io libraries
 
 `cargo update`, or `cargo update -p <crate>` to raise one crate, such as one
-that an advisory names. Gate: `cargo test` on Linux and on macOS, which runs
+that an advisory names. Run `cargo test` on Linux to cover
 the MCP, drive and connection tests. `rmcp` stays at `=3.13.0`: the MCP proxy
 contract fixes it, so raising it is a contract change, not a raise.
 
@@ -94,8 +92,8 @@ listed by its ID in
 `deny.toml`'s `[advisories] ignore` with that reason, and the raise that
 fixes it removes the entry.
 
-No workflow runs the check at present
-([Continuous integration](README.md#continuous-integration));
+The [CLI release workflow](README.md#continuous-integration) checks
+advisories, licences and sources before building the archives.
 `scripts/install-cargo-deny.sh` at the repository root installs the pinned
 cargo-deny version for a local run.
 
@@ -106,12 +104,16 @@ cargo-about at the version its `CARGO_ABOUT_VERSION` pins, and stops on any
 other version; the release workflow installs that version. `about.toml`
 accepts the licences that `deny.toml` allows, and a change to one list makes
 the same change to the other. A raise sets `CARGO_ABOUT_VERSION` to the
-newest cargo-about release. The generated crate inventory and complete licence
+newest cargo-about release and updates the matching archive digests in
+`scripts/install-cargo-about.sh`.
+The generated crate inventory and complete licence
 bodies are followed by the verbatim pinned Codex project NOTICE on every target
 and musl COPYRIGHT on Linux. [Supplemental release notices](notices/README.md)
 owns the original source URLs, exact revisions, hashes and refresh procedure;
-`scripts/package.sh` owns the enforced pins. Linux tarball digests and the
-Codex clone-versus-lock comparison are validated before any Cargo invocation.
+`scripts/package.sh` owns the enforced pins. It checks the Linux tarball
+digests and the Codex checkout against the lockfile before invoking Cargo.
+Only input downloads have bounded transfer retries. A bad digest fails
+immediately. The verification build uses the CLI workspace independently.
 The runtime record describes Rust's distributed musl build; Tetral makes no
 local source changes. Gate: `scripts/package.sh` for the machine's
 target, then the archive test on its archive (`README.md`, Releases).

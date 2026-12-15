@@ -1,5 +1,6 @@
-"""Select products from the full Git diff and verify this run's results."""
+"""Select products, carry forward identical PR checks and verify their evidence."""
 
+from collections import defaultdict
 import fnmatch
 import json
 import os
@@ -20,6 +21,19 @@ CLI_ONLY = {
     "scripts/install-bubblewrap.sh",
 }
 ACTIONS_APP = 15368
+ENGINE = ".github/workflows/engine-pr.yml"
+GATE = {WORKFLOW, "scripts/ci-gate.py"}
+RELEASE_ONLY = {
+    ".github/workflows/cli-release.yml", ".github/workflows/release.yml",
+}
+VERIFICATION_DOCS = {
+    "docs/testing.md", ".agents/skills/verify/SKILL.md", ".claude/skills/verify/SKILL.md",
+}
+
+
+def cli_path(path):
+    return (path.startswith("cli/") or path in CLI_ONLY
+            or fnmatch.fnmatchcase(path, ".github/workflows/cli-*.yml"))
 
 
 def select(event):
@@ -41,8 +55,7 @@ def select(event):
     for path in paths:
         if path.startswith("protocol/") or path in SHARED:
             return True, True
-        if (path.startswith("cli/") or path in CLI_ONLY
-                or fnmatch.fnmatchcase(path, ".github/workflows/cli-*.yml")):
+        if cli_path(path):
             cli = True
         else:
             engine = True
@@ -54,27 +67,255 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def check_cli(revision):
-    root = Path(os.environ["RUNNER_TEMP"]) / "cli-reports"
-    for runner, profiles in (
-        ("ubuntu-24.04", ("functional", "release", "task-capacity", "reference")),
-        ("macos-26", ("functional", "full-ledger", "release")),
-    ):
-        for profile in profiles:
-            suffix = f"all/{profile}" if runner == "macos-26" else profile
-            path = root / f"cli-evidence-{runner}-{suffix}" / "verification.json"
-            report = json.loads(path.read_text())
+CLI_RUNNER = "ubuntu-24.04"
+CLI_PROFILES = ("functional", "release", "task-capacity", "reference")
+FULL_LEDGER = (
+    "tetral-tests::tool_admission "
+    "a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_keeps_its_stream"
+)
+ALL_PROFILES = {f"{CLI_RUNNER}/{profile}" for profile in CLI_PROFILES}
+
+
+def cli_matrix(done):
+    return [
+        {"os": CLI_RUNNER, "profile": profile}
+        for profile in CLI_PROFILES if f"{CLI_RUNNER}/{profile}" not in done
+    ]
+
+
+def cli_reports(revision, root, runners=()):
+    passed = set()
+    # download-artifact extracts a single match directly into the output
+    # directory. gh run download --pattern preserves artifact directories.
+    single = runners[0]["profile"] if len(runners) == 1 else None
+    for profile in CLI_PROFILES:
+        directory = root / f"cli-evidence-{CLI_RUNNER}-{profile}"
+        if single == profile and not directory.exists():
+            directory = root
+        try:
+            report = json.loads((directory / "verification.json").read_text())
             tests = "tests" if profile == "reference" else "selected_tests"
-            require(
-                report["profile"] == profile and report["success"] is True
-                and report["revision"] == revision and report[tests],
-                f"Missing, failed or stale CLI evidence for {runner} {profile}",
-            )
+            if (report["profile"] == profile and report["success"] is True
+                    and report["architecture"] == "x86_64"
+                    and str(report["platform"]).startswith("Linux-")
+                    and report["revision"] == revision and report[tests]
+                    and isinstance(report[tests], list)
+                    and (profile != "functional" or report[tests].count(FULL_LEDGER) == 1)):
+                passed.add(f"{CLI_RUNNER}/{profile}")
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return passed
 
 
 def api(path):
     repo = os.environ["GITHUB_REPOSITORY"]
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"], timeout=20))
+
+
+def download(run_id, directory, *filters):
+    subprocess.run([
+        "gh", "run", "download", run_id, "--repo", os.environ["GITHUB_REPOSITORY"],
+        *filters, "--dir", directory,
+    ], check=True, timeout=30, stdout=subprocess.DEVNULL)
+
+
+def read_verdict(run_id, attempt):
+    with tempfile.TemporaryDirectory() as directory:
+        download(run_id, directory, "--name", f"pr-merge-gate-{run_id}-{attempt}")
+        return json.loads((Path(directory) / "merge-gate.json").read_text())
+
+
+def workflow_pair(before, path):
+    import yaml
+
+    def workflow(revision):
+        data = subprocess.check_output(["git", "show", f"{revision}:{path}"])
+        return yaml.load(data, Loader=yaml.BaseLoader)
+
+    try:
+        old, new = workflow(before), workflow("HEAD")
+    except yaml.YAMLError as error:
+        raise ValueError(f"Cannot compare {path}") from error
+    if any(old.get(k) != new.get(k) for k in ("env", "permissions", "defaults")):
+        raise ValueError(f"Workflow settings changed in {path}")
+    return old, new
+
+
+def calls_unchanged(before):
+    old, new = workflow_pair(before, WORKFLOW)
+    for product in ("engine", "cli"):
+        for workflow in (old, new):
+            job = workflow["jobs"][product]
+            job.pop("if", None)
+            inputs = job.pop("with", {})
+            allowed = "reuse" if product == "engine" else "runners"
+            if inputs.keys() - {allowed}:
+                return False
+        if old["jobs"][product] != new["jobs"][product]:
+            return False
+    return True
+
+
+def engine_checks(before, run_id, changed):
+    """Only carry complete checks with the same source, job and upstream inputs."""
+    if any(not cli_path(p) and p not in {ENGINE, ".github/actions/engine-bin/action.yml"}
+           for p in changed):
+        return []
+    old, new = workflow_pair(before, ENGINE)
+    if old["on"]["workflow_call"]["inputs"]["release"] != new["on"]["workflow_call"]["inputs"]["release"]:
+        return []
+    jobs = api(f"actions/runs/{run_id}/jobs?per_page=100")
+    if jobs["total_count"] != len(jobs["jobs"]):
+        return []
+    results = defaultdict(list)
+    for job in jobs["jobs"]:
+        results[job["name"]].append(job["conclusion"])
+
+    def passed(key, *values):
+        previous = old["jobs"].get(key)
+        current = new["jobs"][key].copy()
+        if previous is None:
+            return False
+        guard = "${{ !contains(fromJSON(inputs.reuse), '" + key + "') }}"
+        if "if" not in previous and current.get("if") == guard:
+            del current["if"]
+        if previous != current:
+            return False
+        name = "engine / " + current["name"]
+        names = [name.replace("${{ matrix.shard }}", v) for v in values] or [name]
+        return all(results[n] == ["success"] for n in names)
+
+    reuse = [k for k in ("runtime-fast", "gateway-fast", "fakeprovider", "gateway-db") if passed(k)]
+    if passed("go-db", *new["jobs"]["go-db"]["strategy"]["matrix"]["shard"]):
+        reuse.append("go-db")
+    if passed("code-host") and passed("script-host"):
+        reuse.append("script-host")
+    return reuse
+
+
+def prior_profiles(run_id, verdict, changed):
+    if any(map(cli_path, changed)):
+        return set()
+    result = verdict["results"]["cli"]
+    if result not in {"success", "failure"} or verdict["products"]["cli"] != "true":
+        return set()
+    with tempfile.TemporaryDirectory() as directory:
+        download(run_id, directory, "--pattern", "cli-evidence-*")
+        passed = cli_reports(verdict["revision"], Path(directory))
+    # A red job with all reports green failed outside a profile.
+    if passed == ALL_PROFILES and result != "success":
+        return set()
+    return passed
+
+
+def source(pr, run, before):
+    # GitHub can drop pull_requests from an older run after a push.
+    # The attempt's verdict records the PR, base and actual tested tree.
+    if (run["path"] != WORKFLOW or run["head_sha"] != before or run["event"] != "pull_request"
+            or run["head_branch"] != pr["head"]["ref"]
+            or run["head_repository"]["full_name"] != os.environ["GITHUB_REPOSITORY"]
+            or run["conclusion"] not in ("success", "failure")):
+        return
+    run_id, attempt = str(run["id"]), str(run["run_attempt"])
+    verdict = read_verdict(run_id, attempt)
+    tree = subprocess.check_output(["git", "rev-parse", before + "^{tree}"], text=True).strip()
+    if (verdict["pr"], verdict["base"], verdict["tree"], verdict["run"], verdict["attempt"]) != (
+            pr["number"], pr["base"]["sha"], tree, run_id, attempt):
+        return
+    diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", before, "HEAD", "--"])
+    paths = set(os.fsdecode(diff).split("\0")[:-1])
+    if WORKFLOW in paths and not calls_unchanged(before):
+        return
+    changed = paths - GATE - RELEASE_ONLY - VERIFICATION_DOCS
+    if any(p.startswith("protocol/") or p in SHARED for p in changed):
+        return
+    return verdict, paths, changed
+
+
+def profile_sources(pr, verdict, changed):
+    """Recheck original reports by run ID, never treat a previous skip as a pass."""
+    if any(map(cli_path, changed)) or verdict["products"]["cli"] != "true":
+        return {}
+    run_id = verdict["run"]
+    sources = dict.fromkeys(prior_profiles(run_id, verdict, changed), run_id)
+    prior = json.loads(verdict["products"].get("cli_passed") or "{}")
+    if isinstance(prior, list):
+        prior = dict.fromkeys(prior, verdict["products"].get("cli_run"))
+    for origin in {prior[p] for p in ALL_PROFILES - sources.keys() if p in prior}:
+        if not isinstance(origin, str) or not origin.isdigit() or origin == run_id:
+            continue
+        run = api(f"actions/runs/{origin}")
+        revision = run["head_sha"]
+        evidence = source(pr, run, revision)
+        if evidence:
+            original, _, changes = evidence
+            for profile in prior_profiles(origin, original, changes):
+                if prior.get(profile) == origin:
+                    sources[profile] = origin
+    return sources
+
+
+def engine_source(pr, verdict, paths):
+    """Revalidate the run that actually tested Engine, even after a gate-only push."""
+    if verdict["results"]["engine"] == "skipped":
+        origin = verdict["products"].get("engine_run")
+        if not isinstance(origin, str) or not origin.isdigit():
+            return
+        run = api(f"actions/runs/{origin}")
+        evidence = source(pr, run, run["head_sha"])
+        if not evidence:
+            return
+        verdict, paths, _ = evidence
+    if (paths and all(cli_path(p) or p == "scripts/ci-gate.py" or p in VERIFICATION_DOCS for p in paths)
+            and verdict["products"]["engine"] == "true"
+            and verdict["results"]["engine"] == "success"
+            and verdict.get("engine_revision") == verdict["revision"]):
+        return verdict["run"]
+
+
+def previous_checks(event, engine, cli, passed):
+    """A new push can keep direct evidence from the previous head of this PR."""
+    if event.get("action") != "synchronize" or "pull_request" not in event:
+        return
+    pr = event["pull_request"]
+    if pr["head"]["repo"]["full_name"] != os.environ["GITHUB_REPOSITORY"]:
+        return
+    before = event["before"]
+    try:
+        runs = api(f"actions/workflows/{Path(WORKFLOW).name}/runs?event=pull_request&head_sha={before}&per_page=1")
+        run = runs["workflow_runs"][0]
+        evidence = source(pr, run, before)
+        if not evidence:
+            return
+        verdict, paths, changed = evidence
+        run_id = verdict["run"]
+        carried = []
+        if cli:
+            try:
+                passed.update(profile_sources(pr, verdict, changed))
+                if passed:
+                    print(f"cli_run={run_id}")
+                    carried.extend(f"{p} ({passed[p]})" for p in sorted(passed))
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+                print(f"Running the CLI again ({error})", file=sys.stderr)
+        if engine and verdict["products"]["engine"] == "true":
+            origin = engine_source(pr, verdict, paths)
+            if origin:
+                print(f"engine_run={origin}")
+                carried.append(f"Engine ([{origin}]({run['html_url'].rsplit('/', 1)[0]}/{origin}))")
+            else:
+                checks = engine_checks(before, run_id, changed)
+                if checks:
+                    print("engine_checks=" + json.dumps(checks))
+                    carried.extend(checks)
+        if carried:
+            summary = f"Reused from [run {run_id}]({run['html_url']}) on `{before[:12]}`: " + ", ".join(carried)
+            print(summary, file=sys.stderr)
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+                print(summary, file=output)
+    except (OSError, subprocess.SubprocessError, ImportError, ValueError, KeyError, IndexError,
+            TypeError, SystemExit) as error:
+        print(f"No reusable evidence for remaining checks ({error})", file=sys.stderr)
 
 
 def verified_run(event, products):
@@ -93,12 +334,7 @@ def verified_run(event, products):
         if run["conclusion"] != "success" or run["path"] != WORKFLOW:
             return None
         run_id, attempt = str(run["id"]), str(run["run_attempt"])
-        with tempfile.TemporaryDirectory() as directory:
-            subprocess.run([
-                "gh", "run", "download", run_id, "--repo", os.environ["GITHUB_REPOSITORY"],
-                "--name", f"pr-merge-gate-{run_id}-{attempt}", "--dir", directory,
-            ], check=True, timeout=30, stdout=subprocess.DEVNULL)
-            verdict = json.loads((Path(directory) / "merge-gate.json").read_text())
+        verdict = read_verdict(run_id, attempt)
         tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
         if (verdict["status"] == "success" and verdict["run"] == run_id
                 and verdict["attempt"] == attempt and verdict["pr"] == pr["number"]
@@ -149,19 +385,32 @@ def check(event):
     if reused:
         require("pull_request" not in event and event.get("ref") == "refs/heads/main"
                 and reused.isdigit(), "Only main can reuse a PR result")
+    if selected.get("cli_run") or selected.get("engine_run") or selected.get("engine_checks"):
+        require(event.get("action") == "synchronize" and "pull_request" in event and not reused,
+                "Previous checks apply only to a new push to the same PR")
+    passed = set(json.loads(selected.get("cli_passed") or "[]"))
+    require(passed <= ALL_PROFILES and bool(passed) == bool(selected.get("cli_run")),
+            "Invalid CLI profile evidence")
     for product in ("engine", "cli"):
         require(selected[product] in ("true", "false"), f"Invalid selection for {product}")
-        expected = "success" if selected[product] == "true" and not reused else "skipped"
+        prior = selected.get(f"{product}_run")
+        if prior:
+            require(prior.isdigit() and selected[product] == "true", f"Invalid {product} evidence")
+        complete = prior if product == "engine" else passed == ALL_PROFILES
+        run = selected[product] == "true" and not reused and not complete
+        expected = "success" if run else "skipped"
         result = needs[product]["result"]
         require(result == expected, f"{product} was {result}, expected {expected}")
     if reused:
         print(f"Identical tree and base verified by PR run {reused}")
         return
     revision = os.environ["GITHUB_SHA"]
-    if selected["engine"] == "true":
+    if selected["engine"] == "true" and not selected.get("engine_run"):
         require(needs["engine"]["outputs"]["revision"] == revision, "Missing or stale Engine result")
     if selected["cli"] == "true":
-        check_cli(revision)
+        fresh = cli_reports(revision, Path(os.environ["RUNNER_TEMP"]) / "cli-reports", cli_matrix(passed))
+        require(fresh == ALL_PROFILES - passed,
+                f"CLI profiles expected {sorted(ALL_PROFILES - passed)}, received {sorted(fresh)}")
     if "pull_request" in event:
         check_pull_request(event)
     print(f"Verified {revision} with {selected}")
@@ -174,8 +423,14 @@ if __name__ == "__main__":
         products = {"engine": str(engine).lower(), "cli": str(cli).lower()}
         for name, value in products.items():
             print(f"{name}={value}")
-        if "pull_request" not in payload:
+        passed = {}
+        if "pull_request" in payload:
+            previous_checks(payload, engine, cli, passed)
+        else:
             print(f"verified_run={verified_run(payload, products) or ''}")
+        if cli:
+            print("cli_passed=" + json.dumps(passed, sort_keys=True))
+            print("cli_matrix=" + json.dumps(cli_matrix(passed)))
     elif sys.argv[1:] == ["check"]:
         check(payload)
     else:

@@ -1,4 +1,4 @@
-.PHONY: build release engine-programs runtime-programs code-mode-host gateway-deps test test-go test-go-unraced test-runtime test-rust test-gateway test-fakeprovider test-db test-db-pr test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
+.PHONY: build release pack-release engine-programs runtime-programs agent-runtime script-host code-mode-host gateway-deps test test-go test-go-unraced test-runtime test-rust test-gateway test-fakeprovider test-db test-db-pr test-gateway-db test-full lint lint-go lint-runtime lint-gateway vulncheck audit integration-deps integration-pr integration-test api-breaking run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -22,15 +22,21 @@ export TETRAL_BUILD_VERSION := $(GIT_VERSION)
 
 # Make schedules suites. Cargo schedules compilation within a suite and
 # cannot use the jobserver descriptors that Make closes in non-make recipes.
-runtime-programs code-mode-host test-rust lint-runtime: export MAKEFLAGS :=
+agent-runtime script-host runtime-programs code-mode-host: export MAKEFLAGS :=
+test-agent-runtime test-script-host lint-agent-runtime lint-script-host: export MAKEFLAGS :=
 
 build: engine-programs runtime-programs
 
-runtime-programs:
+runtime-programs: agent-runtime script-host
+	python3 services/script-host/scripts/build_codex_host.py --out $(abspath $(BIN))/codex-code-mode-host
+
+agent-runtime:
 	@mkdir -p $(BIN)
 	cd services/agent-runtime && $(REMAPPED) cargo build --locked --release --bin tetral-agent-runtime
 	cp services/agent-runtime/target/release/tetral-agent-runtime $(BIN)/
-	python3 services/script-host/scripts/build_codex_host.py --out $(abspath $(BIN))/codex-code-mode-host
+
+script-host:
+	@mkdir -p $(BIN)
 	cd services/script-host && $(REMAPPED) cargo build --locked --release --bin tetral-script-host
 	cp services/script-host/target/release/tetral-script-host $(BIN)/
 
@@ -40,6 +46,13 @@ release:
 	rm -rf $(DIST)/stage
 	mkdir -p $(DIST)/stage/bin
 	$(MAKE) build BIN=$(DIST)/stage/bin GIT_VERSION=$(GIT_VERSION)
+	$(MAKE) pack-release
+
+# CI assembles the same stage from programs built in parallel on the tag.
+pack-release:
+	@test -n "$(GIT_VERSION)" && test -d "$(DIST)/stage/bin"
+	@test ! -e "$(DIST)/stage/deploy" || { echo "pack-release needs a fresh stage"; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "packing requires a clean tree"; exit 1; }
 	cp -R deploy $(DIST)/stage/deploy
 	cp docs/bootstrap.md $(DIST)/stage/bootstrap.md
 	go run ./cmd/tetral-release --stage $(DIST)/stage --version "$(GIT_VERSION)" --cli-minimum "$(CLI_MINIMUM)" --cli-recommended "$(CLI_RECOMMENDED)"
@@ -76,8 +89,13 @@ test-go-unraced: gateway-deps
 test-runtime: code-mode-host
 	$(MAKE) test-rust
 
-test-rust:
+.PHONY: test-agent-runtime test-script-host
+test-rust: test-agent-runtime test-script-host
+
+test-agent-runtime:
 	cd services/agent-runtime && cargo nextest run --locked
+
+test-script-host:
 	cd services/script-host && cargo nextest run --locked
 
 test-gateway: gateway-deps
@@ -89,9 +107,13 @@ test-fakeprovider: gateway-deps
 test-db: gateway-deps
 	go test -race -count=1 $(GO_RACE_PACKAGES)
 
-# Only the launcher needs engine-bin. Its PR job waits for the Engine build.
+# Split the live list between httpapi and runtimeapistore, the two longest packages.
+# The launcher has its own runner with the assembled programs.
+DB_SHARD ?= all
 test-db-pr: gateway-deps
 	@packages=$$(go list -f '{{if ne .ImportPath "github.com/tetral-ai/tetral/internal/launcher"}}{{.ImportPath}}{{end}}' $(GO_RACE_PACKAGES)) && \
+		packages=$$(printf '%s\n' "$$packages" | LC_ALL=C awk -v shard="$(DB_SHARD)" \
+			'shard == "all" || ($$0 < "github.com/tetral-ai/tetral/internal/runtimeapistore" ? "first" : "second") == shard') && \
 		test -n "$$packages" && go test -race -count=1 $$packages
 
 test-gateway-db: gateway-deps
@@ -105,8 +127,13 @@ lint-go:
 	go vet ./...
 	golangci-lint run ./...
 
-lint-runtime:
+.PHONY: lint-agent-runtime lint-script-host
+lint-runtime: lint-agent-runtime lint-script-host
+
+lint-agent-runtime:
 	cd services/agent-runtime && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+
+lint-script-host:
 	cd services/script-host && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 
 lint-gateway:

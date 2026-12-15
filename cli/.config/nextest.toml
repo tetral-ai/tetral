@@ -11,6 +11,10 @@ final-status-level = "slow"
 [profile.default.junit]
 path = "junit.xml"
 
+# Keep release evidence separate from concurrent functional or capacity checks.
+[profile.seams.junit]
+path = "junit.xml"
+
 # Start the long replay cases while other binaries can still fill free slots.
 [[profile.default.overrides]]
 filter = '''

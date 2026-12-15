@@ -374,6 +374,8 @@ def main():
     parser.add_argument("--evidence-dir", required=True, type=Path)
     parser.add_argument("--run-limit", type=int, default=0, help="the whole run's limit in seconds; 0 is the profile's limit")
     args = parser.parse_args()
+    if platform.system() != "Linux":
+        parser.error("CLI verification runs on Linux only. macOS support is paused.")
     workspace = Path(__file__).resolve().parents[1] / "cli"
     evidence = args.evidence_dir.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
@@ -523,10 +525,13 @@ def main():
         if args.profile == "functional" and "bwrap" in report:
             digest = hashlib.sha256(Path(report["bwrap"]["path"]).read_bytes()).hexdigest()
             run("digest", SEAMS + ["target/test-seams-bwrap-digest"], extra={**seam_build, "CODEX_BWRAP_SHA256": digest})
+        # Keep Nextest's live report distinct from a concurrent ledger run.
+        profile = "seams" if args.profile == "release" else "default"
+        environment["NEXTEST_PROFILE"] = profile
         listing, test = commands(args.profile)
         report["selected_tests"] = validate_selection(args.profile, run("list", listing, capture=True))
         save()
-        results = workspace / "target" / "nextest" / "default" / "junit.xml"
+        results = workspace / "target" / "nextest" / profile / "junit.xml"
         results.unlink(missing_ok=True)
         try:
             run("test", test, session=True)

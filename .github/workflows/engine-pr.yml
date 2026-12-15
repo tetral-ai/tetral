@@ -2,6 +2,19 @@ name: engine-pr
 
 on:
   workflow_call:
+    inputs:
+      release:
+        description: Build and verify a tagged archive, including the storms
+        type: boolean
+        default: false
+      version:
+        description: Archive version for a release or rehearsal
+        type: string
+        default: ''
+      reuse:
+        description: Independent checks verified on the preceding head of this PR
+        type: string
+        default: '[]'
     outputs:
       revision:
         description: Merge or push commit that passed every Engine job
@@ -27,45 +40,91 @@ jobs:
       - uses: ./.github/actions/bun
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ !inputs.release }}
           workspaces: services/agent-runtime
       - uses: ./.github/actions/static-tools
       - name: Refuse a change of the API file that may break a client
+        if: ${{ !inputs.release }}
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: make api-breaking BASE="$BASE"
-      - run: make lint-go
-      - run: make test-go
+      - if: ${{ !inputs.release }}
+        run: make lint-go
+      - run: make test-go-unraced
+
+  code-host:
+    name: Build the pinned Code Mode host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/code-mode-cache
+      - run: cd services/script-host && rustc -V
+      - run: make code-mode-host
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-code-host
+          path: bin/codex-code-mode-host
+          if-no-files-found: error
+          retention-days: 1
 
   runtime-fast:
-    name: Runtime and Script Host lint and tests
+    if: ${{ !contains(fromJSON(inputs.reuse), 'runtime-fast') }}
+    name: Runtime checks
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            services/agent-runtime
-            services/script-host
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/tetral-script-host
-          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
+          save-if: ${{ !inputs.release }}
+          workspaces: services/agent-runtime
       - run: ./scripts/install-cargo-nextest.sh
-      - run: make lint-runtime
-      - run: make test-runtime
+      - if: ${{ !inputs.release }}
+        run: make lint-agent-runtime
+      - run: make test-agent-runtime
+
+  script-host:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'script-host') }}
+    name: Script Host checks
+    needs: code-host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/code-mode-cache
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ !inputs.release }}
+          workspaces: services/script-host
+      - uses: actions/download-artifact@v8
+        with:
+          name: program-code-host
+          path: bin
+      - name: Prepare the source, V8 and manifest used by the tamper checks
+        run: |
+          python3 services/script-host/scripts/build_codex_host.py --out "$RUNNER_TEMP/verified-host"
+          cmp "$RUNNER_TEMP/verified-host" bin/codex-code-mode-host
+          chmod +x bin/codex-code-mode-host
+      - run: ./scripts/install-cargo-nextest.sh
+      - if: ${{ !inputs.release }}
+        run: make lint-script-host
+      - run: make test-script-host
 
   gateway-fast:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'gateway-fast') }}
     name: Gateway typecheck and tests without a database
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
-      - run: make lint-gateway
+      - if: ${{ !inputs.release }}
+        run: make lint-gateway
       - run: make test-gateway
 
   fakeprovider:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'fakeprovider') }}
     name: The fake provider's typecheck and tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -87,35 +146,85 @@ jobs:
       - run: ./scripts/install-cargo-deny.sh
       - run: make audit
 
-  build:
-    name: Build the Engine programs
+  compile:
+    name: Build ${{ matrix.target }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [engine-programs, agent-runtime, script-host]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - if: matrix.target == 'engine-programs'
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: ./.github/actions/bun
-      - uses: Swatinem/rust-cache@v2
+      - if: matrix.target == 'engine-programs'
+        uses: ./.github/actions/bun
+      - if: matrix.target != 'engine-programs'
+        uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            services/agent-runtime
-            services/script-host
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/tetral-script-host
-          key: codex-code-mode-host-${{ hashFiles('services/script-host/CODEX_COMMIT', 'services/script-host/codex.patch', 'services/script-host/rust-toolchain.toml', 'services/script-host/scripts/build_codex_host.py') }}
-      - run: make -j2 build
-      - run: tar -cf engine-bin.tar bin
+          save-if: ${{ !inputs.release }}
+          key: ${{ matrix.target }}
+          workspaces: services/${{ matrix.target }}
+      - run: make ${{ matrix.target }}
+        env:
+          GIT_VERSION: ${{ inputs.version }}
       - uses: actions/upload-artifact@v7
         with:
-          name: engine-bin
-          path: engine-bin.tar
-          retention-days: 3
+          name: program-${{ matrix.target }}
+          path: bin/
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    name: Assemble the programs under test
+    needs: [compile, code-host]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: dist/stage/bin
+          merge-multiple: true
+      - run: chmod +x dist/stage/bin/tetral-* dist/stage/bin/codex-code-mode-host
+      - if: inputs.release
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - if: inputs.release
+        uses: ./.github/actions/bun
+      - name: Pack and verify the programs, paths, versions and checksums
+        if: inputs.release
+        env:
+          GIT_VERSION: ${{ inputs.version }}
+          CLI_MINIMUM: ${{ vars.TETRAL_CLI_MINIMUM }}
+          CLI_RECOMMENDED: ${{ vars.TETRAL_CLI_RECOMMENDED }}
+        run: |
+          make pack-release
+          name="tetral-engine-$GIT_VERSION-linux-amd64.tar.gz"
+          ./scripts/check-release.sh "dist/$name" "$GIT_VERSION" "$RUNNER_TEMP/unpacked"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+      - if: ${{ !inputs.release }}
+        run: tar -cf dist/engine-bin.tar -C dist/stage bin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.release && 'release' || 'engine-bin' }}
+          path: ${{ inputs.release && 'dist/tetral-engine-*.tar.gz*' || 'dist/engine-bin.tar' }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.release && github.event_name == 'push' && 90 || 3 }}
+          compression-level: ${{ inputs.release && '0' || '6' }}
 
   go-db:
-    name: Go tests with a database
+    if: ${{ !contains(fromJSON(inputs.reuse), 'go-db') }}
+    name: Go tests with a database (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [first, second]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -151,9 +260,10 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:9000/minio/health/ready
-      - run: make test-db-pr
+      - run: make test-db-pr DB_SHARD=${{ matrix.shard }}
 
   gateway-db:
+    if: ${{ !contains(fromJSON(inputs.reuse), 'gateway-db') }}
     name: Gateway tests with a database
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -192,14 +302,14 @@ jobs:
           retention-days: 3
 
   integration-shard:
-    name: Whole-system tests (shard ${{ matrix.shard }}/4)
+    name: Whole-system tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [build, integration-build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.shard > 4 && 50 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(inputs.release && '[1,2,3,4,5,6]' || '[1,2,3,4]') }}
     env:
       TETRAL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
     services:
@@ -218,10 +328,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
-      - uses: actions/download-artifact@v8
+      - uses: ./.github/actions/engine-bin
         with:
-          name: engine-bin
-      - run: tar -xf engine-bin.tar
+          release: ${{ inputs.version }}
       - uses: actions/download-artifact@v8
         with:
           name: integration-tools
@@ -231,8 +340,6 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP"/integration-tools/*
           python3 scripts/integration-shards.py ${{ matrix.shard }}
-        env:
-          TETRAL_TEST_ENGINE_BIN: ${{ github.workspace }}/bin
       - uses: actions/upload-artifact@v7
         with:
           name: integration-shard-${{ matrix.shard }}
@@ -260,7 +367,7 @@ jobs:
       - name: Check the full test list and the combined API record
         run: |
           chmod +x "$RUNNER_TEMP"/integration-tools/*
-          python3 scripts/integration-shards.py check
+          python3 scripts/integration-shards.py check ${{ inputs.release && '--release' || '' }}
 
   launcher:
     name: Launcher tests against the built Engine
@@ -282,22 +389,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/bun
-      - uses: actions/download-artifact@v8
+      - uses: ./.github/actions/engine-bin
         with:
-          name: engine-bin
-      - run: tar -xf engine-bin.tar
+          release: ${{ inputs.version }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Test the launcher against the built Engine
-        run: TETRAL_TEST_ENGINE_BIN="$PWD/bin" go test -race -count=1 -v ./internal/launcher
+        run: go test -race -count=1 -v ./internal/launcher
 
   conclusion:
     name: Check all Engine jobs
     outputs:
       revision: ${{ steps.checkout.outputs.commit }}
     if: always()
-    needs: [go-fast, runtime-fast, gateway-fast, fakeprovider, audit, build, go-db, gateway-db, integration-build, integration-shard, integration, launcher]
+    needs: [go-fast, code-host, compile, runtime-fast, script-host, gateway-fast, fakeprovider, audit, build, go-db, gateway-db, integration-build, integration-shard, integration, launcher]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -306,21 +412,26 @@ jobs:
         with:
           sparse-checkout: .github/workflows/engine-pr.yml
           sparse-checkout-cone-mode: false
-      - name: Refuse a job that failed, was skipped or cancelled, or is missing here
+      - name: Check every job against the verification plan
         env:
           NEEDS: ${{ toJSON(needs) }}
+          REUSE: ${{ inputs.reuse }}
         run: |
           python3 - <<'EOF'
           import json, os, re
           needs = json.loads(os.environ["NEEDS"])
+          reuse = set(json.loads(os.environ["REUSE"]))
           jobs = open(".github/workflows/engine-pr.yml").read().split("\njobs:\n", 1)[1]
           declared = sorted(set(re.findall(r"^  ([a-z0-9-]+):$", jobs, re.M)) - {"conclusion"})
           problems = []
           if sorted(needs) != declared:
               problems.append(f"the conclusion needs {sorted(needs)} and the workflow runs {declared}")
+          if reuse and (os.environ["GITHUB_EVENT_NAME"] != "pull_request" or not reuse <= needs.keys()):
+              problems.append("invalid reused checks")
           for job, outcome in sorted(needs.items()):
-              if outcome["result"] != "success":
-                  problems.append(f"{job} ended as {outcome['result']}")
-          print("\n".join(problems) or f"all {len(needs)} jobs passed")
+              expected = "skipped" if job in reuse else "success"
+              if outcome["result"] != expected:
+                  problems.append(f"{job} ended as {outcome['result']}, expected {expected}")
+          print("\n".join(problems) or f"{len(needs)-len(reuse)} jobs passed here, reused {sorted(reuse)}")
           raise SystemExit(1 if problems else 0)
           EOF

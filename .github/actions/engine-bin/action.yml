@@ -1,0 +1,26 @@
+name: Engine programs under test
+description: Unpack the PR programs or the exact release archive that will be published
+inputs:
+  release:
+    description: Checked archive version, empty for a PR build
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.release && 'release' || 'engine-bin' }}
+        path: ${{ runner.temp }}/engine
+    - shell: bash
+      env:
+        RELEASE: ${{ inputs.release }}
+      run: |
+        cd "$RUNNER_TEMP/engine"
+        if [ -n "$RELEASE" ]; then
+          name="tetral-engine-$RELEASE-linux-amd64"
+          sha256sum --strict -c "$name.tar.gz.sha256"
+          tar -xzf "$name.tar.gz" --strip-components=1 "$name/bin"
+        else
+          tar -xf engine-bin.tar
+        fi
+        echo "TETRAL_TEST_ENGINE_BIN=$PWD/bin" >> "$GITHUB_ENV"

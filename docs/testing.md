@@ -146,9 +146,9 @@ changing them. Missing programs fail the check in CI.
 
 `make integration-pr` runs the deterministic suite and its API gate locally.
 CI compiles the same suite once with `-race` alongside the Engine build and
-runs four shards. Each runner has its own PostgreSQL 18 and starts with an
-empty API record. With the Engine and database ready, reproduce shard 2 with
-these commands.
+runs four shards for a PR. A tag adds two shards for the storms. Each
+runner has its own PostgreSQL 18 and starts with an empty API record.
+With the Engine and database ready, reproduce shard 2 with these commands.
 
 ```sh
 make integration-deps
@@ -156,7 +156,8 @@ python3 scripts/integration-shards.py build
 python3 scripts/integration-shards.py 2
 ```
 
-The script lists top-level tests from the built suite, excluding `Storm`.
+The script lists top-level tests from the built suite. Names containing
+`Storm` go to shards 5 and 6. All other tests go to shards 1 through 4.
 It assigns the longest tests first to the shard with the lowest estimated
 total time. Ties use the test name and then the shard number. Subtests stay
 with their parent. [The timing estimates](../scripts/integration-weights.json)
@@ -166,14 +167,18 @@ Each shard's `tests.json` pairs each test name with a scheduling weight in
 seconds or `null` for a skip. At each level the weight is the larger of the
 test's elapsed time and its children's combined weights. This includes work
 that Go omits from a parent while parallel children run. If shards drift apart,
-refresh the estimates from the four files of a successful run. Ignore skips,
-round to tenths of a second and commit the updated table with the change.
+refresh the estimates from the corresponding files of a successful run.
+Ignore skips, round to tenths of a second and commit the updated table
+with the change.
 The scheduler reads the table from the checkout, so replays use the same inputs.
 
 After running all four shards, `python3 scripts/integration-shards.py check`
 compares actual results with the suite's test list, then checks the union of
-the four API records with `api/unreached`. Missing or duplicate results fail
-the check. Only the transport probe test may skip when its separate binary
+the four API records with `api/unreached`. For a tag, run all six shards
+and use `python3 scripts/integration-shards.py check --release`. That check
+requires the entire binary's test list, including the storms and the database
+upgrade rehearsal, exactly once. Missing or duplicate results fail either
+check. Only the transport probe test may skip when its separate binary
 is absent. Each shard keeps its results in `.test-results/integration-shard-N/`
 locally and in the matching artifact on GitHub. A failed shard keeps its log.
 
@@ -256,7 +261,11 @@ or starts a command in its own process is layer 2 as well. No test of the CLI
 starts Engine or reads its code. What a process does when it crashes, is
 killed or starts again is claimed only by a test that kills the real process.
 
-One command runs each part, at the repository root, on Linux and on macOS:
+Local verification, CI and CLI releases run on Linux only. macOS maintenance
+is paused. The macOS code and tests remain in the tree. Do not run them
+locally or allocate macOS runners.
+
+Run each profile at the repository root on Linux:
 
 ```sh
 python3 scripts/verify-cli.py <profile> --evidence-dir <directory>
@@ -264,15 +273,16 @@ python3 scripts/verify-cli.py <profile> --evidence-dir <directory>
 
 | Profile | What it runs | Development host |
 |---|---|---|
-| `functional` | every unit and integration test of the workspace but the release test and, on Linux, the task-capacity test or, on macOS, the full-ledger test | 2 min |
+| `functional` | workspace unit and integration tests including full-ledger replay, except for the two tests below | 2 min |
 | `release` | the release build and its one test, that the build holds no test seam | 1 min |
-| `task-capacity` | the one test of 5,000 tasks on one stream (Linux only) | 4 min |
-| `full-ledger` | the one test of a full replay ledger sent again at once, which on Linux `functional` also runs | 35 s |
+| `task-capacity` | the one test of 5,000 tasks on one stream | 4 min |
 | `reference` | `go vet`, `golangci-lint run` and `go test -race` inside `cli/reference` | 20 s |
 
-A change to the CLI runs the profiles of its system before it is pushed. The command needs the
+Run these four profiles before pushing a CLI change. Use `full-ledger`
+only for a focused replay check. It already runs in `functional`.
+The command needs the
 pinned Rust toolchain of `cli/rust-toolchain.toml`, Go, cargo-nextest
-(`./scripts/install-cargo-nextest.sh`), on Linux bubblewrap 0.13.0 or later
+(`./scripts/install-cargo-nextest.sh`), bubblewrap 0.13.0 or later
 (`./scripts/install-bubblewrap.sh`) and unprivileged user namespaces, and for
 `reference` golangci-lint. The durations are those of a 12-core development
 host with the workspace already built; a first build adds about 2 min to
@@ -322,9 +332,8 @@ keeps the others, an earlier run's acceptance records and a `junit.xml` it
 did not reach among them, so each run gets a directory of its own.
 
 Each run keeps what its tests create below a directory of its own in the
-runs directory, `tetral-cli-runs-<uid>` in `/tmp` on Linux and
-`.tetral-cli-runs` in the home directory on macOS, or the directory
-`TETRAL_CLI_RUNS` names, and on Linux below a directory of the same name in
+runs directory, `/tmp/tetral-cli-runs-<uid>` or the directory
+`TETRAL_CLI_RUNS` names, and below a directory of the same name in
 `/dev/shm`. The directory is short because the tests' Unix sockets live
 below it. A state root's task parent, `tetral-<8 hex>` in `/tmp`, lies
 outside it: the tests add each one they make to `task-parents` in the run's
@@ -334,19 +343,14 @@ the script stops the run: the script ends
 the tests, kills every process the run started, unmounts the drives they
 mounted, removes the run's directories, writes `stopped by <signal>` as
 `error` in `verification.json`, with `success` false, and exits 1, within
-seconds. On macOS it first force-unmounts the run's drives, those of its
-in-memory machines included, because a listing of processes waits on a
-mount whose server has ended; the mounts at one depth are unmounted at
-once, so the time is that of the slowest, ten seconds or less, not the sum.
+seconds.
 Each command before the tests, and each of the `reference` profile, runs in
 a process group of its own, which a stop ends whole, so a build's children
 end with it. The `reference` profile stops its whole run at 480 s, with
-`stopped by the run's limit of 480 s` as `error`. Every other profile stops its whole run, as a stop does, at 2,700 s
-(45 min) on Linux and 3,000 s (50 min) on macOS, with `stopped by the
-run's limit of <seconds> s` as `error`: more than twice the slowest run
-measured on each system. `--run-limit <seconds>` sets another limit for one run. A run
-killed with SIGKILL
-clears nothing itself: the next run of the script, with any profile, first
+`stopped by the run's limit of 480 s` as `error`.
+The other profiles stop at 2,700 s (45 min) and report
+`stopped by the run's limit of <seconds> s`. `--run-limit <seconds>` sets another limit for
+one run. A run killed with SIGKILL leaves its files behind. The next run
 clears every run that has ended, and names what it cleared in
 `cleared_of_ended_runs`. Of an ended run it kills the processes of its
 tests' session, unless the host has restarted since or the session's ID now
@@ -511,12 +515,34 @@ workflow runs. A release is rehearsed with no model costs on its server through
   `scripts/verify-cli.py` and `scripts/install-bubblewrap.sh`. Both products
   use `protocol/`, `scripts/install-cargo-nextest.sh`, the selector and its
   workflow. Other paths select Engine. An empty or unavailable diff selects
-  both. A PR runs each selected product's complete regular suite once.
+  both. A PR requires the complete regular suite of each selected product.
+
+  If the runner failed and the commit is unchanged, use **Re-run failed
+  jobs** after diagnosing the failure. GitHub reruns those jobs and their
+  dependants. A code fix needs a new push. The selector checks the preceding
+  head of the same PR against its recorded base, tested tree and run attempt.
+  It can retain a complete Engine result on a CLI-only update. When the
+  CLI's regular test inputs are unchanged it verifies previous CLI reports
+  against their original revision, one profile at a time. It keeps the run ID
+  of each report and reopens the original evidence across successive fixes.
+  The gate requires all four Linux reports with the expected platform and
+  architecture, including the full-ledger case in `functional`. For CLI,
+  selector or verification guide changes, the selector can retain an Engine
+  result after checking the original run and every path changed since then.
+  Release workflows are separate from CLI PR verification.
+
+  For CI-only fixes, the selector also compares the definitions and GitHub
+  results of the Runtime, Script Host, Gateway, fake provider and Go database
+  checks. Both database shards must have passed. Changes to Engine code,
+  shared protocol or shared test tools invalidate this reuse. The build,
+  launcher, whole-system shards, static checks and audit run together on a
+  new Engine verification. The summary links the direct source of reused
+  results. If the evidence is unavailable, CI runs the checks.
 
   `Merge Gate` is the only required check. A selected product that fails,
-  is cancelled or gets skipped blocks the PR. For each selected product
-  the gate checks its evidence against the tested commit. Engine supplies
-  a conclusion and the CLI supplies seven profile reports.
+  is cancelled or gets skipped without verified evidence blocks the PR.
+  The gate checks evidence against the revision that produced it. Engine supplies
+  a conclusion and the CLI supplies four profile reports.
   On a pull request the gate also verifies the current head,
   base and GitHub Actions check identity. It retains a verdict for 14 days.
 
@@ -525,51 +551,57 @@ workflow runs. A release is rehearsed with no model costs on its server through
   Git tree and selected products match the push. A squash can change the
   commit ID while preserving the tree. If the evidence is missing, expired
   or different, the selected suites run on the pushed commit.
-- `engine-pr` is the reusable Engine workflow. The first job refuses
-  a change of the API file that may break a client against the pull
-  request's base, or the commit before the push, fetched when the checkout
-  lacks it (`make api-breaking`), then runs `make lint-go` and `make
-  test-go`, with Bun, Buf and the Rust generators the static rules run.
-  Beside it run `make lint-runtime` and `make test-runtime`, `make
-  lint-gateway` and `make test-gateway`, `make test-fakeprovider` and `make
-  audit`. The Go database job starts alongside the build. `make test-db-pr`
-  runs the race suite with MinIO and Docker except for `internal/launcher`,
-  the one package that needs the built programs. The launcher job runs that
-  package with `-race -count=1` against the same `bin/` artifact as the
-  four [whole-system shards](#whole-system-tests). Local and release
-  `make test-db` runs still include the launcher. The Gateway
-  runs `make test-gateway-db` separately. Each database job gets its own
-  PostgreSQL 18. The long-running `Storm` suites run in `nightly-chaos` and
-  `release`. The Runtime's and the script host's cargo builds, the code-mode
-  host's checkout, Bun's downloads (by Bun's version and
-  both lockfiles, `.github/actions/bun`) and golangci-lint, Buf and the Rust
-  generators (by their versions, the architecture and the toolchains,
-  `.github/actions/static-tools`) are cached. The job `conclusion` passes only
-  when every other job passed: a job that failed, was skipped or was
-  cancelled fails it, and so does a job of the workflow that it does not
-  name.
-- `cli-pr` is the reusable CLI workflow. It runs
-  `scripts/verify-cli.py` with each profile of Linux and of
-  macOS, each with an evidence directory that the run keeps. The Linux
-  profiles run in parallel. The Go reference job skips Rust setup.
-  Linux `functional` populates the dependency cache that `task-capacity`
-  also reads. The two variants of the test CLI reuse dependency objects
-  and have separate executable paths, as they do locally.
-  Dev builds in these jobs omit debug symbols.
-  One `macos-26` ARM64 runner runs `functional`, `full-ledger` and
-  `release` in sequence. It uses four nextest slots, keeps the
-  `drive-bulk` limit and saves its own Rust dependency cache even when a
-  test fails. The release test builds the optimized CLI after the other
-  profiles finish to avoid contention between two cold builds. A failed
-  profile fails the job. The `cli-evidence-macos-26-all` artifact has a
-  directory per profile.
+- `engine-pr` verifies the Engine for PRs and releases. On a PR or push it
+  checks API compatibility with the PR base or the commit before the push
+  (`make api-breaking`) and runs the Go, Rust and Gateway linters. In both
+  modes the Go job runs `make test-go-unraced`, including the static checks
+  with Bun, Buf and the Rust generators. Packages under `internal/`,
+  `services/` and `cmd/` run once with the race detector. Two `make test-db-pr`
+  jobs split the live package list at `internal/runtimeapistore`, so that
+  package and `internal/httpapi` run on different machines. Both have MinIO
+  and Docker. The launcher runs separately with `-race -count=1` against
+  the same programs as the [whole-system shards](#whole-system-tests).
+  Each database job has its own PostgreSQL 18.
+
+  Go and Gateway programs, the Runtime, the script host and the pinned
+  code-mode host build in parallel. The script host tests use that same
+  code-mode host. The test runner restores the source, V8 inputs and host
+  manifest for the tamper checks, rebuilding on a cold cache, and compares
+  the verified host with the one from the build job. The Runtime tests,
+  Gateway suites with and without a database, fake provider tests and
+  `make audit` have separate jobs.
+  A PR runs four whole-system shards. Both `nightly-chaos` and `release`
+  also run the storms. CI caches Rust dependencies, the code-mode host and
+  its inputs, Bun downloads keyed by version and lockfiles, and static tools
+  keyed by toolchain and version. The conclusion checks every declared job.
+  A missing, failed, unexpectedly skipped or cancelled job fails the workflow.
+- `cli-pr` runs the four Linux profiles in parallel on Ubuntu x86-64.
+  Each job saves its own evidence. The Go reference job skips Rust setup.
+  `functional` populates the dependency cache that `task-capacity` also
+  reads. Dev builds omit debug symbols. The release check uses a separate
+  nextest report directory. Both CLI verification and packaging use the
+  runner's Ubuntu package sources only. Local installs keep the host's
+  configured sources.
+- To time a release before tagging, open **Actions**, select **release**
+  (Engine) or **cli-release**, choose **Run workflow** and select the branch.
+  Each uses its regular release build, tests and final download checks.
+  Engine uses `v0.0.0-rehearsal.<run-id>`. The CLI uses its manifest version
+  and reports the native Cargo cache status per platform. The summary times
+  the attempt through the last checksum check. Compare like cache states
+  and inspect runner waits separately. The archives expire after three days.
+  Manual runs have read-only repository permissions even on a tag. They
+  never create tags, publish releases or deploy.
 - `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
   differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
-  licenses sources`, builds each of the four release targets natively with
+  licenses sources`, builds Linux x86-64 and ARM64 natively with
   `cli/scripts/package.sh <target>`, verifies each archive with
-  `cargo test --locked --test release_archive -- --ignored`, and publishes all
-  four archives, their `.sha256` files and `SHA256SUMS` as the tag's GitHub
-  Release (marking prerelease tags with `--prerelease`).
+  `cargo test --locked --test release_archive -- --ignored`, and publishes both
+  archives, their `.sha256` files and `SHA256SUMS` as the tag's GitHub
+  Release (marking prerelease tags with `--prerelease`). Each runner
+  compiles the verification binary alongside packaging and runs its
+  test once against the completed archive. Manual runs can save Cargo
+  dependencies for later runs. Tags can restore a cache from `main` without
+  writing a tag-only cache.
 - `nightly-chaos` runs each night, and by hand with one seed of one's choice:
   the storms of `integration/`, whose log, seed and the SHA-256 of each
   program they ran the run keeps, and the five state machines of the Runtime's
@@ -584,21 +616,18 @@ workflow runs. A release is rehearsed with no model costs on its server through
   programs it builds, and fails when the pattern selects no test. Its summary
   names each test with how many of its runs passed, failed and were skipped,
   and the run keeps the log and the SHA-256 of each program.
-- `release` runs on a pushed tag `v…`. One job runs `make test-full`, with
-  the Buf and the Rust generators of the static rules, and `make audit`.
-  `make test-full` runs each Go package once: the packages under
-  `internal/`, `services/` and `cmd/` in `make test-db` with `-race`, the
-  others in `make test-go-unraced`. Another job builds the archive once with
-  `make release`, the tag as `GIT_VERSION` and the repository variables
-  `TETRAL_CLI_MINIMUM` and `TETRAL_CLI_RECOMMENDED` as the CLI versions;
-  unpacks it with `scripts/check-release.sh`, which checks `checksums.txt`
-  with `sha256sum`, that no file of the archive holds a path of the machine
-  that built it (the checkout, `HOME`, the Go and cargo homes, a runner's
-  workspace), `tetral-server --version` against the tag and the release with
-  `verify-install`; writes the archive's SHA-256 beside it; and runs the
-  test of the next version's database on the unpacked programs. Once both
-  jobs pass, the publishing job verifies the downloaded archive's SHA-256
-  and publishes the archive and checksum as the tag's release.
+- `release` runs on a pushed tag `v…`. It calls `engine-pr` in release mode
+  to run the suites of `make test-full` and `make audit`. Each program is
+  built once with the tag as `GIT_VERSION`. `make pack-release` assembles
+  the production archive with `TETRAL_CLI_MINIMUM` and
+  `TETRAL_CLI_RECOMMENDED` from the repository variables. Locally,
+  `make release` builds the programs and calls this same packaging step.
+  `scripts/check-release.sh` checks file digests, build paths,
+  `tetral-server --version` and `verify-install`. Each of the six shards
+  and the launcher checks the archive digest before using the extracted
+  programs. The database upgrade rehearsal runs in that suite. Once every
+  job passes, the publisher downloads the same archive, verifies its
+  SHA-256 again and publishes it with the checksum.
 - `promote` runs by hand on the environment `dev` or `prod`, each with the
   secrets `TETRAL_HOST`, `TETRAL_HOST_SSH_KEY` and `TETRAL_HOST_KNOWN_HOSTS`;
   `dev`, whose server is reachable only on the tailnet, also with

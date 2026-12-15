@@ -2,6 +2,11 @@ name: cli-pr
 
 on:
   workflow_call:
+    inputs:
+      runners:
+        description: Linux CLI profiles still needing verification
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -20,12 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, profile: functional }
-          - { os: ubuntu-24.04, profile: release }
-          - { os: ubuntu-24.04, profile: task-capacity }
-          - { os: ubuntu-24.04, profile: reference }
-          - { os: macos-26, profile: all }
+        include: ${{ fromJSON(inputs.runners) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -44,29 +44,12 @@ jobs:
         if: matrix.profile != 'reference'
       - if: matrix.profile == 'reference'
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
-      - if: runner.os == 'Linux' && matrix.profile != 'reference'
+      - if: matrix.profile != 'reference'
         name: Install bubblewrap and allow unprivileged user namespaces
         run: |
           ./scripts/install-bubblewrap.sh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - if: matrix.profile != 'all'
-        run: python3 scripts/verify-cli.py ${{ matrix.profile }} --evidence-dir "$RUNNER_TEMP/cli-evidence"
-      - if: matrix.profile == 'all'
-        name: Run functional, full-ledger and release on one Mac
-        env:
-          NEXTEST_TEST_THREADS: "4"
-        run: |
-          # Concurrent cold Cargo builds starve each other on the hosted Mac.
-          failed=0
-          for profile in functional full-ledger release; do
-            echo "::group::$profile"
-            if ! python3 scripts/verify-cli.py "$profile" --evidence-dir "$RUNNER_TEMP/cli-evidence/$profile"; then
-              echo "::error::The $profile profile failed"
-              failed=1
-            fi
-            echo "::endgroup::"
-          done
-          exit "$failed"
+      - run: python3 scripts/verify-cli.py ${{ matrix.profile }} --evidence-dir "$RUNNER_TEMP/cli-evidence"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
