@@ -261,7 +261,11 @@ or starts a command in its own process is layer 2 as well. No test of the CLI
 starts Engine or reads its code. What a process does when it crashes, is
 killed or starts again is claimed only by a test that kills the real process.
 
-One command runs each part, at the repository root, on Linux and on macOS:
+Local verification, CI and CLI releases run on Linux only. macOS maintenance
+is paused. The macOS code and tests remain in the tree. Do not run them
+locally or allocate macOS runners.
+
+Run each profile at the repository root on Linux:
 
 ```sh
 python3 scripts/verify-cli.py <profile> --evidence-dir <directory>
@@ -269,15 +273,16 @@ python3 scripts/verify-cli.py <profile> --evidence-dir <directory>
 
 | Profile | What it runs | Development host |
 |---|---|---|
-| `functional` | every unit and integration test of the workspace but the release test and, on Linux, the task-capacity test or, on macOS, the full-ledger test | 2 min |
+| `functional` | workspace unit and integration tests including full-ledger replay, except for the two tests below | 2 min |
 | `release` | the release build and its one test, that the build holds no test seam | 1 min |
-| `task-capacity` | the one test of 5,000 tasks on one stream (Linux only) | 4 min |
-| `full-ledger` | the one test of a full replay ledger sent again at once, which on Linux `functional` also runs | 35 s |
+| `task-capacity` | the one test of 5,000 tasks on one stream | 4 min |
 | `reference` | `go vet`, `golangci-lint run` and `go test -race` inside `cli/reference` | 20 s |
 
-A change to the CLI runs the profiles of its system before it is pushed. The command needs the
+Run these four profiles before pushing a CLI change. Use `full-ledger`
+only for a focused replay check. It already runs in `functional`.
+The command needs the
 pinned Rust toolchain of `cli/rust-toolchain.toml`, Go, cargo-nextest
-(`./scripts/install-cargo-nextest.sh`), on Linux bubblewrap 0.13.0 or later
+(`./scripts/install-cargo-nextest.sh`), bubblewrap 0.13.0 or later
 (`./scripts/install-bubblewrap.sh`) and unprivileged user namespaces, and for
 `reference` golangci-lint. The durations are those of a 12-core development
 host with the workspace already built; a first build adds about 2 min to
@@ -327,9 +332,8 @@ keeps the others, an earlier run's acceptance records and a `junit.xml` it
 did not reach among them, so each run gets a directory of its own.
 
 Each run keeps what its tests create below a directory of its own in the
-runs directory, `tetral-cli-runs-<uid>` in `/tmp` on Linux and
-`.tetral-cli-runs` in the home directory on macOS, or the directory
-`TETRAL_CLI_RUNS` names, and on Linux below a directory of the same name in
+runs directory, `/tmp/tetral-cli-runs-<uid>` or the directory
+`TETRAL_CLI_RUNS` names, and below a directory of the same name in
 `/dev/shm`. The directory is short because the tests' Unix sockets live
 below it. A state root's task parent, `tetral-<8 hex>` in `/tmp`, lies
 outside it: the tests add each one they make to `task-parents` in the run's
@@ -339,19 +343,14 @@ the script stops the run: the script ends
 the tests, kills every process the run started, unmounts the drives they
 mounted, removes the run's directories, writes `stopped by <signal>` as
 `error` in `verification.json`, with `success` false, and exits 1, within
-seconds. On macOS it first force-unmounts the run's drives, those of its
-in-memory machines included, because a listing of processes waits on a
-mount whose server has ended; the mounts at one depth are unmounted at
-once, so the time is that of the slowest, ten seconds or less, not the sum.
+seconds.
 Each command before the tests, and each of the `reference` profile, runs in
 a process group of its own, which a stop ends whole, so a build's children
 end with it. The `reference` profile stops its whole run at 480 s, with
-`stopped by the run's limit of 480 s` as `error`. Every other profile stops its whole run, as a stop does, at 2,700 s
-(45 min) on Linux and 3,000 s (50 min) on macOS, with `stopped by the
-run's limit of <seconds> s` as `error`: more than twice the slowest run
-measured on each system. `--run-limit <seconds>` sets another limit for one run. A run
-killed with SIGKILL
-clears nothing itself: the next run of the script, with any profile, first
+`stopped by the run's limit of 480 s` as `error`.
+The other profiles stop at 2,700 s (45 min) and report
+`stopped by the run's limit of <seconds> s`. `--run-limit <seconds>` sets another limit for
+one run. A run killed with SIGKILL leaves its files behind. The next run
 clears every run that has ended, and names what it cleared in
 `cleared_of_ended_runs`. Of an ended run it kills the processes of its
 tests' session, unless the host has restarted since or the session's ID now
@@ -526,11 +525,11 @@ workflow runs. A release is rehearsed with no model costs on its server through
   CLI's regular test inputs are unchanged it verifies previous CLI reports
   against their original revision, one profile at a time. It keeps the run ID
   of each report and reopens the original evidence across successive fixes.
-  A failed Mac profile can run alone. The gate still requires the exact set
-  of seven profiles, including the platform and architecture. A change only
-  to the selector or this guide can retain a verified Engine result.
-  The release workflows and
-  their native dependency setup are separate from CLI PR verification.
+  The gate requires all four Linux reports with the expected platform and
+  architecture, including the full-ledger case in `functional`. For CLI,
+  selector or verification guide changes, the selector can retain an Engine
+  result after checking the original run and every path changed since then.
+  Release workflows are separate from CLI PR verification.
 
   For CI-only fixes, the selector also compares the definitions and GitHub
   results of the Runtime, Script Host, Gateway, fake provider and Go database
@@ -543,7 +542,7 @@ workflow runs. A release is rehearsed with no model costs on its server through
   `Merge Gate` is the only required check. A selected product that fails,
   is cancelled or gets skipped without verified evidence blocks the PR.
   The gate checks evidence against the revision that produced it. Engine supplies
-  a conclusion and the CLI supplies seven profile reports.
+  a conclusion and the CLI supplies four profile reports.
   On a pull request the gate also verifies the current head,
   base and GitHub Actions check identity. It retains a verdict for 14 days.
 
@@ -576,26 +575,11 @@ workflow runs. A release is rehearsed with no model costs on its server through
   its inputs, Bun downloads keyed by version and lockfiles, and static tools
   keyed by toolchain and version. The conclusion checks every declared job.
   A missing, failed, unexpectedly skipped or cancelled job fails the workflow.
-- `cli-pr` is the reusable CLI workflow. It runs
-  `scripts/verify-cli.py` with each profile of Linux and of
-  macOS, each with an evidence directory that the run keeps. The Linux
-  profiles run in parallel. The Go reference job skips Rust setup.
-  Linux `functional` populates the dependency cache that `task-capacity`
-  also reads. The two variants of the test CLI reuse dependency objects
-  and have separate executable paths, as they do locally.
-  Dev builds in these jobs omit debug symbols.
-  One `macos-26` ARM64 runner runs `functional` with four nextest slots
-  and the `drive-bulk` limit. It then runs `full-ledger` alongside `release`.
-  A cold release build starts outside the test timeout. The test still
-  calls Cargo on that same target directory and checks both the release
-  and test binaries. The release check uses a
-  separate nextest report directory. All three results are required and
-  the `cli-evidence-macos-26-all` artifact keeps a directory per executed profile.
-- `cli-macos-cache` prepares dependencies on both native Macs when CLI
-  manifests, the lockfile, toolchain or packaging inputs change on `main`.
-  On a cache miss it compiles the native release and the archive test
-  with `--no-run`. It runs no tests and publishes no archive. A release
-  can build cold if this job has not completed or the cache has expired.
+- `cli-pr` runs the four Linux profiles in parallel on Ubuntu x86-64.
+  Each job saves its own evidence. The Go reference job skips Rust setup.
+  `functional` populates the dependency cache that `task-capacity` also
+  reads. Dev builds omit debug symbols. The release check uses a separate
+  nextest report directory.
 - To time a release before tagging, open **Actions**, select **release**
   (Engine) or **cli-release**, choose **Run workflow** and select the branch.
   Each uses its regular release build, tests and final download checks.
@@ -607,14 +591,15 @@ workflow runs. A release is rehearsed with no model costs on its server through
   never create tags, publish releases or deploy.
 - `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
   differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
-  licenses sources`, builds each of the four release targets natively with
+  licenses sources`, builds Linux x86-64 and ARM64 natively with
   `cli/scripts/package.sh <target>`, verifies each archive with
-  `cargo test --locked --test release_archive -- --ignored`, and publishes all
-  four archives, their `.sha256` files and `SHA256SUMS` as the tag's GitHub
+  `cargo test --locked --test release_archive -- --ignored`, and publishes both
+  archives, their `.sha256` files and `SHA256SUMS` as the tag's GitHub
   Release (marking prerelease tags with `--prerelease`). Each runner
   compiles the verification binary alongside packaging and runs its
-  test once against the completed archive. Tag jobs restore Rust
-  dependencies without uploading another copy under that tag.
+  test once against the completed archive. Manual runs can save Cargo
+  dependencies for later runs. Tags can restore a cache from `main` without
+  writing a tag-only cache.
 - `nightly-chaos` runs each night, and by hand with one seed of one's choice:
   the storms of `integration/`, whose log, seed and the SHA-256 of each
   program they ran the run keeps, and the five state machines of the Runtime's

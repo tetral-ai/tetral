@@ -51,8 +51,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { os: macos-15, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -60,15 +58,24 @@ jobs:
           go-version-file: cli/reference/go.mod
           cache-dependency-path: cli/reference/go.sum
       - name: Install Linux musl build tools and allow unprivileged user namespaces
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools pkg-config make perl curl xz-utils git
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - uses: ./cli/ci/archive-dependencies
+      - name: Install the target and pinned licence tool
+        working-directory: cli
+        run: |
+          rustup target add "${{ matrix.target }}"
+          ./scripts/install-cargo-about.sh "${{ matrix.target }}" "$HOME/.cache/tetral-cli-tools"
+          echo "$HOME/.cache/tetral-cli-tools/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
         id: dependencies
         with:
-          target: ${{ matrix.target }}
+          workspaces: cli
+          cache-bin: false
+          shared-key: cli-archive-${{ matrix.target }}
+          # Rehearsals on main can warm subsequent tags. Tag caches are isolated.
+          save-if: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Record native dependency cache status
         if: github.event_name == 'workflow_dispatch'
         run: echo "${{ matrix.target }} · exact Cargo cache hit ${{ steps.dependencies.outputs.cache-hit == 'true' && 'yes' || 'no' }}" >> "$GITHUB_STEP_SUMMARY"
@@ -115,7 +122,7 @@ jobs:
 
   rehearse:
     if: github.event_name == 'workflow_dispatch'
-    name: Verify all four CLI downloads without publishing
+    name: Verify both Linux CLI downloads without publishing
     needs: [check, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -130,22 +137,24 @@ jobs:
           merge-multiple: true
           path: release
       - &check
-        name: Check all four downloaded archives
+        name: Check both downloaded Linux archives
         run: |
           set -euo pipefail
           cd release
           shopt -s nullglob
+          archives=(tetral-*.tar.gz)
           sums=(tetral-*.tar.gz.sha256)
-          [ "${#sums[@]}" -eq 4 ] || { echo "expected 4 CLI archives, found ${#sums[@]}" >&2; exit 1; }
-          cat "${sums[@]}" | sort -k2 > SHA256SUMS
-          sha256sum --strict -c SHA256SUMS
-      - name: Record time to four verified archives
+          [[ ${#archives[@]} -eq 2 && ${#sums[@]} -eq 2 ]] || { echo "expected two Linux archives with checksums" >&2; exit 1; }
+          expected=(tetral-{aarch64,x86_64}-unknown-linux-musl.tar.gz)
+          sha256sum "${expected[@]}" > SHA256SUMS
+          cat "${expected[@]/%/.sha256}" | diff -u SHA256SUMS -
+      - name: Record time to two verified Linux archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           start=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at)
           elapsed=$(( $(date +%s) - $(date -d "$start" +%s) ))
-          printf '### CLI · %dm %02ds to four verified archives\n\nCommit `%s` · no publication\n' \
+          printf '### CLI · %dm %02ds to two verified Linux archives\n\nCommit `%s` · no publication\n' \
             "$((elapsed / 60))" "$((elapsed % 60))" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
   publish:

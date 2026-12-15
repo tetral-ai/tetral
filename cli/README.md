@@ -1,9 +1,11 @@
 # Tetral CLI
 
-`tetral` is one program for Linux and macOS that runs alike on a machine
-that connects by itself, a persistent computer, and in a sandbox that a
-Computer Controller starts for an ephemeral computer. It connects out to Engine and executes, on the
-machine, the work that Engine sends for the Sessions that use it. This
+The CLI is maintained, tested and released on Linux only. macOS maintenance
+is paused. Its implementation and tests remain in the repository.
+
+`tetral` runs on a persistent computer that connects on its own or in a
+sandbox that a Computer Controller starts for an ephemeral computer. It
+connects to Engine and executes work for the Sessions using that machine. This
 directory is its Cargo workspace, with its own `Cargo.lock` and its own
 toolchain in `rust-toolchain.toml`; it is built, tested and released apart from
 the repository's Go module, and depends on no Engine code.
@@ -228,17 +230,15 @@ source records. cargo-about writes the Cargo sections from `about.hbs` and
 licence cannot be identified or is not accepted stops the script before any
 archive is written.
 
-- For `x86_64-apple-darwin` and `aarch64-apple-darwin` the archive holds
-  only these two.
-- For `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` it also
-  holds `bwrap`, bubblewrap's licence `COPYING`, libcap's licence
-  `COPYING.libcap` and OpenSSL's licence `COPYING.openssl`. The script
-  checks the libcap and OpenSSL tarballs that `UPSTREAM.md` pins against
-  their SHA-256, and the Codex tag that `Cargo.toml` pins against the commit
-  `Cargo.lock` records, before any Cargo invocation. It builds `bwrap` from
-  that tag against a static libcap, then `tetral` against a static OpenSSL
-  and with `bwrap`'s SHA-256, so that this `tetral` accepts only that
-  `bwrap`.
+For `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` it also
+holds `bwrap`, bubblewrap's licence `COPYING`, libcap's licence
+`COPYING.libcap` and OpenSSL's licence `COPYING.openssl`. The script
+checks the libcap and OpenSSL tarballs that `UPSTREAM.md` pins against
+their SHA-256, and the Codex tag that `Cargo.toml` pins against the commit
+`Cargo.lock` records, before any Cargo invocation. It builds `bwrap` from
+that tag against a static libcap, then `tetral` against a static OpenSSL
+and with `bwrap`'s SHA-256, so that this `tetral` accepts only that
+`bwrap`.
 
 Build prerequisites, beside the toolchain of `rust-toolchain.toml` with the
 target added (`rustup target add <target>`) and cargo-about (`cargo install
@@ -247,7 +247,6 @@ target added (`rustup target add <target>`) and cargo-about (`cargo install
 | Target | Prerequisites |
 |---|---|
 | Linux | A musl C compiler, `<arch>-linux-musl-gcc` or `musl-gcc`; the build machine's Linux kernel headers in `/usr/include`; `make`, `ar`, `ranlib`, `perl`, `pkg-config`, `curl`, `xz`, `git`, `sha256sum` and `nproc`. On Ubuntu: the packages `musl-tools pkg-config make perl curl xz-utils git` beside `gcc` and `libc6-dev` |
-| macOS | The Xcode command line tools |
 
 `cargo test --test release_archive -- --ignored`, with `TETRAL_TEST_ARCHIVE`
 naming an archive of the machine's target and `TETRAL_TEST_ARCHIVE_SHA256`
@@ -298,8 +297,8 @@ Every `cargo` command runs with `cli/` as its working directory, so that
   version): each test in a process of its own, with the time limits of
   `.config/nextest.toml`, each test's record of its own and each test's
   result and time in `<directory>/junit.xml`. The profiles `release` and
-  `task-capacity` (Linux) or `full-ledger` (macOS) run the two tests the
-  functional profile leaves out on that system.
+  `task-capacity` run the two tests excluded from `functional`. Full-ledger
+  replay is included in `functional`.
   Every profile requires `--evidence-dir`; [testing](../docs/testing.md#the-clis-tests)
   states what the directory receives.
 - `reference/` is a Go module of its own, outside the repository's root
@@ -313,18 +312,14 @@ Every `cargo` command runs with `cli/` as its working directory, so that
 ## Continuous integration
 
 [Pull request verification](../docs/testing.md#ci) calls `cli-pr.yml` for
-the Linux and macOS profiles when a change touches the CLI, its CI,
+the four Linux profiles when a change touches the CLI, its CI,
 the protocol or shared tooling. The CLI uses its [reference control
 server](reference/README.md) independently of Engine builds and tests.
-On `main`, `cli-macos-cache.yml` warms native Cargo dependencies for Intel
-and Apple Silicon when CLI dependency or packaging inputs change. The
-[archive action](ci/archive-dependencies/action.yml) shares the cache with
-the tag build. A cache miss still builds from the tag. The licence tool
-comes from a SHA-256-checked upstream binary when available and from the
-locked source on Intel macOS.
+The release workflow installs the pinned licence tool from a
+SHA-256-checked upstream binary.
 
 `.github/workflows/cli-release.yml` runs on a pushed tag
 `cli-v<version>`, checks the tag against `cli/Cargo.toml` and `cargo deny`,
-builds and verifies all four native release archives, and publishes them with
+builds and verifies both Linux archives (x86-64 and ARM64), and publishes them with
 `SHA256SUMS` to GitHub Releases. The rules and commands are in
 [testing](../docs/testing.md#the-clis-tests).

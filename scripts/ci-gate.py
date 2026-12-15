@@ -22,11 +22,12 @@ CLI_ONLY = {
 }
 ACTIONS_APP = 15368
 ENGINE = ".github/workflows/engine-pr.yml"
-CLI = ".github/workflows/cli-pr.yml"
 GATE = {WORKFLOW, "scripts/ci-gate.py"}
 RELEASE_ONLY = {
-    ".github/workflows/cli-release.yml", ".github/workflows/cli-macos-cache.yml",
-    ".github/workflows/release.yml", "cli/ci/archive-dependencies/action.yml",
+    ".github/workflows/cli-release.yml", ".github/workflows/release.yml",
+}
+VERIFICATION_DOCS = {
+    "docs/testing.md", ".agents/skills/verify/SKILL.md", ".claude/skills/verify/SKILL.md",
 }
 
 
@@ -66,48 +67,43 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-CLI_PROFILES = {
-    "ubuntu-24.04": ("functional", "release", "task-capacity", "reference"),
-    "macos-26": ("functional", "full-ledger", "release"),
-}
-ALL_PROFILES = {f"{os}/{profile}" for os, profiles in CLI_PROFILES.items() for profile in profiles}
+CLI_RUNNER = "ubuntu-24.04"
+CLI_PROFILES = ("functional", "release", "task-capacity", "reference")
+FULL_LEDGER = (
+    "tetral-tests::tool_admission "
+    "a_resume_that_resends_a_full_ledger_at_once_runs_no_instruction_again_and_keeps_its_stream"
+)
+ALL_PROFILES = {f"{CLI_RUNNER}/{profile}" for profile in CLI_PROFILES}
 
 
 def cli_matrix(done):
-    runners = []
-    for runner, profiles in CLI_PROFILES.items():
-        pending = [p for p in profiles if f"{runner}/{p}" not in done]
-        if runner == "macos-26":
-            if pending:
-                runners.append({"os": runner, "profile": "all", "pending": pending})
-        else:
-            runners.extend({"os": runner, "profile": p} for p in pending)
-    return runners
+    return [
+        {"os": CLI_RUNNER, "profile": profile}
+        for profile in CLI_PROFILES if f"{CLI_RUNNER}/{profile}" not in done
+    ]
 
 
 def cli_reports(revision, root, runners=()):
     passed = set()
     # download-artifact extracts a single match directly into the output
     # directory. gh run download --pattern preserves artifact directories.
-    single = runners[0] if len(runners) == 1 else None
-    for runner, profiles in CLI_PROFILES.items():
-        for profile in profiles:
-            mac = runner == "macos-26"
-            job = "all" if mac else profile
-            directory = root / f"cli-evidence-{runner}-{job}"
-            if single and (single["os"], single["profile"]) == (runner, job) and not directory.exists():
-                directory = root
-            path = (directory / profile if mac else directory) / "verification.json"
-            try:
-                report = json.loads(path.read_text())
-                tests = "tests" if profile == "reference" else "selected_tests"
-                if (report["profile"] == profile and report["success"] is True
-                        and report["architecture"] == ("arm64" if mac else "x86_64")
-                        and str(report["platform"]).startswith("macOS-" if mac else "Linux-")
-                        and report["revision"] == revision and report[tests]):
-                    passed.add(f"{runner}/{profile}")
-            except (OSError, ValueError, TypeError, KeyError):
-                continue
+    single = runners[0]["profile"] if len(runners) == 1 else None
+    for profile in CLI_PROFILES:
+        directory = root / f"cli-evidence-{CLI_RUNNER}-{profile}"
+        if single == profile and not directory.exists():
+            directory = root
+        try:
+            report = json.loads((directory / "verification.json").read_text())
+            tests = "tests" if profile == "reference" else "selected_tests"
+            if (report["profile"] == profile and report["success"] is True
+                    and report["architecture"] == "x86_64"
+                    and str(report["platform"]).startswith("Linux-")
+                    and report["revision"] == revision and report[tests]
+                    and isinstance(report[tests], list)
+                    and (profile != "functional" or report[tests].count(FULL_LEDGER) == 1)):
+                passed.add(f"{CLI_RUNNER}/{profile}")
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
     return passed
 
 
@@ -197,29 +193,17 @@ def engine_checks(before, run_id, changed):
     return reuse
 
 
-def prior_profiles(before, run_id, verdict, changed):
-    if any(map(cli_path, changed - {CLI})):
+def prior_profiles(run_id, verdict, changed):
+    if any(map(cli_path, changed)):
         return set()
     result = verdict["results"]["cli"]
     if result not in {"success", "failure"} or verdict["products"]["cli"] != "true":
         return set()
-    if CLI in changed:
-        # Only profile scheduling may change. The driver, common setup and
-        # platform-specific tools must still be the ones that ran the tests.
-        old, new = workflow_pair(before, CLI)
-        def preparation(workflow):
-            job = workflow["jobs"]["verify"].copy()
-            job.pop("name")
-            job.pop("strategy")
-            job["steps"] = [step for step in job["steps"] if step.get("if") != "matrix.profile == 'all'"]
-            return job
-        if preparation(old) != preparation(new):
-            return set()
     with tempfile.TemporaryDirectory() as directory:
         download(run_id, directory, "--pattern", "cli-evidence-*")
         passed = cli_reports(verdict["revision"], Path(directory))
     # A red job with all reports green failed outside a profile.
-    if passed == ALL_PROFILES and (result != "success" or CLI in changed):
+    if passed == ALL_PROFILES and result != "success":
         return set()
     return passed
 
@@ -242,18 +226,18 @@ def source(pr, run, before):
     paths = set(os.fsdecode(diff).split("\0")[:-1])
     if WORKFLOW in paths and not calls_unchanged(before):
         return
-    changed = paths - GATE - RELEASE_ONLY - {"docs/testing.md"}
+    changed = paths - GATE - RELEASE_ONLY - VERIFICATION_DOCS
     if any(p.startswith("protocol/") or p in SHARED for p in changed):
         return
     return verdict, paths, changed
 
 
-def profile_sources(pr, before, verdict, changed):
+def profile_sources(pr, verdict, changed):
     """Recheck original reports by run ID, never treat a previous skip as a pass."""
-    if any(map(cli_path, changed - {CLI})) or verdict["products"]["cli"] != "true":
+    if any(map(cli_path, changed)) or verdict["products"]["cli"] != "true":
         return {}
     run_id = verdict["run"]
-    sources = dict.fromkeys(prior_profiles(before, run_id, verdict, changed), run_id)
+    sources = dict.fromkeys(prior_profiles(run_id, verdict, changed), run_id)
     prior = json.loads(verdict["products"].get("cli_passed") or "{}")
     if isinstance(prior, list):
         prior = dict.fromkeys(prior, verdict["products"].get("cli_run"))
@@ -265,10 +249,28 @@ def profile_sources(pr, before, verdict, changed):
         evidence = source(pr, run, revision)
         if evidence:
             original, _, changes = evidence
-            for profile in prior_profiles(revision, origin, original, changes):
+            for profile in prior_profiles(origin, original, changes):
                 if prior.get(profile) == origin:
                     sources[profile] = origin
     return sources
+
+
+def engine_source(pr, verdict, paths):
+    """Revalidate the run that actually tested Engine, even after a gate-only push."""
+    if verdict["results"]["engine"] == "skipped":
+        origin = verdict["products"].get("engine_run")
+        if not isinstance(origin, str) or not origin.isdigit():
+            return
+        run = api(f"actions/runs/{origin}")
+        evidence = source(pr, run, run["head_sha"])
+        if not evidence:
+            return
+        verdict, paths, _ = evidence
+    if (paths and all(cli_path(p) or p == "scripts/ci-gate.py" or p in VERIFICATION_DOCS for p in paths)
+            and verdict["products"]["engine"] == "true"
+            and verdict["results"]["engine"] == "success"
+            and verdict.get("engine_revision") == verdict["revision"]):
+        return verdict["run"]
 
 
 def previous_checks(event, engine, cli, passed):
@@ -290,18 +292,17 @@ def previous_checks(event, engine, cli, passed):
         carried = []
         if cli:
             try:
-                passed.update(profile_sources(pr, before, verdict, changed))
+                passed.update(profile_sources(pr, verdict, changed))
                 if passed:
                     print(f"cli_run={run_id}")
                     carried.extend(f"{p} ({passed[p]})" for p in sorted(passed))
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
                 print(f"Running the CLI again ({error})", file=sys.stderr)
         if engine and verdict["products"]["engine"] == "true":
-            if (paths and all(cli_path(p) or p in {"scripts/ci-gate.py", "docs/testing.md"} for p in paths)
-                    and verdict["results"]["engine"] == "success"
-                    and verdict.get("engine_revision") == verdict["revision"]):
-                print(f"engine_run={run_id}")
-                carried.append("Engine")
+            origin = engine_source(pr, verdict, paths)
+            if origin:
+                print(f"engine_run={origin}")
+                carried.append(f"Engine ([{origin}]({run['html_url'].rsplit('/', 1)[0]}/{origin}))")
             else:
                 checks = engine_checks(before, run_id, changed)
                 if checks:

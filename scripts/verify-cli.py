@@ -374,6 +374,8 @@ def main():
     parser.add_argument("--evidence-dir", required=True, type=Path)
     parser.add_argument("--run-limit", type=int, default=0, help="the whole run's limit in seconds; 0 is the profile's limit")
     args = parser.parse_args()
+    if platform.system() != "Linux":
+        parser.error("CLI verification runs on Linux only. macOS support is paused.")
     workspace = Path(__file__).resolve().parents[1] / "cli"
     evidence = args.evidence_dir.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
