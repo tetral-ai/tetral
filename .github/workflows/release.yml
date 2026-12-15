@@ -1,26 +1,59 @@
 name: release
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Rehearse Engine' || 'Release Engine' }} · ${{ github.ref_name }}
 
 on:
+  workflow_dispatch:
   push:
     tags: ["v[0-9]*"]
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
-  GIT_VERSION: ${{ github.ref_name }}
+  GIT_VERSION: &version ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-rehearsal.{0}', github.run_id) || github.ref_name }}
 
 jobs:
   verify:
     uses: ./.github/workflows/engine-pr.yml
     with:
       release: true
+      version: *version
+
+  rehearse:
+    if: github.event_name == 'workflow_dispatch'
+    name: Verify the final Engine download without publishing
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - &download
+        uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - &check
+        name: Check the downloaded archive
+        run: |
+          cd release
+          sha256sum --strict -c "tetral-engine-$GIT_VERSION-linux-amd64.tar.gz.sha256"
+      - name: Record time to a verified archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          start=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at)
+          elapsed=$(( $(date +%s) - $(date -d "$start" +%s) ))
+          printf '### Engine · %dm %02ds to a verified archive\n\nCommit `%s` · `%s` · no publication\n' \
+            "$((elapsed / 60))" "$((elapsed % 60))" "$GITHUB_SHA" "$GIT_VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     name: Publish the checked archive
     needs: verify
     runs-on: ubuntu-24.04
@@ -28,15 +61,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: release
-          path: release
+      - *download
+      - *check
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           name="tetral-engine-$GIT_VERSION-linux-amd64"
-          (cd release && sha256sum --strict -c "$name.tar.gz.sha256")
           extra=()
           if [[ "${GIT_VERSION#v}" == *-* ]]; then
             extra+=(--prerelease)

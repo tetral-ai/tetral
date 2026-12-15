@@ -1,11 +1,13 @@
 name: cli-release
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Rehearse CLI' || 'Release CLI' }} · ${{ github.ref_name }}
 
 on:
+  workflow_dispatch:
   push:
     tags: ["cli-v[0-9]*"]
 
 concurrency:
-  group: cli-release-${{ github.ref }}
+  group: cli-release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -28,7 +30,7 @@ jobs:
         run: |
           version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' cli/Cargo.toml)
           expected="cli-v$version"
-          if [ -z "$version" ] || [ "$TAG" != "$expected" ]; then
+          if [ -z "$version" ] || [[ "$GITHUB_EVENT_NAME" == push && "$TAG" != "$expected" ]]; then
             echo "tag '$TAG' does not match cli/Cargo.toml version '$version' (expected '$expected')" >&2
             exit 1
           fi
@@ -64,8 +66,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends musl-tools pkg-config make perl curl xz-utils git
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: ./cli/ci/archive-dependencies
+        id: dependencies
         with:
           target: ${{ matrix.target }}
+      - name: Record native dependency cache status
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "${{ matrix.target }} · exact Cargo cache hit ${{ steps.dependencies.outputs.cache-hit == 'true' && 'yes' || 'no' }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the archive and prepare its native verification harness
         id: build
         shell: bash
@@ -98,7 +104,7 @@ jobs:
             cli/target/dist/tetral-${{ matrix.target }}.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
-          retention-days: 90
+          retention-days: ${{ github.event_name == 'push' && 90 || 3 }}
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -107,22 +113,24 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  publish:
-    name: Publish the checked CLI archives
+  rehearse:
+    if: github.event_name == 'workflow_dispatch'
+    name: Verify all four CLI downloads without publishing
     needs: [check, package]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
-      contents: write
+      actions: read
+      contents: read
     steps:
-      - uses: actions/download-artifact@v8
+      - &download
+        uses: actions/download-artifact@v8
         with:
           pattern: cli-release-*
           merge-multiple: true
           path: release
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+      - &check
+        name: Check all four downloaded archives
         run: |
           set -euo pipefail
           cd release
@@ -131,6 +139,32 @@ jobs:
           [ "${#sums[@]}" -eq 4 ] || { echo "expected 4 CLI archives, found ${#sums[@]}" >&2; exit 1; }
           cat "${sums[@]}" | sort -k2 > SHA256SUMS
           sha256sum --strict -c SHA256SUMS
+      - name: Record time to four verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          start=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at)
+          elapsed=$(( $(date +%s) - $(date -d "$start" +%s) ))
+          printf '### CLI · %dm %02ds to four verified archives\n\nCommit `%s` · no publication\n' \
+            "$((elapsed / 60))" "$((elapsed % 60))" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    name: Publish the checked CLI archives
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - *download
+      - *check
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release
           extra=()
           if [[ "${TAG#cli-v}" == *-* ]]; then
             extra+=(--prerelease)

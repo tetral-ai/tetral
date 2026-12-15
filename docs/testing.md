@@ -544,7 +544,10 @@ workflow runs. A release is rehearsed with no model costs on its server through
 
   Go and Gateway programs, the Runtime, the script host and the pinned
   code-mode host build in parallel. The script host tests use that same
-  code-mode host. The Runtime tests, Gateway suites with and without a
+  code-mode host. The test runner restores the source, V8 inputs and host
+  manifest for the tamper checks, rebuilding on a cold cache, and compares
+  the verified host with the one from the build job. The Runtime tests,
+  Gateway suites with and without a
   database, fake provider tests and `make audit` have separate jobs.
   A PR runs four whole-system shards. Both `nightly-chaos` and `release`
   also run the storms. CI caches Rust dependencies, the code-mode host and
@@ -569,6 +572,15 @@ workflow runs. A release is rehearsed with no model costs on its server through
   On a cache miss it compiles the native release and the archive test
   with `--no-run`. It runs no tests and publishes no archive. A release
   can build cold if this job has not completed or the cache has expired.
+- To time a release before tagging, open **Actions**, select **release**
+  (Engine) or **cli-release**, choose **Run workflow** and select the branch.
+  Each uses its regular release build, tests and final download checks.
+  Engine uses `v0.0.0-rehearsal.<run-id>`. The CLI uses its manifest version
+  and reports the native Cargo cache status per platform. The summary times
+  the attempt through the last checksum check. Compare like cache states
+  and inspect runner waits separately. The archives expire after three days.
+  Manual runs have read-only repository permissions even on a tag. They
+  never create tags, publish releases or deploy.
 - `cli-release` runs on a pushed tag `cli-v…`. It refuses a tag whose version
   differs from `cli/Cargo.toml`, checks `cargo deny --locked check advisories
   licenses sources`, builds each of the four release targets natively with

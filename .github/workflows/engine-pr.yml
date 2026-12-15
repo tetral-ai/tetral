@@ -7,6 +7,10 @@ on:
         description: Build and verify a tagged archive, including the storms
         type: boolean
         default: false
+      version:
+        description: Archive version for a release or rehearsal
+        type: string
+        default: ''
     outputs:
       revision:
         description: Merge or push commit that passed every Engine job
@@ -158,7 +162,7 @@ jobs:
           workspaces: services/${{ matrix.target }}
       - run: make ${{ matrix.target }}
         env:
-          GIT_VERSION: ${{ inputs.release && github.ref_name || '' }}
+          GIT_VERSION: ${{ inputs.version }}
       - uses: actions/upload-artifact@v7
         with:
           name: program-${{ matrix.target }}
@@ -185,10 +189,10 @@ jobs:
           go-version-file: go.mod
       - if: inputs.release
         uses: ./.github/actions/bun
-      - name: Pack the tag and verify the programs, paths, versions and checksums
+      - name: Pack and verify the programs, paths, versions and checksums
         if: inputs.release
         env:
-          GIT_VERSION: ${{ github.ref_name }}
+          GIT_VERSION: ${{ inputs.version }}
           CLI_MINIMUM: ${{ vars.TETRAL_CLI_MINIMUM }}
           CLI_RECOMMENDED: ${{ vars.TETRAL_CLI_RECOMMENDED }}
         run: |
@@ -203,7 +207,7 @@ jobs:
           name: ${{ inputs.release && 'release' || 'engine-bin' }}
           path: ${{ inputs.release && 'dist/tetral-engine-*.tar.gz*' || 'dist/engine-bin.tar' }}
           if-no-files-found: error
-          retention-days: ${{ inputs.release && 90 || 3 }}
+          retention-days: ${{ inputs.release && github.event_name == 'push' && 90 || 3 }}
           compression-level: ${{ inputs.release && '0' || '6' }}
 
   go-db:
@@ -316,7 +320,7 @@ jobs:
       - uses: ./.github/actions/bun
       - uses: ./.github/actions/engine-bin
         with:
-          release: ${{ inputs.release && 'true' || 'false' }}
+          release: ${{ inputs.version }}
       - uses: actions/download-artifact@v8
         with:
           name: integration-tools
@@ -377,7 +381,7 @@ jobs:
       - uses: ./.github/actions/bun
       - uses: ./.github/actions/engine-bin
         with:
-          release: ${{ inputs.release && 'true' || 'false' }}
+          release: ${{ inputs.version }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

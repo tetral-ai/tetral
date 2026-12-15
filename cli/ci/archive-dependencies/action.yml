@@ -21,7 +21,7 @@ runs:
         cache-bin: false
         shared-key: cli-archive-${{ inputs.target }}
         # Future tags can restore main's cache. Writing a tag-only cache delays publication.
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     - uses: actions/cache/restore@v6
       if: runner.os == 'macOS'
       id: about
@@ -33,7 +33,7 @@ runs:
       shell: bash
       run: ./scripts/install-cargo-about.sh "${{ inputs.target }}" "$HOME/.cache/tetral-cli-tools"
     - uses: actions/cache/save@v6
-      if: github.ref == 'refs/heads/main' && runner.os == 'macOS' && steps.about.outputs.cache-hit != 'true'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS' && steps.about.outputs.cache-hit != 'true'
       with:
         path: ~/.cache/tetral-cli-tools/bin
         key: ${{ steps.about.outputs.cache-primary-key }}
