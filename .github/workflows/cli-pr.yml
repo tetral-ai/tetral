@@ -2,6 +2,11 @@ name: cli-pr
 
 on:
   workflow_call:
+    inputs:
+      runners:
+        description: CLI profiles still needing verification, grouped by runner
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ env:
 
 jobs:
   verify:
-    name: ${{ matrix.profile }} on ${{ matrix.os }}
+    name: ${{ matrix.profile == 'all' && join(matrix.pending, ', ') || matrix.profile }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -20,12 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, profile: functional }
-          - { os: ubuntu-24.04, profile: release }
-          - { os: ubuntu-24.04, profile: task-capacity }
-          - { os: ubuntu-24.04, profile: reference }
-          - { os: macos-26, profile: all }
+        include: ${{ fromJSON(inputs.runners) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -52,20 +52,35 @@ jobs:
       - if: matrix.profile != 'all'
         run: python3 scripts/verify-cli.py ${{ matrix.profile }} --evidence-dir "$RUNNER_TEMP/cli-evidence"
       - if: matrix.profile == 'all'
-        name: Run functional, full-ledger and release on one Mac
+        name: Run ${{ join(matrix.pending, ', ') }} on one Mac
         env:
           NEXTEST_TEST_THREADS: "4"
+          FUNCTIONAL: ${{ contains(matrix.pending, 'functional') }}
+          LEDGER: ${{ contains(matrix.pending, 'full-ledger') }}
+          RELEASE: ${{ contains(matrix.pending, 'release') }}
         run: |
-          # Warm the workspace once. The two remaining profiles each run one test.
           failed=0
           run_profile() {
             python3 scripts/verify-cli.py "$1" --evidence-dir "$RUNNER_TEMP/cli-evidence/$1"
           }
-          run_profile functional || failed=1
-          CARGO_BUILD_JOBS=2 run_profile release &
-          release_pid=$!
-          run_profile full-ledger || failed=1
-          wait "$release_pid" || failed=1
+          if [[ "$FUNCTIONAL" == true ]]; then
+            run_profile functional || failed=1
+          fi
+          if [[ "$RELEASE" == true ]]; then
+            # Compile outside nextest's 15-minute clock. The test still
+            # invokes Cargo on the same target and examines both binaries.
+            (
+              (cd cli && cargo build --locked --release -p tetral --target-dir target/release-seams) &&
+                run_profile release
+            ) &
+            release_pid=$!
+          fi
+          if [[ "$LEDGER" == true ]]; then
+            run_profile full-ledger || failed=1
+          fi
+          if [[ "$RELEASE" == true ]]; then
+            wait "$release_pid" || failed=1
+          fi
           exit "$failed"
       - if: always()
         uses: actions/upload-artifact@v7

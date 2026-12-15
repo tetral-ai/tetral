@@ -523,8 +523,10 @@ workflow runs. A release is rehearsed with no model costs on its server through
   dependants. A code fix needs a new push. The selector checks the preceding
   head of the same PR against its recorded base, tested tree and run attempt.
   It can retain a complete Engine result on a CLI-only update. When the
-  CLI's regular test inputs are unchanged it can verify the previous seven
-  CLI reports against their original revision. The release workflows and
+  CLI's regular test inputs are unchanged it verifies previous CLI reports
+  against their original revision, one profile at a time. A failed Mac
+  profile can run alone. The gate still requires the exact set of seven
+  profiles across the two runs. The release workflows and
   their native dependency setup are separate from CLI PR verification.
 
   For CI-only fixes, the selector also compares the definitions and GitHub
@@ -580,10 +582,12 @@ workflow runs. A release is rehearsed with no model costs on its server through
   and have separate executable paths, as they do locally.
   Dev builds in these jobs omit debug symbols.
   One `macos-26` ARM64 runner runs `functional` with four nextest slots
-  and the `drive-bulk` limit. It then runs `full-ledger` alongside `release`,
-  limiting the latter to two Cargo build jobs. The release check uses a
+  and the `drive-bulk` limit. It then runs `full-ledger` alongside `release`.
+  A cold release build starts outside the test timeout. The test still
+  calls Cargo on that same target directory and checks both the release
+  and test binaries. The release check uses a
   separate nextest report directory. All three results are required and
-  the `cli-evidence-macos-26-all` artifact keeps a directory per profile.
+  the `cli-evidence-macos-26-all` artifact keeps a directory per executed profile.
 - `cli-macos-cache` prepares dependencies on both native Macs when CLI
   manifests, the lockfile, toolchain or packaging inputs change on `main`.
   On a cache miss it compiles the native release and the archive test

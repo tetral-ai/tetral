@@ -22,6 +22,7 @@ CLI_ONLY = {
 }
 ACTIONS_APP = 15368
 ENGINE = ".github/workflows/engine-pr.yml"
+CLI = ".github/workflows/cli-pr.yml"
 GATE = {WORKFLOW, "scripts/ci-gate.py"}
 RELEASE_ONLY = {
     ".github/workflows/cli-release.yml", ".github/workflows/cli-macos-cache.yml",
@@ -65,21 +66,40 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def check_cli(revision, root):
-    for runner, profiles in (
-        ("ubuntu-24.04", ("functional", "release", "task-capacity", "reference")),
-        ("macos-26", ("functional", "full-ledger", "release")),
-    ):
+CLI_PROFILES = {
+    "ubuntu-24.04": ("functional", "release", "task-capacity", "reference"),
+    "macos-26": ("functional", "full-ledger", "release"),
+}
+ALL_PROFILES = {f"{os}/{profile}" for os, profiles in CLI_PROFILES.items() for profile in profiles}
+
+
+def cli_matrix(done):
+    runners = []
+    for runner, profiles in CLI_PROFILES.items():
+        pending = [p for p in profiles if f"{runner}/{p}" not in done]
+        if runner == "macos-26":
+            if pending:
+                runners.append({"os": runner, "profile": "all", "pending": pending})
+        else:
+            runners.extend({"os": runner, "profile": p} for p in pending)
+    return runners
+
+
+def cli_reports(revision, root):
+    passed = set()
+    for runner, profiles in CLI_PROFILES.items():
         for profile in profiles:
             suffix = f"all/{profile}" if runner == "macos-26" else profile
             path = root / f"cli-evidence-{runner}-{suffix}" / "verification.json"
-            report = json.loads(path.read_text())
-            tests = "tests" if profile == "reference" else "selected_tests"
-            require(
-                report["profile"] == profile and report["success"] is True
-                and report["revision"] == revision and report[tests],
-                f"Missing, failed or stale CLI evidence for {runner} {profile}",
-            )
+            try:
+                report = json.loads(path.read_text())
+                tests = "tests" if profile == "reference" else "selected_tests"
+                if (report["profile"] == profile and report["success"] is True
+                        and report["revision"] == revision and report[tests]):
+                    passed.add(f"{runner}/{profile}")
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+    return passed
 
 
 def api(path):
@@ -122,10 +142,10 @@ def calls_unchanged(before):
         for workflow in (old, new):
             job = workflow["jobs"][product]
             job.pop("if", None)
-            if product == "engine":
-                inputs = job.pop("with", {})
-                if inputs.keys() - {"reuse"}:
-                    return False
+            inputs = job.pop("with", {})
+            allowed = "reuse" if product == "engine" else "runners"
+            if inputs.keys() - {allowed}:
+                return False
         if old["jobs"][product] != new["jobs"][product]:
             return False
     return True
@@ -168,7 +188,34 @@ def engine_checks(before, run_id, changed):
     return reuse
 
 
-def previous_checks(event, engine, cli):
+def prior_profiles(before, run_id, verdict, changed):
+    if any(map(cli_path, changed - {CLI})):
+        return set()
+    result = verdict["results"]["cli"]
+    if result not in {"success", "failure"} or verdict["products"]["cli"] != "true":
+        return set()
+    if CLI in changed:
+        # Only profile scheduling may change. The driver, common setup and
+        # platform-specific tools must still be the ones that ran the tests.
+        old, new = workflow_pair(before, CLI)
+        def preparation(workflow):
+            job = workflow["jobs"]["verify"].copy()
+            job.pop("name")
+            job.pop("strategy")
+            job["steps"] = [step for step in job["steps"] if step.get("if") != "matrix.profile == 'all'"]
+            return job
+        if preparation(old) != preparation(new):
+            return set()
+    with tempfile.TemporaryDirectory() as directory:
+        download(run_id, directory, "--pattern", "cli-evidence-*")
+        passed = cli_reports(verdict["revision"], Path(directory))
+    # A red job with all reports green failed outside a profile.
+    if passed == ALL_PROFILES and (result != "success" or CLI in changed):
+        return set()
+    return passed
+
+
+def previous_checks(event, engine, cli, passed):
     """A new push can keep direct evidence from the previous head of this PR."""
     if event.get("action") != "synchronize" or "pull_request" not in event:
         return
@@ -200,17 +247,14 @@ def previous_checks(event, engine, cli):
         if any(p.startswith("protocol/") or p in SHARED for p in changed):
             return
         carried = []
-        if (cli and not any(map(cli_path, changed)) and verdict["results"]["cli"] == "success"
-                and verdict["products"]["cli"] == "true"):
+        if cli:
             try:
-                with tempfile.TemporaryDirectory() as directory:
-                    download(run_id, directory, "--pattern", "cli-evidence-*")
-                    check_cli(verdict["revision"], Path(directory))
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, SystemExit) as error:
+                passed.update(prior_profiles(before, run_id, verdict, changed))
+                if passed:
+                    print(f"cli_run={run_id}")
+                    carried.extend(sorted(passed))
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
                 print(f"Running the CLI again ({error})", file=sys.stderr)
-            else:
-                print(f"cli_run={run_id}")
-                carried.append("all seven CLI profiles")
         if engine and verdict["products"]["engine"] == "true":
             if (paths and all(map(cli_path, paths)) and verdict["results"]["engine"] == "success"
                     and verdict.get("engine_revision") == verdict["revision"]):
@@ -301,12 +345,16 @@ def check(event):
     if selected.get("cli_run") or selected.get("engine_run") or selected.get("engine_checks"):
         require(event.get("action") == "synchronize" and "pull_request" in event and not reused,
                 "Previous checks apply only to a new push to the same PR")
+    passed = set(json.loads(selected.get("cli_passed") or "[]"))
+    require(passed <= ALL_PROFILES and bool(passed) == bool(selected.get("cli_run")),
+            "Invalid CLI profile evidence")
     for product in ("engine", "cli"):
         require(selected[product] in ("true", "false"), f"Invalid selection for {product}")
         prior = selected.get(f"{product}_run")
         if prior:
             require(prior.isdigit() and selected[product] == "true", f"Invalid {product} evidence")
-        run = selected[product] == "true" and not reused and not prior
+        complete = prior if product == "engine" else passed == ALL_PROFILES
+        run = selected[product] == "true" and not reused and not complete
         expected = "success" if run else "skipped"
         result = needs[product]["result"]
         require(result == expected, f"{product} was {result}, expected {expected}")
@@ -316,8 +364,10 @@ def check(event):
     revision = os.environ["GITHUB_SHA"]
     if selected["engine"] == "true" and not selected.get("engine_run"):
         require(needs["engine"]["outputs"]["revision"] == revision, "Missing or stale Engine result")
-    if selected["cli"] == "true" and not selected.get("cli_run"):
-        check_cli(revision, Path(os.environ["RUNNER_TEMP"]) / "cli-reports")
+    if selected["cli"] == "true":
+        fresh = cli_reports(revision, Path(os.environ["RUNNER_TEMP"]) / "cli-reports")
+        require(fresh == ALL_PROFILES - passed,
+                f"CLI profiles expected {sorted(ALL_PROFILES - passed)}, received {sorted(fresh)}")
     if "pull_request" in event:
         check_pull_request(event)
     print(f"Verified {revision} with {selected}")
@@ -330,10 +380,14 @@ if __name__ == "__main__":
         products = {"engine": str(engine).lower(), "cli": str(cli).lower()}
         for name, value in products.items():
             print(f"{name}={value}")
+        passed = set()
         if "pull_request" in payload:
-            previous_checks(payload, engine, cli)
+            previous_checks(payload, engine, cli, passed)
         else:
             print(f"verified_run={verified_run(payload, products) or ''}")
+        if cli:
+            print("cli_passed=" + json.dumps(sorted(passed)))
+            print("cli_matrix=" + json.dumps(cli_matrix(passed)))
     elif sys.argv[1:] == ["check"]:
         check(payload)
     else:

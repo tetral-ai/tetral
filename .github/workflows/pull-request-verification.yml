@@ -26,6 +26,8 @@ jobs:
       cli: ${{ steps.products.outputs.cli }}
       engine_run: ${{ steps.products.outputs.engine_run }}
       cli_run: ${{ steps.products.outputs.cli_run }}
+      cli_passed: ${{ steps.products.outputs.cli_passed }}
+      cli_matrix: ${{ steps.products.outputs.cli_matrix }}
       engine_checks: ${{ steps.products.outputs.engine_checks }}
       verified_run: ${{ steps.products.outputs.verified_run }}
     steps:
@@ -49,8 +51,10 @@ jobs:
 
   cli:
     needs: changes
-    if: needs.changes.outputs.cli == 'true' && !needs.changes.outputs.verified_run && !needs.changes.outputs.cli_run
+    if: needs.changes.outputs.cli == 'true' && !needs.changes.outputs.verified_run && needs.changes.outputs.cli_matrix != '[]'
     uses: ./.github/workflows/cli-pr.yml
+    with:
+      runners: ${{ needs.changes.outputs.cli_matrix }}
 
   merge-gate:
     name: Merge Gate
